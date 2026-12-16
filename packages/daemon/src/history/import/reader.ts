@@ -78,6 +78,8 @@ export interface ReadExportOptions {
   openEntry?: EntryOpener;
   /** Sees the held part of every string while it is read. */
   hold?: HoldObserver;
+  /** Sees the bytes of every spool write, as they reach the disk (M4's storage check). */
+  written?: (bytes: number) => void;
 }
 
 export interface OfferedConversation {
@@ -87,6 +89,8 @@ export interface OfferedConversation {
   index: number;
   uuid: string;
   messages: number;
+  /** How many conversations this read offers in all, known once every part has been read. */
+  total: number;
   conversation: ArchiveConversation;
 }
 
@@ -205,6 +209,7 @@ class ExportRead {
           index: kept.index,
           uuid: kept.uuid,
           messages: kept.messages,
+          total: this.kept.size,
           conversation,
         });
       } finally {
@@ -438,6 +443,7 @@ class ExportRead {
       this.options.spool,
       `${this.token}-${this.counter}.spool`,
       () => this.files.delete(file),
+      this.options.written,
     );
     this.files.add(file);
     return file;

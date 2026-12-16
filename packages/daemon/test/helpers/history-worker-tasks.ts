@@ -17,6 +17,7 @@ import { readExport } from '../../src/history/import/reader.js';
 import { importReadReportSchema } from '../../src/history/import/report.js';
 import { openEntry, rawName } from '../../src/history/import/zip.js';
 import { defineContract, defineTask, type HistoryTask } from '../../src/history/worker/contract.js';
+import { importContract, importInputSchema } from '../../src/history/worker/tasks/contracts.js';
 
 const none = z.object({}).strict();
 
@@ -129,7 +130,69 @@ export const readExportContract = defineContract({
   progress: z.object({ conversations: z.number() }).strict(),
 });
 
+/**
+ * The import task with injected faults (M4): the product's `runImport` with a
+ * fake storage probe, lower caps and hooks after each conversation.
+ */
+export const testImportContract = defineContract({
+  name: 'test-import',
+  input: importInputSchema.extend({
+    faults: z
+      .object({
+        /** What every storage probe answers. `throws` reads as unknown. */
+        probe: z.enum(['ok', 'critical', 'throws']).optional(),
+        checkBytes: z.number().int().positive().optional(),
+        renderBytes: z.number().int().positive().optional(),
+        /** Ends the thread with `process.exit` after this many conversations. */
+        exitAfter: z.number().int().nonnegative().optional(),
+        /** Throws a plain error after this many conversations. */
+        throwAfter: z.number().int().nonnegative().optional(),
+        /** After this many conversations, waits at the boundary until cancelled. */
+        waitAfter: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
+  }),
+  output: importContract.output,
+  progress: importContract.progress,
+});
+
 export const TEST_TASKS: readonly HistoryTask[] = [
+  defineTask({
+    contract: testImportContract,
+    run: async ({ faults, ...input }, context) => {
+      // Imported when first run, as the product's task does, so other test threads stay small.
+      const { defaultImportDeps, runImport } = await import('../../src/history/import/run.js');
+      const deps = defaultImportDeps();
+      const f = faults ?? {};
+      return runImport(input, context, {
+        ...deps,
+        ...(f.probe
+          ? {
+              probe: async () => {
+                if (f.probe === 'throws') throw new Error('probe failed');
+                return { level: f.probe === 'critical' ? ('critical' as const) : ('ok' as const) };
+              },
+            }
+          : {}),
+        ...(f.checkBytes !== undefined ? { checkBytes: f.checkBytes } : {}),
+        ...(f.renderBytes !== undefined ? { renderBytes: f.renderBytes } : {}),
+        afterConversation: async (done) => {
+          if (f.exitAfter !== undefined && done >= f.exitAfter) process.exit(7);
+          if (f.throwAfter !== undefined && done >= f.throwAfter) {
+            throw new Error('a test import failed with text that must not cross the thread');
+          }
+          if (f.waitAfter !== undefined && done >= f.waitAfter) {
+            // Progress is coalesced and may drop an event, so it is repeated while waiting.
+            while (!context.cancelled) {
+              context.progress({ phase: 'writing', done, total: null, bytes: 0 });
+              await yieldNow();
+            }
+          }
+        },
+      });
+    },
+  }),
   defineTask({ contract: threadIdContract, run: async () => threadId }),
   defineTask({ contract: echoContract, run: async ({ text }) => text }),
   defineTask({

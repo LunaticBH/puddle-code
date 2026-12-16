@@ -14,8 +14,11 @@ export const IMPORT_LIMITS = Object.freeze({
   entries: 100_000,
   /** Bytes actually inflated from every member read, never a size the ZIP claims (a ZIP bomb guard). */
   uncompressedBytes: 16 * 1024 ** 3,
-  /** Conversations kept for merging, about 200 bytes of memory each. */
-  conversations: 250_000,
+  /**
+   * Conversations kept for merging, about 200 bytes of memory each. The same as the archive's
+   * cap (`ARCHIVE_CHATS`, M4): the manifest must fit the worker's heap beside the reader.
+   */
+  conversations: 100_000,
   /** A longer entry name is counted and never matched. */
   nameBytes: 1024,
 });

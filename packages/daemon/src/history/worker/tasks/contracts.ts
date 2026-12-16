@@ -1,9 +1,10 @@
 /**
  * The history worker's task contracts (memory and history M3). Callers on the
  * daemon's thread import these; the code that runs them lives in the worker's
- * entry module only. M4 and M8 add theirs here.
+ * entry module only. M8 adds its own here.
  */
 import { z } from 'zod';
+import { archiveCountsSchema, IMPORT_STATUSES } from '../../archive/report.js';
 import { importReadReportSchema } from '../../import/report.js';
 import { defineContract } from '../contract.js';
 
@@ -59,4 +60,51 @@ export const importReadContract = defineContract({
     })
     .strict(),
   progress: z.object({ conversations: z.number().int().nonnegative() }).strict(),
+});
+
+const path = z.string().min(1).max(4096);
+const count = z.number().int().nonnegative();
+
+/** What the import task takes (M4): staged parts, folders, the import's id, account and time. */
+export const importInputSchema = z
+  .object({
+    profilesDir: path,
+    profile: z.string().regex(/^[0-9a-f]{10}$/),
+    importId: z.string().regex(/^[0-9a-f]{16}$/),
+    parts: z.array(path).min(1).max(8),
+    staging: path,
+    account: z
+      .object({ id: z.number().int().positive().nullable(), label: z.string().min(1).max(200) })
+      .strict()
+      .nullable(),
+    now: z.number().int().nonnegative(),
+  })
+  .strict();
+
+/**
+ * Reads the staged export and writes the archive (M4). The reply is a bounded
+ * summary; the full report is the file `claude-app/reports/<import-id>.json`.
+ * Neither holds a title or any text from the export.
+ */
+export const importContract = defineContract({
+  name: 'import',
+  input: importInputSchema,
+  output: z
+    .object({
+      status: z.enum(IMPORT_STATUSES).exclude(['failed']),
+      counts: archiveCountsSchema,
+      chats: count,
+      bytes: count,
+      manifestRebuilt: z.boolean(),
+      reportWritten: z.boolean(),
+    })
+    .strict(),
+  progress: z
+    .object({
+      phase: z.enum(['reading', 'writing', 'finishing']),
+      done: count,
+      total: count.nullable(),
+      bytes: count,
+    })
+    .strict(),
 });

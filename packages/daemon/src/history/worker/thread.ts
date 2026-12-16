@@ -16,9 +16,10 @@ import {
  * Bounds on each worker's own heap, so a runaway parse ends that thread with
  * `out_of_memory` instead of growing the daemon. The reader holds at most one
  * 8 MiB record and one 1 MiB string at a time, a reply is at most 4 MiB, and an
- * import keeps about 200 bytes for each of at most 250,000 conversations (about
- * 50 MiB). 256 MiB of old space is several times that, and a quarter of the
- * smallest machine Puddle supports. A 32 MiB young generation keeps a parse
+ * import keeps about 200 bytes for each of at most 100,000 conversations (about
+ * 20 MiB) and the archive manifest's entries for as many chats (M4, measured
+ * in its acceptance record). 256 MiB of old space leaves room for both, and is
+ * a quarter of the smallest machine Puddle supports. A 32 MiB young generation keeps a parse
  * that allocates many short strings from collecting constantly. SQLite's page
  * cache is native memory and is not counted here.
  */

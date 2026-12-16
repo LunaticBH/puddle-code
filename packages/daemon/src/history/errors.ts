@@ -1,6 +1,7 @@
 /**
- * Typed failures of history work (memory and history M3). One class for the
- * worker host, the worker's tasks and the export reader, so a failure crosses
+ * Typed failures of history work (memory and history M3 and M4). One class for
+ * the worker host, the worker's tasks, the export reader, the archive store and
+ * the import service, so a failure crosses
  * the thread boundary as its code and a few numbers, never as free text: an
  * error message from a parser or a file system can quote the owner's data or a
  * path.
@@ -22,6 +23,14 @@ export const HISTORY_ERROR_CODES = [
   'history_import_not_zip',
   'history_import_unreadable',
   'history_import_cancelled',
+  // The archive store and the import service (M4).
+  'history_import_running',
+  'history_import_draining',
+  'history_import_storage_full',
+  'history_import_storage_unavailable',
+  'history_import_unknown',
+  'history_archive_newer',
+  'history_path_unsafe',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];

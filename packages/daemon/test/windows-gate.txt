@@ -104,7 +104,11 @@ packages/daemon/test/history/archive/digest.test.ts
 packages/daemon/test/history/archive/fences.test.ts
 packages/daemon/test/history/archive/forgery.test.ts
 packages/daemon/test/history/archive/format.test.ts
+packages/daemon/test/history/archive/store-faults.test.ts
+packages/daemon/test/history/archive/store-names.test.ts
+packages/daemon/test/history/archive/store.test.ts
 packages/daemon/test/history/import/reader.test.ts
+packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
 packages/daemon/test/history/worker/worker.test.ts
 packages/daemon/test/host/execution-stops.test.ts

@@ -1,0 +1,502 @@
+/**
+ * The archive store (memory and history M4, roadmap section 4.2 and D10): it
+ * takes each conversation the export reader offers and writes it into
+ * `claude-app/`, idempotently and without ever deleting what the owner cannot
+ * get back. It runs in the history worker (D17). Its file system, clock and
+ * platform are parameters.
+ *
+ * For each conversation it reads the chat file's own front matter (at most
+ * 8 KiB), which is the truth for what is on disk, and hashes the offered
+ * source once, then decides before writing anything:
+ *
+ * - `unchanged`: same source digest, current `puddle_archive`, same title,
+ *   dates and account label. Nothing is written and no mtime moves.
+ * - `rerendered`: same source digest, but an older format or another title,
+ *   date or account label (the latest import's account wins). The file is
+ *   written again in place.
+ * - `replaced`: the old digest equals the digest of the new source's first
+ *   messages, so the chat only grew. The file is replaced.
+ * - `superseded`: anything else. The old file is kept as
+ *   `<uuid>.superseded-<yyyymmdd>-<n>.md` (a hard link made before the rename
+ *   over, so the old content is never absent) and the new file takes its place.
+ * - `new`: nothing on disk.
+ *
+ * A chat file with no manifest entry is adopted from its front matter, so a
+ * crash between a rename and the manifest write is harmless. Recovered
+ * artifacts go to `artifacts/<uuid>/` (see `commitArtifacts` for what happens
+ * to an older folder in each outcome), the offsets file after the chat file.
+ */
+import { join } from 'node:path';
+import { isStorageFull } from '../../storage/errors.js';
+import { HistoryError, isHistoryError } from '../errors.js';
+import {
+  asideName,
+  errorCode,
+  freeName,
+  keepBeside,
+  renameRetrying,
+  tempName,
+  utcDay,
+  writeNewFile,
+  type ArchiveFs,
+  type RenameRetry,
+} from '../files.js';
+import type { OfferedConversation } from '../import/reader.js';
+import { REPORT_LIST_LIMIT } from '../import/report.js';
+import { TextSpool } from '../import/text-spool.js';
+import type { HistoryPaths } from '../paths.js';
+import type { RecoveredArtifact } from './artifacts.js';
+import { isoSeconds, parseExportTime } from './dates.js';
+import { digestMessages, type SourceDigest } from './digest.js';
+import { Utf8Encoder } from './fences.js';
+import {
+  ARCHIVE_FORMAT_VERSION,
+  archiveTitle,
+  writeArchive,
+  type ArchiveArtifact,
+} from './format.js';
+import { readFrontMatter, type FrontMatterRead } from './front-matter.js';
+import { ARCHIVE_CHATS, chatFile, entryFromFrontMatter, type ManifestEntry } from './manifest.js';
+import { stringField, textChunks } from './model.js';
+import { artifactFileName, NameAllocator, pathFits } from './names.js';
+import { offsetsName, writeOffsets } from './offsets.js';
+import {
+  emptyCounts,
+  type ArchiveOutcome,
+  type ArchiveSkip,
+  type ArchiveSkipReason,
+} from './report.js';
+
+/** A conversation whose rendering would pass this many bytes is skipped (`too_large`). */
+export const ARCHIVE_RENDER_BYTES = 1024 ** 3;
+
+export interface ArchiveAccount {
+  /** The Puddle account's id, or null when unknown (a rebuilt manifest). */
+  id: number | null;
+  label: string;
+}
+
+export interface ArchiveStoreOptions {
+  fs: ArchiveFs;
+  paths: HistoryPaths;
+  platform: NodeJS.Platform;
+  /** The import's time, for superseded names (UTC day). */
+  now: number;
+  account: ArchiveAccount | null;
+  /** The manifest's entries, updated in place. */
+  entries: Map<string, ManifestEntry>;
+  /** A private folder for spool files while a chat is written (the import's `spool/`). */
+  spoolDir: string;
+  retry: RenameRetry;
+  /** Sees every byte written, for the storage check. */
+  written?: (bytes: number) => void;
+  renderBytes?: number;
+  chats?: number;
+}
+
+/** Thrown by the render sink past the size cap. Never leaves the store. */
+class RenderTooLarge extends Error {}
+
+interface Expected {
+  title: string;
+  created: string | null;
+  updated: string | null;
+  label: string | null;
+}
+
+interface StagedArtifacts {
+  dir: string;
+  files: number;
+}
+
+export class ArchiveStore {
+  readonly counts = emptyCounts();
+  readonly skipped: ArchiveSkip[] = [];
+  skippedOmitted = 0;
+  readonly artifacts = { written: 0, too_large: 0, path_too_long: 0, not_written: 0 };
+  missingFiles = 0;
+  adopted = 0;
+  offsetsNotWritten = 0;
+  /** True once an entry changed, so the manifest and `INDEX.md` are written. */
+  dirty = false;
+  /** Every uuid this import offered. */
+  readonly offered = new Set<string>();
+  private readonly day: string;
+
+  constructor(private readonly options: ArchiveStoreOptions) {
+    this.day = utcDay(options.now);
+  }
+
+  get entries(): ReadonlyMap<string, ManifestEntry> {
+    return this.options.entries;
+  }
+
+  /**
+   * Archives one offered conversation. A conversation that cannot be archived
+   * is skipped and reported, never thrown, except a full volume
+   * (`history_import_storage_full`) and other typed errors, which end the
+   * import at this boundary.
+   */
+  async conversation(item: OfferedConversation): Promise<ArchiveOutcome | ArchiveSkipReason> {
+    const uuid = item.uuid.toLowerCase();
+    this.offered.add(uuid);
+    try {
+      return await this.archive(item, uuid);
+    } catch (error) {
+      if (isStorageFull(error)) throw new HistoryError('history_import_storage_full');
+      if (isHistoryError(error)) throw error;
+      return this.skip(item, uuid, 'write_failed');
+    }
+  }
+
+  private async archive(
+    item: OfferedConversation,
+    uuid: string,
+  ): Promise<ArchiveOutcome | ArchiveSkipReason> {
+    const { fs, paths, platform, entries } = this.options;
+    const file = join(paths.conversations, `${uuid}.md`);
+    const longest = [
+      file,
+      join(paths.conversations, offsetsName(uuid)),
+      join(paths.conversations, `${uuid}.superseded-${this.day}-99999.md`),
+    ];
+    if (longest.some((path) => !pathFits(path, platform))) {
+      return this.skip(item, uuid, 'path_too_long');
+    }
+    let disk = await readFrontMatter(fs, file);
+    if (disk.state === 'unsafe') return this.skip(item, uuid, 'unsafe_file');
+    if (disk.state === 'ok' && disk.fields.uuid !== undefined) {
+      if (disk.fields.uuid.toLowerCase() !== uuid) disk = { state: 'unreadable' };
+    }
+    let entry = entries.get(uuid);
+    if (!entry && entries.size >= (this.options.chats ?? ARCHIVE_CHATS)) {
+      return this.skip(item, uuid, 'archive_full');
+    }
+    if (disk.state === 'missing' && entry) this.missingFiles++;
+    if (disk.state === 'ok' && !entry) {
+      entry = entryFromFrontMatter(uuid, disk.fields);
+      entries.set(uuid, entry);
+      this.adopted++;
+      this.dirty = true;
+    }
+
+    const header = item.conversation.header;
+    const created = parseExportTime(stringField(header, 'created_at'));
+    const updated = parseExportTime(stringField(header, 'updated_at'));
+    const expected: Expected = {
+      title: archiveTitle(stringField(header, 'name'), created),
+      created: created === null ? null : isoSeconds(created),
+      updated: updated === null ? null : isoSeconds(updated),
+      label: this.options.account?.label ?? null,
+    };
+    const digest = await digestMessages(item.conversation.messages());
+    const outcome = decide(disk, digest, expected);
+    if (outcome === 'unchanged') {
+      if (disk.state === 'ok') {
+        this.record(uuid, entryFromFrontMatter(uuid, disk.fields, this.accountFor(disk)), entry);
+      }
+      this.counts.unchanged++;
+      return 'unchanged';
+    }
+    return this.write(item, uuid, outcome, entry);
+  }
+
+  /** The account an unchanged chat keeps: this import's, which has the same label. */
+  private accountFor(disk: FrontMatterRead): ArchiveAccount | null {
+    if (this.options.account) return this.options.account;
+    if (disk.state === 'ok' && disk.fields.account !== undefined) {
+      return { id: null, label: disk.fields.account };
+    }
+    return null;
+  }
+
+  private async write(
+    item: OfferedConversation,
+    uuid: string,
+    outcome: Exclude<ArchiveOutcome, 'unchanged'>,
+    entry: ManifestEntry | undefined,
+  ): Promise<ArchiveOutcome | ArchiveSkipReason> {
+    const { fs, paths, retry } = this.options;
+    const file = join(paths.conversations, `${uuid}.md`);
+    const temp = join(paths.conversations, tempName());
+    const spool = new TextSpool(this.options.spoolDir, this.options.written);
+    let staged: StagedArtifacts | null = null;
+    try {
+      const cap = this.options.renderBytes ?? ARCHIVE_RENDER_BYTES;
+      let rendered: Awaited<ReturnType<typeof writeArchive>>;
+      try {
+        rendered = await writeNewFile(fs, temp, (write) => {
+          let bytes = 0;
+          return writeArchive(item.conversation, {
+            spool,
+            ...(this.options.account ? { account: this.options.account.label } : {}),
+            sink: {
+              write: async (chunk) => {
+                bytes += chunk.length;
+                if (bytes > cap) throw new RenderTooLarge();
+                await write(chunk);
+                this.options.written?.(chunk.length);
+              },
+            },
+          });
+        });
+      } catch (error) {
+        if (error instanceof RenderTooLarge) return this.skip(item, uuid, 'too_large');
+        throw error;
+      }
+      staged = await this.stageArtifacts(uuid, rendered.artifacts);
+
+      const committed =
+        outcome === 'superseded'
+          ? await this.supersede(file, temp, uuid)
+          : await renameRetrying(fs, temp, file, retry);
+      if (committed === 'busy') return this.skip(item, uuid, 'busy');
+
+      await this.commitArtifacts(uuid, staged, outcome);
+      staged = null;
+      try {
+        const offsets = await writeOffsets(
+          fs,
+          paths.conversations,
+          uuid,
+          rendered.bytes,
+          rendered.messages,
+          retry,
+        );
+        if (offsets !== 'done') this.offsetsNotWritten++;
+      } catch (error) {
+        if (isStorageFull(error)) throw error;
+        // A missing or stale offsets file is rebuilt by its reader (M6).
+        this.offsetsNotWritten++;
+      }
+      const artifactRows =
+        rendered.links.filter((link) => link.kind !== 'other').length + rendered.artifacts.length;
+      this.record(
+        uuid,
+        {
+          uuid,
+          title: rendered.title,
+          created: null,
+          updated: null,
+          messages: rendered.messages.length,
+          artifacts: artifactRows,
+          account: this.options.account,
+          file: chatFile(uuid),
+          source_digest: rendered.digest.digest(),
+          archive_format: ARCHIVE_FORMAT_VERSION,
+          continued: [],
+        },
+        entry,
+        item,
+      );
+      this.counts[outcome]++;
+      return outcome;
+    } finally {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      if (staged) await fs.rm(staged.dir, { recursive: true, force: true }).catch(() => {});
+      await spool.removeAll();
+    }
+  }
+
+  /** Updates the manifest entry, keeping what only the manifest holds (continued projects). */
+  private record(
+    uuid: string,
+    next: ManifestEntry,
+    previous: ManifestEntry | undefined,
+    item?: OfferedConversation,
+  ): void {
+    if (item) {
+      const header = item.conversation.header;
+      const created = parseExportTime(stringField(header, 'created_at'));
+      const updated = parseExportTime(stringField(header, 'updated_at'));
+      next.created = created === null ? null : isoSeconds(created);
+      next.updated = updated === null ? null : isoSeconds(updated);
+    }
+    next.continued = previous?.continued ?? [];
+    if (previous && JSON.stringify(previous) === JSON.stringify(next)) return;
+    this.options.entries.set(uuid, next);
+    this.dirty = true;
+  }
+
+  /**
+   * Keeps the current chat file beside itself, then renames the new one over
+   * it. The old content is never absent: the kept name is a hard link (or a
+   * copy) made before the rename. A rename that fails removes only that kept
+   * name, so everything is as it was.
+   */
+  private async supersede(file: string, temp: string, uuid: string): Promise<'done' | 'busy'> {
+    const { fs, paths, retry } = this.options;
+    const kept = await keepBeside(
+      fs,
+      paths.conversations,
+      file,
+      (n) => `${uuid}.superseded-${this.day}-${n}.md`,
+    );
+    let outcome: 'done' | 'busy';
+    try {
+      outcome = await renameRetrying(fs, temp, file, retry);
+    } catch (error) {
+      await fs.unlink(join(paths.conversations, kept)).catch(() => {});
+      throw error;
+    }
+    if (outcome === 'busy') await fs.unlink(join(paths.conversations, kept)).catch(() => {});
+    return outcome;
+  }
+
+  /** Writes the recovered artifacts into a temp folder. Resolves to it, or null when none. */
+  private async stageArtifacts(
+    uuid: string,
+    artifacts: readonly ArchiveArtifact[],
+  ): Promise<StagedArtifacts | null> {
+    const { fs, paths, platform } = this.options;
+    const kept = artifacts.filter(
+      (
+        artifact,
+      ): artifact is ArchiveArtifact & { content: NonNullable<RecoveredArtifact['content']> } =>
+        artifact.content !== null,
+    );
+    this.artifacts.too_large += artifacts.length - kept.length;
+    if (kept.length === 0) return null;
+    const dir = join(paths.artifacts, tempName());
+    await fs.mkdir(dir, { mode: 0o700 });
+    const staged: StagedArtifacts = { dir, files: 0 };
+    try {
+      const names = new NameAllocator();
+      for (const artifact of kept) {
+        const name = names.allocate(artifactFileName(artifact.number, artifact.title));
+        if (!pathFits(join(paths.artifacts, uuid, name), platform)) {
+          this.artifacts.path_too_long++;
+          continue;
+        }
+        await writeNewFile(fs, join(dir, name), async (write) => {
+          const encoder = new Utf8Encoder();
+          for await (const chunk of textChunks(artifact.content)) {
+            const bytes = encoder.encode(chunk);
+            if (bytes.length > 0) {
+              await write(bytes);
+              this.options.written?.(bytes.length);
+            }
+          }
+          const tail = encoder.end();
+          if (tail.length > 0) await write(tail);
+        });
+        staged.files++;
+      }
+    } catch (error) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+    if (staged.files === 0) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      return null;
+    }
+    return staged;
+  }
+
+  /**
+   * Puts the staged artifacts in `artifacts/<uuid>/`. An older folder there:
+   *
+   * - `rerendered` and `replaced`: its files were recovered from an earlier
+   *   rendering of a source the new chat file holds whole, so they can be
+   *   recovered again from the kept chat. It is moved aside, the new folder
+   *   renamed in, and the old one removed. With nothing recovered now, the old
+   *   folder is left as it is.
+   * - `new` and `superseded`: the chat file it came from is gone or kept as a
+   *   superseded copy, so the folder is kept too, renamed to
+   *   `<uuid>.superseded-<yyyymmdd>-<n>`, and the new folder takes its place.
+   * - `unchanged`: never reaches here, nothing is touched.
+   *
+   * A folder that cannot be moved is left as it is, and the new files are
+   * counted as not written: the chat file holds them anyway.
+   */
+  private async commitArtifacts(
+    uuid: string,
+    staged: StagedArtifacts | null,
+    outcome: Exclude<ArchiveOutcome, 'unchanged'>,
+  ): Promise<void> {
+    const { fs, paths, retry } = this.options;
+    const home = join(paths.artifacts, uuid);
+    const notWritten = async () => {
+      if (!staged) return;
+      this.artifacts.not_written += staged.files;
+      await fs.rm(staged.dir, { recursive: true, force: true }).catch(() => {});
+    };
+    let present: 'none' | 'dir' | 'unsafe';
+    try {
+      const stats = await fs.lstat(home);
+      present = stats.isDirectory() && !stats.isSymbolicLink() ? 'dir' : 'unsafe';
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+      present = 'none';
+    }
+    if (present === 'unsafe') return notWritten();
+    if (present === 'dir') {
+      if (!staged && (outcome === 'rerendered' || outcome === 'replaced')) return;
+      const keep = outcome === 'new' || outcome === 'superseded';
+      const aside = keep
+        ? join(
+            paths.artifacts,
+            await freeName(fs, paths.artifacts, (n) => `${uuid}.superseded-${this.day}-${n}`),
+          )
+        : join(paths.artifacts, asideName(uuid));
+      if ((await renameRetrying(fs, home, aside, retry)) === 'busy') return notWritten();
+      if (staged && (await this.renameIn(staged.dir, home)) !== 'done') {
+        // Put the old folder back where it was, so nothing changes.
+        await fs.rename(aside, home).catch(() => {});
+        return notWritten();
+      }
+      if (!keep) await fs.rm(aside, { recursive: true, force: true }).catch(() => {});
+    } else if (staged && (await this.renameIn(staged.dir, home)) !== 'done') {
+      return notWritten();
+    }
+    if (staged) this.artifacts.written += staged.files;
+  }
+
+  private async renameIn(from: string, to: string): Promise<'done' | 'busy' | 'failed'> {
+    try {
+      return await renameRetrying(this.options.fs, from, to, this.options.retry);
+    } catch (error) {
+      if (isStorageFull(error)) throw error;
+      return 'failed';
+    }
+  }
+
+  private skip(
+    item: OfferedConversation,
+    uuid: string,
+    reason: ArchiveSkipReason,
+  ): ArchiveSkipReason {
+    this.counts.skipped++;
+    if (this.skipped.length < REPORT_LIST_LIMIT) {
+      this.skipped.push({ part: item.part, index: item.index, uuid, reason });
+    } else {
+      this.skippedOmitted++;
+    }
+    return reason;
+  }
+}
+
+/** The outcome for a chat on disk and an offered source (D10). */
+function decide(disk: FrontMatterRead, digest: SourceDigest, expected: Expected): ArchiveOutcome {
+  if (disk.state === 'missing') return 'new';
+  if (disk.state !== 'ok') return 'superseded';
+  const fields = disk.fields;
+  if (fields.source_digest === digest.digest()) {
+    // A file written by a newer Puddle from the same source is left as it is.
+    if (fields.puddle_archive > ARCHIVE_FORMAT_VERSION) return 'unchanged';
+    const same =
+      fields.puddle_archive === ARCHIVE_FORMAT_VERSION &&
+      (fields.title ?? null) === expected.title &&
+      (fields.created ?? null) === expected.created &&
+      (fields.updated ?? null) === expected.updated &&
+      (fields.account ?? null) === expected.label;
+    return same ? 'unchanged' : 'rerendered';
+  }
+  if (
+    digest.count >= fields.messages &&
+    digest.prefixMatches(fields.messages, fields.source_digest)
+  ) {
+    return 'replaced';
+  }
+  return 'superseded';
+}

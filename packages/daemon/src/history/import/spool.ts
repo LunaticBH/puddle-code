@@ -23,6 +23,7 @@ import { open, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BacktickMeasure, Utf8Measure } from '../archive/fences.js';
 import { HistoryError } from '../errors.js';
+import { isStorageFull } from '../../storage/errors.js';
 import { SPOOLED, type Spool, type SpooledText, type SpoolWriter } from '../archive/model.js';
 
 const KIND_TEXT = 0x54; // T
@@ -73,24 +74,32 @@ export class SpoolFile implements Spool {
     readonly path: string,
     handle: FileHandle,
     private readonly onRemoved?: () => void,
+    private readonly onWritten?: (bytes: number) => void,
   ) {
     this.handle = handle;
   }
 
   /**
-   * Creates `name` in `dir`, refusing a name that exists. `onRemoved` runs once it is deleted.
-   * Any failure is `history_import_unreadable` with reason `spool`: a file system message
-   * names a path, so it never crosses the thread.
+   * Creates `name` in `dir`, refusing a name that exists. `onRemoved` runs once it is deleted,
+   * and `onWritten` sees the bytes of every write (M4's storage check counts them). A full
+   * volume is `history_import_storage_full`, and any other failure `history_import_unreadable`
+   * with reason `spool`: a file system message names a path, so it never crosses the thread.
    */
-  static async create(dir: string, name: string, onRemoved?: () => void): Promise<SpoolFile> {
+  static async create(
+    dir: string,
+    name: string,
+    onRemoved?: () => void,
+    onWritten?: (bytes: number) => void,
+  ): Promise<SpoolFile> {
     const path = join(dir, name);
     let handle: FileHandle;
     try {
       handle = await open(path, 'wx', 0o600);
-    } catch {
+    } catch (error) {
+      if (isStorageFull(error)) throw new HistoryError('history_import_storage_full');
       throw new HistoryError('history_import_unreadable', { reason: 'spool' });
     }
-    return new SpoolFile(path, handle, onRemoved);
+    return new SpoolFile(path, handle, onRemoved, onWritten);
   }
 
   /** Bytes written so far, buffered or not. */
@@ -273,6 +282,7 @@ export class SpoolFile implements Spool {
       const { bytesWritten } = await this.handle.write(buffer, written, buffer.length - written);
       written += bytesWritten;
     }
+    this.onWritten?.(buffer.length);
   }
 }
 

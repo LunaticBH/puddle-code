@@ -1,0 +1,276 @@
+/**
+ * One import, run inside the history worker (memory and history M4, roadmap
+ * section 4.2 and D17): read the staged export parts and archive every
+ * conversation the reader offers, then write the manifest, `INDEX.md` and the
+ * import's report. Everything that parses, hashes, renders or writes happens
+ * here, never on the daemon's thread.
+ *
+ * The manifest, `INDEX.md` and the report are written at the end whatever
+ * happened: after success, a cancel, a storage stop and a thrown error. A
+ * newer manifest refuses the import before anything is written. A worker that
+ * is terminated writes nothing more, and the next import adopts what it left.
+ */
+import { join } from 'node:path';
+import { isStorageFull } from '../../storage/errors.js';
+import { inspectStorage } from '../../storage/inspect.js';
+import { INDEX_FILE, writeIndex } from '../archive/listing.js';
+import { loadManifest, writeManifest } from '../archive/manifest.js';
+import {
+  importReportSchema,
+  type ArchiveCounts,
+  type ImportReport,
+  type ImportStatus,
+} from '../archive/report.js';
+import { ArchiveStore, type ArchiveAccount } from '../archive/store.js';
+import { HistoryError, isHistoryError, type HistoryErrorCode } from '../errors.js';
+import {
+  cleanTemporaries,
+  errorCode,
+  nodeArchiveFs,
+  realRenameRetry,
+  replaceFile,
+  type ArchiveFs,
+  type RenameRetry,
+} from '../files.js';
+import { ensureHistoryDir, historyDirExists, historyPaths, importPaths } from '../paths.js';
+import { readExport } from './reader.js';
+import type { ImportReadReport } from './report.js';
+import { StorageGuard, type StorageProbe } from './storage.js';
+
+export interface ImportInput {
+  profilesDir: string;
+  profile: string;
+  importId: string;
+  /** The staged ZIP parts, in the order the owner gave them. */
+  parts: string[];
+  /** The import's staging folder, `history/imports/<id>`, holding `spool/`. */
+  staging: string;
+  account: ArchiveAccount | null;
+  /** The import's time in ms, for superseded names and the report. */
+  now: number;
+}
+
+export type ImportPhase = 'reading' | 'writing' | 'finishing';
+
+export interface ImportProgress {
+  phase: ImportPhase;
+  /** Conversations handled so far. */
+  done: number;
+  /** Conversations the export offers, once every part has been read. */
+  total: number | null;
+  /** Bytes written to the archive and the spool. */
+  bytes: number;
+}
+
+export interface ImportSummary {
+  status: Exclude<ImportStatus, 'failed'>;
+  counts: ArchiveCounts;
+  /** Chats in the manifest afterwards. */
+  chats: number;
+  bytes: number;
+  manifestRebuilt: boolean;
+  reportWritten: boolean;
+}
+
+export interface ImportContext {
+  readonly cancelled: boolean;
+  progress(value: ImportProgress): void;
+}
+
+export interface ImportDeps {
+  fs: ArchiveFs;
+  platform: NodeJS.Platform;
+  probe: StorageProbe;
+  retry: RenameRetry;
+  /** Lower caps and test hooks. */
+  renderBytes?: number;
+  chats?: number;
+  checkBytes?: number;
+  /** Runs after each offered conversation, for tests. */
+  afterConversation?: (done: number) => Promise<void>;
+  /** The time the report's `finished` records. */
+  clock?: () => number;
+}
+
+export function defaultImportDeps(platform: NodeJS.Platform = process.platform): ImportDeps {
+  return { fs: nodeArchiveFs, platform, probe: inspectStorage, retry: realRenameRetry(platform) };
+}
+
+export async function runImport(
+  input: ImportInput,
+  context: ImportContext,
+  deps: ImportDeps,
+): Promise<ImportSummary> {
+  const { fs } = deps;
+  const started = new Date(input.now).toISOString();
+  const paths = historyPaths(input.profilesDir, input.profile);
+  const staging = importPaths(paths, input.importId);
+  if (staging.dir !== input.staging || !(await historyDirExists(paths, staging.spool, fs))) {
+    throw new HistoryError('history_path_unsafe');
+  }
+  const archiveDirs = [paths.claudeApp, paths.conversations, paths.artifacts, paths.reports];
+  for (const dir of archiveDirs) await ensureHistoryDir(paths, dir, fs);
+  let temporariesLeft = 0;
+  for (const dir of archiveDirs) temporariesLeft += await cleanTemporaries(fs, dir);
+
+  // Refuses a newer manifest here, before anything is written.
+  const manifest = await loadManifest(
+    fs,
+    paths.claudeApp,
+    paths.conversations,
+    input.now,
+    deps.chats,
+  );
+  const guard = new StorageGuard([paths.claudeApp, staging.dir], deps.probe, deps.checkBytes);
+  const store = new ArchiveStore({
+    fs,
+    paths,
+    platform: deps.platform,
+    now: input.now,
+    account: input.account,
+    entries: manifest.entries,
+    spoolDir: staging.spool,
+    retry: deps.retry,
+    written: (bytes) => guard.add(bytes),
+    ...(deps.renderBytes !== undefined ? { renderBytes: deps.renderBytes } : {}),
+    ...(deps.chats !== undefined ? { chats: deps.chats } : {}),
+  });
+
+  let status: ImportStatus = 'completed';
+  let error: HistoryErrorCode | null = null;
+  let thrown: unknown = null;
+  let reader: ImportReadReport | null = null;
+  let done = 0;
+  let total: number | null = null;
+  const progress = (phase: ImportProgress['phase']) =>
+    context.progress({ phase, done, total, bytes: guard.bytes });
+  progress('reading');
+  try {
+    reader = await readExport(
+      {
+        parts: input.parts,
+        spool: staging.spool,
+        cancelled: () => context.cancelled || guard.stopped,
+        written: (bytes) => guard.add(bytes),
+      },
+      {
+        conversation: async (item) => {
+          total = item.total;
+          // A conversation boundary: a storage stop or a cancel ends the import here.
+          await guard.boundary();
+          if (context.cancelled) throw new HistoryError('history_import_cancelled');
+          await store.conversation(item);
+          done++;
+          progress('writing');
+          await deps.afterConversation?.(done);
+        },
+      },
+    );
+  } catch (caught) {
+    if (
+      guard.stopped ||
+      isStorageFull(caught) ||
+      codeOf(caught) === 'history_import_storage_full'
+    ) {
+      status = 'storage_full';
+      error = 'history_import_storage_full';
+    } else if (context.cancelled && isCancel(caught)) {
+      status = 'cancelled';
+    } else {
+      status = 'failed';
+      error = codeOf(caught);
+      thrown = caught;
+    }
+  }
+
+  progress('finishing');
+  const rebuilt = manifest.rebuilt !== null;
+  let manifestWritten = false;
+  if (store.dirty || rebuilt) {
+    manifestWritten = await attempt(() =>
+      writeManifest(fs, paths.claudeApp, store.entries, deps.retry),
+    );
+  }
+  let indexWritten = false;
+  if (store.dirty || rebuilt || !(await exists(fs, join(paths.claudeApp, INDEX_FILE)))) {
+    indexWritten = await attempt(() => writeIndex(fs, paths.claudeApp, store.entries, deps.retry));
+  }
+  let kept = 0;
+  for (const uuid of store.entries.keys()) if (!store.offered.has(uuid)) kept++;
+  const report: ImportReport = {
+    version: 1,
+    import_id: input.importId,
+    status,
+    error,
+    started,
+    finished: new Date((deps.clock ?? Date.now)()).toISOString(),
+    counts: store.counts,
+    skipped: store.skipped,
+    skipped_omitted: store.skippedOmitted,
+    artifacts: store.artifacts,
+    missing_files: store.missingFiles,
+    adopted: store.adopted,
+    kept_from_earlier: kept,
+    offsets_not_written: store.offsetsNotWritten,
+    manifest: {
+      chats: store.entries.size,
+      written: manifestWritten,
+      rebuilt: manifest.rebuilt && {
+        reason: manifest.rebuilt.reason,
+        unreadable: manifest.rebuilt.unreadable,
+        omitted: manifest.rebuilt.omitted,
+        lost: ['account_ids', 'continued_projects'],
+        kept_as: manifest.rebuilt.keptAs,
+      },
+    },
+    index_written: indexWritten,
+    bytes_written: guard.bytes,
+    temporaries_left: temporariesLeft,
+    reader,
+  };
+  const reportWritten = await attempt(() =>
+    replaceFile(
+      fs,
+      paths.reports,
+      `${input.importId}.json`,
+      [`${JSON.stringify(importReportSchema.parse(report), null, 2)}\n`],
+      deps.retry,
+    ),
+  );
+  if (status === 'failed') throw thrown;
+  return {
+    status,
+    counts: store.counts,
+    chats: store.entries.size,
+    bytes: guard.bytes,
+    manifestRebuilt: rebuilt,
+    reportWritten,
+  };
+}
+
+function codeOf(error: unknown): HistoryErrorCode | null {
+  return isHistoryError(error) ? error.code : null;
+}
+
+function isCancel(error: unknown): boolean {
+  const code = codeOf(error);
+  return code === 'history_import_cancelled' || code === 'history_worker_cancelled';
+}
+
+/** Runs a closing write. A failure, a full volume included, is reported as not written. */
+async function attempt(write: () => Promise<'done' | 'busy'>): Promise<boolean> {
+  try {
+    return (await write()) === 'done';
+  } catch {
+    return false;
+  }
+}
+
+async function exists(fs: ArchiveFs, path: string): Promise<boolean> {
+  try {
+    await fs.lstat(path);
+    return true;
+  } catch (error) {
+    return errorCode(error) !== 'ENOENT';
+  }
+}

@@ -1,0 +1,79 @@
+/**
+ * Import staging folders, `history/imports/<id>/` with its `spool/` (memory
+ * and history M4, roadmap D9). The import service owns them: it makes one per
+ * import, and removes it when the import ends whatever the outcome, because a
+ * worker that was terminated or ran out of memory runs no cleanup. A folder a
+ * crash left is removed at the next import start, and by M6's list route
+ * through `removeStaleStaging`.
+ */
+import { join } from 'node:path';
+import { nodeArchiveFs, listDir, type ArchiveFs } from '../files.js';
+import {
+  ensureHistoryDir,
+  historyDirExists,
+  historyPaths,
+  importPaths,
+  type HistoryPaths,
+  type ImportPaths,
+} from '../paths.js';
+
+const RM = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
+
+/** Makes `imports/<id>/spool/` level by level, private, refusing links. */
+export async function createStagingDir(
+  paths: HistoryPaths,
+  id: string,
+  fs: ArchiveFs = nodeArchiveFs,
+): Promise<ImportPaths> {
+  const staging = importPaths(paths, id);
+  await ensureHistoryDir(paths, staging.spool, fs);
+  return staging;
+}
+
+export interface StaleRemoval {
+  removed: number;
+  /** Entries that could not be removed. The next call tries again. */
+  failed: number;
+}
+
+/**
+ * Removes every entry under the profile's `imports/` folder except `keep`. A
+ * link there is removed as a link, never followed. Refuses a linked
+ * `history` or `imports` level with `history_path_unsafe`.
+ */
+export async function removeStaleStaging(
+  profilesDir: string,
+  profile: string,
+  options: { keep?: string; fs?: ArchiveFs } = {},
+): Promise<StaleRemoval> {
+  const fs = options.fs ?? nodeArchiveFs;
+  const paths = historyPaths(profilesDir, profile);
+  const out: StaleRemoval = { removed: 0, failed: 0 };
+  if (!(await historyDirExists(paths, paths.imports, fs))) return out;
+  for (const name of await listDir(fs, paths.imports)) {
+    if (name === options.keep) continue;
+    try {
+      await fs.rm(join(paths.imports, name), RM);
+      out.removed++;
+    } catch {
+      out.failed++;
+    }
+  }
+  return out;
+}
+
+/** Removes one import's staging folder, its spool included. Never throws. Resolves to whether it is gone. */
+export async function removeStaging(
+  paths: HistoryPaths,
+  id: string,
+  fs: ArchiveFs = nodeArchiveFs,
+): Promise<boolean> {
+  try {
+    // Every level is checked first, so a link swapped in above it is never followed.
+    if (!(await historyDirExists(paths, paths.imports, fs))) return true;
+    await fs.rm(importPaths(paths, id).dir, RM);
+    return true;
+  } catch {
+    return false;
+  }
+}
