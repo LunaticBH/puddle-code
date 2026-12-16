@@ -437,6 +437,29 @@ describe('a chat, its blocks and artifacts', () => {
     // Read to the end, so the stream closes its file.
     expect(await artifact.text()).toContain('<p>hello</p>');
   });
+
+  it("answers 409 artifacts_held for a folder of another version's, never its body", async () => {
+    const { r } = await chatWorld();
+    const mark = join(world!.paths.artifacts, UUID, '.puddle-source');
+    const own = readFileSync(mark, 'utf8');
+    writeFileSync(mark, `sha256:${'0'.repeat(64)}\n`);
+    const held = await r.get(`/archive/${UUID}/artifacts/1`);
+    expect(held.status).toBe(409);
+    expect(held.headers.get('content-type')).toMatch(/^application\/json/);
+    const text = await held.text();
+    expect(text).not.toContain('<p>hello</p>');
+    expect(JSON.parse(text)).toEqual({
+      error: {
+        code: 'artifacts_held',
+        message:
+          "This chat's artifacts are held from another version of it. Import again to write them.",
+      },
+    });
+    writeFileSync(mark, own);
+    const served = await r.get(`/archive/${UUID}/artifacts/1`);
+    expect(served.status).toBe(200);
+    expect(await served.text()).toContain('<p>hello</p>');
+  });
 });
 
 describe('the history worker', () => {
