@@ -198,9 +198,17 @@ export class HistoryArchive {
     query: { cursor?: string; q?: string; limit?: number },
   ): Promise<HistoryArchiveListResponse> {
     return this.admit(profile, async () => {
-      // Staging a crash left goes now, unawaited: a failure there never fails the list.
-      if (this.options.removeStale) {
-        this.options.removeStale(profile).catch(() => undefined);
+      // Staging a crash left goes now, unawaited: a failure there never fails the
+      // list, is never an unhandled rejection and logs nothing. The sweep is held
+      // as one of the profile's reads, so deleting the profile waits for it (X2).
+      const removeStale = this.options.removeStale;
+      if (removeStale) {
+        this.hold(
+          profile,
+          Promise.resolve()
+            .then(() => removeStale(profile))
+            .catch(() => undefined),
+        );
       }
       // Checks the profile id here, before the worker is asked.
       this.paths(profile);

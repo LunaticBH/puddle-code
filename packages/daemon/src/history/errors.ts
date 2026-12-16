@@ -29,6 +29,9 @@ export const HISTORY_ERROR_CODES = [
   'history_import_storage_full',
   'history_import_storage_unavailable',
   'history_import_unknown',
+  // An upload that could not be staged, or went quiet (X2).
+  'history_import_failed',
+  'history_upload_idle',
   'history_archive_newer',
   'history_path_unsafe',
   // The archive reader (M6).

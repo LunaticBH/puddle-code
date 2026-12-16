@@ -17,15 +17,20 @@
  *   terminated or ran out of memory. The removal never throws past the
  *   result, and a folder it could not remove is reported and retried at the
  *   next `createStaging`.
- * - A staged import that has not started `run` within `STAGED_IMPORT_MS`
+ * - A staged import whose upload has staged no byte for `STAGED_IMPORT_MS`
  *   expires, so an upload abandoned without `discardStaging` cannot hold the
- *   profile until a restart. It expires lazily, at the next `createStaging` or
- *   `status` for that profile: no timer. M5 still calls `discardStaging` in a
- *   `finally` when it does not reach `run`, and the deadline is only the net.
+ *   profile until a restart. The bound is idle time: `touch` refreshes it for
+ *   every chunk the upload receives, so an upload that streams for longer
+ *   than the bound is never expired while it runs (X2). It expires lazily, at
+ *   the next `createStaging`, `status`, `run` or `removeStale` for that
+ *   profile: no timer. M5 still calls `discardStaging` in a `finally` when it
+ *   does not reach `run`, and the deadline is only the net.
  * - `run` reads only parts that lie directly in the import's own staging
  *   folder, never its spool or another path.
  * - `removeStale` is the only way in for M6's list route: it removes staging a
- *   crash left, and does nothing while the profile has an import.
+ *   crash left, and does nothing while the profile has an import. Neither
+ *   sweep removes the folder of a slot that exists when it comes to remove
+ *   it, also one reserved after the sweep began (X2).
  * - Only typed `HistoryError`s leave it. No title, text or name from the
  *   export reaches an error, a progress event or the end.
  */
@@ -49,9 +54,11 @@ import {
 } from './staging.js';
 
 /**
- * How long a staged import may wait for `run`. Long enough for a slow upload
- * of a large export over SSH, short enough that an abandoned one does not
- * block the owner for the rest of the day.
+ * How long a staged import may go without a staged byte before it expires.
+ * An idle bound from the last chunk, not a bound on the whole upload: a large
+ * export over a slow SSH link can take hours and is never cut by it. The
+ * upload's own idle bound (`UPLOAD_IDLE_MS`) ends a stalled upload long
+ * before, so this is the net for a slot nothing else frees.
  */
 export const STAGED_IMPORT_MS = 6 * 60 * 60 * 1000;
 
@@ -100,14 +107,16 @@ export interface RunOptions {
 
 interface Slot {
   state: 'preparing' | 'staged' | 'running';
+  /** The id reserved for its folder, set before the first await. */
+  reserved: string;
   id: string | null;
   paths: HistoryPaths;
   staging: ImportPaths | null;
   controller: AbortController | null;
   progress: ImportProgress | null;
   done: Promise<ImportEnd> | null;
-  /** When it became staged, for its deadline. */
-  stagedAt: number;
+  /** When its upload last staged a byte, or when it became staged, for its idle deadline. */
+  touchedAt: number;
 }
 
 export class HistoryImportService {
@@ -131,22 +140,27 @@ export class HistoryImportService {
     this.expire(profile);
     if (this.slots.has(profile)) throw new HistoryError('history_import_running');
     const paths = historyPaths(this.options.profilesDir, profile);
-    // Reserved before the first await, so a concurrent call is refused.
+    const id = (this.options.randomId ?? (() => randomBytes(8).toString('hex')))();
+    // Reserved before the first await, so a concurrent call is refused and a
+    // sweep under way keeps this folder.
     const slot: Slot = {
       state: 'preparing',
+      reserved: id,
       id: null,
       paths,
       staging: null,
       controller: null,
       progress: null,
       done: null,
-      stagedAt: 0,
+      touchedAt: 0,
     };
     this.slots.set(profile, slot);
-    const id = (this.options.randomId ?? (() => randomBytes(8).toString('hex')))();
     try {
       await this.admit([paths.root]);
-      await removeStaleStaging(this.options.profilesDir, profile, { fs: this.fs });
+      await removeStaleStaging(this.options.profilesDir, profile, {
+        fs: this.fs,
+        keep: (name) => this.live(profile, name),
+      });
       const staging = await createStagingDir(paths, id, this.fs);
       slot.id = id;
       slot.staging = staging;
@@ -155,12 +169,21 @@ export class HistoryImportService {
         throw new HistoryError('history_import_draining');
       }
       slot.state = 'staged';
-      slot.stagedAt = this.now();
+      slot.touchedAt = this.now();
       return { id, dir: staging.dir, spool: staging.spool };
     } catch (error) {
       if (this.slots.get(profile) === slot) this.slots.delete(profile);
       throw typed(error);
     }
+  }
+
+  /**
+   * Notes that the upload of staged import `id` staged more bytes: its idle
+   * deadline starts again. One clock read, no timer.
+   */
+  touch(profile: string, id: string): void {
+    const slot = this.slots.get(profile);
+    if (slot?.state === 'staged' && slot.id === id) slot.touchedAt = this.now();
   }
 
   /** Gives up a staged import that will not run (a failed upload). Removes its folder. */
@@ -246,21 +269,29 @@ export class HistoryImportService {
     this.expire(profile);
     if (this.slots.has(profile)) return { removed: 0, failed: 0 };
     try {
-      return await removeStaleStaging(this.options.profilesDir, profile, { fs: this.fs });
+      return await removeStaleStaging(this.options.profilesDir, profile, {
+        fs: this.fs,
+        keep: (name) => this.live(profile, name),
+      });
     } catch (error) {
       throw typed(error);
     }
   }
 
   /**
-   * Gives up a staged import that has waited past `STAGED_IMPORT_MS` for
-   * `run`. Its folder is left for the next stale sweep, which runs at the next
-   * `createStaging` and `removeStale`.
+   * Gives up a staged import whose upload has staged nothing for
+   * `STAGED_IMPORT_MS`. Its folder is left for the next stale sweep, which
+   * runs at the next `createStaging` and `removeStale`.
    */
   private expire(profile: string): void {
     const slot = this.slots.get(profile);
-    if (slot?.state !== 'staged' || this.now() - slot.stagedAt < STAGED_IMPORT_MS) return;
+    if (slot?.state !== 'staged' || this.now() - slot.touchedAt < STAGED_IMPORT_MS) return;
     this.slots.delete(profile);
+  }
+
+  /** Whether `name` under `profile`'s `imports/` is the folder of its slot now. */
+  private live(profile: string, name: string): boolean {
+    return this.slots.get(profile)?.reserved === name;
   }
 
   private now(): number {

@@ -64,14 +64,15 @@ export interface Pulled {
 
 /**
  * A body that sends `head`, then `size` bytes of `fill` in 64 KiB chunks as the
- * reader pulls them, then `tail`. `pulled.bytes` counts what was handed over.
+ * reader pulls them, then `tail`. `pulled.bytes` counts what was handed over,
+ * and `length` is the whole body's, for its Content-Length (X2).
  * With `stall`, it sends `head` and the first chunk and then waits for ever.
  */
 export function streamedBody(
   head: string,
   size: number,
   options: { fill?: number; first?: Uint8Array; tail?: string; stall?: boolean } = {},
-): { body: ReadableStream<Uint8Array>; pulled: Pulled } {
+): { body: ReadableStream<Uint8Array>; pulled: Pulled; length: number } {
   const pulled: Pulled = { bytes: 0 };
   let sent = 0;
   let stage: 'head' | 'fill' | 'tail' | 'done' = 'head';
@@ -109,7 +110,11 @@ export function streamedBody(
       controller.close();
     },
   });
-  return { body, pulled };
+  const length =
+    Buffer.byteLength(head) +
+    Math.max(size, options.first?.length ?? 0) +
+    Buffer.byteLength(options.tail ?? TAIL);
+  return { body, pulled, length };
 }
 
 export interface ImportWorld {
@@ -136,6 +141,11 @@ export function importWorld(
     product?: boolean;
     limits?: HistoryImportsOptions['limits'];
     freeBytes?: HistoryImportsOptions['freeBytes'];
+    /** The clock, upload timers and storage check (X2). */
+    coordinator?: Pick<
+      HistoryImportsOptions,
+      'clock' | 'uploadTimers' | 'uploadIdleMs' | 'floorBytes' | 'uploadCheckBytes'
+    >;
   } = {},
 ): ImportWorld {
   const profilesDir = mkdtempSync(join(tmpdir(), 'puddle-history-routes-'));
@@ -152,6 +162,7 @@ export function importWorld(
     admission: async () => {},
     ...(options.freeBytes ? { freeBytes: options.freeBytes } : {}),
     ...(options.limits ? { limits: options.limits } : {}),
+    ...options.coordinator,
     emit: (event) => {
       events.push(event);
       if (event.t !== 'history-import' || event.import.state === 'running') return;
@@ -229,7 +240,12 @@ export function importWorld(
           body,
           headers: {
             'content-type': `multipart/form-data; boundary=${BOUNDARY}`,
-            ...(request.length !== undefined ? { 'content-length': String(request.length) } : {}),
+            // A whole body declares its own length, as a browser's does (X2).
+            ...(request.length !== undefined
+              ? { 'content-length': String(request.length) }
+              : body instanceof Uint8Array
+                ? { 'content-length': String(body.length) }
+                : {}),
           },
           ...(request.signal ? { signal: request.signal } : {}),
           ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),

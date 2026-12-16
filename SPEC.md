@@ -3132,10 +3132,20 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # before the first byte, using a declared length. A ninth part, a part past 2 GiB or a body past
                                              # 8 GiB is 413 history_import_too_large {limit} as the bytes pass. A part not starting with a ZIP
                                              # signature is 400 history_import_not_zip. 409 history_import_running, 503 host_maintenance during a
-                                             # pause or deletion, 507 storage_full. The import runs outside the request and never holds host
-                                             # admission. A failed, cancelled, disconnected or paused upload or import leaves no staging.
-                                             # Neither the daemon, the frontend gateway nor Vite in development limits how long a body takes
-                                             # to arrive (Node's requestTimeout is 0, headersTimeout unchanged): a slow SSH upload is not cut.
+                                             # pause or deletion, 507 storage_full. A body without Content-Length is 411 length_required before
+                                             # anything is staged. The free space is probed as the bytes pass, at most every 64 MiB and closer
+                                             # as the floor nears, and the upload stops with 507 storage_full before the volume would fall
+                                             # under 256 MiB. No byte for 10 minutes ends it with 408 history_upload_idle. A staging file error
+                                             # is 500 history_import_failed and a form the parser cannot read 400 invalid_upload, both with a
+                                             # fixed message and nothing logged. The import runs outside the request and never holds host
+                                             # admission. A failed, cancelled, disconnected, idle or paused upload or import leaves no staging,
+                                             # and a request that ends before it is staged frees the profile at once.
+                                             # Neither the daemon, the frontend gateway nor Vite in development limits how long a whole request
+                                             # takes (Node's requestTimeout is 0 on all three): a multi-hour SSH upload is not cut. This is kept
+                                             # on purpose (X2). All three listen on loopback only and every route but bootstrap needs a bearer
+                                             # or browser credential. headersTimeout still bounds the headers and keepAliveTimeout an idle
+                                             # connection, and the upload, the one route with a long body, has its own 10 minute idle bound.
+                                             # What stays open: a local process can keep one request's body slow for as long as it likes.
            GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
@@ -4367,7 +4377,11 @@ sit in its transcript store, `profiles/<id>/sessions/`. Imported Claude app chat
 one report per import under `reports/`. A chat title longer than 1,000 characters is cut in the
 front matter, the heading, the list and the header, marked as cut, and kept whole in the chat file
 under `## Full title`. An upload is staged under `history/imports/<id>/` and the
-staging is removed when its import ends, whatever the ending. Every folder is mode 0700 and a link
+staging is removed when its import ends, whatever the ending. A staged import whose upload has
+staged no byte for six hours expires and its folder goes with the next sweep. The bound is idle
+time, refreshed by every chunk, so an upload that streams for longer is never expired. The archive
+list's sweep of staging a crash left is held as one of the profile's reads, so profile deletion
+waits for it, and no sweep removes the folder of an import that exists when it comes to it. Every folder is mode 0700 and a link
 at any level is refused.
 
 - **Imports (28.77).** Local and SSH only, through the routes in §6. An import writes its manifest

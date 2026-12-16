@@ -131,7 +131,11 @@ remote lease and by the connector.
   `history_import_running`, `history_import_cancelled` (cancelled during its upload) and
   `history_path_unsafe`, 413 `history_import_too_large` with `details.limit` (`parts`,
   `partBytes` or `totalBytes`), 503 `host_maintenance`, `history_busy`, `storage_unavailable` and
-  `history_unavailable`, and 507 `storage_full`. Every message is a fixed sentence, never a path or
+  `history_unavailable`, and 507 `storage_full`, also when the free space runs out as the bytes
+  pass. A body without Content-Length is 411 `length_required` before anything is staged (a
+  browser's form upload always declares one). No byte for 10 minutes is 408
+  `history_upload_idle`. A staging file error is 500 `history_import_failed`, and a form the
+  parser cannot read 400 `invalid_upload`. Every message is a fixed sentence, never a path or
   text from the export.
 - `GET .../history/imports` answers `{running, last}`. `GET .../history/imports/:import` answers
   `{import, report}`, the report strict and bounded, null while the import runs. The report's

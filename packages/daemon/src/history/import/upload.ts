@@ -15,6 +15,16 @@
  *   arrive. The worker's own check stays the authority.
  * - Writes are serial and each input chunk waits for them, so at most a few
  *   64 KiB chunks are held at once whatever the part's size.
+ * - Each input chunk is handed to `received` before it is parsed, which the
+ *   caller uses to refresh the import's idle deadline and to count bytes for
+ *   its storage check. A throw there ends the upload.
+ * - No byte for `idleMs` ends the upload with `history_upload_idle`. One
+ *   unref'd timer per upload, which reads the clock and arms itself again for
+ *   what is left, cleared when the upload ends (X2).
+ * - Every failure leaves as a typed error with a fixed message: a file
+ *   system error is `history_import_failed` (or a storage stop), a form busboy
+ *   cannot read is 400 `invalid_upload`. No path, browser file name or export
+ *   text reaches an error (X2).
  *
  * The caller owns the staging folder and removes it on every failure.
  */
@@ -24,7 +34,9 @@ import { join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ApiError } from '../../http/errors.js';
-import { HistoryError } from '../errors.js';
+import { isStorageFull } from '../../storage/errors.js';
+import { HistoryError, isHistoryError } from '../errors.js';
+import type { EventTimers } from './events.js';
 
 export interface UploadLimits {
   parts: number;
@@ -40,7 +52,25 @@ export interface ExportUploadOptions {
   account(raw: string): void;
   /** Makes the staging folder, once, when the first part starts. Resolves to its path. */
   staging(): Promise<string>;
+  /** Each input chunk's size, before it is parsed. Throws to end the upload. */
+  received?(bytes: number): void | Promise<void>;
+  /** How long the upload may go without a byte. `UPLOAD_IDLE_MS` when absent. */
+  idleMs?: number;
+  timers?: EventTimers;
+  clock?: () => number;
 }
+
+/** How long an upload may go without a byte before it is ended (X2). */
+export const UPLOAD_IDLE_MS = 10 * 60 * 1000;
+
+const realTimers: EventTimers = {
+  set: (callback, ms) => {
+    const timer = setTimeout(callback, ms);
+    timer.unref?.();
+    return timer;
+  },
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
 
 export interface ExportUpload {
   parts: string[];
@@ -106,6 +136,19 @@ export async function receiveExportUpload(
   }
   const abort = new AbortController();
   const signal = AbortSignal.any([request.signal, options.signal, abort.signal]);
+  const clock = options.clock ?? Date.now;
+  const timers = options.timers ?? realTimers;
+  const idleMs = options.idleMs ?? UPLOAD_IDLE_MS;
+  let lastByte = clock();
+  let idle: unknown = null;
+  const watch = (ms: number) => {
+    idle = timers.set(() => {
+      idle = null;
+      const quiet = clock() - lastByte;
+      if (quiet >= idleMs) fail(new HistoryError('history_upload_idle'));
+      else watch(idleMs - quiet);
+    }, ms);
+  };
   let parser: ReturnType<typeof busboy> | undefined;
   let input: Readable | undefined;
   let failure: unknown;
@@ -123,6 +166,7 @@ export async function receiveExportUpload(
   try {
     signal.throwIfAborted();
     if (!request.body) throw ApiError.badRequest('nothing_uploaded', 'No export was uploaded');
+    watch(idleMs);
     try {
       parser = busboy({
         headers: { 'content-type': request.headers.get('content-type') ?? '' },
@@ -190,8 +234,10 @@ export async function receiveExportUpload(
     let bytes = 0;
     for await (const value of input) {
       const chunk = value as Buffer;
+      lastByte = clock();
       bytes += chunk.length;
       if (bytes > limits.totalBytes) throw tooLarge('totalBytes');
+      await untilAborted(Promise.resolve(options.received?.(chunk.length)), signal);
       for (let start = 0; start < chunk.length; start += CHUNK_BYTES) {
         signal.throwIfAborted();
         // A part that failed leaves its write callback pending for ever, so
@@ -223,10 +269,28 @@ export async function receiveExportUpload(
     return { parts, bytes };
   } catch (error) {
     fail(error);
-    throw failure;
+    throw publicFailure(failure);
   } finally {
+    if (idle !== null) timers.clear(idle);
     input?.destroy();
     parser?.destroy();
     await writes.catch(() => undefined);
   }
+}
+
+/**
+ * A failure as the owner may see it (X2). Typed errors pass. A full volume is
+ * a storage stop, an aborted request a cancel, any other file system error
+ * `history_import_failed`, and anything else a form busboy could not read.
+ * The original error, which can name a path, goes nowhere.
+ */
+function publicFailure(error: unknown): unknown {
+  if (isHistoryError(error) || error instanceof ApiError) return error;
+  if (isStorageFull(error)) return new HistoryError('history_import_storage_full');
+  const fields = (error ?? {}) as { name?: unknown; code?: unknown; syscall?: unknown };
+  if (fields.name === 'AbortError') return new HistoryError('history_import_cancelled');
+  if (typeof fields.syscall === 'string' || typeof fields.code === 'string') {
+    return new HistoryError('history_import_failed');
+  }
+  return ApiError.badRequest('invalid_upload', 'The upload is not a multipart form this accepts');
 }

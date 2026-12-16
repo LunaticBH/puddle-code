@@ -31,6 +31,16 @@ const MAPPED: Partial<Record<HistoryErrorCode, [number, string, string]>> = {
     'Could not check storage. Try again before importing.',
   ],
   history_import_unknown: [404, 'not_found', 'No such import of this profile'],
+  history_import_failed: [
+    500,
+    'history_import_failed',
+    'The upload could not be staged. Try again.',
+  ],
+  history_upload_idle: [
+    408,
+    'history_upload_idle',
+    'No part of the upload arrived for 10 minutes, so it was ended. Try again.',
+  ],
   history_import_cancelled: [409, 'history_import_cancelled', 'The upload was cancelled'],
   history_path_unsafe: [
     409,

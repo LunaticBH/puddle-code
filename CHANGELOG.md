@@ -223,9 +223,12 @@ Past releases: see docs/changelogs/.
 - Run at most two history worker threads at once whatever the number of profiles: another profile's history work waits for a thread, and an idle one closes early to make room, never a running import.
 - Stop a history import inside the chat being written when it is cancelled, paused, shut down or its profile deleted: the chat's temp file is removed and the chat is left for the next import.
 - Say in each import report what the export reader met (`members`: conversations read, members cut part-way or of the wrong shape, and members that could not be opened), check each member against its CRC-32, and fail an import that read no conversation with `history_import_unreadable` instead of completing it empty.
+- Refuse an import upload without Content-Length with 411 `length_required`, end one that sends no byte for 10 minutes with 408 `history_upload_idle`, and stop one with 507 `storage_full` as the free space runs out while its bytes arrive.
 
 #### Fixed
 
+- Never expire or sweep away the staging of an import upload that is still streaming: the six-hour bound counts time since the last staged byte, and the archive list's sweep keeps any folder a live import holds and is waited for by profile deletion.
+- Answer an import upload's staging file error with 500 `history_import_failed` and an unreadable form with 400 `invalid_upload`, never logging a path, file name or export text, and free the profile at once when the request ends before it is staged.
 - List each command once in the "Continue on <account>?" dialog: Claude Code's Bash wrapper shell and its fork no longer show as extra rows beside the command they run, and a wrapper whose command has not started shows once.
 - Report a logged-out Claude account as logged out when comparing accounts or choosing where to continue. Claude Code 2.1.303 exits 1 from `claude auth status` when logged out, and Puddle read every non-zero exit as a failed check.
 - Merge an account's conversation directory into the shared store recursively, so its `memory/` and subagent transcripts are no longer deleted when another account already shares the same project, and keep both copies of a file that differs, renaming the incoming one with the account label.

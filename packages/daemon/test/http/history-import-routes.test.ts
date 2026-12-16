@@ -172,12 +172,12 @@ describe('an upload that ends early', () => {
   it('discards its staging and releases admission when the client disconnects', async () => {
     const w = world();
     const head = fieldHead('account_id', '3') + fileHead('a.zip');
-    const { body } = streamedBody(head, 64 * 1024 * 1024, {
+    const { body, length } = streamedBody(head, 64 * 1024 * 1024, {
       first: Buffer.from('PK\u0003\u0004'),
       stall: true,
     });
     const client = new AbortController();
-    const pending = w.post(body, { signal: client.signal });
+    const pending = w.post(body, { signal: client.signal, length });
     await vi.waitFor(() => expect(w.staging()).toHaveLength(1));
     client.abort();
     await pending.catch(() => undefined);
@@ -191,11 +191,11 @@ describe('an upload that ends early', () => {
   it('ends at a host pause: 503, staging gone, admission drained, new uploads refused until release', async () => {
     const w = world();
     const head = fieldHead('account_id', '3') + fileHead('a.zip');
-    const { body } = streamedBody(head, 64 * 1024 * 1024, {
+    const { body, length } = streamedBody(head, 64 * 1024 * 1024, {
       first: Buffer.from('PK\u0003\u0004'),
       stall: true,
     });
-    const pending = w.post(body);
+    const pending = w.post(body, { length });
     await vi.waitFor(() => expect(w.staging()).toHaveLength(1));
     // As daemonUpdatePause's first phase: every participant pauses, then all drain.
     const history = w.imports.pause();
@@ -265,14 +265,14 @@ describe('the upload form and its limits', () => {
 
   it('answers 413 as a part passes its cap, without reading the rest of the body', async () => {
     const w = world({ limits: { partBytes: MiB } });
-    const { body, pulled } = streamedBody(
+    const { body, pulled, length } = streamedBody(
       fieldHead('account_id', '3') + fileHead('a.zip'),
       64 * MiB,
       {
         first: Buffer.from('PK\u0003\u0004'),
       },
     );
-    const reply = await w.post(body);
+    const reply = await w.post(body, { length });
     expect(reply.status).toBe(413);
     expect(await reply.json()).toMatchObject({
       error: { code: 'history_import_too_large', details: { limit: 'partBytes' } },
@@ -290,7 +290,9 @@ describe('the upload form and its limits', () => {
         first: Buffer.from('PK\u0003\u0004'),
       },
     );
-    const reply = await w.post(body);
+    // In process the declared length can understate the body, as no HTTP framing checks it:
+    // the cap still holds as the bytes pass.
+    const reply = await w.post(body, { length: MiB });
     expect(reply.status).toBe(413);
     expect(await reply.json()).toMatchObject({ error: { details: { limit: 'totalBytes' } } });
     expect(pulled.bytes).toBeLessThan(8 * MiB);
@@ -304,14 +306,14 @@ describe('the upload form and its limits', () => {
 
   it('answers 400 history_import_not_zip from the first bytes of a part', async () => {
     const w = world();
-    const { body, pulled } = streamedBody(
+    const { body, pulled, length } = streamedBody(
       fieldHead('account_id', '3') + fileHead('a.zip'),
       64 * MiB,
       {
         first: Buffer.from('NOTZ'),
       },
     );
-    const reply = await w.post(body);
+    const reply = await w.post(body, { length });
     expect(reply.status).toBe(400);
     expect(await reply.json()).toMatchObject({ error: { code: 'history_import_not_zip' } });
     expect(pulled.bytes).toBeLessThan(8 * MiB);

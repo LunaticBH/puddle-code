@@ -4,7 +4,9 @@
  * many GiB passes through it, so it must neither buffer the body nor cap it.
  * A real daemon fixture supplies the connection authority. The gateway is then
  * pointed at a stand-in daemon endpoint that counts what it received, so the
- * test can watch how far the client's sent bytes ever run ahead of it.
+ * test can watch how far the client's sent bytes ever run ahead of it. The
+ * daemon refuses an upload without Content-Length (X2), so the gateway must
+ * pass the client's declared length on as it is.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
@@ -31,6 +33,7 @@ let ui: UiServer;
 let target: Server;
 let credential: string;
 let received = 0;
+let declared: string | undefined;
 const folders: string[] = [];
 
 function temporary(prefix: string): string {
@@ -49,6 +52,7 @@ beforeAll(async () => {
   // The stand-in daemon endpoint reads one chunk per turn of the event loop,
   // more slowly than the client can write, and counts what reached it.
   target = createServer((req, res) => {
+    declared = req.headers['content-length'];
     req.on('data', (chunk: Buffer) => {
       received += chunk.length;
       req.pause();
@@ -105,6 +109,7 @@ it('streams a 128 MiB upload through the gateway without buffering or capping it
           origin: ui.origin,
           authorization: `Bearer ${credential}`,
           'content-type': 'multipart/form-data; boundary=puddle-test-boundary',
+          'content-length': String(BODY_BYTES),
         },
       },
       (response) => {
@@ -133,6 +138,8 @@ it('streams a 128 MiB upload through the gateway without buffering or capping it
   expect(reply.status).toBe(202);
   expect(JSON.parse(reply.body)).toEqual({ received: BODY_BYTES, path });
   expect(received).toBe(BODY_BYTES);
+  // The declared length reached the daemon unchanged (X2).
+  expect(declared).toBe(String(BODY_BYTES));
   // A gateway that held the body would let the client run the whole body ahead.
   expect(ahead).toBeLessThan(IN_FLIGHT_BOUND);
 }, 240_000);

@@ -191,12 +191,16 @@ describe('deleting a profile that holds conversations', () => {
 
   it('with history=delete, ends archive reads, the running import, then the worker, then deletes', async () => {
     catalogue('conversation-one');
+    const body = multipart(String(fx.ids.account), [['a.zip', await zip()]]);
     const started = historyImportSchema.parse(
       await (
         await app.request(`/api/profiles/${fx.ids.profile}/history/imports`, {
           method: 'POST',
-          body: multipart(String(fx.ids.account), [['a.zip', await zip()]]),
-          headers: { 'content-type': 'multipart/form-data; boundary=puddle-test-boundary' },
+          body,
+          headers: {
+            'content-type': 'multipart/form-data; boundary=puddle-test-boundary',
+            'content-length': String(body.length),
+          },
         })
       ).json(),
     );

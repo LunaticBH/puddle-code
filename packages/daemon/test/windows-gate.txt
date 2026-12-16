@@ -120,6 +120,7 @@ packages/daemon/test/history/import/events.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
+packages/daemon/test/history/import/stale-sweep.test.ts
 packages/daemon/test/history/import/storage.test.ts
 packages/daemon/test/history/special-files.test.ts
 packages/daemon/test/history/worker/list-cache.test.ts
@@ -165,6 +166,7 @@ packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/history-archive-routes.test.ts
 packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
+packages/daemon/test/http/history-upload-ends.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts
 packages/daemon/test/http/migration-skip-downgrade-route.test.ts

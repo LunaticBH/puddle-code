@@ -50,21 +50,23 @@ export interface StaleRemoval {
 }
 
 /**
- * Removes every entry under the profile's `imports/` folder except `keep`. A
- * link there is removed as a link, never followed. Refuses a linked
- * `history` or `imports` level with `history_path_unsafe`.
+ * Removes every entry under the profile's `imports/` folder except those
+ * `keep` names. `keep` is asked right before each removal, with no await
+ * between, so a folder a live import reserved after this sweep began is never
+ * removed (X2). A link there is removed as a link, never followed. Refuses a
+ * linked `history` or `imports` level with `history_path_unsafe`.
  */
 export async function removeStaleStaging(
   profilesDir: string,
   profile: string,
-  options: { keep?: string; fs?: ArchiveFs } = {},
+  options: { keep?: (name: string) => boolean; fs?: ArchiveFs } = {},
 ): Promise<StaleRemoval> {
   const fs = options.fs ?? nodeArchiveFs;
   const paths = historyPaths(profilesDir, profile);
   const out: StaleRemoval = { removed: 0, failed: 0 };
   if (!(await historyDirExists(paths, paths.imports, fs))) return out;
   for (const name of await listDir(fs, paths.imports)) {
-    if (name === options.keep) continue;
+    if (options.keep?.(name)) continue;
     try {
       await fs.rm(join(paths.imports, name), RM);
       out.removed++;

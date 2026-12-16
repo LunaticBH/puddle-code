@@ -8,7 +8,15 @@
  *   the staging folder the service makes, then `run`, whose promise the
  *   request does not wait for. The import runs outside any request, so it
  *   never holds `HostAdmission` (roadmap section 2.7).
- * - A failed, refused, disconnected or paused upload discards its staging.
+ * - An upload must declare its length: one without is 411 before anything is
+ *   staged (X2).
+ * - A failed, refused, disconnected or paused upload discards its staging. A
+ *   request that ends while its admission is checked frees the profile at
+ *   once (X2).
+ * - Every chunk refreshes the import's idle deadline and is counted by a
+ *   storage check like the import's: the free space is probed as the bytes
+ *   pass, and the upload stops with `history_import_storage_full` before the
+ *   volume would fall under the floor (X2).
  * - `pause()` refuses new uploads, ends running uploads at once and running
  *   imports at their next message or write, and waits until their staging
  *   is gone. `close()` does the same for good and ends every worker thread.
@@ -20,6 +28,7 @@
 import { join } from 'node:path';
 import type { HistoryImport, HistoryImportResponse, HistoryImportsResponse } from '@puddle/shared';
 import { HISTORY_IMPORT_LIMITS } from '@puddle/shared';
+import { ApiError } from '../../http/errors.js';
 import { HistoryError, isHistoryError } from '../errors.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import { CoalescedEvents, type EventTimers } from './events.js';
@@ -29,6 +38,7 @@ import {
   type HistoryImportServiceOptions,
   type ImportEnd,
 } from './service.js';
+import { StorageGuard, type StorageProbe } from './storage.js';
 import { receiveExportUpload, type UploadLimits } from './upload.js';
 import type { ArchiveAccount } from '../archive/store.js';
 
@@ -49,6 +59,11 @@ export interface HistoryImportsOptions {
   limits?: Partial<UploadLimits>;
   clock?: () => number;
   timers?: EventTimers;
+  /** The upload's idle bound and its timer, `UPLOAD_IDLE_MS` and real unref'd timers when absent. */
+  uploadIdleMs?: number;
+  uploadTimers?: EventTimers;
+  /** Bytes between two free-space probes of an upload, `UPLOAD_CHECK_BYTES` when absent. */
+  uploadCheckBytes?: number;
   /** Test seams passed to the import service. */
   service?: Pick<HistoryImportServiceOptions, 'contract' | 'taskInput' | 'fs' | 'randomId'>;
 }
@@ -84,6 +99,7 @@ export class HistoryImports {
     );
     this.service = new HistoryImportService({
       ...options.service,
+      ...(options.clock ? { clock: options.clock } : {}),
       workers: options.workers,
       profilesDir: options.profilesDir,
       admission: options.admission,
@@ -116,7 +132,11 @@ export class HistoryImports {
     if (this.service.status(profile).state !== 'idle' || this.current.has(profile)) {
       throw new HistoryError('history_import_running');
     }
-    const declared = Number(request.headers.get('content-length'));
+    const length = request.headers.get('content-length');
+    const declared = length === null || !/^[0-9]{1,16}$/.test(length) ? NaN : Number(length);
+    if (!Number.isSafeInteger(declared)) {
+      throw new ApiError(411, 'length_required', 'The upload must declare its length');
+    }
     if (declared > this.limits.totalBytes) {
       throw new HistoryError('history_import_too_large', { limit: 'totalBytes' });
     }
@@ -147,12 +167,23 @@ export class HistoryImports {
       account: null,
       staged: null,
     };
+    const guard = this.uploadGuard(profile);
     try {
-      await this.admit(profile, Number.isFinite(declared) && declared > 0 ? declared : 0);
+      // A request that ends while admission is checked frees the profile now (X2).
+      await untilEnded(this.admit(profile, declared), request.signal);
       this.assertOpen(profile);
       const received = await receiveExportUpload(request, {
         limits: this.limits,
         signal: upload.signal,
+        ...(this.options.clock ? { clock: this.options.clock } : {}),
+        ...(this.options.uploadIdleMs !== undefined ? { idleMs: this.options.uploadIdleMs } : {}),
+        ...(this.options.uploadTimers ? { timers: this.options.uploadTimers } : {}),
+        received: async (bytes) => {
+          if (held.staged) this.service.touch(profile, held.staged.id);
+          if (!guard) return;
+          guard.add(bytes);
+          await guard.boundary();
+        },
         account: (raw) => {
           held.account = account(raw);
           current.account = held.account.id;
@@ -316,6 +347,27 @@ export class HistoryImports {
     }
   }
 
+  /**
+   * The upload's storage check, or null without a free-space source. It counts
+   * the body's bytes, which is what staging writes, and probes the profile's
+   * volume like the import's guard. Unknown free space lets the upload go on:
+   * admission already checked the declared length.
+   */
+  private uploadGuard(profile: string): StorageGuard | null {
+    const freeBytes = this.options.freeBytes;
+    if (!freeBytes) return null;
+    const probe: StorageProbe = async (path) => {
+      const free = await freeBytes(path);
+      return free === null ? { level: 'ok' } : { level: 'ok', available_bytes: free };
+    };
+    return new StorageGuard(
+      [join(this.options.profilesDir, profile)],
+      probe,
+      this.options.uploadCheckBytes ?? UPLOAD_CHECK_BYTES,
+      this.options.floorBytes ?? 0,
+    );
+  }
+
   private reason(error: unknown): unknown {
     // A disconnected client or a pause aborts with the controller's reason.
     if (isHistoryError(error)) return error;
@@ -364,6 +416,28 @@ export class HistoryImports {
     this.events.final(state.id, state);
     current.finish();
   }
+}
+
+/** Bytes an upload stages between two free-space probes, at most (X2). */
+export const UPLOAD_CHECK_BYTES = 64 * 1024 * 1024;
+
+/** Settles with `work`, or rejects as cancelled once `signal` aborts. */
+function untilEnded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new HistoryError('history_import_cancelled'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new HistoryError('history_import_cancelled'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error as Error);
+      },
+    );
+  });
 }
 
 /** Resolves with `work`, or rejects once `timeoutMs` has passed. */
