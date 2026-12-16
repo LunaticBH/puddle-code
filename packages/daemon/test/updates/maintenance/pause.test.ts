@@ -1,7 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { HostAdmission } from '../../../src/host/lifecycle/admission.js';
 import { HostUpdatePause } from '../../../src/updates/maintenance/pause.js';
-import { daemonUpdatePause } from '../../../src/updates/maintenance/daemon.js';
+import {
+  daemonUpdatePause,
+  releaseCollectionPause,
+} from '../../../src/updates/maintenance/daemon.js';
 
 it('drains launches before pausing the discovery and reconciliation they require', async () => {
   const clients = new HostAdmission();
@@ -179,4 +182,35 @@ it('drains an automatic account switch before pausing the session service it cal
   held.release();
   autoContinue.assertOpen();
   sessions.assertOpen();
+});
+
+it('leaves history imports running through a release collection pause, and pauses them for updates', async () => {
+  // Release collection runs every 30 minutes off Windows. An import creates no
+  // release reference, so its pause must not end a running upload or import.
+  const history = new HostAdmission();
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    history,
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  };
+  const collection = await releaseCollectionPause({ ...participants, clients: [inert] })();
+  history.assertOpen();
+  collection.release();
+  const update = await daemonUpdatePause({ ...participants, clients: [inert] })();
+  expect(() => history.assertOpen()).toThrow('maintenance');
+  update.release();
+  history.assertOpen();
 });

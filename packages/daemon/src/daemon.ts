@@ -87,7 +87,7 @@ import { stageRemoteHostUpdate } from './updates/remote/staging.js';
 import { remoteMaintenanceAuthority } from './security/remote/maintenance.js';
 import { HostReleaseChecks } from './updates/catalogue/releases.js';
 import { hostUpdateCatalogue } from './updates/catalogue/inventory.js';
-import { daemonUpdatePause } from './updates/maintenance/daemon.js';
+import { daemonUpdatePause, releaseCollectionPause } from './updates/maintenance/daemon.js';
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
@@ -1217,8 +1217,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       releaseCollection = new ReleaseCollectionMaintenance({
         home: paths.home,
         runtimes,
-        // Existing terminal I/O cannot create or change a release reference.
-        pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
+        // Existing terminal I/O and history imports cannot create or change a
+        // release reference.
+        pause: releaseCollectionPause({ ...pauseParticipants, clients: [admission] }),
         controller: () => runtimeConnections.controllerIdentity(),
         reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
         retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),

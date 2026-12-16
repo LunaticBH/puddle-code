@@ -11,6 +11,7 @@ export function daemonUpdatePause(deps: {
   /**
    * History imports (28.77). Paused with the clients, because a running upload
    * holds client admission: pausing it ends the upload, so admission drains.
+   * Release collection leaves them out (`releaseCollectionPause`).
    */
   history?: Participant;
   upkeep: Participant;
@@ -82,4 +83,15 @@ export function daemonUpdatePause(deps: {
     }
     return { release, outgoing: { pid: process.pid, controller } };
   };
+}
+
+/**
+ * Release collection's pause: the update pause without history imports. An
+ * import creates no release reference, and collection runs every 30 minutes
+ * off Windows, so it must not end a running upload or import. An upload holds
+ * client admission, so a pass during one waits out its deadline and skips, as
+ * it does for any long request.
+ */
+export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause>[0]) {
+  return daemonUpdatePause({ ...deps, history: undefined });
 }
