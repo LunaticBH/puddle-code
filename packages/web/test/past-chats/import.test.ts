@@ -3,12 +3,15 @@ import {
   HISTORY_ARCHIVE_SKIP_REASONS,
   HISTORY_IMPORT_ERRORS,
   HISTORY_IMPORT_LIMITS,
+  HISTORY_IMPORT_PHASES,
+  HISTORY_IMPORT_STATES,
   HISTORY_READ_SKIP_REASONS,
   type HistoryImport,
   type HistoryImportReport,
 } from '@puddle/shared';
 import { ApiError } from '../../src/lib/transport/api';
 import { UploadLostError } from '../../src/lib/transport/upload';
+import { acceptedImport } from '../../src/features/past-chats/archive/requests';
 import {
   ImportStore,
   importForm,
@@ -17,12 +20,43 @@ import {
 } from '../../src/features/past-chats/archive/import-store';
 import {
   REFUSAL_CODES,
+  UNKNOWN_SKIP,
   checkParts,
   endedSentence,
   progressLine,
   refusalSentence,
   reportText,
+  settledSentence,
 } from '../../src/features/past-chats/archive/import-text';
+
+/**
+ * Every code `POST .../history/imports` can answer, read from the daemon
+ * (history/import/upload.ts, http/routes/history/imports.ts and errors.ts),
+ * plus the client's own remote refusal. A code added there must be added
+ * here and given words.
+ */
+const ROUTE_REFUSALS = [
+  'not_found',
+  'invalid_account',
+  'account_required',
+  'invalid_upload',
+  'nothing_uploaded',
+  'length_required',
+  'history_import_running',
+  'history_import_too_large',
+  'history_import_not_zip',
+  'host_maintenance',
+  'history_busy',
+  'storage_full',
+  'storage_unavailable',
+  'history_import_failed',
+  'history_upload_idle',
+  'history_import_cancelled',
+  'history_path_unsafe',
+  'history_archive_newer',
+  'history_unavailable',
+  'remote_unavailable',
+];
 
 const PROFILE = 'a1b2c3d4e5';
 const GIB = 1024 ** 3;
@@ -40,6 +74,13 @@ function running(overrides: Partial<HistoryImport> = {}): HistoryImport {
     error: null,
     ...overrides,
   };
+}
+
+const EARLIER = '1111111111111111';
+const LATER = '2222222222222222';
+
+function ended(id: string): HistoryImport {
+  return running({ id, state: 'completed', phase: null, done: 9, total: 9 });
 }
 
 function report(overrides: Partial<HistoryImportReport> = {}): HistoryImportReport {
@@ -156,6 +197,15 @@ describe('progressLine', () => {
       'Finishing the import',
     );
   });
+
+  it('has words of its own for every phase the wire names', () => {
+    const lines = HISTORY_IMPORT_PHASES.map((phase) =>
+      progressLine({ kind: 'running', import: running({ phase }) }),
+    );
+    for (const line of lines)
+      expect(line).not.toBe(progressLine({ kind: 'running', import: running({ phase: null }) }));
+    expect(new Set(lines).size).toBe(HISTORY_IMPORT_PHASES.length);
+  });
 });
 
 describe('ImportStore', () => {
@@ -263,6 +313,117 @@ describe('ImportStore', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('never shows an earlier import as the result of a lost upload', async () => {
+    const { store, sends, lists, gets } = harness();
+    store.attach();
+    lists[0]!.resolve({ running: null, last: ended(EARLIER) });
+    await flush();
+    // The mount look found yesterday's import and showed nothing of it.
+    expect(store.getSnapshot()).toEqual({ kind: 'idle' });
+    store.start(3, [part('a.zip', 100)]);
+    sends[0]!.reject(new UploadLostError());
+    await flush();
+    lists[1]!.resolve({ running: null, last: ended(EARLIER) });
+    await flush();
+    expect(store.getSnapshot()).toEqual({ kind: 'refused', error: null });
+    expect(gets).toHaveLength(0);
+    expect(sends).toHaveLength(1);
+  });
+
+  it('follows an import that began and ended while the reply was lost', async () => {
+    const { store, sends, lists, gets } = harness();
+    store.attach();
+    lists[0]!.resolve({ running: null, last: ended(EARLIER) });
+    await flush();
+    store.start(3, [part('a.zip', 100)]);
+    sends[0]!.reject(new UploadLostError());
+    await flush();
+    lists[1]!.resolve({ running: null, last: ended(LATER) });
+    await flush();
+    expect(store.getSnapshot()).toMatchObject({ kind: 'ended', import: { id: LATER } });
+    expect(gets.map((get) => get.id)).toEqual([LATER]);
+  });
+
+  it('says it cannot tell when no look answered before a lost upload', async () => {
+    const { store, sends, lists, gets } = harness();
+    store.attach();
+    store.start(3, [part('a.zip', 100)]);
+    sends[0]!.reject(new UploadLostError());
+    await flush();
+    lists[1]!.resolve({ running: null, last: ended(LATER) });
+    await flush();
+    expect(store.getSnapshot()).toEqual({ kind: 'unsure' });
+    expect(gets).toHaveLength(0);
+  });
+
+  it('treats a failure that is not a refusal as a lost reply and looks', async () => {
+    for (const failure of [
+      new TypeError('a cut 202 body'),
+      new ApiError(502, 'unknown', 'POST failed with 502'),
+    ]) {
+      const { store, sends, lists } = harness();
+      store.attach();
+      store.start(3, [part('a.zip', 100)]);
+      sends[0]!.reject(failure);
+      await flush();
+      expect(store.getSnapshot()).toMatchObject({ kind: 'lost', cause: 'lost', failed: false });
+      expect(lists).toHaveLength(2);
+      lists[1]!.resolve({ running: running({ phase: 'reading' }), last: null });
+      await flush();
+      expect(store.getSnapshot()).toMatchObject({ kind: 'running' });
+      expect(sends).toHaveLength(1);
+    }
+  });
+
+  it('after Cancel during the upload, says nothing until a look answers', async () => {
+    const { store, sends, lists, cancels } = harness();
+    store.attach();
+    store.start(3, [part('a.zip', 100)]);
+    store.cancel();
+    sends[0]!.reject(new DOMException('cancelled', 'AbortError'));
+    await flush();
+    expect(store.getSnapshot()).toEqual({ kind: 'lost', cause: 'cancel', failed: false });
+    // The host took the whole body before the abort: the import runs.
+    lists[1]!.resolve({ running: running(), last: null });
+    await flush();
+    expect(store.getSnapshot()).toMatchObject({ kind: 'running', cancelling: true });
+    // The cancel the owner asked for is sent once to the import found.
+    expect(cancels).toEqual(['0123456789abcdef']);
+    store.cancel();
+    expect(cancels).toHaveLength(1);
+  });
+
+  it('says it could not confirm when the look after Cancel fails, and looks again on asking', async () => {
+    const { store, sends, lists } = harness();
+    store.attach();
+    store.start(3, [part('a.zip', 100)]);
+    store.cancel();
+    sends[0]!.reject(new DOMException('cancelled', 'AbortError'));
+    await flush();
+    lists[1]!.reject(new ApiError(503, 'history_busy', 'busy'));
+    await flush();
+    expect(store.getSnapshot()).toEqual({ kind: 'lost', cause: 'cancel', failed: true });
+    store.retry();
+    expect(lists).toHaveLength(3);
+    lists[2]!.resolve({ running: null, last: null });
+    await flush();
+    expect(store.getSnapshot()).toEqual({ kind: 'cancelled' });
+  });
+
+  it('reads a 202 body that is not an import as a failure the store looks after', () => {
+    expect(acceptedImport(running())).toEqual(running());
+    for (const body of [null, {}, { ...running(), id: 'x' }, 'Accepted']) {
+      let thrown: unknown;
+      try {
+        acceptedImport(body);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeDefined();
+      expect(thrown).not.toBeInstanceOf(ApiError);
+    }
+  });
+
   it('looks once per mount, not while an upload is in flight', () => {
     const { store, lists } = harness();
     store.attach();
@@ -274,19 +435,25 @@ describe('ImportStore', () => {
 
 describe('import text', () => {
   it('has a plain sentence for every refusal code the route can give', () => {
-    for (const code of REFUSAL_CODES) {
+    const fallback = refusalSentence(new ApiError(400, 'no_such_code', 'raw'));
+    expect(fallback).toMatch(/no_such_code/);
+    for (const code of [...ROUTE_REFUSALS, ...REFUSAL_CODES]) {
       const sentence = refusalSentence(new ApiError(400, code, 'raw', { limit: 'parts' }));
-      expect(sentence).toMatch(/\.$/);
-      expect(sentence).not.toContain('raw');
+      expect(sentence, code).toMatch(/\.$/);
+      expect(sentence, code).not.toContain('raw');
+      expect(sentence, code).not.toContain(code);
+      expect(sentence, code).not.toBe(fallback.replace('no_such_code', code));
     }
     expect(refusalSentence(new ApiError(411, 'length_required', 'raw'))).toMatch(/size/);
     expect(refusalSentence(new ApiError(408, 'history_upload_idle', 'raw'))).toMatch(/10 minutes/);
   });
 
   it('has a sentence for every ended state and import error', () => {
-    for (const state of ['completed', 'cancelled', 'storage_full', 'failed'] as const) {
-      expect(endedSentence(state, null)).toMatch(/\.$/);
-    }
+    const states = HISTORY_IMPORT_STATES.filter((state) => state !== 'running');
+    const sentences = states.map((state) => endedSentence(state, null));
+    for (const sentence of sentences) expect(sentence).toMatch(/\.$/);
+    // Each ended state says something of its own.
+    expect(new Set(sentences).size).toBe(states.length);
     for (const error of HISTORY_IMPORT_ERRORS) {
       expect(endedSentence('failed', error)).toMatch(/\.$/);
     }
@@ -322,8 +489,29 @@ describe('import text', () => {
           unread: [{ part: 1, index: 0, uuid: null, reason: reason as never }],
         }),
       );
-      expect(group.unread[0]!.sentence).toMatch(/\.$/);
+      expect(group.unread[0]!.sentence, reason).toMatch(/\.$/);
+      expect(group.unread[0]!.sentence, reason).not.toBe(UNKNOWN_SKIP);
     }
+  });
+
+  it('says nothing was imported only once a look confirmed it', () => {
+    expect(settledSentence({ kind: 'cancelled' })).toMatch(/Nothing was imported/);
+    expect(settledSentence({ kind: 'refused', error: null })).toMatch(/Nothing was imported/);
+    for (const unconfirmed of [
+      { kind: 'lost', cause: 'cancel', failed: false },
+      { kind: 'lost', cause: 'cancel', failed: true },
+      { kind: 'lost', cause: 'lost', failed: false },
+      { kind: 'lost', cause: 'lost', failed: true },
+      { kind: 'unsure' },
+    ] as const) {
+      const sentence = settledSentence(unconfirmed);
+      expect(sentence).toMatch(/\.$/);
+      expect(sentence).not.toMatch(/Nothing was imported/);
+    }
+    expect(settledSentence({ kind: 'lost', cause: 'cancel', failed: false })).toMatch(/Checking/);
+    expect(settledSentence({ kind: 'lost', cause: 'cancel', failed: true })).toMatch(
+      /could not confirm/,
+    );
   });
 
   it('puts a damaged export at the top of a completed report', () => {

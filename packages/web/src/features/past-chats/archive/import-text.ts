@@ -1,11 +1,15 @@
 import {
   HISTORY_IMPORT_LIMITS,
+  type HISTORY_ARCHIVE_SKIP_REASONS,
+  type HISTORY_IMPORT_PHASES,
+  type HISTORY_READ_SKIP_REASONS,
   type HistoryImport,
   type HistoryImportError,
   type HistoryImportReport,
   type HistoryImportState,
 } from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
+import type { ImportSnapshot } from './import-store';
 
 /**
  * Every word the import dialog says, kept apart from React so each sentence
@@ -67,18 +71,15 @@ export function progressLine(view: ProgressView): string {
       : done > 0
         ? `${label}, ${plural(done, 'chat', 'chats')} so far`
         : label;
-  switch (phase) {
-    case 'uploading':
-      return 'Uploading the export';
-    case 'reading':
-      return counted('Reading the export');
-    case 'writing':
-      return counted('Writing chats');
-    case 'finishing':
-      return 'Finishing the import';
-    default:
-      return 'Importing';
-  }
+  // Typed over the wire's phases, so a new phase fails the typecheck.
+  const lines: Record<(typeof HISTORY_IMPORT_PHASES)[number], () => string> = {
+    uploading: () => 'Uploading the export',
+    reading: () => counted('Reading the export'),
+    writing: () => counted('Writing chats'),
+    finishing: () => 'Finishing the import',
+  };
+  // A running import with no phase yet.
+  return phase === null ? 'Importing' : lines[phase]();
 }
 
 const ERROR_SENTENCES: Record<HistoryImportError, string> = {
@@ -135,6 +136,7 @@ const REFUSALS: Record<string, string> = {
     'The archive was written by a newer Puddle. Update Puddle on the host to import into it.',
   history_unavailable: 'History work is not available on the host right now. Nothing was imported.',
   remote_unavailable: 'Importing is not available over a remote connection.',
+  not_found: 'This profile is not on the host any more, so nothing was imported.',
 };
 
 /** The codes `refusalSentence` has its own words for. */
@@ -144,6 +146,33 @@ export const REFUSAL_CODES: readonly string[] = [
 ];
 
 /**
+ * What the dialog says once an upload has stopped without becoming a running
+ * import. "Nothing was imported" is said only when the host refused the
+ * upload or a look found no import that this upload could have become.
+ */
+export function settledSentence(
+  snapshot: Extract<ImportSnapshot, { kind: 'refused' | 'cancelled' | 'lost' | 'unsure' }>,
+): string {
+  switch (snapshot.kind) {
+    case 'refused':
+      return refusalSentence(snapshot.error);
+    case 'cancelled':
+      return 'The upload was cancelled. Nothing was imported.';
+    case 'unsure':
+      return 'No import is running, and Puddle cannot tell whether the import that ended last was this upload. The archive shows what it holds.';
+    case 'lost':
+      if (snapshot.cause === 'cancel') {
+        return snapshot.failed
+          ? 'The upload was cancelled, but Puddle could not confirm with the host whether an import had started.'
+          : 'Cancelling. Checking with the host.';
+      }
+      return snapshot.failed
+        ? 'The connection ended before the host answered, and Puddle could not look at what the host has.'
+        : 'The connection ended before the host answered. Looking at what the host has.';
+  }
+}
+
+/**
  * A refused upload in plain words. The host removes what it staged, so the
  * dialog offers choosing the files again and never sends them by itself.
  */
@@ -151,7 +180,8 @@ export function refusalSentence(error: unknown): string {
   if (error === null) {
     return 'The connection ended before the host answered, and no import is running. Nothing was imported.';
   }
-  if (!(error instanceof ApiError)) return 'The upload failed. Nothing was imported.';
+  // The store sends every other failure to a look, so this is not reached.
+  if (!(error instanceof ApiError)) return 'The upload failed.';
   if (error.code === 'history_import_too_large') {
     const limit = error.details?.limit;
     if (limit === 'parts') {
@@ -168,7 +198,14 @@ export function refusalSentence(error: unknown): string {
   );
 }
 
-const SKIP_SENTENCES: Record<string, string> = {
+type SkipReason =
+  (typeof HISTORY_ARCHIVE_SKIP_REASONS)[number] | (typeof HISTORY_READ_SKIP_REASONS)[number];
+
+/** For a reason the wire may add before this window knows its words. */
+export const UNKNOWN_SKIP = 'Puddle skipped the chat.';
+
+/** Typed over both of the wire's reason lists, so a new reason fails the typecheck. */
+const SKIP_SENTENCES: Record<SkipReason, string> = {
   // The archive's reasons.
   too_large: 'The chat is larger than the archive takes for one chat.',
   busy: "The chat's file was in use, so it was left as it was. Importing again picks it up.",
@@ -206,7 +243,7 @@ function group(entries: readonly Skipped[]): SkipGroup[] {
       found = {
         reason: entry.reason,
         count: 0,
-        sentence: SKIP_SENTENCES[entry.reason] ?? 'Puddle skipped the chat.',
+        sentence: SKIP_SENTENCES[entry.reason as SkipReason] ?? UNKNOWN_SKIP,
         entries: [],
       };
       groups.set(entry.reason, found);

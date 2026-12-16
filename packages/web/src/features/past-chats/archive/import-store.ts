@@ -4,7 +4,7 @@ import type {
   HistoryImportResponse,
   HistoryImportsResponse,
 } from '@puddle/shared';
-import { UploadLostError } from '../../../lib/transport/upload';
+import { ApiError } from '../../../lib/transport/api';
 
 /** The history events an import follows. */
 export type ImportEvent =
@@ -36,9 +36,30 @@ export type ImportSnapshot =
       /** The report could not be read: Retry asks once more. */
       reportFailed: boolean;
     }
+  /** The host refused the upload, or a look confirmed it never became an import. */
   | { kind: 'refused'; error: unknown }
+  /** Cancelled during the upload, and a look confirmed nothing was imported. */
   | { kind: 'cancelled' }
-  | { kind: 'lost'; failed: boolean };
+  /**
+   * The upload ended without a reply the store can trust: its reply was lost,
+   * or Cancel aborted it. A look decides what happened. `failed` when the
+   * look itself failed and Look again is offered.
+   */
+  | { kind: 'lost'; cause: 'lost' | 'cancel'; failed: boolean }
+  /**
+   * Nothing runs now, an import ended, and no look before the upload said
+   * which import ended last, so the store cannot tell whether it was this one.
+   */
+  | { kind: 'unsure' };
+
+/**
+ * A failure of the upload request that says the host refused it. Anything
+ * else (a lost connection, a reply cut by a proxy, a body that is not the
+ * import) may have come after the host took the upload, so it is looked at.
+ */
+function refusal(error: unknown): boolean {
+  return error instanceof ApiError && error.code !== 'unknown';
+}
 
 /**
  * The form the upload sends: `account_id` first, which the host checks before
@@ -68,6 +89,16 @@ export class ImportStore {
   /** Bumped by every change of course, so a late reply to an older look is ignored. */
   private generation = 0;
   private reportFor: string | null = null;
+  /**
+   * The import that ended last as this window knows it: an id, null for none,
+   * undefined while no look has answered. Taken from looks answered before an
+   * upload began and from imports this window saw end.
+   */
+  private lastSeen: string | null | undefined = undefined;
+  /** `lastSeen` when the upload began: a lost upload follows only a newer end. */
+  private before: string | null | undefined = undefined;
+  /** The account the upload was for, to cancel only its own import after an abort. */
+  private account: number | null = null;
 
   constructor(
     readonly profileId: string,
@@ -99,6 +130,8 @@ export class ImportStore {
     const total = files.reduce((sum, file) => sum + file.size, 0);
     const controller = new AbortController();
     this.upload = controller;
+    this.before = this.lastSeen;
+    this.account = accountId;
     const generation = ++this.generation;
     this.set({ kind: 'uploading', sent: 0, total });
     this.deps
@@ -117,14 +150,15 @@ export class ImportStore {
           if (generation !== this.generation) return;
           this.upload = null;
           if (controller.signal.aborted) {
-            // The host may have taken the whole body before the abort: look.
-            this.set({ kind: 'cancelled' });
+            // The host may have taken the whole body before the abort. Say
+            // nothing about the outcome until a look answers.
+            this.set({ kind: 'lost', cause: 'cancel', failed: false });
             this.look();
-          } else if (error instanceof UploadLostError) {
-            this.set({ kind: 'lost', failed: false });
-            this.look();
-          } else {
+          } else if (refusal(error)) {
             this.set({ kind: 'refused', error });
+          } else {
+            this.set({ kind: 'lost', cause: 'lost', failed: false });
+            this.look();
           }
         },
       )
@@ -157,7 +191,8 @@ export class ImportStore {
     if (current.kind === 'ended' && current.report === null) {
       this.reportFor = null;
       this.fetchReport(current.import);
-    } else if (current.kind === 'lost') {
+    } else if (current.kind === 'lost' && current.failed) {
+      this.set({ ...current, failed: false });
       this.look();
     }
   }
@@ -168,8 +203,11 @@ export class ImportStore {
       (reply) => {
         if (generation !== this.generation) return;
         const current = this.snapshot;
+        if (current.kind !== 'lost' && current.kind !== 'uploading') {
+          this.lastSeen = reply.last?.id ?? null;
+        }
         if (reply.running) {
-          this.follow(reply.running);
+          this.adopt(reply.running);
           return;
         }
         // The import this window followed ended while nothing listened.
@@ -178,17 +216,37 @@ export class ImportStore {
           return;
         }
         if (current.kind === 'lost') {
-          // Nothing is running: the upload never became an import, or it
-          // already ended. The last one is shown only if it is the newest.
-          if (reply.last) this.follow(reply.last);
+          // Nothing is running. Only an import that ended since the upload
+          // began can be this upload's. An older one is not shown as if it were.
+          const last = reply.last;
+          if (last && this.before === undefined) this.set({ kind: 'unsure' });
+          else if (last && last.id !== this.before) this.follow(last);
+          else if (current.cause === 'cancel') this.set({ kind: 'cancelled' });
           else this.set({ kind: 'refused', error: null });
         }
       },
       () => {
         if (generation !== this.generation) return;
-        if (this.snapshot.kind === 'lost') this.set({ kind: 'lost', failed: true });
+        const current = this.snapshot;
+        if (current.kind === 'lost') this.set({ ...current, failed: true });
       },
     );
+  }
+
+  /**
+   * An import found after an upload whose outcome was unknown. When the owner
+   * pressed Cancel during that upload, the cancel goes to the import found:
+   * once, and only to an import for the account this upload named.
+   */
+  private adopt(state: HistoryImport): void {
+    const current = this.snapshot;
+    const cancelling =
+      current.kind === 'lost' &&
+      current.cause === 'cancel' &&
+      state.state === 'running' &&
+      state.account_id === this.account;
+    this.follow(state);
+    if (cancelling) this.cancel();
   }
 
   private follow(state: HistoryImport): void {
@@ -201,6 +259,7 @@ export class ImportStore {
       this.listen();
       return;
     }
+    this.lastSeen = state.id;
     this.set({ kind: 'ended', import: state, report: null, reportFailed: false });
     this.fetchReport(state);
   }
@@ -234,7 +293,7 @@ export class ImportStore {
     // that arrives first is the same import and is read from that reply.
     if (current.kind === 'uploading') return;
     if (current.kind === 'ended' && current.import.id === event.import.id) return;
-    this.follow(event.import);
+    this.adopt(event.import);
   };
 
   /** Listen exactly while a view is mounted or an upload is in flight. */

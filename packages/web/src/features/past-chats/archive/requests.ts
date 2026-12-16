@@ -1,5 +1,6 @@
 import {
   errorResponseSchema,
+  historyImportSchema,
   type HistoryArchiveListResponse,
   type HistoryArchivePage,
   type HistoryImport,
@@ -132,5 +133,14 @@ export async function sendImport(
     signal,
     onProgress: progress,
   });
-  return (await res.json()) as HistoryImport;
+  return acceptedImport(await res.json());
+}
+
+/**
+ * The 202 reply's import. A body that is not one (a proxy cut it, say) throws
+ * a parse error, not an `ApiError`, so the store treats it as a lost reply and
+ * looks: the host may have taken the upload.
+ */
+export function acceptedImport(body: unknown): HistoryImport {
+  return historyImportSchema.parse(body);
 }

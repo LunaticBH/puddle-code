@@ -4507,9 +4507,16 @@ at any level is refused.
   with `account_id` first and every part after it, shows upload progress, then one progress line
   from `history-import` events, and the report in plain words: counts, warnings, artifacts, and
   skipped or unread chats grouped by reason with a count and one sentence a reason, saying when a
-  list was cut. Every refusal code has its own sentence. A lost reply is followed by one
-  `GET` of the profile's imports, never a second upload. Closing the dialog, leaving the page or
-  reloading never cancels an import, only Cancel does (one `DELETE`). A reload during an upload
+  list was cut. Every refusal code has its own sentence. A lost reply, or any failure that is not a
+  refusal the host sent (a cut or malformed 202 body included), is followed by one `GET` of the
+  profile's imports, never a second upload. That look follows a running import, or an import that
+  ended since the upload began. An import that had already ended before the upload is never shown
+  as its result, and when no earlier look said which import ended last, the dialog says it cannot
+  tell. Closing the dialog, leaving the page or reloading never cancels an import, only Cancel does
+  (one `DELETE`). Cancel during the upload aborts it and says "Checking with the host" until the
+  look answers: "Nothing was imported" only when the look finds no new import, a running import
+  for the same account gets the one `DELETE`, and a failed look says Puddle could not confirm and
+  offers Look again. A reload during an upload
   ends that upload in the browser, and the dialog then shows what the daemon holds. Nothing polls:
   the dialog listens to events only while it is mounted or an upload is in flight. The viewer
   pages forward with `from` and back with `before`, keeps at most 600 messages in the DOM and

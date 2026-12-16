@@ -20,7 +20,7 @@ import {
 import { useAccounts } from '../../../lib/queries/queries';
 import { ImportProgress } from './ImportProgress';
 import { ImportReport } from './ImportReport';
-import { checkParts, formatBytes, refusalSentence } from './import-text';
+import { checkParts, formatBytes, settledSentence } from './import-text';
 import { useImport } from './use-import';
 
 /**
@@ -120,19 +120,16 @@ function ImportBody({ profileId, onClose }: { profileId: string; onClose: () => 
     );
   }
 
-  if (snapshot.kind === 'refused' || snapshot.kind === 'cancelled' || snapshot.kind === 'lost') {
-    const sentence =
-      snapshot.kind === 'refused'
-        ? refusalSentence(snapshot.error)
-        : snapshot.kind === 'cancelled'
-          ? 'The upload was cancelled. Nothing was imported.'
-          : snapshot.failed
-            ? 'The connection ended before the host answered, and Puddle could not look at what the host has.'
-            : 'The connection ended before the host answered. Looking at what the host has.';
+  if (
+    snapshot.kind === 'refused' ||
+    snapshot.kind === 'cancelled' ||
+    snapshot.kind === 'lost' ||
+    snapshot.kind === 'unsure'
+  ) {
     return (
       <div className="flex flex-col gap-3">
         <p data-archive-import-refusal="" className="text-sm text-fg">
-          {sentence}
+          {settledSentence(snapshot)}
         </p>
         <DialogFooter>
           {snapshot.kind === 'lost' && snapshot.failed && (
