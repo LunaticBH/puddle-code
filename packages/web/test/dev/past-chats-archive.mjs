@@ -362,6 +362,24 @@ async function proseChat(page, go, tag) {
   assert.ok(tasks.max < LONG_TASK_BUDGET, `the longest task took ${tasks.max} ms`);
   assert.equal(await part.getByRole('button', { name: 'Download the whole part' }).count(), 1);
   await shot(page, `archive-chat-prose-capped-${tag}`);
+  // A failed download says so, and Retry tries again.
+  await page.evaluate(
+    (path) => {
+      const failed = Promise.reject(new Error('history_busy'));
+      failed.catch(() => undefined);
+      window.__previewHold = { [path]: failed };
+    },
+    `${PAGE_PATH(PROSE_CHAT)}/block`,
+  );
+  await part.getByRole('button', { name: 'Download the whole part' }).click();
+  const lost = part.locator('[data-archive-download-failed]');
+  await lost.waitFor();
+  const sentence = (await lost.textContent()).trim();
+  console.log(`${tag} failed download: "${sentence}"`);
+  assert.match(sentence, /^The download failed\./);
+  await page.evaluate(() => (window.__previewHold = {}));
+  await part.getByRole('button', { name: 'Retry' }).click();
+  await lost.waitFor({ state: 'detached', timeout: 30000 });
 }
 
 async function staleChat(page, go, tag) {
