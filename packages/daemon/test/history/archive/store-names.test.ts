@@ -79,7 +79,9 @@ describe('artifact names', () => {
       ],
     });
     const dir = join(world.paths.artifacts, uuidFor(1));
-    const names = world.list(dir);
+    // Every artifact, and the mark that binds the folder to its chat (X1).
+    const names = world.list(dir).filter((name) => name !== '.puddle-source');
+    expect(world.list(dir)).toContain('.puddle-source');
     expect(names).toHaveLength(TITLES.length);
     for (const name of names) safe(name);
     // Nothing was written outside the chat's own folder.
@@ -128,6 +130,9 @@ describe('the win32 path limit', () => {
       written: 1,
       path_too_long: 1,
     });
-    expect(world.list(join(world.paths.artifacts, uuidFor(1)))).toEqual(['1-short.txt']);
+    expect(world.list(join(world.paths.artifacts, uuidFor(1)))).toEqual([
+      '.puddle-source',
+      '1-short.txt',
+    ]);
   });
 });

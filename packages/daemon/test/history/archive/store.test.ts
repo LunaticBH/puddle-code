@@ -205,7 +205,10 @@ describe('a chat whose old message changed', () => {
       ],
     });
     await world.importExport({ conversations: [withArtifact('TEXT-MARKER one')] });
-    expect(world.list(join(world.paths.artifacts, uuidFor(1)))).toEqual(['1-notes.txt']);
+    expect(world.list(join(world.paths.artifacts, uuidFor(1)))).toEqual([
+      '.puddle-source',
+      '1-notes.txt',
+    ]);
     await world.importExport({ conversations: [withArtifact('TEXT-MARKER two')] });
     expect(world.list(world.paths.artifacts)).toEqual(
       [uuidFor(1), `${uuidFor(1)}.superseded-${DAY}-1`].sort(),

@@ -235,6 +235,8 @@ export async function runImport(
   }
 
   progress('finishing');
+  // An artifacts folder moved aside and not put back: tried once more now (X1).
+  if (store.asideLeft) temporariesLeft += await cleanTemporaries(fs, paths.artifacts);
   const rebuilt = manifest.rebuilt !== null;
   let manifestWritten = false;
   if (store.dirty || rebuilt) {

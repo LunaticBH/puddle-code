@@ -39,7 +39,7 @@ const report = {
   skipped_omitted: 0,
   unread: [{ part: 1, index: 7, uuid: null, reason: 'missing_uuid' }],
   unread_omitted: 0,
-  artifacts: { written: 1, too_large: 0, path_too_long: 0, not_written: 0 },
+  artifacts: { written: 1, too_large: 0, path_too_long: 0, not_written: 0, held: 0 },
   chats: 2,
   bytes_written: 8192,
 } as const;
@@ -69,6 +69,11 @@ describe('history imports (28.77)', () => {
         skipped: [{ ...report.skipped[0], uuid: 'not a uuid but a title' }],
       }).success,
     ).toBe(false);
+    // The held count is part of the report (X1).
+    const { held: _held, ...withoutHeld } = report.artifacts;
+    expect(historyImportReportSchema.safeParse({ ...report, artifacts: withoutHeld }).success).toBe(
+      false,
+    );
     expect(historyImportSchema.safeParse({ ...running, id: '../x' }).success).toBe(false);
     expect(historyImportReportSchema.safeParse({ ...report, state: 'running' }).success).toBe(
       false,

@@ -25,6 +25,8 @@ export interface ArchiveFrontMatter {
   updated?: string;
   messages: number;
   artifacts?: number;
+  /** How many artifacts have a file in `artifacts/<uuid>/` (X1). */
+  artifact_files?: number;
   account?: string;
   source_digest: string;
 }
@@ -38,7 +40,7 @@ export type FrontMatterRead =
 
 const LINE = /^([a-z_]{1,40}): (.*)$/;
 const DIGEST = new RegExp(`^${DIGEST_PREFIX}[0-9a-f]{64}$`);
-const NUMBERS = new Set(['puddle_archive', 'messages', 'artifacts', 'title_cut']);
+const NUMBERS = new Set(['puddle_archive', 'messages', 'artifacts', 'artifact_files', 'title_cut']);
 const STRINGS = new Set([
   'source',
   'uuid',
@@ -90,6 +92,8 @@ export function parseFrontMatter(head: Buffer): ArchiveFrontMatter | null {
   }
   const artifacts = values.get('artifacts');
   if (typeof artifacts === 'number') out.artifacts = artifacts;
+  const artifactFiles = values.get('artifact_files');
+  if (typeof artifactFiles === 'number') out.artifact_files = artifactFiles;
   const titleCut = values.get('title_cut');
   if (typeof titleCut === 'number') out.title_cut = titleCut;
   return out;

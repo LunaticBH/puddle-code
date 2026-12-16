@@ -146,8 +146,18 @@ export const historyImportReportSchema = z
     /** Conversations the export reader skipped before the archive saw them. */
     unread: z.array(skipped(HISTORY_READ_SKIP_REASONS)).max(HISTORY_REPORT_LIST_LIMIT),
     unread_omitted: count,
+    /**
+     * Recovered artifacts. `held` counts chats whose new artifacts folder could
+     * not be put in place: their artifacts are refused until a later import.
+     */
     artifacts: z
-      .object({ written: count, too_large: count, path_too_long: count, not_written: count })
+      .object({
+        written: count,
+        too_large: count,
+        path_too_long: count,
+        not_written: count,
+        held: count,
+      })
       .strict(),
     /** Chats in the archive afterwards. */
     chats: count,

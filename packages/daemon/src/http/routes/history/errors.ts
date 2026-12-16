@@ -54,6 +54,11 @@ const MAPPED: Partial<Record<HistoryErrorCode, [number, string, string]>> = {
     'artifact_too_large',
     'The artifact is larger than 16 MiB. It stays in the chat file.',
   ],
+  history_artifacts_held: [
+    409,
+    'artifacts_held',
+    "This chat's artifacts are held from another version of it. Import again to write them.",
+  ],
 };
 
 /** An `ApiError` for a history error. Anything else passes unchanged. */

@@ -29,6 +29,8 @@ import type { HistoryTaskContract } from '../worker/contract.js';
 import { realHistoryClock, type HistoryClock } from '../worker/host.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import { archiveListContract, archiveOffsetsContract } from '../worker/tasks/contracts.js';
+import { ARTIFACT_SOURCE_BYTES, parseArtifactSource } from './artifact-source.js';
+import { FRONT_MATTER_BYTES, parseFrontMatter, type ArchiveFrontMatter } from './front-matter.js';
 import {
   readBlock,
   readPage,
@@ -223,8 +225,11 @@ export class HistoryArchive {
   /**
    * Recovered artifact `n` of chat `uuid`, found by listing the chat's
    * artifact folder for the name starting `<n>-`, and streamed in pieces.
-   * The body outlives its request, so the stream itself is held as one of
-   * the profile's reads until it closes, and `end` closes it.
+   * The folder must be marked with the digest in the chat's front matter
+   * (X1): one from another version of the chat is refused as held, never
+   * served, and the mark is checked again once the file is open. The body
+   * outlives its request, so the stream itself is held as one of the
+   * profile's reads until it closes, and `end` closes it.
    */
   artifact(profile: string, uuid: string, n: number): Promise<ArtifactBody> {
     return this.admit(profile, async () => {
@@ -232,23 +237,59 @@ export class HistoryArchive {
       const text = this.options.text ?? {};
       // The chat itself must be in the archive, through the same guard.
       const chat = await openArchiveText(paths, { kind: 'chat', uuid }, text);
-      await chat.close();
+      let front: ArchiveFrontMatter | null;
+      try {
+        front = parseFrontMatter(await chat.read(0, Math.min(chat.size, FRONT_MATTER_BYTES)));
+      } finally {
+        await chat.close();
+      }
+      if (front === null) throw new HistoryError('history_artifacts_held');
+      const digest = front.source_digest;
+      const expected = (front.artifact_files ?? 0) > 0;
+      const refused = () =>
+        new HistoryError(expected ? 'history_artifacts_held' : 'history_archive_missing');
+      if ((await this.artifactMark(paths, uuid, text)) !== digest) throw refused();
       const prefix = `${n}-`;
       const name = (await listArtifactFolder(paths, uuid, text))
         .filter((entry) => entry.startsWith(prefix))
         .sort()[0];
       if (name === undefined) throw new HistoryError('history_archive_missing');
       const file = await openArchiveText(paths, { kind: 'artifact', uuid, name }, text);
-      if (file.size > HISTORY_ARCHIVE_LIMITS.artifactBytes) {
+      try {
+        // The folder may have been replaced between the check and the open.
+        if ((await this.artifactMark(paths, uuid, text)) !== digest) {
+          throw new HistoryError('history_archive_changed');
+        }
+        if (file.size > HISTORY_ARCHIVE_LIMITS.artifactBytes) {
+          throw new HistoryError('history_artifact_too_large');
+        }
+        if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
+      } catch (error) {
         await file.close();
-        throw new HistoryError('history_artifact_too_large');
-      }
-      if (this.ending.has(profile)) {
-        await file.close();
-        throw new HistoryError('history_worker_draining');
+        throw error;
       }
       return { size: file.size, body: this.stream(profile, file) };
     });
+  }
+
+  /** The digest chat `uuid`'s artifacts folder is marked with, or null. */
+  private async artifactMark(
+    paths: HistoryPaths,
+    uuid: string,
+    text: TextReaderOptions,
+  ): Promise<string | null> {
+    let file: ArchiveTextFile;
+    try {
+      file = await openArchiveText(paths, { kind: 'artifact-source', uuid }, text);
+    } catch (error) {
+      if (error instanceof HistoryError && error.code === 'history_archive_missing') return null;
+      throw error;
+    }
+    try {
+      return parseArtifactSource(await file.read(0, Math.min(file.size, ARTIFACT_SOURCE_BYTES)));
+    } finally {
+      await file.close();
+    }
   }
 
   private stream(profile: string, file: ArchiveTextFile): ReadableStream<Uint8Array> {

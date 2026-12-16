@@ -36,6 +36,8 @@ export const HISTORY_ERROR_CODES = [
   'history_archive_changed',
   'history_range_invalid',
   'history_artifact_too_large',
+  // The artifacts folder holds another version's files (X1).
+  'history_artifacts_held',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];

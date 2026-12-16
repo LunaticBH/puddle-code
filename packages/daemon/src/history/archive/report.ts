@@ -84,6 +84,12 @@ export const importReportSchema = z
         path_too_long: count,
         /** Recovered but not written because their chat's folder could not be replaced. */
         not_written: count,
+        /**
+         * Chats whose new artifacts folder could not be put in place (X1). The
+         * route refuses their artifacts until a later import writes them.
+         * Reports from before X1 read as none.
+         */
+        held: count.default(0),
       })
       .strict(),
     /** Manifest entries whose chat file had gone: the chat was written again. */

@@ -192,6 +192,9 @@ export async function writeArchive(
   if (createdIso !== null) front.push(`created: ${yamlString(createdIso)}`);
   if (updatedIso !== null) front.push(`updated: ${yamlString(updatedIso)}`);
   front.push(`messages: ${digest.count}`, `artifacts: ${artifactRows}`);
+  // How many artifacts have a file, so a reader knows their folder should be there (X1).
+  const artifactFiles = artifacts.filter((artifact) => artifact.content !== null).length;
+  if (artifactFiles > 0) front.push(`artifact_files: ${artifactFiles}`);
   if (options.account !== undefined) front.push(`account: ${yamlString(options.account)}`);
   front.push(`source_digest: ${yamlString(digest.digest())}`, '---');
   await out.write(

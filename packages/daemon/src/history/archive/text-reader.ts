@@ -38,6 +38,7 @@ import { isPathWithin, stripLongPathPrefix } from '../../agents/accounts/owned-d
 import { HistoryError } from '../errors.js';
 import { errorCode } from '../files.js';
 import type { HistoryPaths } from '../paths.js';
+import { ARTIFACT_SOURCE_FILE } from './artifact-source.js';
 import { offsetsName } from './offsets.js';
 
 /** Bytes of one read. */
@@ -113,7 +114,9 @@ export type ArchiveTextTarget =
   | { kind: 'chat'; uuid: string }
   | { kind: 'offsets'; uuid: string }
   /** `name` must come from listing the chat's artifact folder, never from a caller. */
-  | { kind: 'artifact'; uuid: string; name: string };
+  | { kind: 'artifact'; uuid: string; name: string }
+  /** The mark naming the chat version its artifacts folder belongs to (X1). */
+  | { kind: 'artifact-source'; uuid: string };
 
 export interface TextReaderOptions {
   fs?: TextReaderFs;
@@ -148,6 +151,8 @@ function locate(paths: HistoryPaths, target: ArchiveTextTarget): { dir: string; 
   if (target.kind === 'chat') return { dir: paths.conversations, name: `${target.uuid}.md` };
   if (target.kind === 'offsets')
     return { dir: paths.conversations, name: offsetsName(target.uuid) };
+  if (target.kind === 'artifact-source')
+    return { dir: join(paths.artifacts, target.uuid), name: ARTIFACT_SOURCE_FILE };
   if (!ARTIFACT_NAME.test(target.name) || target.name === '.' || target.name === '..')
     throw unsafe();
   return { dir: join(paths.artifacts, target.uuid), name: target.name };

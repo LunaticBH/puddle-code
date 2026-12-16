@@ -3166,6 +3166,7 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # 28.78, local/SSH: recovered artifact n as text/plain, at most 16 MiB
                                              # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
                                              # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
+                                             # 409 artifacts_held when the folder belongs to another version of the chat.
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
 Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.60: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
@@ -4389,7 +4390,14 @@ at any level is refused.
   character boundary. List, page and block reads hold request admission, so the update pause
   drains them. An artifact download streams after its request has returned, so it does not
   hold admission: it holds only its file, until it ends. Superseded copies are counted but never
-  read.
+  read. Each artifacts folder holds `.puddle-source`, the source digest of the chat version it was
+  recovered from, and the chat's front matter says how many artifact files it has
+  (`artifact_files`). An artifact is served only when the folder's mark matches the chat's digest,
+  checked again once the file is open. A folder an import could not move or put back is refused
+  with 409 `artifacts_held`, never served as the newer chat's, and is counted as `held` in the
+  report. Nothing in it is removed: it keeps its name, a superseded name, or an aside name that
+  the end of the import or the next import's start puts back. The next import writes the chat's
+  artifacts again even when the chat is unchanged.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

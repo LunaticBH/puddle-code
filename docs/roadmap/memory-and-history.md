@@ -193,6 +193,7 @@ profiles/<p>/history/
                                           the rest. Rebuilt by one marker scan when missing or stale
     conversations/<uuid>.superseded-<yyyymmdd>-<n>.md   an older differing copy (D10)
     artifacts/<uuid>/<n>-<slug>.txt       contents recovered from the chat (every type is text until H2)
+    artifacts/<uuid>/.puddle-source       the source digest of the chat version the folder belongs to
     artifacts/<uuid>.superseded-<yyyymmdd>-<n>/   the folder of a superseded or replaced-from-nothing chat
     memory/account.md                     when the export holds memory
     memory/projects/<project-uuid>.md
@@ -219,6 +220,7 @@ created: "2026-03-03T10:21:55Z"
 updated: "2026-03-04T18:02:11Z"
 messages: 214
 artifacts: 9
+artifact_files: 4
 account: "Account A"
 source_digest: "sha256:..."
 ---
@@ -636,3 +638,4 @@ Packages append dated notes here when the design turned out wrong or a later pac
 - **2026-12-16, M6 review (profile deletion).** Profile deletion now ends the profile's archive reads before its import and worker: new reads answer 503 `host_maintenance`, a read waiting for the worker is withdrawn, an artifact download is ended and its file closed, and reads in flight are awaited. An artifact stream outlives its request, so it holds the file but not request admission, and SPEC says so.
 - **2026-12-16, M6 review (list).** Each listed chat carries `continued_cut`, true when it was continued into more projects than the 50 listed. The worker keeps the parsed, sorted manifest and the superseded counts between list requests, keyed by the size, change time and identity of the manifest and of the conversations folder, so paging and a filter typed letter by letter do not parse the manifest or list the folder again. The cache is in the worker's module and goes when the worker ends after its idle period.
 - **2026-12-16, M6 review (file identity).** The text reader's node layer reads stats as bigints and compares the device and inode exactly. Read as doubles, a Windows file index past 2^53 rounds, so two files whose indices differ by a little compared equal, and the test that swaps a handle's inode by one passed or failed by chance.
+- **2026-12-16, X1.** F9 asked for a durable mark binding an artifacts folder to its chat. It is a positive mark, `.puddle-source` in each folder holding the chat's source digest, rather than a mark set on failure, because a mark set on failure must itself be written when a rename has just failed, and a folder written by no import (copied in, or from a crash) would carry none and be served. With the positive mark any folder that does not name the chat's current digest is refused, so the route needs no manifest read. The chat's front matter adds `artifact_files`, so a folder that is missing altogether is told apart from a chat with no artifact files. The repair is a full rewrite of the chat, counted as `rerendered`, because the artifacts come from rendering the conversation and the store has no other path that recovers them. A folder left under an aside name is put back at the end of the same import and at the next import's start, not by the list's reconcile: the list lists only `conversations/`, and listing `artifacts/` on every uncached list would cost a second folder listing for a case that needs a failed rename and a failed restore in a row. Until then the route refuses that chat's artifacts with `artifacts_held`, and nothing is lost.

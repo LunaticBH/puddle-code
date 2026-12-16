@@ -113,7 +113,9 @@ never a title, text or path.
 - `GET .../archive/:uuid/artifacts/:n` streams recovered artifact `n` (a positive decimal without
   leading zeros, else 400 `invalid_artifact`) as `text/plain; charset=utf-8`, at most 16 MiB (413
   `artifact_too_large`), as an attachment with `nosniff`, `default-src 'none'; sandbox`,
-  `no-store` and `no-referrer`.
+  `no-store` and `no-referrer`. It serves only from a folder bound to the chat file's current
+  version. One left from another version, or missing while the chat says it has artifact files, is
+  409 `artifacts_held` until a later import writes the folder again.
 
 Application **28.77** (memory and history M5) adds Claude app export imports and the profile
 deletion guard. Local/SSH only: the profile access middleware refuses every path below for a
@@ -130,7 +132,9 @@ remote lease and by the connector.
   `history_unavailable`, and 507 `storage_full`. Every message is a fixed sentence, never a path or
   text from the export.
 - `GET .../history/imports` answers `{running, last}`. `GET .../history/imports/:import` answers
-  `{import, report}`, the report strict and bounded, null while the import runs. 400
+  `{import, report}`, the report strict and bounded, null while the import runs. The report's
+  `artifacts` counts `written`, `too_large`, `path_too_long`, `not_written` and `held`, the chats
+  whose new artifacts folder could not be put in place. 400
   `invalid_import` for a malformed id, 404 `not_found` for an unknown one. `DELETE .../history/imports/:import`
   cancels and answers 204, idempotently.
 - WS `history-import` `{profile_id, import}` reports progress, at most four a second per import,

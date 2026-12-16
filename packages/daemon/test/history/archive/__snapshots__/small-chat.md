@@ -7,6 +7,7 @@ created: "2026-03-03T10:21:55Z"
 updated: "2026-03-04T18:02:11Z"
 messages: 3
 artifacts: 2
+artifact_files: 1
 account: "Account A"
 source_digest: "sha256:af8bf1fef11f744572b60a6103a2d710ccf7e21168b8bc2b69a5891655e2ef54"
 ---

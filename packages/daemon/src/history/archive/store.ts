@@ -46,6 +46,7 @@ import type { OfferedConversation } from '../import/reader.js';
 import { REPORT_LIST_LIMIT } from '../import/report.js';
 import { TextSpool } from '../import/text-spool.js';
 import type { HistoryPaths } from '../paths.js';
+import { ARTIFACT_SOURCE_FILE, artifactSourceText, readArtifactSource } from './artifact-source.js';
 import type { RecoveredArtifact } from './artifacts.js';
 import { isoSeconds, parseExportTime } from './dates.js';
 import { digestMessages, type SourceDigest } from './digest.js';
@@ -120,7 +121,9 @@ export class ArchiveStore {
   readonly counts = emptyCounts();
   readonly skipped: ArchiveSkip[] = [];
   skippedOmitted = 0;
-  readonly artifacts = { written: 0, too_large: 0, path_too_long: 0, not_written: 0 };
+  readonly artifacts = { written: 0, too_large: 0, path_too_long: 0, not_written: 0, held: 0 };
+  /** True when an artifacts folder moved aside could not be put back (X1). */
+  asideLeft = false;
   missingFiles = 0;
   adopted = 0;
   offsetsNotWritten = 0;
@@ -202,7 +205,11 @@ export class ArchiveStore {
       label: this.options.account?.label ?? null,
     };
     const digest = await digestMessages(item.conversation.messages());
-    const outcome = decide(disk, digest, expected);
+    let outcome = decide(disk, digest, expected);
+    // A chat whose artifacts folder is not its own yet is written again (X1).
+    if (outcome === 'unchanged' && disk.state === 'ok' && (await this.artifactsHeld(uuid, disk))) {
+      outcome = 'rerendered';
+    }
     if (outcome === 'unchanged') {
       if (disk.state === 'ok') {
         this.record(uuid, entryFromFrontMatter(uuid, disk.fields, this.accountFor(disk)), entry);
@@ -210,7 +217,31 @@ export class ArchiveStore {
       this.counts.unchanged++;
       return 'unchanged';
     }
-    return this.write(item, uuid, outcome, entry);
+    const previous = disk.state === 'ok' ? disk.fields.source_digest : null;
+    return this.write(item, uuid, outcome, entry, previous);
+  }
+
+  /**
+   * Whether chat `uuid`'s artifacts are held (X1): its front matter says it
+   * has artifact files, and `artifacts/<uuid>/` is missing or marked with
+   * another version's digest. A link or other unsafe entry there is left
+   * alone, since no write could change it.
+   */
+  private async artifactsHeld(
+    uuid: string,
+    disk: Extract<FrontMatterRead, { state: 'ok' }>,
+  ): Promise<boolean> {
+    if ((disk.fields.artifact_files ?? 0) === 0) return false;
+    const { fs, paths } = this.options;
+    const home = join(paths.artifacts, uuid);
+    try {
+      const stats = await fs.lstat(home);
+      if (!stats.isDirectory() || stats.isSymbolicLink()) return false;
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return true;
+      return false;
+    }
+    return (await readArtifactSource(fs, home)) !== disk.fields.source_digest;
   }
 
   /** The account an unchanged chat keeps: this import's, which has the same label. */
@@ -227,6 +258,7 @@ export class ArchiveStore {
     uuid: string,
     outcome: Exclude<ArchiveOutcome, 'unchanged'>,
     entry: ManifestEntry | undefined,
+    previous: string | null,
   ): Promise<ArchiveOutcome | ArchiveSkipReason> {
     const { fs, paths, retry } = this.options;
     const file = join(paths.conversations, `${uuid}.md`);
@@ -257,7 +289,7 @@ export class ArchiveStore {
         if (error instanceof RenderTooLarge) return this.skip(item, uuid, 'too_large');
         throw error;
       }
-      staged = await this.stageArtifacts(uuid, rendered.artifacts);
+      staged = await this.stageArtifacts(uuid, rendered.artifacts, rendered.digest.digest());
 
       // Named before the commit, so an import that ends before its manifest
       // write still leaves the next list this chat to read again (X1).
@@ -306,10 +338,14 @@ export class ArchiveStore {
       const pending = staged;
       staged = null;
       try {
-        await this.commitArtifacts(uuid, pending, outcome, kept);
+        await this.commitArtifacts(uuid, pending, outcome, kept, {
+          previous,
+          digest: rendered.digest.digest(),
+        });
       } catch (error) {
         if (pending && (await pathTaken(fs, pending.dir).catch(() => true))) {
           this.artifacts.not_written += pending.files;
+          this.artifacts.held++;
           await fs.rm(pending.dir, { recursive: true, force: true }).catch(() => {});
         }
         if (isStorageFull(error) || isHistoryError(error)) throw error;
@@ -414,10 +450,16 @@ export class ArchiveStore {
     if (this.options.stopped?.()) throw new HistoryError('history_import_storage_full');
   }
 
-  /** Writes the recovered artifacts into a temp folder. Resolves to it, or null when none. */
+  /**
+   * Writes the recovered artifacts into a temp folder, marked first with the
+   * chat's digest (`ARTIFACT_SOURCE_FILE`). Resolves to it, or null when no
+   * artifact has content. A folder whose every name is too long keeps only
+   * its mark, so the chat still finds its folder its own.
+   */
   private async stageArtifacts(
     uuid: string,
     artifacts: readonly ArchiveArtifact[],
+    digest: string,
   ): Promise<StagedArtifacts | null> {
     const { fs, paths, platform } = this.options;
     const kept = artifacts.filter(
@@ -432,6 +474,9 @@ export class ArchiveStore {
     await fs.mkdir(dir, { mode: 0o700 });
     const staged: StagedArtifacts = { dir, files: 0 };
     try {
+      await writeNewFile(fs, join(dir, ARTIFACT_SOURCE_FILE), (write) =>
+        write(Buffer.from(artifactSourceText(digest), 'utf8')),
+      );
       const names = new NameAllocator();
       for (const artifact of kept) {
         const name = names.allocate(artifactFileName(artifact.number, artifact.title));
@@ -461,42 +506,45 @@ export class ArchiveStore {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
       throw error;
     }
-    if (staged.files === 0) {
-      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-      return null;
-    }
     return staged;
   }
 
   /**
    * Puts the staged artifacts in `artifacts/<uuid>/`. An older folder there:
    *
-   * - `rerendered` and `replaced`: its files were recovered from an earlier
+   * - marked with the digest this chat file had (`previous`), when the outcome
+   *   is `rerendered` or `replaced`: its files were recovered from an earlier
    *   rendering of a source the new chat file holds whole, so they can be
-   *   recovered again from the kept chat. It is moved aside, the new folder
-   *   renamed in, and the old one removed. With nothing recovered now, the old
-   *   folder is left as it is.
-   * - `new` and `superseded`: the chat file it came from is gone or kept as a
-   *   superseded copy, so the folder is kept too, renamed to
-   *   `<uuid>.superseded-<yyyymmdd>-<n>`, and the new folder takes its place.
-   *   When superseded, `n` is the number of the chat copy (`kept`), so the two
-   *   pair up. Otherwise it is the first free number.
+   *   recovered again. It is moved aside, the new folder renamed in, and the
+   *   old one removed. With nothing recovered now, it is left as it is.
+   * - any other folder, from a chat file that is gone, kept as a superseded
+   *   copy or unknown: kept, renamed to `<uuid>.superseded-<yyyymmdd>-<n>`,
+   *   and the new folder takes its place. When superseded, `n` is the number
+   *   of the chat copy (`kept`), so the two pair up. Otherwise it is the first
+   *   free number.
    * - `unchanged`: never reaches here, nothing is touched.
    *
-   * A folder that cannot be moved is left as it is, and the new files are
-   * counted as not written: the chat file holds them anyway.
+   * When the new folder cannot be put in place, its files are counted as not
+   * written and the chat as `held`: the chat file holds them anyway, the route
+   * refuses the folder that is there because its mark is another version's
+   * (X1), and the next import writes them again. A folder moved aside is put
+   * back, or left under its aside name for the end of the import and the next
+   * import's start to put back. Nothing is removed here but an owned folder
+   * once the new one is in place.
    */
   private async commitArtifacts(
     uuid: string,
     staged: StagedArtifacts | null,
     outcome: Exclude<ArchiveOutcome, 'unchanged'>,
     kept: number | null,
+    marks: { previous: string | null; digest: string },
   ): Promise<void> {
-    const { fs, paths, retry } = this.options;
+    const { fs, paths } = this.options;
     const home = join(paths.artifacts, uuid);
     const notWritten = async () => {
       if (!staged) return;
       this.artifacts.not_written += staged.files;
+      this.artifacts.held++;
       await fs.rm(staged.dir, { recursive: true, force: true }).catch(() => {});
     };
     let present: 'none' | 'dir' | 'unsafe';
@@ -509,8 +557,11 @@ export class ArchiveStore {
     }
     if (present === 'unsafe') return notWritten();
     if (present === 'dir') {
-      if (!staged && (outcome === 'rerendered' || outcome === 'replaced')) return;
-      const keep = outcome === 'new' || outcome === 'superseded';
+      const mark = await readArtifactSource(fs, home);
+      const rewritten = outcome === 'rerendered' || outcome === 'replaced';
+      const owned = rewritten && mark !== null && mark === marks.previous;
+      if (!staged && (rewritten || mark === marks.digest)) return;
+      const keep = !owned;
       let aside = join(paths.artifacts, asideName(uuid));
       if (keep) {
         const paired = kept === null ? null : this.supersededDir(uuid, kept);
@@ -520,10 +571,10 @@ export class ArchiveStore {
             : await freeName(fs, paths.artifacts, (n) => this.supersededDir(uuid, n));
         aside = join(paths.artifacts, name);
       }
-      if ((await renameRetrying(fs, home, aside, retry)) === 'busy') return notWritten();
+      if ((await this.renameIn(home, aside)) !== 'done') return notWritten();
       if (staged && (await this.renameIn(staged.dir, home)) !== 'done') {
-        // Put the old folder back where it was, so nothing changes.
-        await fs.rename(aside, home).catch(() => {});
+        // An owned folder goes back where it was. A kept one stays under its kept name.
+        if (!keep && (await this.renameIn(aside, home)) !== 'done') this.asideLeft = true;
         return notWritten();
       }
       if (!keep) await fs.rm(aside, { recursive: true, force: true }).catch(() => {});
