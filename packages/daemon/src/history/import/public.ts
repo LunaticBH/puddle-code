@@ -9,12 +9,14 @@ import * as fsp from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   HISTORY_IMPORT_ERRORS,
+  HISTORY_IMPORT_MEMBERS,
   HISTORY_REPORT_LIST_LIMIT,
   historyImportReportSchema,
   type HistoryImportError,
   type HistoryImportReport,
 } from '@puddle/shared';
 import { importReportSchema, type ImportReport } from '../archive/report.js';
+import type { MemberKind } from './report.js';
 import type { HistoryErrorCode } from '../errors.js';
 import { openRegular } from '../files.js';
 import { historyDirExists, historyPaths, IMPORT_ID } from '../paths.js';
@@ -28,6 +30,11 @@ export function publicError(code: HistoryErrorCode | null): HistoryImportError |
     ? (code as HistoryImportError)
     : 'history_import_failed';
 }
+
+/** The reader's member kinds and the public member names are one list (X2). */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+const MEMBERS_MATCH: Same<MemberKind, (typeof HISTORY_IMPORT_MEMBERS)[number]> = true;
+void MEMBERS_MATCH;
 
 /** The internal report as the owner may see it. */
 export function publicReport(report: ImportReport): HistoryImportReport {

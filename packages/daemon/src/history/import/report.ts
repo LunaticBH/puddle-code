@@ -4,11 +4,20 @@
  * or any text from the export. A uuid appears only when it has a uuid's shape.
  * Every list is bounded, and what did not fit is counted.
  */
-import { HISTORY_IMPORT_MEMBERS } from '@puddle/shared';
 import { z } from 'zod';
 
-/** The members the reader opens, by the fixed names the public report uses (X2). */
-export const MEMBER_KINDS = HISTORY_IMPORT_MEMBERS;
+/**
+ * The members the reader opens, by the fixed names the public report uses
+ * (`HISTORY_IMPORT_MEMBERS`, which `public.ts` checks is the same list). Kept
+ * here, not imported: this module runs in the history worker, and a value
+ * import of `@puddle/shared` would load every schema into its small heap.
+ */
+export const MEMBER_KINDS = [
+  'conversations.json',
+  'projects.json',
+  'projects/*.json',
+  'memories.json',
+] as const;
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 
