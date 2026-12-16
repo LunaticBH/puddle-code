@@ -33,7 +33,13 @@ export function parseArtifactSource(bytes: Buffer): string | null {
  * one that is not a regular file or does not parse.
  */
 export async function readArtifactSource(fs: ArchiveFs, dir: string): Promise<string | null> {
-  const opened = await openRegular(fs, join(dir, ARTIFACT_SOURCE_FILE));
+  let opened;
+  try {
+    opened = await openRegular(fs, join(dir, ARTIFACT_SOURCE_FILE));
+  } catch {
+    // Unproven: the folder is not taken as this version's, so it is kept, never served.
+    return null;
+  }
   if (opened.state !== 'ok') return null;
   try {
     const buffer = Buffer.alloc(ARTIFACT_SOURCE_BYTES);

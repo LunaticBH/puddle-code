@@ -4409,8 +4409,11 @@ at any level is refused.
   chat count, or, when it is missing, unreadable or 0, a bounded count of chat file names. A walk that stops at its bound makes the
   counts a floor, and the message and the dialog say "at least". A FIFO or other special file
   where the manifest goes is never opened: the archive counts as at least one chat, as a floor,
-  so the deletion still asks. Every archive file read by name (the manifest, offsets, chat files,
-  front matter and reports) has its type checked before the open and again on the handle.
+  so the deletion still asks, and so does a manifest that is there but would not open. Every
+  archive file read by name (the manifest, offsets, chat files, front matter and reports) has its
+  type checked before the open and again on the handle. Only its type makes a file unsafe: a
+  passing fault on opening it (`EACCES`, `EMFILE`, a sharing violation on Windows) fails that read,
+  so a healthy manifest is never set aside as corrupt and rebuilt.
 - **Purging a host.** The purge review names how many agent conversations and archived Claude app
   chats the purge deletes, counted from the profile folders' files without opening the database.
   Only a 28.77 host is asked. The counts say "at least" when more than 256 profile folders were

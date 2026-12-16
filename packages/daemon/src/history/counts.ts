@@ -146,11 +146,18 @@ async function archivedChats(profilesDir: string, profile: string, limit: number
 
 /**
  * The manifest header's chat count, null when there is no readable header,
- * or `unsafe` when something other than a regular file stands there. The
- * type is checked before the open, so a FIFO never blocks the count.
+ * or `unsafe` when something other than a regular file stands there or it
+ * would not open. The type is checked before the open, so a FIFO never
+ * blocks the count.
  */
 async function readHeader(file: string): Promise<number | null | 'unsafe'> {
-  const opened = await openRegular(fsp, file);
+  let opened;
+  try {
+    opened = await openRegular(fsp, file);
+  } catch {
+    // A manifest that is there but would not open: present, its count unknown.
+    return 'unsafe';
+  }
   if (opened.state === 'missing') return null;
   if (opened.state === 'unsafe') return 'unsafe';
   const handle = opened.handle;

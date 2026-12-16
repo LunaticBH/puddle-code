@@ -63,14 +63,25 @@ export const READ_FLAGS =
 
 export type RegularOpen =
   | { state: 'missing' }
-  /** A link, a folder, a FIFO or another special file, or an `lstat` that failed otherwise. */
+  /** A link, a folder, a FIFO or another special file: its type, never a passing fault. */
   | { state: 'unsafe' }
   | { state: 'ok'; handle: fsp.FileHandle; size: number };
+
+/**
+ * Codes an open gives because of what stands at the path, not a passing
+ * fault: a link refused by `O_NOFOLLOW`, a folder, a socket or a device.
+ */
+const TYPE_REFUSED = new Set(['ELOOP', 'EISDIR', 'ENXIO', 'ENODEV']);
 
 /**
  * Opens `path` for reading only when it is a regular file: its type is
  * checked with `lstat` before the open and again on the opened handle, so a
  * FIFO or device in its place is never read and never blocks a thread.
+ *
+ * Only the type makes it `unsafe`. Any other failure of the `lstat`, the
+ * open or the handle's `stat` (`EACCES`, `EMFILE`, a sharing violation on
+ * Windows) is thrown, so a caller never takes a passing fault for a corrupt
+ * or foreign file (X1 review).
  */
 export async function openRegular(
   fs: Pick<ArchiveFs, 'lstat' | 'open'>,
@@ -80,21 +91,27 @@ export async function openRegular(
   try {
     stats = await fs.lstat(path);
   } catch (error) {
-    return errorCode(error) === 'ENOENT' ? { state: 'missing' } : { state: 'unsafe' };
+    if (errorCode(error) === 'ENOENT') return { state: 'missing' };
+    throw error;
   }
   if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'unsafe' };
   let handle: fsp.FileHandle;
   try {
     handle = await fs.open(path, READ_FLAGS);
   } catch (error) {
-    return errorCode(error) === 'ENOENT' ? { state: 'missing' } : { state: 'unsafe' };
+    const code = errorCode(error);
+    if (code === 'ENOENT') return { state: 'missing' };
+    if (TYPE_REFUSED.has(code)) return { state: 'unsafe' };
+    throw error;
   }
+  let opened;
   try {
-    const opened = await handle.stat();
-    if (opened.isFile()) return { state: 'ok', handle, size: opened.size };
-  } catch {
-    // Read as unsafe below.
+    opened = await handle.stat();
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
   }
+  if (opened.isFile()) return { state: 'ok', handle, size: opened.size };
   await handle.close().catch(() => {});
   return { state: 'unsafe' };
 }

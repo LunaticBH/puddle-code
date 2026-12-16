@@ -108,7 +108,13 @@ export async function readOffsets(
   range: { from: number; to: number },
 ): Promise<OffsetsRead> {
   // The type is checked before the open and on the handle, so a FIFO never blocks (X1).
-  const opened = await openRegular(fs, path);
+  // Offsets are derived, so a passing fault on opening them reads as stale and they are rebuilt.
+  let opened;
+  try {
+    opened = await openRegular(fs, path);
+  } catch {
+    return { state: 'stale' };
+  }
   if (opened.state === 'missing') return { state: 'missing' };
   if (opened.state === 'unsafe') return { state: 'stale' };
   const handle = opened.handle;

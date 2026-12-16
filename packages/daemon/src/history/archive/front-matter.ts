@@ -110,7 +110,12 @@ export async function readFrontMatter(fs: ArchiveFs, path: string): Promise<Fron
   }
   if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'unsafe' };
   // Checked again on the handle, so a FIFO swapped in after the lstat never blocks (X1).
-  const opened = await openRegular(fs, path);
+  let opened;
+  try {
+    opened = await openRegular(fs, path);
+  } catch {
+    return { state: 'unreadable' };
+  }
   if (opened.state === 'missing') return { state: 'missing' };
   if (opened.state === 'unsafe') return { state: 'unsafe' };
   const handle = opened.handle;

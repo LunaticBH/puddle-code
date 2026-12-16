@@ -61,7 +61,13 @@ export type PendingRead =
   | { state: 'all' };
 
 export async function readPending(fs: ArchiveFs, claudeAppDir: string): Promise<PendingRead> {
-  const opened = await openRegular(fs, join(claudeAppDir, PENDING_FILE));
+  let opened;
+  try {
+    opened = await openRegular(fs, join(claudeAppDir, PENDING_FILE));
+  } catch {
+    // A passing fault: every entry is read again, which loses nothing.
+    return { state: 'all' };
+  }
   if (opened.state === 'missing') return { state: 'none' };
   if (opened.state === 'unsafe') return { state: 'all' };
   const handle = opened.handle;

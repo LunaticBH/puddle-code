@@ -85,7 +85,12 @@ export type ManifestRead =
   | { state: 'newer'; version: number }
   | { state: 'corrupt' };
 
-/** Reads `manifest.jsonl` line by line. A link or a folder in its place reads as corrupt. */
+/**
+ * Reads `manifest.jsonl` line by line. A link, a folder or a special file in
+ * its place reads as corrupt. A passing fault on opening it (`EACCES`,
+ * `EMFILE`, a sharing violation) is thrown, never read as corrupt, so a
+ * healthy manifest is not set aside and rebuilt (X1 review).
+ */
 export async function readManifest(
   fs: ArchiveFs,
   path: string,
