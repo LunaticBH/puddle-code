@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import {
   deletionFilesLeft,
@@ -5,6 +6,7 @@ import {
   historyLine,
   LEFTOVER_LINE,
 } from '../../src/features/settings/sections/profile-deletion';
+import { profileDeletionSettled } from '../../src/lib/queries/queries';
 import { ApiError } from '../../src/lib/transport/api';
 
 /**
@@ -101,5 +103,37 @@ describe('historyLine for an import under way', () => {
       'It also holds 2 agent conversations. They are deleted with it and cannot be recovered. ' +
         'Its history import under way is cancelled.',
     );
+  });
+});
+
+describe('profileDeletionSettled (X3 review)', () => {
+  const cached = () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['profiles'], [{ id: 'a1b2c3d4e5' }]);
+    return qc;
+  };
+
+  it('forgets a profile whose files were left once no dialog is there to say so', () => {
+    const gone = cached();
+    profileDeletionSettled(gone, { deleted: true, filesLeft: true }, () => false);
+    expect(gone.getQueryData(['profiles'])).toBeUndefined();
+    const unasked = cached();
+    profileDeletionSettled(unasked, { deleted: true, filesLeft: true });
+    expect(unasked.getQueryData(['profiles'])).toBeUndefined();
+  });
+
+  it('leaves the forgetting to the open dialog, and forgets a plain deletion at once', () => {
+    const shown = cached();
+    profileDeletionSettled(shown, { deleted: true, filesLeft: true }, () => true);
+    expect(shown.getQueryData(['profiles'])).toEqual([{ id: 'a1b2c3d4e5' }]);
+    const plain = cached();
+    profileDeletionSettled(plain, { deleted: true, filesLeft: false }, () => true);
+    expect(plain.getQueryData(['profiles'])).toBeUndefined();
+  });
+
+  it('keeps the cache when nothing was deleted', () => {
+    const qc = cached();
+    profileDeletionSettled(qc, { deleted: false });
+    expect(qc.getQueryData(['profiles'])).toEqual([{ id: 'a1b2c3d4e5' }]);
   });
 });

@@ -405,6 +405,11 @@ export function useDeleteProfile() {
     }: {
       id: string;
       history?: boolean;
+      /**
+       * Whether a dialog is still there to say files were left, and forgets
+       * the profile on its Done. Read when the host answers (X3 review).
+       */
+      showsLeftover?: () => boolean;
     }): Promise<{ deleted: true; filesLeft: boolean } | { deleted: false; refusal: ApiError }> => {
       try {
         const body = await api<unknown>(
@@ -418,13 +423,25 @@ export function useDeleteProfile() {
         throw error;
       }
     },
-    onSuccess: (result) => {
-      // Files left behind keep the dialog open to say so: it forgets the
-      // profile on Done instead, so its own view is not cleared under it (X3).
-      if (!result.deleted || result.filesLeft) return;
-      forgetDeletedProfile(qc);
-    },
+    onSuccess: (result, variables) => profileDeletionSettled(qc, result, variables.showsLeftover),
   });
+}
+
+/**
+ * What a profile deletion's reply does to this window's cache. It runs at the
+ * hook, so it runs even when the dialog that asked has gone. Files left
+ * behind keep the profile until the dialog's Done only while that dialog is
+ * still there to say so (X3). Otherwise the profile is forgotten at once, and
+ * the window falls back to the picker once the list is read again.
+ */
+export function profileDeletionSettled(
+  qc: QueryClient,
+  result: { deleted: true; filesLeft: boolean } | { deleted: false },
+  showsLeftover?: () => boolean,
+) {
+  if (!result.deleted) return;
+  if (result.filesLeft && showsLeftover?.()) return;
+  forgetDeletedProfile(qc);
 }
 
 /** Drops everything cached under a deleted profile. */

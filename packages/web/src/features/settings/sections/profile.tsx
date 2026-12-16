@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toastError } from '../../../lib/transport/errors';
 import { Button } from '../../../components/ui/button';
@@ -50,6 +50,15 @@ export function ProfileSection() {
   const patchProfile = usePatchProfile();
   const patchSettings = usePatchProfileSettings(profileId ?? '');
   const deleteProfile = useDeleteProfile();
+  // Read when the host answers a deletion: an unmounted section cannot show
+  // the files-left state, so the hook forgets the profile at once (X3 review).
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const version = useDaemonVersion();
 
   const [name, setName] = useState('');
@@ -175,7 +184,8 @@ export function ProfileSection() {
       <Dialog
         open={confirmingDelete}
         onOpenChange={(open) => {
-          if (open) return;
+          // A pending deletion keeps its dialog: the reply decides what it shows.
+          if (open || deleteProfile.isPending) return;
           if (leftover) finishLeftover();
           else closeDelete();
         }}
@@ -224,7 +234,7 @@ export function ProfileSection() {
                 />
               </div>
               <DialogFooter>
-                <Button variant="ghost" onClick={closeDelete}>
+                <Button variant="ghost" onClick={closeDelete} disabled={deleteProfile.isPending}>
                   Cancel
                 </Button>
                 <Button
@@ -232,7 +242,11 @@ export function ProfileSection() {
                   disabled={typedName !== profile.name || deleteProfile.isPending}
                   onClick={() =>
                     deleteProfile.mutate(
-                      { id: profile.id, history: history !== null },
+                      {
+                        id: profile.id,
+                        history: history !== null,
+                        showsLeftover: () => mounted.current,
+                      },
                       {
                         onSuccess: (result) => {
                           if (result.deleted && result.filesLeft) {
