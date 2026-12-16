@@ -4,14 +4,11 @@
  * or any text from the export. A uuid appears only when it has a uuid's shape.
  * Every list is bounded, and what did not fit is counted.
  */
+import { HISTORY_IMPORT_MEMBERS } from '@puddle/shared';
 import { z } from 'zod';
 
-export const MEMBER_KINDS = [
-  'conversations.json',
-  'projects.json',
-  'projects/*.json',
-  'memories.json',
-] as const;
+/** The members the reader opens, by the fixed names the public report uses (X2). */
+export const MEMBER_KINDS = HISTORY_IMPORT_MEMBERS;
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 

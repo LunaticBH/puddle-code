@@ -136,7 +136,12 @@ remote lease and by the connector.
 - `GET .../history/imports` answers `{running, last}`. `GET .../history/imports/:import` answers
   `{import, report}`, the report strict and bounded, null while the import runs. The report's
   `artifacts` counts `written`, `too_large`, `path_too_long`, `not_written` and `held`, the chats
-  whose new artifacts folder could not be put in place. 400
+  whose new artifacts folder could not be put in place. Its strict `members` says what the export
+  reader met: `conversations_read`, `ended_early` `{part, member, items}`, `wrong_shape`
+  `{part, member}` (1,000 rows shared by the two lists, the rest counted in `omitted`) and
+  `unopened`. A member is only ever one of the fixed `HISTORY_IMPORT_MEMBERS`. An import that read
+  no conversation and found no whole `conversations.json` ends `failed` with
+  `history_import_unreadable`. 400
   `invalid_import` for a malformed id, 404 `not_found` for an unknown one. `DELETE .../history/imports/:import`
   cancels and answers 204, idempotently.
 - WS `history-import` `{profile_id, import}` reports progress, at most four a second per import,

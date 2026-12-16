@@ -259,6 +259,15 @@ export async function runImport(
     }
   }
 
+  if (status === 'completed' && reader && noConversations(reader)) {
+    // Nothing to import: almost always the wrong file or a broken one. The
+    // owner sees it as a failure in the state, the event and the list, without
+    // reading the report. A whole, empty `conversations.json` still completes (X2).
+    status = 'failed';
+    error = 'history_import_unreadable';
+    thrown = new HistoryError('history_import_unreadable');
+  }
+
   progress('finishing');
   // An artifacts folder moved aside and not put back: tried once more now (X1).
   if (store.asideLeft) temporariesLeft += await cleanTemporaries(fs, paths.artifacts);
@@ -328,6 +337,22 @@ export async function runImport(
     manifestRebuilt: rebuilt,
     reportWritten,
   };
+}
+
+/**
+ * Whether the reader met no conversation at all and no part held a whole
+ * `conversations.json` of the right shape: missing, cut before its first
+ * conversation, of the wrong shape or unopened in every part (X2).
+ */
+export function noConversations(reader: ImportReadReport): boolean {
+  if (reader.conversations.read + reader.conversations.skipped > 0) return false;
+  // Lists past their bound cannot say which member they held: assume a whole one.
+  if (reader.problemsOmitted > 0) return false;
+  const members = reader.parts.reduce((sum, part) => sum + part.read.conversations, 0);
+  const faulty = [...reader.endedEarly, ...reader.badMembers].filter(
+    (problem) => problem.member === 'conversations.json',
+  ).length;
+  return members - faulty <= 0;
 }
 
 function codeOf(error: unknown): HistoryErrorCode | null {

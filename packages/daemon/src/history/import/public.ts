@@ -48,7 +48,27 @@ export function publicReport(report: ImportReport): HistoryImportReport {
     artifacts: report.artifacts,
     chats: report.manifest.chats,
     bytes_written: report.bytes_written,
+    members: publicMembers(reader),
   });
+}
+
+/** What the reader met, as the owner may see it: fixed member names and counts (X2). */
+function publicMembers(reader: ImportReport['reader']): HistoryImportReport['members'] {
+  if (!reader) {
+    return { conversations_read: 0, ended_early: [], wrong_shape: [], unopened: 0, omitted: 0 };
+  }
+  const ended = reader.endedEarly.slice(0, HISTORY_REPORT_LIST_LIMIT);
+  const shape = reader.badMembers.slice(0, HISTORY_REPORT_LIST_LIMIT - ended.length);
+  return {
+    conversations_read: reader.conversations.read,
+    ended_early: ended,
+    wrong_shape: shape,
+    unopened: reader.parts.reduce((sum, part) => sum + part.unreadable, 0),
+    omitted:
+      reader.problemsOmitted +
+      (reader.endedEarly.length - ended.length) +
+      (reader.badMembers.length - shape.length),
+  };
 }
 
 /**

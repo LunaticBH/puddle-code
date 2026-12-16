@@ -8,7 +8,8 @@
  * never trusted: the reader counts inflated bytes itself.
  */
 import { closeSync, fstatSync, lstatSync, openSync } from 'node:fs';
-import type { Readable } from 'node:stream';
+import { pipeline, Transform, type Readable } from 'node:stream';
+import { crc32 } from 'node:zlib';
 import yauzl from 'yauzl';
 import { HistoryError } from '../errors.js';
 import type { ImportLimits } from './limits.js';
@@ -180,13 +181,49 @@ export function readable(entry: yauzl.Entry): boolean {
   return !entry.isEncrypted() && (entry.compressionMethod === 0 || entry.compressionMethod === 8);
 }
 
-/** The default opener. Tests inject their own to see what is opened. */
+/**
+ * The default opener. Tests inject their own to see what is opened. The
+ * inflated bytes are checked against the entry's CRC-32 as they pass
+ * (`yauzl` does not check it), and `checksumFailed` says at the stream's end
+ * whether they matched, so the reader can count the member as ended early
+ * after reading all it held (X2).
+ */
 export const openEntry: EntryOpener = (zip, entry) =>
   new Promise((resolve, reject) => {
-    zip.openReadStream(entry, (error, stream) =>
-      error || !stream ? reject(new Error('entry')) : resolve(stream),
-    );
+    zip.openReadStream(entry, (error, stream) => {
+      if (error || !stream) {
+        reject(new Error('entry'));
+        return;
+      }
+      resolve(pipeline(stream, new ChecksumCheck(entry.crc32), () => undefined));
+    });
   });
+
+/** Passes bytes through and notes at the end whether their CRC-32 is `expected`. */
+class ChecksumCheck extends Transform {
+  failed = false;
+  private crc = 0;
+
+  constructor(private readonly expected: number) {
+    super();
+  }
+
+  override _transform(chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
+    this.crc = crc32(chunk, this.crc);
+    this.push(chunk);
+    done();
+  }
+
+  override _flush(done: () => void): void {
+    this.failed = this.crc >>> 0 !== this.expected >>> 0;
+    done();
+  }
+}
+
+/** Whether `stream`, read to its end, failed its entry's checksum. */
+export function checksumFailed(stream: Readable): boolean {
+  return stream instanceof ChecksumCheck && stream.failed;
+}
 
 /** The raw bytes of an entry's name (`decodeStrings: false` gives a Buffer). */
 export function rawName(entry: yauzl.Entry): Buffer {

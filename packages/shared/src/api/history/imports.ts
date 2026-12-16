@@ -5,9 +5,9 @@ import { z } from 'zod';
  * history M5, SPEC §6 "History imports"). Local and SSH only: a remote lease
  * is refused every route here and receives no history event.
  *
- * Nothing in these shapes can hold a title, message text, a host path or an
- * export member name: counts, fixed words, Puddle's own ids and uuid-shaped
- * conversation ids only. Every list is bounded.
+ * Nothing in these shapes can hold a title, message text, a host path or a
+ * name from the export: counts, fixed words, the fixed member names below,
+ * Puddle's own ids and uuid-shaped conversation ids only. Every list is bounded.
  */
 
 /** The application minor the import routes and the deletion guard arrived in. */
@@ -27,6 +27,17 @@ export const HISTORY_IMPORT_LIMITS = {
 
 /** Entries kept in each skipped list of a report. */
 export const HISTORY_REPORT_LIST_LIMIT = 1_000;
+
+/**
+ * The export members the reader opens, by fixed name. `projects/*.json` stands
+ * for every file in the `projects` folder: its own name is never reported.
+ */
+export const HISTORY_IMPORT_MEMBERS = [
+  'conversations.json',
+  'projects.json',
+  'projects/*.json',
+  'memories.json',
+] as const;
 
 /** An import id, made by the daemon: 16 lower-case hex characters. */
 export const historyImportIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
@@ -162,6 +173,28 @@ export const historyImportReportSchema = z
     /** Chats in the archive afterwards. */
     chats: count,
     bytes_written: count,
+    /**
+     * What the export reader met (X2). `conversations_read` counts the
+     * conversations read whole from every part. `ended_early` lists members cut
+     * off or invalid part-way, with the items read before the fault, and
+     * `wrong_shape` members of the wrong shape (a `conversations.json` that is
+     * not an array). The two lists share one bound and `omitted` counts what
+     * did not fit. `unopened` counts members that could not be opened
+     * (encrypted, an unknown compression or a damaged entry header).
+     */
+    members: z
+      .object({
+        conversations_read: count,
+        ended_early: z
+          .array(z.object({ part, member: z.enum(HISTORY_IMPORT_MEMBERS), items: count }).strict())
+          .max(HISTORY_REPORT_LIST_LIMIT),
+        wrong_shape: z
+          .array(z.object({ part, member: z.enum(HISTORY_IMPORT_MEMBERS) }).strict())
+          .max(HISTORY_REPORT_LIST_LIMIT),
+        unopened: count,
+        omitted: count,
+      })
+      .strict(),
   })
   .strict();
 export type HistoryImportReport = z.infer<typeof historyImportReportSchema>;

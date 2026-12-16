@@ -42,6 +42,13 @@ const report = {
   artifacts: { written: 1, too_large: 0, path_too_long: 0, not_written: 0, held: 0 },
   chats: 2,
   bytes_written: 8192,
+  members: {
+    conversations_read: 3,
+    ended_early: [{ part: 1, member: 'conversations.json', items: 3 }],
+    wrong_shape: [{ part: 2, member: 'projects/*.json' }],
+    unopened: 1,
+    omitted: 0,
+  },
 } as const;
 
 describe('history imports (28.77)', () => {
@@ -84,6 +91,23 @@ describe('history imports (28.77)', () => {
         skipped: Array.from({ length: 1_001 }, () => report.skipped[0]),
       }).success,
     ).toBe(false);
+  });
+
+  it('names only the fixed export members in what the reader met (X2)', () => {
+    const members = (value: object) =>
+      historyImportReportSchema.safeParse({ ...report, members: { ...report.members, ...value } })
+        .success;
+    // A member name from the export cannot ride along: only the fixed names pass.
+    expect(members({ wrong_shape: [{ part: 1, member: 'projects/secret.json' }] })).toBe(false);
+    expect(
+      members({ ended_early: [{ part: 1, member: 'memories.json', items: 0, name: 'x' }] }),
+    ).toBe(false);
+    expect(
+      members({ wrong_shape: Array.from({ length: 1_001 }, () => report.members.wrong_shape[0]) }),
+    ).toBe(false);
+    expect(members({ unopened: -1 })).toBe(false);
+    const { members: _members, ...withoutMembers } = report;
+    expect(historyImportReportSchema.safeParse(withoutMembers).success).toBe(false);
   });
 
   it('carries the progress and change events with no session', () => {

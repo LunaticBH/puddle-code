@@ -52,6 +52,7 @@ import { SpoolFile } from './spool.js';
 import type { HoldObserver, Token } from './values.js';
 import {
   checkParts,
+  checksumFailed,
   classifyEntry,
   closeZip,
   openEntry,
@@ -267,7 +268,11 @@ class ExportRead {
           ended = 'cut';
           break;
         }
-        if (next.done) break;
+        if (next.done) {
+          // Every byte was read: a checksum that fails now cuts the member at its end (X2).
+          if (checksumFailed(stream)) ended = 'cut';
+          break;
+        }
         const buffer = next.value;
         this.inflated += buffer.length;
         this.report.inflatedBytes = this.inflated;

@@ -163,6 +163,7 @@ packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/history-archive-routes.test.ts
+packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts

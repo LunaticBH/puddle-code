@@ -3139,7 +3139,12 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
-                                             # running. 400 invalid_import, 404 not_found
+                                             # running. Its `members` says what the reader met: conversations read in all, members cut part-way
+                                             # with the items read, members of the wrong shape (1000 rows shared, the rest counted) and members
+                                             # that could not be opened, named only as conversations.json, projects.json, projects/*.json or
+                                             # memories.json. An entry whose bytes fail its CRC-32 counts as cut at its end. An import that read
+                                             # no conversation and found no whole conversations.json fails with history_import_unreadable. A
+                                             # whole, empty one completes. 400 invalid_import, 404 not_found
            DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next message or write, or the upload at once → 204, idempotent
            GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.78, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a

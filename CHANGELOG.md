@@ -222,6 +222,7 @@ Past releases: see docs/changelogs/.
 - Tell Claude Code and Codex users in the login dialog that a first sign-in closes the window by itself, and how to finish a switch of accounts by hand.
 - Run at most two history worker threads at once whatever the number of profiles: another profile's history work waits for a thread, and an idle one closes early to make room, never a running import.
 - Stop a history import inside the chat being written when it is cancelled, paused, shut down or its profile deleted: the chat's temp file is removed and the chat is left for the next import.
+- Say in each import report what the export reader met (`members`: conversations read, members cut part-way or of the wrong shape, and members that could not be opened), check each member against its CRC-32, and fail an import that read no conversation with `history_import_unreadable` instead of completing it empty.
 
 #### Fixed
 
