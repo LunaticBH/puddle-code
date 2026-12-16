@@ -262,4 +262,33 @@ describe('hostile archive prose', () => {
     // Escaped text may say src=, but no element carries one.
     expect(html).not.toMatch(/<[a-z][^>]*\ssrc=/i);
   });
+
+  it('keeps diagrams and formulas as their source, drawn by nothing', () => {
+    const source = [
+      '```mermaid',
+      'graph TD',
+      '  A-->B',
+      '  click A href "javascript:window.__hostile=5"',
+      '```',
+      '',
+      '```math',
+      '\\href{javascript:alert(1)}{x}',
+      '```',
+      '',
+      'Inline $\\frac{1}{2}$ and display $$x^2$$ stay text.',
+    ].join('\n');
+    const html = chatMarkdownToHtml(source, 'archive', { plain: true });
+    // No Mermaid host for renderMermaidDiagrams to find, and no KaTeX output.
+    expect(html).not.toContain('data-puddle-mermaid');
+    expect(html).not.toMatch(/class="[^"]*katex/);
+    expect(html).not.toMatch(/<svg\b|<math\b/i);
+    // Each fence is an ordinary code block the viewer shows as code.
+    expect(html).toMatch(/<pre><code class="language-mermaid">graph TD/);
+    expect(html).toMatch(/<pre><code class="language-math">/);
+    expect(html).toContain('$\\frac{1}{2}$');
+    // The live chat still draws them.
+    const live = chatMarkdownToHtml(source, 'live');
+    expect(live).toContain('data-puddle-mermaid');
+    expect(live).toMatch(/katex/);
+  });
 });

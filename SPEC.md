@@ -4522,7 +4522,8 @@ at any level is refused.
   pages forward with `from` and back with `before`, keeps at most 600 messages in the DOM and
   holds the reading position when a page is added or dropped. A message number in router state
   (never the URL) opens the chat at that message, once. Prose renders through the chat's Markdown
-  with raw HTML, images and non-http links off. Thinking, tool calls, tool results and other parts
+  with raw HTML, images and non-http links off, and with Mermaid and maths kept as their source
+  in a code block, never drawn or typeset. Thinking, tool calls, tool results and other parts
   start closed in a disclosure. A cut part says how much it shows and offers Show all, which reads
   the rest in ranges of at most 256 KiB, joins the bytes and decodes them once, can be cancelled
   and stops on unmount. A part above 8 MiB is shown to that cap with a line saying so and a

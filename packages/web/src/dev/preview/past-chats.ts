@@ -135,6 +135,9 @@ const HOSTILE = [
   '[run me](javascript:window.__hostile=3)',
   '<iframe src="https://evil.example/frame"></iframe>',
   '```html\n<script>window.__hostile = 4</script><img src="https://evil.example/x.png">\n```',
+  '```mermaid\ngraph TD\n  A-->B\n  click A href "javascript:window.__hostile=5"\n```',
+  '```math\n\\href{javascript:window.__hostile=6}{x}\n```',
+  'Inline $\\frac{1}{2}$ stays text.',
 ].join('\n\n');
 
 function prose(text: string, offset: number) {

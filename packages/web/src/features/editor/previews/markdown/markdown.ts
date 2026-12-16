@@ -9,6 +9,8 @@ import { SOURCE_END_LINE_ATTRIBUTE, SOURCE_LINE_ATTRIBUTE } from '../source-anch
 interface MarkdownEnvironment extends Env {
   mathMacros: MathMacros;
   docId?: string;
+  /** Maths and Mermaid stay their source: fences are code, `$` is text. */
+  plain?: boolean;
 }
 
 function markdownEnvironment(env: Env | undefined): MarkdownEnvironment {
@@ -18,6 +20,7 @@ function markdownEnvironment(env: Env | undefined): MarkdownEnvironment {
 
 /** Claim maths before Markdown escape/emphasis processing can alter its TeX. */
 function mathRule(state: StateInline, silent: boolean): boolean {
+  if (markdownEnvironment(state.env).plain) return false;
   const match = matchMathAt(state.src, state.pos);
   if (!match || state.pos + match.length > state.posMax) return false;
   if (!silent) {
@@ -104,13 +107,14 @@ function createMarkdownParser(policy: MarkdownPolicy = 'editor') {
   parser.renderer.rules.fence = (tokens, index, options, env, renderer) => {
     const token = tokens[index]!;
     const language = token.info.trim().split(/\s+/)[0]?.toLowerCase();
-    if (language === 'mermaid') {
+    const plain = markdownEnvironment(env).plain === true;
+    if (language === 'mermaid' && !plain) {
       token.attrJoin('class', 'mermaid-diagram');
       token.attrSet('data-puddle-mermaid', '');
       const attributes = renderer.renderAttrs(token);
       return `<div${attributes}><pre><code>${parser.utils.escapeHtml(token.content)}</code></pre></div>\n`;
     }
-    if (language !== 'math') {
+    if (language !== 'math' || plain) {
       return defaultFence
         ? defaultFence(tokens, index, options, env, renderer)
         : renderer.renderToken(tokens, index, options);
@@ -204,12 +208,19 @@ export function terminalMarkdownToHtml(
  * Claude's chat text (chat-mode C9, SPEC §8): Markdown with maths and Mermaid,
  * but no raw HTML, no images and only http(s) links, because the transcript
  * is written by a model reading untrusted input. `docId` scopes footnote
- * anchors to one message. The caller still sanitises the result.
+ * anchors to one message. `plain` keeps maths and Mermaid as their source,
+ * for text from an export (the Claude app archive, memory and history M7):
+ * nothing in it is typeset or drawn. The caller still sanitises the result.
  */
-export function chatMarkdownToHtml(text: string, docId?: string): string {
+export function chatMarkdownToHtml(
+  text: string,
+  docId?: string,
+  options: { plain?: boolean } = {},
+): string {
   chatParser ??= createMarkdownParser('chat');
   return chatParser.render(text, {
     mathMacros: {},
     ...(docId ? { docId } : {}),
+    ...(options.plain ? { plain: true } : {}),
   } satisfies MarkdownEnvironment);
 }

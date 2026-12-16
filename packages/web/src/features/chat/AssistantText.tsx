@@ -32,7 +32,8 @@ import { inlinePreviewKind } from './inline-preview';
  *
  * `previews={false}` keeps every fence a code block, for text that is not
  * Claude's live reply (the Claude app archive, memory and history M7): an
- * export's fenced HTML must not run even in the sandboxed frame.
+ * export's fenced HTML must not run even in the sandboxed frame, and its
+ * Mermaid and maths stay their source, never drawn or typeset.
  */
 export function AssistantText({ source, previews = true }: { source: string; previews?: boolean }) {
   // Footnote anchors must be unique in the page, even when two panes show
@@ -46,8 +47,10 @@ export function AssistantText({ source, previews = true }: { source: string; pre
   // The theme is a dependency so a theme change puts the Mermaid sources back
   // before they render again in the new colours.
   const html = useMemo(
-    () => ({ __html: sanitizeMarkdownHtml(chatMarkdownToHtml(source, docId)) }),
-    [source, docId, theme],
+    () => ({
+      __html: sanitizeMarkdownHtml(chatMarkdownToHtml(source, docId, { plain: !previews })),
+    }),
+    [source, docId, theme, previews],
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [codeBlocks, setCodeBlocks] = useState<readonly CodeBlockSlot[]>([]);
@@ -67,11 +70,12 @@ export function AssistantText({ source, previews = true }: { source: string; pre
 
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body) return;
+    // Archive text has no diagrams to draw: its fences are code.
+    if (!body || !previews) return;
     const abort = new AbortController();
     void renderMermaidDiagrams(body, theme, abort.signal);
     return () => abort.abort();
-  }, [html, theme]);
+  }, [html, theme, previews]);
 
   // http(s) links open a new tab (the sanitiser's link rule). A footnote
   // scrolls within the message. Nothing else navigates the app.

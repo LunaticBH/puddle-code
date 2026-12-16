@@ -11,7 +11,8 @@ import { chromium } from '@playwright/test';
 // skipped chats by reason under the damaged-export warning; a 5,000-message chat never holds
 // more than 600 messages in the page; a reveal of message 4,200 opens there; thinking and tool
 // parts start closed; a 5 MiB tool result shows cut and then whole, its three-byte character
-// across a range intact; and hostile prose sends no request and runs nothing. Set
+// across a range intact; and hostile prose sends no request, runs nothing and draws no
+// Mermaid diagram or formula. Set
 // SCREENSHOT_DIR to keep pictures.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -293,9 +294,23 @@ async function tableAndHostile(page, go, outside, tag) {
     scriptLinks: [...document.querySelectorAll('[data-archive-chat] a')].filter((a) =>
       a.getAttribute('href')?.toLowerCase().startsWith('javascript:'),
     ).length,
+    // Mermaid and maths stay their source: nothing is drawn or typeset.
+    drawn: document.querySelectorAll(
+      '[data-archive-chat] [data-chat-prose] svg, [data-archive-chat] .katex',
+    ).length,
+    sources: [...document.querySelectorAll('[data-archive-chat] [data-chat-prose] pre')].filter(
+      (node) => /graph TD|\\href/.test(node.textContent ?? ''),
+    ).length,
   }));
   console.log(`${tag} hostile prose: ${JSON.stringify(ran)}, outside requests ${outside.length}`);
-  assert.deepEqual(ran, { hostile: null, frames: 0, images: 0, scriptLinks: 0 });
+  assert.deepEqual(ran, {
+    hostile: null,
+    frames: 0,
+    images: 0,
+    scriptLinks: 0,
+    drawn: 0,
+    sources: 2,
+  });
   assert.deepEqual(outside, []);
   await shot(page, `archive-chat-hostile-${tag}`);
 }
