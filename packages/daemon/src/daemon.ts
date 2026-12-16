@@ -188,6 +188,8 @@ export interface DaemonOptions {
   onShutdown?: (error?: unknown) => void;
   /** Injected for tests; selects the Windows shutdown order. */
   platform?: NodeJS.Platform;
+  /** Node server options, for tests that shorten its timers. */
+  http?: Pick<import('node:http').ServerOptions, 'requestTimeout' | 'connectionsCheckingInterval'>;
 }
 
 export interface RunningDaemon {
@@ -881,7 +883,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const server: ServerType = createAdaptorServer({
       fetch: app.fetch,
       websocket: { server: wss },
+      serverOptions: opts.http ?? {},
     });
+    // An export upload may arrive for longer than Node's five-minute default
+    // (28.77). headersTimeout still bounds the headers.
+    if ('requestTimeout' in server) server.requestTimeout = 0;
     failedStartup.push(() => {
       wss.close();
       server.close();

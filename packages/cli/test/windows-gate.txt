@@ -63,6 +63,7 @@ packages/cli/test/serve/serve.test.ts
 packages/cli/test/serve/shutdown.test.ts
 packages/cli/test/serve/ssh-bandwidth.test.ts
 packages/cli/test/serve/upload-streaming.test.ts
+packages/cli/test/serve/upload-timeout.test.ts
 packages/cli/test/serve/ws-flow.test.ts
 packages/cli/test/transport/local.test.ts
 packages/cli/test/transport/posix-invariance.test.ts

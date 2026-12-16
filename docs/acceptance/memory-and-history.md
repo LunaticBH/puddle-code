@@ -291,6 +291,10 @@ Runs on 2026-12-16 with this package applied on `b40b16e8`:
 - Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same daemon files with `updates/maintenance/daemon.test.ts`, `host/shutdown/daemon.test.ts`, `host/releases/notes.test.ts` and `session-transcript-route.test.ts`: 30 files, 299 passed. The other importers: 19 files, 126 passed and 5 skipped. CLI 4 files, 38 passed. Connector (new policy, login policy, profiles) 3 files, 8 passed. Web 2 files, 7 passed. `@puddle/shared`: 641 passed, 65 skipped.
 - Browser checks in WSL, headless: `profile-delete.mjs`, `perf-focus.mjs`, `perf-dialogs.mjs` and `shutdown.mjs` pass, then `perf-popups.mjs` last, medians in ms (mount, settle, inner, frames, worst): Settings dialog 62, 106, 173, 16, 33. New agent dialog 30, 93, 0, 17, 17. Layouts popover 16, 101, 151, 17, 17. Host menu 22, 102, 0, 17, 17.
 
+### M5 review fixes (2026-12-16)
+
+- Request timeout. Node's `requestTimeout` (five minutes by default) covers receiving a whole request body, so a slow export upload over SSH got 408 from the gateway or the daemon partway through, and the 128 MiB loopback proof could not see it. Both servers now set `requestTimeout = 0` after creation, and so does the Vite development listener in front of the gateway. `headersTimeout` is unchanged. Both take Node server options from tests (`http`). `packages/cli/test/serve/upload-timeout.test.ts`, 2 tests: with a 150 ms request timeout checked every 25 ms, a profile creation body trickled for about half a second reaches a real daemon whole, directly and through the real gateway (201). Without the fix the direct request was reset and the gateway answered 408.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
@@ -321,7 +325,7 @@ Runs on 2026-12-16 with this package applied on `b40b16e8`:
 - The win32 path limit was tested through the platform parameter on both OSes, not through a real path over 260 characters failing on Windows.
 - Projects and memories in an export are counted by the reader's report but not written (M18 and M19).
 - The service's admission check, progress and end callbacks were tested with injected functions, never through `StorageMonitor` or a WebSocket. The coordinator's events were checked as emitted, not as received over a socket.
-- A real multi-GiB upload over SSH was not run. The gateway streaming proof used 128 MiB on loopback, and the 2 GiB part and 8 GiB total caps were tested with injected caps of 1 and 2 MiB.
+- A real multi-GiB upload over SSH was not run. The gateway streaming proof used 128 MiB on loopback, and the 2 GiB part and 8 GiB total caps were tested with injected caps of 1 and 2 MiB. The request timeout was tested with an injected 150 ms timeout, not with an upload lasting more than five minutes. The Vite listener's setting was not tested.
 - The 507 before the first byte used an injected free-bytes answer, never a real full volume.
 - An older web or CLI client deleting a profile that holds conversations was not run against a 28.77 daemon. Its message was checked by the deletion test only.
 - The purge review's counts ran against synthetic folders, never inside a real purge of a host.

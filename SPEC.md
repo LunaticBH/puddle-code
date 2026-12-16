@@ -3133,6 +3133,8 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # signature is 400 history_import_not_zip. 409 history_import_running, 503 host_maintenance during a
                                              # pause or deletion, 507 storage_full. The import runs outside the request and never holds host
                                              # admission. A failed, cancelled, disconnected or paused upload or import leaves no staging.
+                                             # Neither the daemon, the frontend gateway nor Vite in development limits how long a body takes
+                                             # to arrive (Node's requestTimeout is 0, headersTimeout unchanged): a slow SSH upload is not cut.
            GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while

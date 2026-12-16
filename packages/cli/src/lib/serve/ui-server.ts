@@ -1,6 +1,6 @@
 import { SshBandwidth } from './ssh-bandwidth.js';
 import { randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerOptions } from 'node:http';
 import {
   browserBootstrapSchema,
   frontendRefreshRequestSchema,
@@ -59,6 +59,8 @@ export interface UiServerOptions {
   hostUpdates?: FrontendHostUpdates;
   /** Shut down for the actual local or SSH target only (28.57). */
   shutdown?: FrontendShutdown;
+  /** Node server options, for tests that shorten its timers. */
+  http?: Pick<ServerOptions, 'requestTimeout' | 'connectionsCheckingInterval'>;
 }
 export interface UiServer {
   port: number;
@@ -89,7 +91,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   let proxyOrigin = '';
   let browsers: BrowserAuthority;
   let refreshing: string | null = null;
-  const server = createServer((req, res) => {
+  const server = createServer(opts.http ?? {}, (req, res) => {
     res.setHeader('x-puddle-frontend', nonce);
     // Existing launchers must still be able to verify a replacement frontend.
     res.setHeader('x-puddle-cockpit', nonce);
@@ -223,6 +225,9 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
       else res.destroy();
     });
   });
+  // An export upload of many GiB may take longer than Node's five-minute default
+  // to arrive over SSH (28.77). headersTimeout still bounds the headers.
+  server.requestTimeout = 0;
   server.on('upgrade', (req, socket, head) => {
     if (!browsers) return refuse(socket, 503, 'Unavailable');
     if (req.headers.host === new URL(proxyOrigin).host) {
