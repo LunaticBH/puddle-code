@@ -171,6 +171,7 @@ export function buildApp(deps: AppDeps): Hono {
           profilesDir: api.paths.profilesDir,
           removals: api.removals,
           ...(historyImports ? { historyImports } : {}),
+          ...(api.historyArchive ? { historyArchive: api.historyArchive } : {}),
         }),
       }),
     );

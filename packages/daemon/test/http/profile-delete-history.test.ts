@@ -95,6 +95,12 @@ beforeEach(() => {
         profilesDir: fx.paths.profilesDir,
         removals: fx.stores.removals,
         historyImports: imports,
+        historyArchive: {
+          end: async () => {
+            steps.push('archive-ended');
+            return () => steps.push('archive-released');
+          },
+        },
         // Small walk bounds, so a test can reach them with a few files.
         limits: { store: 12, archive: 12 },
       }),
@@ -183,7 +189,7 @@ describe('deleting a profile that holds conversations', () => {
     });
   });
 
-  it('with history=delete, ends the running import, then the worker, then deletes', async () => {
+  it('with history=delete, ends archive reads, the running import, then the worker, then deletes', async () => {
     catalogue('conversation-one');
     const started = historyImportSchema.parse(
       await (
@@ -203,7 +209,13 @@ describe('deleting a profile that holds conversations', () => {
     };
     const reply = await remove('?history=delete');
     expect(reply.status).toBe(204);
-    expect(steps).toEqual(['import-cancelled', 'worker-drained', 'rows-deleted:folder-present']);
+    expect(steps).toEqual([
+      'archive-ended',
+      'import-cancelled',
+      'worker-drained',
+      'rows-deleted:folder-present',
+      'archive-released',
+    ]);
     expect(existsSync(profileDir())).toBe(false);
     expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
     expect(imports.busy(fx.ids.profile)).toBe(false);
@@ -221,7 +233,7 @@ describe('the refusals that came before', () => {
     const reply = await remove();
     expect(reply.status).toBe(204);
     expect(existsSync(profileDir())).toBe(false);
-    expect(steps).toEqual(['worker-drained']);
+    expect(steps).toEqual(['archive-ended', 'worker-drained', 'archive-released']);
   });
 
   it('answers 404 for an unknown profile and 409 profile_in_use before the history check', async () => {

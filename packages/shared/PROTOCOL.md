@@ -78,7 +78,9 @@ Application **28.78** (memory and history M6) adds reads of the Claude app archi
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote
 lease and the connector has no row for them. Schemas are in `api/history/archive.ts`. A chat
 uuid that is not a lower-case uuid is 400 `invalid_chat` on every route, and a chat not in the
-archive is 404 `not_found`. Messages are fixed sentences, never a title, text or path.
+archive is 404 `not_found`. While the profile is being deleted every route here answers 503
+`host_maintenance` and an artifact download in progress is ended. Messages are fixed sentences,
+never a title, text or path.
 
 - `GET /api/profiles/:id/history/archive?cursor=&q=&limit=` answers a page of at most 200 chats,
   newest first by updated, then created, then uuid, with `total`, `matched` and an opaque `next`

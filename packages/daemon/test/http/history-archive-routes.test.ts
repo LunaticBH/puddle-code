@@ -22,6 +22,7 @@ import { ApiError } from '../../src/http/errors.js';
 import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 import { historyArchiveRoutes } from '../../src/http/routes/history/archive.js';
 import { HistoryArchive, HISTORY_READ_WAIT_MS } from '../../src/history/archive/service.js';
+import { HistoryError } from '../../src/history/errors.js';
 import type { HistoryWorkers } from '../../src/history/worker/pool.js';
 import {
   antArtifactTag,
@@ -488,6 +489,66 @@ describe('the history worker', () => {
     expect((await r.get(`/archive/${UUID}`)).status).toBe(200);
     expect((await r.get('/archive')).status).toBe(200);
     expect(r.clock.pending()).toBe(0);
+  });
+
+  it('ends the reads of a profile before its folder goes: streams, queued rebuilds, new reads', async () => {
+    world = archiveWorld();
+    await world.importExport({
+      conversations: [
+        conversation({
+          uuid: UUID,
+          name: 'TITLE-MARKER ended',
+          created_at: timeAt(0),
+          updated_at: timeAt(1),
+          chat_messages: [
+            human(1, [textBlock('TEXT-MARKER one')]),
+            assistant(2, [
+              textBlock(antArtifactTag({ identifier: 'a', title: 'A', type: 'text/html' }, 'x')),
+            ]),
+          ],
+        }),
+      ],
+    });
+    const pool = harness.pool();
+    const r = routes(world, pool);
+    // An artifact download the client never reads holds its file open.
+    const download = await r.get(`/archive/${UUID}/artifacts/1`);
+    expect(download.status).toBe(200);
+    const reader = download.body!.getReader();
+    // A page whose rebuild waits behind a long task in the worker.
+    const blocker = new AbortController();
+    let started!: () => void;
+    const holding = pool
+      .run(
+        PROFILE,
+        untilCancelledContract,
+        {},
+        {
+          signal: blocker.signal,
+          onProgress: () => started(),
+        },
+      )
+      .catch((error: unknown) => error);
+    await new Promise<void>((resolve) => (started = resolve));
+    rmSync(offsetsOf(world));
+    const waiting = r.archive.page(PROFILE, UUID, {}).catch((error: unknown) => error);
+    while (r.clock.pending() < 1) await settle(1);
+    const release = await r.archive.end(PROFILE);
+    // The stream is ended, the queued rebuild withdrawn, and nothing was written.
+    await expect(reader.read()).rejects.toBeInstanceOf(HistoryError);
+    expect(((await waiting) as HistoryError).code).toBe('history_worker_draining');
+    expect(r.clock.pending()).toBe(0);
+    expect(existsSync(offsetsOf(world))).toBe(false);
+    // New reads of the profile are refused until the release.
+    for (const path of [`/archive/${UUID}`, '/archive', `/archive/${UUID}/artifacts/1`]) {
+      const refused = await r.get(path);
+      expect(refused.status, path).toBe(503);
+      expect(await code(refused)).toBe('host_maintenance');
+    }
+    release();
+    blocker.abort();
+    await holding;
+    expect((await r.get(`/archive/${UUID}`)).status).toBe(200);
   });
 
   it('keeps the daemon thread within the event-loop delay gate while it lists and pages', async (context) => {

@@ -10,7 +10,12 @@
  * never left hanging. Once the worker has started it, it runs to the end.
  *
  * Nothing here holds a timer, watcher or cache past its request: the only
- * timer is that wait, cleared when the request starts or ends.
+ * timer is that wait, cleared when the request starts or ends. An artifact
+ * stream outlives its request and holds its file until it ends.
+ *
+ * Profile deletion calls `end` first: it refuses the profile's new reads,
+ * withdraws queued worker waits, ends artifact streams and waits for the
+ * reads in flight, so no handle or rebuild is left in the folder it removes.
  */
 import {
   HISTORY_ARCHIVE_LIMITS,
@@ -35,6 +40,7 @@ import {
   listArtifactFolder,
   openArchiveText,
   TEXT_CHUNK_BYTES,
+  type ArchiveTextFile,
   type TextReaderOptions,
 } from './text-reader.js';
 
@@ -57,8 +63,18 @@ export interface ArtifactBody {
   body: ReadableStream<Uint8Array>;
 }
 
+/** A profile's reads in flight, and how to stop the ones that can be stopped. */
+interface ProfileReads {
+  pending: Set<Promise<unknown>>;
+  /** Withdraw a queued worker wait, or end an artifact stream. */
+  stops: Set<() => void>;
+}
+
 export class HistoryArchive {
   private readonly clock: HistoryClock;
+  private readonly reads = new Map<string, ProfileReads>();
+  /** Profiles being deleted: their reads are refused until the release. */
+  private readonly ending = new Set<string>();
 
   constructor(private readonly options: HistoryArchiveOptions) {
     this.clock = options.clock ?? realHistoryClock;
@@ -68,33 +84,91 @@ export class HistoryArchive {
     return historyPaths(this.options.profilesDir, profile);
   }
 
+  private readsOf(profile: string): ProfileReads {
+    let reads = this.reads.get(profile);
+    if (!reads) {
+      reads = { pending: new Set(), stops: new Set() };
+      this.reads.set(profile, reads);
+    }
+    return reads;
+  }
+
+  /** Holds `promise` as one of `profile`'s reads until it settles. */
+  private hold(profile: string, promise: Promise<unknown>): void {
+    const reads = this.readsOf(profile);
+    reads.pending.add(promise);
+    const done = () => {
+      reads.pending.delete(promise);
+      if (reads.pending.size === 0 && reads.stops.size === 0) this.reads.delete(profile);
+    };
+    promise.then(done, done);
+  }
+
+  /** Runs one read of `profile`, refused while the profile is being deleted. */
+  private admit<T>(profile: string, work: () => Promise<T>): Promise<T> {
+    if (this.ending.has(profile))
+      return Promise.reject(new HistoryError('history_worker_draining'));
+    const promise = work();
+    this.hold(profile, promise);
+    return promise;
+  }
+
+  /**
+   * Ends `profile`'s reads before its folder is removed, because an open
+   * handle blocks that removal on Windows and a rebuild would write into it.
+   * New reads are refused, queued worker waits are withdrawn, artifact
+   * streams are ended and their files closed, and it resolves once every
+   * read in flight has settled. Reads are refused until the returned release.
+   */
+  async end(profile: string): Promise<() => void> {
+    this.ending.add(profile);
+    const reads = this.reads.get(profile);
+    if (reads) {
+      for (const stop of [...reads.stops]) stop();
+      await Promise.allSettled([...reads.pending]);
+    }
+    return () => this.ending.delete(profile);
+  }
+
   /** Runs a worker task, withdrawing it with `history_busy` if it waits too long to start. */
   private queued<I, O>(profile: string, contract: HistoryTaskContract<I, O, never>, input: I) {
+    if (this.ending.has(profile))
+      return Promise.reject(new HistoryError('history_worker_draining'));
+    const reads = this.readsOf(profile);
     return new Promise<O>((resolve, reject) => {
       const controller = new AbortController();
       let settled = false;
-      const timer = this.clock.setTimeout(() => {
+      const finish = (outcome: () => void) => {
+        stop();
+        reads.stops.delete(withdraw);
         if (settled) return;
         settled = true;
+        outcome();
+      };
+      const withdraw = () => {
+        // Only a request still waiting can be withdrawn. One the worker took runs to its end.
+        if (started) return;
+        finish(() => reject(new HistoryError('history_worker_draining')));
         controller.abort();
-        reject(new HistoryError('history_busy'));
+      };
+      let started = false;
+      const timer = this.clock.setTimeout(() => {
+        finish(() => reject(new HistoryError('history_busy')));
+        controller.abort();
       }, this.options.waitMs ?? HISTORY_READ_WAIT_MS);
       const stop = () => this.clock.clearTimeout(timer);
+      reads.stops.add(withdraw);
       this.options.workers
-        .run(profile, contract, input, { signal: controller.signal, onStart: stop })
+        .run(profile, contract, input, {
+          signal: controller.signal,
+          onStart: () => {
+            started = true;
+            stop();
+          },
+        })
         .then(
-          (value) => {
-            stop();
-            if (settled) return;
-            settled = true;
-            resolve(value);
-          },
-          (error: unknown) => {
-            stop();
-            if (settled) return;
-            settled = true;
-            reject(error);
-          },
+          (value) => finish(() => resolve(value)),
+          (error: unknown) => finish(() => reject(error)),
         );
     });
   }
@@ -113,78 +187,121 @@ export class HistoryArchive {
     };
   }
 
-  async list(
+  list(
     profile: string,
     query: { cursor?: string; q?: string; limit?: number },
   ): Promise<HistoryArchiveListResponse> {
-    // Staging a crash left goes now, unawaited: a failure there never fails the list.
-    if (this.options.removeStale) {
-      this.options.removeStale(profile).catch(() => undefined);
-    }
-    // Checks the profile id here, before the worker is asked.
-    this.paths(profile);
-    const reply = await this.queued(profile, archiveListContract, {
-      profilesDir: this.options.profilesDir,
-      profile,
-      now: (this.options.now ?? Date.now)(),
-      cursor: query.cursor ?? null,
-      q: query.q ?? null,
-      limit: query.limit ?? HISTORY_ARCHIVE_LIMITS.listChats,
+    return this.admit(profile, async () => {
+      // Staging a crash left goes now, unawaited: a failure there never fails the list.
+      if (this.options.removeStale) {
+        this.options.removeStale(profile).catch(() => undefined);
+      }
+      // Checks the profile id here, before the worker is asked.
+      this.paths(profile);
+      const reply = await this.queued(profile, archiveListContract, {
+        profilesDir: this.options.profilesDir,
+        profile,
+        now: (this.options.now ?? Date.now)(),
+        cursor: query.cursor ?? null,
+        q: query.q ?? null,
+        limit: query.limit ?? HISTORY_ARCHIVE_LIMITS.listChats,
+      });
+      const parsed = historyArchiveListResponseSchema.safeParse(reply);
+      if (!parsed.success) throw new HistoryError('history_worker_bad_message');
+      return parsed.data;
     });
-    const parsed = historyArchiveListResponseSchema.safeParse(reply);
-    if (!parsed.success) throw new HistoryError('history_worker_bad_message');
-    return parsed.data;
   }
 
   page(profile: string, uuid: string, query: PageQuery): Promise<HistoryArchivePage> {
-    return readPage(this.readDeps(profile), uuid, query);
+    return this.admit(profile, () => readPage(this.readDeps(profile), uuid, query));
   }
 
   block(profile: string, uuid: string, offset: number, length: number): Promise<ArchiveBlock> {
-    return readBlock(this.readDeps(profile), uuid, offset, length);
+    return this.admit(profile, () => readBlock(this.readDeps(profile), uuid, offset, length));
   }
 
   /**
    * Recovered artifact `n` of chat `uuid`, found by listing the chat's
    * artifact folder for the name starting `<n>-`, and streamed in pieces.
+   * The body outlives its request, so the stream itself is held as one of
+   * the profile's reads until it closes, and `end` closes it.
    */
-  async artifact(profile: string, uuid: string, n: number): Promise<ArtifactBody> {
-    const paths = this.paths(profile);
-    const text = this.options.text ?? {};
-    // The chat itself must be in the archive, through the same guard.
-    const chat = await openArchiveText(paths, { kind: 'chat', uuid }, text);
-    await chat.close();
-    const prefix = `${n}-`;
-    const name = (await listArtifactFolder(paths, uuid, text))
-      .filter((entry) => entry.startsWith(prefix))
-      .sort()[0];
-    if (name === undefined) throw new HistoryError('history_archive_missing');
-    const file = await openArchiveText(paths, { kind: 'artifact', uuid, name }, text);
-    if (file.size > HISTORY_ARCHIVE_LIMITS.artifactBytes) {
+  artifact(profile: string, uuid: string, n: number): Promise<ArtifactBody> {
+    return this.admit(profile, async () => {
+      const paths = this.paths(profile);
+      const text = this.options.text ?? {};
+      // The chat itself must be in the archive, through the same guard.
+      const chat = await openArchiveText(paths, { kind: 'chat', uuid }, text);
+      await chat.close();
+      const prefix = `${n}-`;
+      const name = (await listArtifactFolder(paths, uuid, text))
+        .filter((entry) => entry.startsWith(prefix))
+        .sort()[0];
+      if (name === undefined) throw new HistoryError('history_archive_missing');
+      const file = await openArchiveText(paths, { kind: 'artifact', uuid, name }, text);
+      if (file.size > HISTORY_ARCHIVE_LIMITS.artifactBytes) {
+        await file.close();
+        throw new HistoryError('history_artifact_too_large');
+      }
+      if (this.ending.has(profile)) {
+        await file.close();
+        throw new HistoryError('history_worker_draining');
+      }
+      return { size: file.size, body: this.stream(profile, file) };
+    });
+  }
+
+  private stream(profile: string, file: ArchiveTextFile): ReadableStream<Uint8Array> {
+    const reads = this.readsOf(profile);
+    let finished = false;
+    let closed!: () => void;
+    const done = new Promise<void>((resolve) => (closed = resolve));
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const finish = async () => {
+      if (finished) return;
+      finished = true;
+      reads.stops.delete(stop);
       await file.close();
-      throw new HistoryError('history_artifact_too_large');
-    }
+      closed();
+    };
+    const stop = () => {
+      if (finished) return;
+      void finish().then(() => {
+        try {
+          controller.error(new HistoryError('history_worker_draining'));
+        } catch {
+          // Already closed or errored.
+        }
+      });
+    };
+    reads.stops.add(stop);
+    this.hold(profile, done);
     let position = 0;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
+    return new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+      async pull(c) {
+        if (finished) return;
         try {
           if (position >= file.size) {
-            await file.close();
-            controller.close();
+            await finish();
+            c.close();
             return;
           }
           const bytes = await file.read(position, Math.min(TEXT_CHUNK_BYTES, file.size - position));
+          if (finished) return;
           position += bytes.length;
-          controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+          c.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
         } catch (error) {
-          await file.close();
-          controller.error(error);
+          const ended = finished;
+          await finish();
+          if (!ended) c.error(error);
         }
       },
       async cancel() {
-        await file.close();
+        await finish();
       },
     });
-    return { size: file.size, body };
   }
 }

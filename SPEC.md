@@ -4375,13 +4375,17 @@ at any level is refused.
   worker. Messages are split into parts by the writer's own fence rules only. The block route
   serves a fence's raw bytes and prose with the archive's escape removed line by line (decided
   from each line's start in the file), and the client joins ranges before decoding. Text inside JSON is cut at a
-  character boundary. Reads hold request admission, so the update pause drains them, and
-  superseded copies are counted but never read.
+  character boundary. List, page and block reads hold request admission, so the update pause
+  drains them. An artifact download streams after its request has returned, so it does not
+  hold admission: it holds only its file, until it ends. Superseded copies are counted but never
+  read.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same
-  dialog. With the confirmation the daemon cancels the profile's import and waits for it, drains
-  the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
+  dialog. With the confirmation the daemon ends the profile's archive reads (new ones answer 503
+  `host_maintenance`, a read waiting for the worker is withdrawn, artifact downloads are ended
+  and their files closed, and reads in flight are awaited), cancels the profile's import and
+  waits for it, drains the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
   chat count, or a bounded count of chat file names. A walk that stops at its bound makes the
   counts a floor, and the message and the dialog say "at least".
