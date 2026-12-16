@@ -108,3 +108,43 @@ export const importContract = defineContract({
     })
     .strict(),
 });
+
+const profileInput = {
+  profilesDir: path,
+  profile: z.string().regex(/^[0-9a-f]{10}$/),
+};
+const archiveUuid = z
+  .string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+/**
+ * Rebuilds one chat's offsets file with a marker scan (M6). The reader on the
+ * daemon's thread asks for it when the file is missing or stale.
+ */
+export const archiveOffsetsContract = defineContract({
+  name: 'archive-offsets',
+  input: z.object({ ...profileInput, uuid: archiveUuid }).strict(),
+  output: z.object({ messages: count, bytes: count }).strict(),
+  progress: z.never(),
+});
+
+/**
+ * One page of the archive's chat list (M6). The reply is checked here only for
+ * its outline, so the worker never loads the protocol package's schemas at
+ * start. The daemon's thread checks it whole with the public schema before
+ * anything is sent.
+ */
+export const archiveListContract = defineContract({
+  name: 'archive-list',
+  input: z
+    .object({
+      ...profileInput,
+      now: z.number().int().nonnegative(),
+      cursor: z.string().max(512).nullable(),
+      q: z.string().min(1).max(200).nullable(),
+      limit: z.number().int().min(1).max(200),
+    })
+    .strict(),
+  output: z.object({ chats: z.array(z.unknown()).max(200) }).passthrough(),
+  progress: z.never(),
+});

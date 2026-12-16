@@ -39,6 +39,25 @@ it('refuses every history import route in every method', () => {
     expect(request('GET', path).path).toBe(path);
 });
 
+it('refuses every archive read route in every method', () => {
+  // Archive reads (application 28.78, memory and history M6) have no row either.
+  const chat = '00000000-0000-4000-8000-000000000001';
+  const base = '/api/profiles/a1b2c3d4e5/history/archive';
+  for (const path of [
+    base,
+    `${base}?q=plan&cursor=abc&limit=5`,
+    `${base}/${chat}`,
+    `${base}/${chat}?from=40&limit=10`,
+    `${base}/${chat}/block?offset=0&length=10`,
+    `${base}/${chat}/artifacts/1`,
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+});
+
 it('drops both history events', () => {
   expect(permittedEvent({ t: 'history-changed', profile_id: 'a1b2c3d4e5' })).toBeNull();
   expect(

@@ -68,6 +68,8 @@ import type { TranscriptService } from '../sessions/transcript/service.js';
 import type { HistoryImports } from '../history/import/coordinator.js';
 import { profileDeletionHistory } from '../history/deletion.js';
 import { historyImportRoutes } from './routes/history/imports.js';
+import { historyArchiveRoutes } from './routes/history/archive.js';
+import type { HistoryArchive } from '../history/archive/service.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -108,6 +110,8 @@ export interface AppDeps {
     transcripts: TranscriptService;
     /** Claude app export imports and the deletion guard's history work (28.77). */
     historyImports?: HistoryImports;
+    /** Reads of the Claude app archive (28.78). */
+    historyArchive?: HistoryArchive;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -171,6 +175,9 @@ export function buildApp(deps: AppDeps): Hono {
       }),
     );
     if (historyImports) app.route('/api/profiles', historyImportRoutes({ ...api, historyImports }));
+    const historyArchive = api.historyArchive;
+    if (historyArchive)
+      app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
     app.route('/api/profiles', parityRoutes(api));
     const gateway = deps.ws?.gateway;
     app.route(

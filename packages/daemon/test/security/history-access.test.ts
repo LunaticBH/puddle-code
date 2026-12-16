@@ -78,6 +78,29 @@ it('denies every import route in every method to a remote lease of the same prof
   expect(f.reached).toHaveLength(2);
 });
 
+it('denies every archive read route in every method to a remote lease of the same profile', async () => {
+  // Archive reads (application 28.78, memory and history M6) stay local/SSH too.
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const chat = '00000000-0000-4000-8000-000000000001';
+  const base = `/api/profiles/${f.profile.id}/history/archive`;
+  const paths = [
+    base,
+    `${base}?q=plan&limit=5`,
+    `${base}/${chat}`,
+    `${base}/${chat}?from=40`,
+    `${base}/${chat}/block?offset=0&length=10`,
+    `${base}/${chat}/artifacts/1`,
+  ];
+  for (const path of paths)
+    for (const method of METHODS)
+      expect((await f.request(method, path, remote)).status, `${method} ${path}`).toBe(403);
+  expect(f.reached).toEqual([]);
+  const local = f.authority.create().token;
+  for (const path of paths) expect((await f.request('GET', path, local)).status).toBe(200);
+  expect(f.reached).toHaveLength(paths.length);
+});
+
 it('sends a remote lease neither history event, even for its own profile', () => {
   const f = fixture();
   const access = new ProfileAccess(f.stores);

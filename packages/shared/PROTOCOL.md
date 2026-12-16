@@ -74,6 +74,35 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.78** (memory and history M6) adds reads of the Claude app archive. Purely
+additive. Local/SSH only: the profile access middleware refuses every path below for a remote
+lease and the connector has no row for them. Schemas are in `api/history/archive.ts`. A chat
+uuid that is not a lower-case uuid is 400 `invalid_chat` on every route, and a chat not in the
+archive is 404 `not_found`. Messages are fixed sentences, never a title, text or path.
+
+- `GET /api/profiles/:id/history/archive?cursor=&q=&limit=` answers a page of at most 200 chats,
+  newest first by updated, then created, then uuid, with `total`, `matched` and an opaque `next`
+  cursor. `q` (1 to 200 characters) is a case-insensitive substring of the title, matched as plain
+  text on the server. Each chat carries uuid, title (cut at 1000 characters, `title_cut`), dates,
+  message and artifact counts, account, continued projects (at most 50) and its count of
+  superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt and that
+  account ids and continued projects were lost. 400 `invalid_query` or `invalid_range` (a cursor
+  this archive never gave), 409 `history_archive_newer`, 503 `history_busy` when the worker stays
+  busy for two seconds.
+- `GET .../archive/:uuid?from=&limit=` answers the chat's header (front matter and artifact
+  table, at most 1000 entries) and up to 100 messages from message `from`, at most 256 KiB. Each
+  message is typed parts: `prose`, `thinking`, `tool-call`, `tool-result`, `attachment` and
+  `unknown`, each with its file `offset` and `length` and the bytes `shown`. A fenced part over
+  64 KiB is cut at a character boundary. 503 `history_archive_changed` when the file changed
+  while read, `history_busy` as above.
+- `GET .../archive/:uuid/block?offset=&length=` answers at most 256 KiB of raw bytes as
+  `application/octet-stream`, only inside one part (a fence's content or a prose run), checked
+  against the file. The client joins ranges before decoding. 400 `invalid_range` otherwise.
+- `GET .../archive/:uuid/artifacts/:n` streams recovered artifact `n` (a positive decimal without
+  leading zeros, else 400 `invalid_artifact`) as `text/plain; charset=utf-8`, at most 16 MiB (413
+  `artifact_too_large`), as an attachment with `nosniff`, `default-src 'none'; sandbox`,
+  `no-store` and `no-referrer`.
+
 Application **28.77** (memory and history M5) adds Claude app export imports and the profile
 deletion guard. Local/SSH only: the profile access middleware refuses every path below for a
 remote lease, the connector has no row for them, and both new WS messages are dropped for every

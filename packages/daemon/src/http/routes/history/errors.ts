@@ -37,6 +37,23 @@ const MAPPED: Partial<Record<HistoryErrorCode, [number, string, string]>> = {
     'history_path_unsafe',
     "A link or a file stands where the profile's history folder goes",
   ],
+  history_archive_newer: [
+    409,
+    'history_archive_newer',
+    'The archive was written by a newer Puddle. Update Puddle to read it.',
+  ],
+  history_archive_missing: [404, 'not_found', 'No such archived chat or artifact'],
+  history_archive_changed: [
+    503,
+    'history_archive_changed',
+    'The archived chat changed while it was read. Try again.',
+  ],
+  history_range_invalid: [400, 'invalid_range', 'The range or cursor is not one this archive gave'],
+  history_artifact_too_large: [
+    413,
+    'artifact_too_large',
+    'The artifact is larger than 16 MiB. It stays in the chat file.',
+  ],
 };
 
 /** An `ApiError` for a history error. Anything else passes unchanged. */

@@ -3141,6 +3141,20 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
                                              # running. 400 invalid_import, 404 not_found
            DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next conversation boundary, or the upload at once → 204, idempotent
+           GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.78, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
+                                             # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
+                                             # case-insensitive plain substring of the title, matched here. A missing manifest is rebuilt and a
+                                             # corrupt one kept beside, `rebuilt` naming what was lost. 409 history_archive_newer, 400
+                                             # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import.
+           GET  /api/profiles/:id/history/archive/:uuid?from=&limit= # 28.78, local/SSH: {chat (header), total, first, last, messages}. At most
+                                             # 100 messages and 256 KiB, each typed parts (prose, thinking, tool-call, tool-result, attachment,
+                                             # unknown) with offset, length and shown. Fences over 64 KiB are cut. Found at the .offsets records,
+                                             # each checked against its marker. Stale offsets are rebuilt in the worker. 400 invalid_chat, 404.
+           GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB of raw bytes inside one part,
+                                             # application/octet-stream, as a download with nosniff. 400 invalid_range otherwise.
+           GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # 28.78, local/SSH: recovered artifact n as text/plain, at most 16 MiB
+                                             # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
+                                             # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
 Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.60: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
@@ -4342,6 +4356,19 @@ at any level is refused.
   boundary, and waits for their staging to go, in the first pause phase beside request admission.
   Only the update pause includes imports: release collection's pause leaves them running.
   Shutdown closes imports and every history worker before application writers are released.
+- **Reading (28.78).** Local and SSH only, through the archive routes in §6. The chat list and an
+  offsets rebuild run in the profile's history worker. A read waits at most two seconds for a
+  worker an import holds, then answers `history_busy` and is withdrawn. Page, block and artifact
+  reads run on the daemon's thread through one guarded text reader
+  (`history/archive/text-reader.ts`): each folder from the profiles folder down and the file are
+  checked with lstat, the real path must be the expected one, and the open handle must keep the
+  same device and inode, so a link or junction anywhere is refused without naming a path. Reads
+  are 64 KiB chunks, at most 8 MiB a call. A message is found at its `.offsets` record and its
+  marker line must match the record's number and uuid, else the offsets are rebuilt once in the
+  worker. Messages are split into parts by the writer's own fence rules only. The block route
+  serves raw bytes and the client joins ranges before decoding. Text inside JSON is cut at a
+  character boundary. Reads hold request admission, so the update pause drains them, and
+  superseded copies are counted but never read.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

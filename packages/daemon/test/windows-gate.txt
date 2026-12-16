@@ -104,9 +104,11 @@ packages/daemon/test/history/archive/digest.test.ts
 packages/daemon/test/history/archive/fences.test.ts
 packages/daemon/test/history/archive/forgery.test.ts
 packages/daemon/test/history/archive/format.test.ts
+packages/daemon/test/history/archive/reader.test.ts
 packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
 packages/daemon/test/history/archive/store.test.ts
+packages/daemon/test/history/archive/text-reader.test.ts
 packages/daemon/test/history/import/events.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
@@ -151,6 +153,7 @@ packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
+packages/daemon/test/http/history-archive-routes.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts

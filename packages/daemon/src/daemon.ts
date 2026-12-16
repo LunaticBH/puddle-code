@@ -92,6 +92,7 @@ import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
 import { HistoryWorkers } from './history/worker/pool.js';
+import { HistoryArchive } from './history/archive/service.js';
 import { HistoryImports } from './history/import/coordinator.js';
 import { CRITICAL_BYTES } from './storage/inspect.js';
 import { HostBackgroundTasks } from './host/lifecycle/background.js';
@@ -837,12 +838,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       emit: (event) => gateway.historyEvent(event),
     });
     failedStartup.push(() => historyImports.close());
+    // Archive reads (28.78): pages run here, the list and offsets rebuilds in the same worker.
+    const historyArchive = new HistoryArchive({
+      profilesDir: paths.profilesDir,
+      workers: historyWorkers,
+      removeStale: (profile) => historyImports.service.removeStale(profile),
+    });
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
       admission,
       api: {
         historyImports,
+        historyArchive,
         storage,
         paths,
         profiles,

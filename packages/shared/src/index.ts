@@ -14,6 +14,7 @@ export * from './api/fs.js';
 export * from './api/connection/host.js';
 export * from './api/profiles.js';
 export * from './api/artifacts.js';
+export * from './api/history/archive.js';
 export * from './api/history/imports.js';
 export * from './api/agents/accounts.js';
 export * from './api/agents/agents.js';

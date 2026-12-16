@@ -1,0 +1,408 @@
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { HistoryArchiveMessage, HistoryArchivePage } from '@puddle/shared';
+import { HISTORY_ARCHIVE_LIMITS } from '@puddle/shared';
+import { HEADER_BYTES } from '../../../src/history/archive/header.js';
+import { offsetsHeader, offsetsRecord } from '../../../src/history/archive/offsets.js';
+import { readBlock, readPage } from '../../../src/history/archive/reader.js';
+import { HistoryError } from '../../../src/history/errors.js';
+import type { JsonObject, JsonValue } from '../../../src/history/archive/model.js';
+import {
+  assistant,
+  attachment,
+  conversation,
+  human,
+  textBlock,
+  thinkingBlock,
+  timeAt,
+  toolResultBlock,
+  toolUseBlock,
+  uuidFor,
+} from '../../helpers/claude-export.js';
+import { archiveWorld, type ArchiveWorld } from '../../helpers/history-archive.js';
+import { countingFs, fileBytes, readDeps } from '../../helpers/history-reader.js';
+
+/**
+ * Pages of an archived chat (memory and history M6). Every archive is written
+ * by M4's real import of a synthetic export, and every expectation is what
+ * the writer was given.
+ */
+let world: ArchiveWorld | undefined;
+afterEach(() => {
+  world?.dispose();
+  world = undefined;
+});
+
+interface Expected {
+  type: string;
+  name: string | null;
+  text?: string;
+  json?: JsonValue;
+}
+
+const UUID = uuidFor(1);
+
+/** Message `i` of the mixed chat, and the parts it must read back as. */
+function mixedMessage(i: number): { message: JsonObject; parts: Expected[] } {
+  const id = 10_000 + i;
+  const blocks: JsonValue[] = [];
+  const parts: Expected[] = [];
+  const prose = (text: string) => {
+    const last = parts.at(-1);
+    if (last?.type === 'prose') last.text = `${last.text}\n\n${text}`;
+    else parts.push({ type: 'prose', name: null, text });
+  };
+  const text =
+    i % 13 === 0
+      ? `Message ${i}\n<!-- puddle:m 7 human -->\n\\<!-- puddle:m 3 -->\n\`\`\`\`thinking\nnot a fence\n\`\`\`\`\nend`
+      : i % 17 === 0
+        ? `Code ${i}:\n\n\`\`\`js\nconst x = ${i};\n\`\`\``
+        : `Message ${i} says héllo €`;
+  blocks.push(textBlock(text));
+  prose(text);
+  if (i % 3 === 0) {
+    const thought = `thinking ${i}\n\`\`\`tool-result inner\nnested ${i}\n\`\`\``;
+    blocks.push(thinkingBlock(thought));
+    parts.push({ type: 'thinking', name: null, text: thought });
+  }
+  if (i % 5 === 0) {
+    const input = { query: `q ${i}`, depth: i };
+    blocks.push(toolUseBlock('search', input, `tool-${i}`));
+    parts.push({ type: 'tool-call', name: 'search', json: input });
+    const result = `result ${i}\n<!-- puddle:m ${i + 1} assistant -->`;
+    blocks.push(toolResultBlock(result, { toolUseId: `tool-${i}` }));
+    parts.push({ type: 'tool-result', name: 'search', text: result });
+  }
+  if (i % 11 === 0) {
+    const block = { type: 'mystery', value: i };
+    blocks.push(block);
+    parts.push({ type: 'unknown', name: 'mystery', json: block });
+  }
+  const attachments: JsonObject[] = [];
+  if (i % 7 === 0) {
+    attachments.push(
+      attachment({ file_name: `notes-${i}.txt`, file_size: 12, extracted_content: `notes ${i}` }),
+    );
+    prose(`Attachment: notes-${i}.txt, 12 bytes`);
+    parts.push({ type: 'attachment', name: `notes-${i}.txt`, text: `notes ${i}` });
+  }
+  const make = i % 2 === 0 ? human : assistant;
+  return { message: make(id, blocks, attachments.length ? { attachments } : {}), parts };
+}
+
+function partsOf(message: HistoryArchiveMessage): Expected[] {
+  return message.parts.map((part) =>
+    part.type === 'tool-call' || part.type === 'unknown'
+      ? { type: part.type, name: part.name, json: JSON.parse(part.text) as JsonValue }
+      : { type: part.type, name: part.name, text: part.text },
+  );
+}
+
+async function importChat(messages: JsonValue[], title = 'Mixed chat'): Promise<ArchiveWorld> {
+  world = archiveWorld();
+  await world.importExport({
+    conversations: [
+      conversation({
+        uuid: UUID,
+        name: title,
+        created_at: timeAt(0),
+        updated_at: timeAt(1),
+        chat_messages: messages,
+      }),
+    ],
+  });
+  return world;
+}
+
+const offsetsPath = (w: ArchiveWorld) => join(w.paths.conversations, `${UUID}.offsets`);
+
+describe('paging', () => {
+  it('covers every message of a 5,000-message chat exactly once, forward and backward', async () => {
+    const built = Array.from({ length: 5000 }, (_, i) => mixedMessage(i + 1));
+    const w = await importChat(built.map((b) => b.message));
+    const deps = readDeps(w.paths, countingFs());
+    const check = (page: HistoryArchivePage, seen: Map<number, number>) => {
+      for (const message of page.messages) {
+        seen.set(message.number, (seen.get(message.number) ?? 0) + 1);
+        expect(partsOf(message), `message ${message.number}`).toEqual(
+          built[message.number - 1]!.parts,
+        );
+        expect(message.rest).toBeNull();
+        for (const part of message.parts) expect(part.shown).toBe(part.length);
+      }
+    };
+    const forward = new Map<number, number>();
+    let page = await readPage(deps, UUID, {});
+    expect(page.total).toBe(5000);
+    expect(page.chat).toMatchObject({ title: 'Mixed chat', messages: 5000, uuid: UUID });
+    let pages = 0;
+    for (;;) {
+      check(page, forward);
+      pages++;
+      expect(page.messages.length).toBeLessThanOrEqual(HISTORY_ARCHIVE_LIMITS.pageMessages);
+      if (page.last === page.total) break;
+      page = await readPage(deps, UUID, { from: page.last! + 1 });
+    }
+    expect(forward.size).toBe(5000);
+    expect([...forward.values()].every((n) => n === 1)).toBe(true);
+    expect(pages).toBeGreaterThanOrEqual(50);
+    const backward = new Map<number, number>();
+    let from = 5000 - 99;
+    for (;;) {
+      page = await readPage(deps, UUID, { from, limit: 100 });
+      const wanted = page.messages.filter((m) => !backward.has(m.number));
+      check({ ...page, messages: wanted }, backward);
+      if (page.first === 1) break;
+      from = Math.max(1, page.first! - 100);
+    }
+    expect(backward.size).toBe(5000);
+    // The reveal of message 4,200 opens there in one read.
+    page = await readPage(deps, UUID, { from: 4200, limit: 1 });
+    expect(page.first).toBe(4200);
+    // Past the end: an empty page that still says the total.
+    page = await readPage(deps, UUID, { from: 5001 });
+    expect(page).toMatchObject({ first: null, last: null, messages: [], total: 5000 });
+  }, 120_000);
+
+  it('reads the first page of a 40 MiB chat within its raw read budget', async () => {
+    const long = 'w'.repeat(8.5 * 1024);
+    const w = await importChat(
+      Array.from({ length: 5000 }, (_, i) => human(10_000 + i, [textBlock(`${i} ${long}`)])),
+    );
+    expect(fileBytes(w.chatPath(1)).length).toBeGreaterThan(40 * 1024 * 1024);
+    const fs = countingFs();
+    const page = await readPage(readDeps(w.paths, fs), UUID, {});
+    expect(page.messages.length).toBeGreaterThan(20);
+    // The header read, then each page message read twice (its layout and its text).
+    expect(fs.total(w.chatPath(1))).toBeLessThan(
+      HEADER_BYTES + 2 * HISTORY_ARCHIVE_LIMITS.pageBytes + 64 * 1024,
+    );
+    expect(fs.largest).toBeLessThanOrEqual(HEADER_BYTES);
+    expect(fs.total(offsetsPath(w))).toBeLessThan(16 * 1024);
+  }, 120_000);
+
+  it('reads a message deep in a 1 GiB file from its offset, never from the start', async () => {
+    const w = await importChat([
+      human(1, [textBlock('first')]),
+      assistant(2, [toolResultBlock('PADDING-HERE', { name: 'big' })]),
+      human(3, [textBlock('the deep message')]),
+    ]);
+    const real = fileBytes(w.chatPath(1));
+    const pad = real.indexOf('PADDING-HERE');
+    const GIB = 1024 * 1024 * 1024;
+    const grow = GIB - real.length;
+    const fs = countingFs();
+    // On NTFS a real sparse file may write its zeros, so the file layer serves this one.
+    fs.serve(w.chatPath(1), GIB, (position, length) => {
+      const out = Buffer.alloc(length);
+      for (let i = 0; i < length;) {
+        const at = position + i;
+        if (at < pad) {
+          const n = Math.min(length - i, pad - at);
+          real.copy(out, i, at, at + n);
+          i += n;
+        } else if (at < pad + grow) {
+          const n = Math.min(length - i, pad + grow - at);
+          out.fill(0x61, i, i + n);
+          i += n;
+        } else {
+          const n = length - i;
+          real.copy(out, i, at - grow, at - grow + n);
+          i += n;
+        }
+      }
+      return out;
+    });
+    // Offsets for the grown file, written with M4's own record format.
+    const text = real.toString('latin1');
+    const starts = [1, 2, 3].map((n) => text.indexOf(`<!-- puddle:m ${n} `));
+    const records = [
+      { number: 1, offset: starts[0]!, length: starts[1]! - starts[0]!, uuid: uuidFor(1) },
+      { number: 2, offset: starts[1]!, length: starts[2]! + grow - starts[1]!, uuid: uuidFor(2) },
+      { number: 3, offset: starts[2]! + grow, length: GIB - (starts[2]! + grow), uuid: uuidFor(3) },
+    ];
+    writeFileSync(offsetsPath(w), offsetsHeader(GIB, 3) + records.map(offsetsRecord).join(''));
+    const page = await readPage(readDeps(w.paths, fs), UUID, { from: 3 });
+    expect(page.first).toBe(3);
+    expect(page.messages[0]!.parts).toMatchObject([{ type: 'prose', text: 'the deep message' }]);
+    expect(fs.total(w.chatPath(1))).toBeLessThan(64 * 1024);
+  });
+});
+
+describe('cut blocks and ranges', () => {
+  it('cuts a 5 MiB tool result at 64 KiB and serves all of it in ranges, byte for byte', async () => {
+    let big = '';
+    for (let i = 0; big.length < (5 * 1024 * 1024) / 2; i++)
+      big += `line ${i} €\u{1F600} résultat\n`;
+    big = big.trimEnd();
+    const w = await importChat([
+      human(1, [textBlock('run it')]),
+      assistant(2, [toolResultBlock(big, { name: 'shell' })]),
+      human(3, [textBlock('thanks')]),
+    ]);
+    const deps = readDeps(w.paths, countingFs());
+    // A message whose raw bytes pass the page cap never joins a page holding another.
+    expect((await readPage(deps, UUID, {})).messages.map((m) => m.number)).toEqual([1]);
+    const page = await readPage(deps, UUID, { from: 2 });
+    expect(page.first).toBe(2);
+    const part = page.messages[0]!.parts[0]!;
+    expect(part).toMatchObject({ type: 'tool-result', name: 'shell' });
+    expect(part.length).toBe(Buffer.byteLength(big));
+    expect(part.shown).toBeLessThanOrEqual(HISTORY_ARCHIVE_LIMITS.blockPreviewBytes);
+    expect(part.shown).toBeGreaterThan(HISTORY_ARCHIVE_LIMITS.blockPreviewBytes - 4);
+    expect(Buffer.byteLength(part.text)).toBe(part.shown);
+    expect(big.startsWith(part.text)).toBe(true);
+    // The rest, in ranges of the cap, from where the page stopped. Joined before decoding.
+    const pieces = [Buffer.from(part.text)];
+    for (let at = part.offset + part.shown; at < part.offset + part.length;) {
+      const length = Math.min(HISTORY_ARCHIVE_LIMITS.rangeBytes, part.offset + part.length - at);
+      pieces.push(await readBlock(deps, UUID, at, length));
+      at += length;
+    }
+    expect(Buffer.concat(pieces).equals(Buffer.from(big))).toBe(true);
+    const refused = async (offset: number, length: number) => {
+      const error = await readBlock(deps, UUID, offset, length).catch((e: unknown) => e);
+      expect(error, `${offset} ${length}`).toBeInstanceOf(HistoryError);
+      expect((error as HistoryError).code).toBe('history_range_invalid');
+    };
+    await refused(0, 100); // the front matter
+    await refused(part.offset - 5, 100); // across the opener line
+    await refused(part.offset + part.length - 50, 100); // across the closer line
+    await refused(fileBytes(w.chatPath(1)).length - 10, 100); // past the file
+    await refused(part.offset, HISTORY_ARCHIVE_LIMITS.rangeBytes + 1);
+    // A message's prose is one part too, and a range inside it is served.
+    const prose = (await readPage(deps, UUID, {})).messages[0]!.parts[0]!;
+    expect((await readBlock(deps, UUID, prose.offset, prose.length)).toString()).toBe('run it');
+  }, 60_000);
+
+  it('sends a message over the page cap alone, its parts cut to what is left and none dropped', async () => {
+    const blocks = Array.from({ length: 8 }, (_, i) =>
+      toolResultBlock(`${i}`.repeat(100 * 1024), { name: `t${i}` }),
+    );
+    const w = await importChat([
+      human(1, [textBlock('small')]),
+      assistant(2, blocks),
+      human(3, [textBlock('after')]),
+    ]);
+    const deps = readDeps(w.paths, countingFs());
+    const first = await readPage(deps, UUID, {});
+    // The large message does not join a page holding another.
+    expect(first.messages.map((m) => m.number)).toEqual([1]);
+    const alone = await readPage(deps, UUID, { from: 2 });
+    expect(alone.messages.map((m) => m.number)).toEqual([2]);
+    const parts = alone.messages[0]!.parts;
+    expect(parts).toHaveLength(8);
+    let shown = 0;
+    for (const part of parts) {
+      expect(part.length).toBe(100 * 1024);
+      shown += part.shown;
+    }
+    expect(shown).toBeLessThanOrEqual(HISTORY_ARCHIVE_LIMITS.pageBytes);
+    expect(parts.at(-1)!.shown).toBe(0);
+  });
+});
+
+describe('structure', () => {
+  it('keeps a whole archive file pasted into a message as one message, and marker lines as prose', async () => {
+    const inner = await importChat([
+      human(1, [textBlock('inner')]),
+      assistant(2, [thinkingBlock('t')]),
+    ]);
+    const pasted = readFileSync(inner.chatPath(1), 'utf8').trimEnd();
+    inner.dispose();
+    world = undefined;
+    const w = await importChat([
+      human(1, [textBlock(pasted)]),
+      assistant(2, [toolResultBlock(pasted, { name: 'cat' })]),
+      human(3, [textBlock('<!-- puddle:m 99 human -->')]),
+    ]);
+    const page = await readPage(readDeps(w.paths, countingFs()), UUID, {});
+    expect(page.total).toBe(3);
+    expect(page.messages[0]!.parts).toEqual([
+      expect.objectContaining({ type: 'prose', text: pasted }),
+    ]);
+    expect(page.messages[1]!.parts).toEqual([
+      expect.objectContaining({ type: 'tool-result', text: pasted }),
+    ]);
+    expect(page.messages[2]!.parts[0]!.text).toBe('<!-- puddle:m 99 human -->');
+  });
+
+  it('reads the header: title, dates, counts, account, links and recovered artifacts', async () => {
+    const w = await importChat(
+      [
+        human(1, [textBlock('see https://claude.ai/chat/abc and a | pipe')]),
+        assistant(2, [
+          textBlock('<antArtifact identifier="p" title="Plan | one">artifact body</antArtifact>'),
+        ]),
+      ],
+      'A | titled chat',
+    );
+    const page = await readPage(readDeps(w.paths, countingFs()), UUID, {});
+    expect(page.chat).toMatchObject({
+      uuid: UUID,
+      title: 'A | titled chat',
+      title_cut: false,
+      messages: 2,
+      account: 'Account three',
+      archive_format: 1,
+      entries_cut: false,
+    });
+    expect(page.chat.created).toMatch(/^2026-03-03T10:00:00Z$/);
+    expect(page.chat.entries).toEqual([
+      expect.objectContaining({
+        number: 1,
+        kind: 'other',
+        url: 'https://claude.ai/chat/abc',
+        message: 1,
+      }),
+      expect.objectContaining({
+        number: 2,
+        kind: 'app artifact',
+        title: 'Plan | one',
+        url: null,
+        message: 2,
+        recovered: true,
+      }),
+    ]);
+  });
+});
+
+describe('stale offsets', () => {
+  async function staleCase(spoil: (w: ArchiveWorld) => void) {
+    const built = Array.from({ length: 30 }, (_, i) => mixedMessage(i + 1));
+    const w = await importChat(built.map((b) => b.message));
+    spoil(w);
+    const rebuilds: string[] = [];
+    const page = await readPage(readDeps(w.paths, countingFs(), rebuilds), UUID, { from: 10 });
+    expect(rebuilds).toEqual([UUID]);
+    expect(page.first).toBe(10);
+    for (const message of page.messages)
+      expect(partsOf(message)).toEqual(built[message.number - 1]!.parts);
+    // The rebuilt file serves the next read without another rebuild.
+    await readPage(readDeps(w.paths, countingFs(), rebuilds), UUID, { from: 20 });
+    expect(rebuilds).toEqual([UUID]);
+  }
+
+  it('rebuilds a missing offsets file', () => staleCase((w) => rmSync(offsetsPath(w))));
+
+  it('rebuilds one that records another size', () =>
+    staleCase((w) => {
+      const text = readFileSync(offsetsPath(w), 'latin1');
+      const size = Number(text.slice(17, 33));
+      writeFileSync(
+        offsetsPath(w),
+        text.replace(text.slice(17, 33), String(size + 1).padStart(16, '0')),
+      );
+    }));
+
+  it('rebuilds one whose offsets point at the wrong bytes', () =>
+    staleCase((w) => {
+      const text = readFileSync(offsetsPath(w), 'latin1');
+      // Swap the records of messages 10 and 11: the size still fits, the markers do not.
+      const at = (n: number) => 44 + (n - 1) * 71;
+      const ten = text.slice(at(10), at(11));
+      const eleven = text.slice(at(11), at(12));
+      writeFileSync(offsetsPath(w), text.slice(0, at(10)) + eleven + ten + text.slice(at(12)));
+    }));
+});

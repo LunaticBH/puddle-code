@@ -31,6 +31,11 @@ export const HISTORY_ERROR_CODES = [
   'history_import_unknown',
   'history_archive_newer',
   'history_path_unsafe',
+  // The archive reader (M6).
+  'history_archive_missing',
+  'history_archive_changed',
+  'history_range_invalid',
+  'history_artifact_too_large',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];

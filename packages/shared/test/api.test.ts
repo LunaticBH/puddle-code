@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.77 for the history imports and the profile deletion guard', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 77 });
+  it('declares protocol 28.78 for the history archive reads', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 78 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

@@ -46,7 +46,8 @@ const report = {
 
 describe('history imports (28.77)', () => {
   it('declares the import routes, events and deletion guard in 28.77', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 77 });
+    // The current protocol keeps the feature; `api.test.ts` pins the exact version.
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_IMPORT_FEATURE)).toBe(true);
     expect(HISTORY_IMPORT_FEATURE).toEqual({ major: 28, minor: 77 });
     expect(supportsApplicationFeature({ major: 28, minor: 76 }, HISTORY_IMPORT_FEATURE)).toBe(
       false,
