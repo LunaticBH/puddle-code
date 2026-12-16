@@ -161,7 +161,10 @@ remote lease and by the connector.
   uploading or running, which is refused the same way even with no chat counted yet. The refusals
   that came before (404, 409 `profile_in_use`) still come first and are unchanged. A confirmed
   deletion first moves the profile folder aside under a private name. When it cannot (a file in it
-  held open on Windows), the deletion is refused with 409 `profile_folder_busy` and nothing changes.
+  held open on Windows), the deletion is refused with 409 `profile_folder_busy`, or 507
+  `storage_full` on a full disk, and nothing changes. When the rows cannot be deleted after the
+  move and the folder cannot be put back either, the reply is 500 `profile_folder_stranded`: the
+  profile is still there, and the next profile deletion puts its folder back.
   The rows go next, then the folder's files, removed without blocking the daemon. When some could
   not be removed the reply is 200 `{files_left: true}` (`deleteProfileResponseSchema`), not 204.
   The profile is gone, and the next profile deletion or a host purge removes what was left. A

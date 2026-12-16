@@ -25,12 +25,12 @@
 import type { Dir } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ProfileHistoryCounts } from '@puddle/shared';
 import { manifestHeaderSchema, MANIFEST_FILE } from './archive/manifest.js';
 import { PENDING_FILE } from './archive/pending.js';
 import { openRegular } from './files.js';
-import { historyDirExists, historyPaths } from './paths.js';
+import { historyDirExists, historyPaths, type HistoryPaths } from './paths.js';
 
 export const STORE_ENTRIES = 1_000;
 export const ARCHIVE_ENTRIES = 100_000;
@@ -52,22 +52,27 @@ interface Walked {
 export async function profileHistoryCounts(options: {
   profilesDir: string;
   profile: string;
+  /**
+   * The profile folder's name in `profilesDir` when it is not the id: a
+   * deleted profile's leftover, `.deleting-<16 hex>-<id>` (X3).
+   */
+  folder?: string;
   /** The catalogue's conversation count for the profile. */
   catalogued: () => number;
   limits?: HistoryCountLimits;
 }): Promise<ProfileHistoryCounts> {
   const catalogued = options.catalogued();
+  const folder = options.folder ?? options.profile;
   const store: Walked =
     catalogued > 0
       ? { count: catalogued, truncated: false }
       : await storeTranscripts(
-          options.profilesDir,
-          options.profile,
+          // Checked as the archive's paths are, before anything is opened.
+          historyPaths(options.profilesDir, options.profile, folder),
           options.limits?.store ?? STORE_ENTRIES,
         );
   const archive = await archivedChats(
-    options.profilesDir,
-    options.profile,
+    historyPaths(options.profilesDir, options.profile, folder),
     options.limits?.archive ?? ARCHIVE_ENTRIES,
   );
   return {
@@ -78,11 +83,7 @@ export async function profileHistoryCounts(options: {
 }
 
 /** Transcript files under `sessions/<agent>/<key>/`, reading at most `limit` entries. */
-async function storeTranscripts(
-  profilesDir: string,
-  profile: string,
-  limit: number,
-): Promise<Walked> {
+async function storeTranscripts(paths: HistoryPaths, limit: number): Promise<Walked> {
   let budget = limit;
   let count = 0;
   let truncated = false;
@@ -107,15 +108,14 @@ async function storeTranscripts(
       await handle.close().catch(() => undefined);
     }
   };
-  await walk(join(profilesDir, profile, 'sessions'), 0);
+  await walk(join(dirname(paths.root), 'sessions'), 0);
   return { count, truncated };
 }
 
-async function archivedChats(profilesDir: string, profile: string, limit: number): Promise<Walked> {
+async function archivedChats(paths: HistoryPaths, limit: number): Promise<Walked> {
   const none: Walked = { count: 0, truncated: false };
   // Present, its count unknown: deletion asks, and says "at least".
   const unknown: Walked = { count: 1, truncated: true };
-  const paths = historyPaths(profilesDir, profile);
   try {
     if (!(await historyDirExists(paths, paths.claudeApp))) return none;
   } catch {

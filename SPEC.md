@@ -3102,9 +3102,11 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # `details.partial: true` when a walk stopped at its bound: the counts are a floor ("at least")
                                              # X3: `details.importing: true` while an import is staged, uploading or running (refused too),
                                              # and `partial` when a link or other entry stands where the archive goes. Confirmed: the folder
-                                             # is moved aside to profiles/.deleting-<16 hex>/<id> first (409 profile_folder_busy, nothing
-                                             # changed, when it cannot be), then rows, then its files removed without blocking the daemon.
-                                             # 200 {files_left: true} instead of 204 when some stayed: the next deletion or a purge removes them
+                                             # is renamed to its sibling profiles/.deleting-<16 hex>-<id> first (409 profile_folder_busy, or
+                                             # 507 storage_full, nothing changed, when it cannot be), then rows, then its files removed without
+                                             # blocking the daemon. 200 {files_left: true} instead of 204 when some stayed: the next deletion
+                                             # or a purge removes them. A row deletion that fails after the move puts the folder back, or
+                                             # answers 500 profile_folder_stranded when it cannot: the next deletion puts it back
            GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON — §11 Settings)
            # PATCH refuses an invalid merged result with 400 invalid_request (28.37); a changed transcriptRetentionDays is applied to every account of the profile (§5)
            # turning sharedAgentConfig on (28.38) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
@@ -4460,14 +4462,18 @@ at any level is refused.
   and their files closed, and reads in flight are awaited), cancels the profile's import and
   waits for it, drains the profile's history worker, then deletes the rows and the folder. A
   history import that is staged, uploading or running counts as history too (`importing`), and
-  no upload can start while the counts are read. The folder is first renamed inside `profiles/`
-  to `.deleting-<16 hex>/<id>`, one atomic step: when that fails (on Windows, a file held open in
-  it) the deletion is refused with 409 `profile_folder_busy` and nothing has changed. On Windows
+  no upload can start while the counts are read. The folder is first renamed to its sibling
+  `profiles/.deleting-<16 hex>-<id>`, one atomic step that makes no new folder, so a full disk does
+  not stop a deletion meant to free space. When the rename fails (on Windows, a file held open in
+  it) the deletion is refused with 409 `profile_folder_busy`, or 507 `storage_full` for a full disk,
+  and nothing has changed. When the row deletion fails after the move, the folder is put back. If
+  that fails too, the reply is 500 `profile_folder_stranded` with the profile still there, and the
+  next profile deletion puts the folder back before it counts anything. On Windows
   the conversation catalogue's watchers are paused for the rename and the row deletion. Then the
   rows go, then the renamed folder is removed by a bounded asynchronous walk with retries, so the
   daemon keeps answering. Files that stay make the reply 200 `{files_left: true}`, which the
   dialog says in plain words. The leftover is never listed or counted as a profile. The next
-  profile deletion removes up to 16 earlier leftovers, and a host purge counts and deletes them
+  profile deletion removes up to 16 earlier leftovers of deleted profiles, and a host purge counts and deletes them
   with `profiles/`. There is no work at boot. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
   chat count, or, when it is missing, unreadable or 0 or an ended import left `manifest.pending`

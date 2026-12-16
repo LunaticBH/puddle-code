@@ -45,12 +45,25 @@ export interface HistoryPaths {
   index: string;
 }
 
-/** The history folders of `profile`. Creates nothing. */
-export function historyPaths(profilesDir: string, profile: string): HistoryPaths {
-  if (!PROFILE_ID.test(profile) || !isAbsolute(profilesDir)) {
+/**
+ * The history folders of `profile`. Creates nothing. `folder` is the name of
+ * the profile's folder inside `profilesDir` when it is not the id: only a
+ * deleted profile's leftover, `.deleting-<16 hex>-<id>` (X3), which the purge
+ * review counts.
+ */
+export function historyPaths(
+  profilesDir: string,
+  profile: string,
+  folder: string = profile,
+): HistoryPaths {
+  if (
+    !PROFILE_ID.test(profile) ||
+    !isAbsolute(profilesDir) ||
+    (folder !== profile && folder !== leftoverFolder(folder, profile))
+  ) {
     throw new HistoryError('history_path_unsafe');
   }
-  const root = join(profilesDir, profile, 'history');
+  const root = join(profilesDir, folder, 'history');
   const claudeApp = join(root, 'claude-app');
   return {
     profilesDir,
@@ -65,6 +78,13 @@ export function historyPaths(profilesDir: string, profile: string): HistoryPaths
     imports: join(root, 'imports'),
     index: join(root, 'index'),
   };
+}
+
+/** `folder` when it is a leftover of `profile`'s folder, otherwise null. */
+function leftoverFolder(folder: string, profile: string): string | null {
+  return /^\.deleting-[0-9a-f]{16}-[0-9a-f]{10}$/.test(folder) && folder.endsWith(`-${profile}`)
+    ? folder
+    : null;
 }
 
 export interface ImportPaths {

@@ -488,6 +488,56 @@ describe('removing the profile folder (X3, F7, F11, F14)', () => {
     expect(catalogueSteps).toEqual(['paused', 'drained', 'released']);
   });
 
+  it('answers 507 storage_full with nothing changed when a full disk refuses the move', async () => {
+    folderOps = {
+      ...nodeFolderOps,
+      rename: async () => {
+        throw Object.assign(new Error('ENOSPC: full'), { code: 'ENOSPC' });
+      },
+    };
+    mkdirSync(profileDir(), { recursive: true });
+    const reply = await remove();
+    expect(reply.status).toBe(507);
+    expect(((await reply.json()) as { error: { code: string } }).error.code).toBe('storage_full');
+    expect(fx.stores.profiles.get(fx.ids.profile).id).toBe(fx.ids.profile);
+    expect(existsSync(profileDir())).toBe(true);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('says a refused deletion left the folder aside, and the next deletion puts it back', async () => {
+    mkdirSync(profileDir(), { recursive: true });
+    writeFileSync(join(profileDir(), 'kept'), 'x');
+    const removals = fx.stores.removals;
+    const original = removals.deleteProfile.bind(removals);
+    removals.deleteProfile = () => {
+      throw Object.assign(new Error('SQLITE_IOERR: disk I/O error'), { code: 'SQLITE_IOERR' });
+    };
+    let renames = 0;
+    folderOps = {
+      ...nodeFolderOps,
+      // The move works, putting it back does not.
+      rename: async (from, to) => {
+        if (renames++ > 0) throw Object.assign(new Error('EIO: failed'), { code: 'EIO' });
+        await nodeFolderOps.rename(from, to);
+      },
+    };
+    const reply = await remove();
+    expect(reply.status).toBe(500);
+    expect(((await reply.json()) as { error: { code: string } }).error.code).toBe(
+      'profile_folder_stranded',
+    );
+    expect(fx.stores.profiles.get(fx.ids.profile).id).toBe(fx.ids.profile);
+    expect(existsSync(profileDir())).toBe(false);
+    expect(leftovers()).toHaveLength(1);
+    // The next deletion, of another profile, puts it back and never sweeps it.
+    removals.deleteProfile = original;
+    folderOps = nodeFolderOps;
+    const other = fx.stores.profiles.create({ name: 'other', branch_prefix: '' });
+    expect((await app.request(`/api/profiles/${other.id}`, { method: 'DELETE' })).status).toBe(204);
+    expect(readFileSync(join(profileDir(), 'kept'), 'utf8')).toBe('x');
+    expect(leftovers()).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     // POSIX only: Windows has no folder write permission to take away, and root ignores it.
     'says files are left, never 500, for an entry it has no permission to remove',

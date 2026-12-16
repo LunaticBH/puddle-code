@@ -227,7 +227,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
-- Delete a profile's folder without stalling the daemon: the folder is moved aside first and refused with 409 `profile_folder_busy` with nothing changed when it cannot be, the rows go next, and files that cannot be removed make the reply 200 `{files_left: true}` instead of a 500 after the profile is gone. The next profile deletion or a host purge removes them (protocol 28.77).
+- Delete a profile's folder without stalling the daemon: the folder is moved aside first, with no new folder made so a full disk does not stop it, and refused with 409 `profile_folder_busy` (507 `storage_full` on a full disk) with nothing changed when it cannot be, the rows go next, and files that cannot be removed make the reply 200 `{files_left: true}` instead of a 500 after the profile is gone. The next profile deletion or a host purge removes them. A refused deletion that could not put the folder back says so with 500 `profile_folder_stranded`, and the next deletion puts it back (protocol 28.77).
 - Count a link or other entry where a profile's archive goes as history, and count an archive's chat files when an ended import left its manifest behind, so the profile deletion asks instead of reading zero.
 - Close the daemon connection of a request refused with 401 or 403 whose body is still arriving, 30 seconds after the answer, so a local process without a credential can no longer hold a connection open by trickling a body now that requests have no time limit.
 - Never expire or sweep away the staging of an import upload that is still streaming: the six-hour bound counts time since the last staged byte, and the archive list's sweep keeps any folder a live import holds and is waited for by profile deletion.

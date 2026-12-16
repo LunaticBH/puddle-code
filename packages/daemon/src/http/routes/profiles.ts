@@ -35,12 +35,14 @@ import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RemovalStore } from '../../db/stores/removals.js';
 import type { PuddlePaths } from '../../paths.js';
 import { templateRefusal } from '../../sessions/migration/windows-continue.js';
+import { isStorageFull } from '../../storage/errors.js';
 import { ApiError } from '../errors.js';
 import {
   detachProfileFolder,
   nodeFolderOps,
   removeProfileLeftovers,
   restoreProfileFolder,
+  restoreStrandedFolders,
   type DetachedFolder,
   type FolderOps,
 } from '../profile-folder.js';
@@ -189,6 +191,9 @@ export function profileRoutes(deps: {
         let release: (() => void) | undefined;
         let detached: DetachedFolder | null;
         try {
+          // A folder an earlier refused deletion could not put back goes back
+          // first, so its profile's chats are seen and counted (X3).
+          await restoreStrandedFolders(deps.paths.profilesDir, profileExists, { ops, platform });
           if (deps.history) {
             // The conversations go with the folder, so they need the owner's yes (28.77).
             const counts = await deps.history.counts(id);
@@ -212,6 +217,15 @@ export function profileRoutes(deps: {
             // rows go only once the folder is out of the profile's name (X3).
             const moved = await detachProfileFolder(deps.paths.profilesDir, id, { ops, platform });
             if (typeof moved === 'object' && 'refused' in moved) {
+              // A full disk: the move needs no new folder, so this is rare.
+              if (isStorageFull({ code: moved.refused })) {
+                throw new ApiError(
+                  507,
+                  'storage_full',
+                  "Storage is full and the profile's folder could not be moved aside, so " +
+                    'nothing was deleted. Free some space and try again.',
+                );
+              }
               throw ApiError.conflict(
                 'profile_folder_busy',
                 "The profile's folder could not be moved aside, so nothing was deleted. " +
@@ -223,7 +237,15 @@ export function profileRoutes(deps: {
               deps.removals.deleteProfile(id);
             } catch (error) {
               if (detached && !(await restoreProfileFolder(detached, { ops, platform }))) {
-                console.warn(`profile ${id} was refused but its folder could not be put back`);
+                // Nothing is deleted, but the profile's files are aside until
+                // the next deletion puts them back: say so, not a bare 500.
+                throw new ApiError(
+                  500,
+                  'profile_folder_stranded',
+                  'The profile was not deleted, but its folder could not be put back, so its ' +
+                    'chats and accounts are hidden for now. Puddle puts the folder back the next ' +
+                    'time a profile is deleted.',
+                );
               }
               throw error;
             }
@@ -238,8 +260,8 @@ export function profileRoutes(deps: {
         const { filesLeft } = await removeProfileLeftovers(
           deps.paths.profilesDir,
           detached,
-          (profile) => profileExists(profile),
-          ops,
+          profileExists,
+          { ops },
         );
         if (filesLeft) return c.json<DeleteProfileResponse>({ files_left: true }, 200);
         return c.body(null, 204);

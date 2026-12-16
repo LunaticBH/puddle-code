@@ -25,6 +25,7 @@ import {
   nodeFolderOps,
   removeProfileLeftovers,
   restoreProfileFolder,
+  restoreStrandedFolders,
   type FolderOps,
 } from '../../src/http/profile-folder.js';
 
@@ -70,6 +71,17 @@ function profileWith(dir: string, id: string, files = 3): string {
 
 const noWait = { sleep: async () => {} };
 const busy = (code = 'EBUSY') => Object.assign(new Error(`${code}: held`), { code });
+/** Folder steps on a full disk: making a folder fails, renames still work. */
+const fullDisk = {
+  ...nodeFolderOps,
+  mkdir: async () => {
+    throw busy('ENOSPC');
+  },
+} as FolderOps;
+const moved = (detached: Awaited<ReturnType<typeof detachProfileFolder>>) => {
+  if (typeof detached === 'string' || 'refused' in detached) throw new Error('not moved');
+  return detached;
+};
 
 describe('moving a profile folder aside', () => {
   it('moves it under a private name that is never a profile id', async () => {
@@ -81,7 +93,9 @@ describe('moving a profile folder aside', () => {
     const [leftover] = readdirSync(dir);
     expect(leftover).toMatch(LEFTOVER_NAME);
     expect(leftover).not.toMatch(/^[0-9a-f]{10}$/);
-    expect(readdirSync(join(dir, leftover!))).toEqual([PROFILE]);
+    // A sibling named after the profile, holding the folder's own contents.
+    expect(leftover!.endsWith(`-${PROFILE}`)).toBe(true);
+    expect(readdirSync(join(dir, leftover!))).toEqual(['history']);
     // Put back when a refusal comes after the move.
     expect(await restoreProfileFolder(detached)).toBe(true);
     expect(readdirSync(dir)).toEqual([PROFILE]);
@@ -91,6 +105,15 @@ describe('moving a profile folder aside', () => {
     const dir = profilesDir();
     expect(await detachProfileFolder(dir, PROFILE)).toBe('missing');
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('makes no new folder, so a full disk does not stop it', async () => {
+    const dir = profilesDir();
+    expect(await detachProfileFolder(dir, PROFILE, { ops: fullDisk })).toBe('missing');
+    profileWith(dir, PROFILE);
+    const detached = moved(await detachProfileFolder(dir, PROFILE, { ops: fullDisk }));
+    expect(existsSync(join(dir, PROFILE))).toBe(false);
+    expect(readdirSync(detached.leftover)).toEqual(['history']);
   });
 
   it('refuses with nothing changed when a Windows rename stays busy past its retries', async () => {
@@ -125,7 +148,7 @@ describe('moving a profile folder aside', () => {
       },
     };
     const detached = await detachProfileFolder(dir, PROFILE, { ops, platform: 'win32' });
-    expect(typeof detached === 'object' && 'folder' in detached).toBe(true);
+    expect(typeof detached === 'object' && 'leftover' in detached).toBe(true);
     expect(existsSync(join(dir, PROFILE))).toBe(false);
   });
 });
@@ -152,7 +175,7 @@ describe('removing what was moved aside', () => {
         throw busy();
       },
     };
-    expect(await removeProfileLeftovers(dir, first, () => false, held)).toEqual({
+    expect(await removeProfileLeftovers(dir, first, () => false, { ops: held })).toEqual({
       filesLeft: true,
     });
     const leftover = readdirSync(dir).filter((name) => LEFTOVER_NAME.test(name));
@@ -170,7 +193,7 @@ describe('removing what was moved aside', () => {
     const first = await detachProfileFolder(dir, PROFILE);
     if (typeof first === 'string' || 'refused' in first) throw new Error('not moved');
     const held: FolderOps = { ...nodeFolderOps, remove: async () => Promise.reject(busy()) };
-    await removeProfileLeftovers(dir, first, () => false, held);
+    await removeProfileLeftovers(dir, first, () => false, { ops: held });
     expect(await removeProfileLeftovers(dir, null, () => false)).toEqual({ filesLeft: false });
     expect(readdirSync(dir)).toEqual([]);
   });
@@ -178,13 +201,14 @@ describe('removing what was moved aside', () => {
   it('never sweeps a leftover that holds a profile whose row still exists', async () => {
     const dir = profilesDir();
     profileWith(dir, PROFILE);
-    const detached = await detachProfileFolder(dir, PROFILE);
-    if (typeof detached === 'string' || 'refused' in detached) throw new Error('not moved');
+    moved(await detachProfileFolder(dir, PROFILE));
     // A refusal after the move whose putting back failed: the profile still has its row.
     expect(await removeProfileLeftovers(dir, null, (id) => id === PROFILE)).toEqual({
       filesLeft: false,
     });
-    expect(readdirSync(join(dir, readdirSync(dir)[0]!))).toEqual([PROFILE]);
+    const [leftover] = readdirSync(dir);
+    expect(leftover).toMatch(LEFTOVER_NAME);
+    expect(readdirSync(join(dir, leftover!))).toEqual(['history']);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
@@ -195,11 +219,36 @@ describe('removing what was moved aside', () => {
       profileWith(dir, PROFILE);
       const detached = await detachProfileFolder(dir, PROFILE);
       if (typeof detached === 'string' || 'refused' in detached) throw new Error('not moved');
-      chmodSync(join(detached.folder, 'history', 'claude-app', 'conversations'), 0o500);
+      chmodSync(join(detached.leftover, 'history', 'claude-app', 'conversations'), 0o500);
       expect(await removeProfileLeftovers(dir, detached, () => false)).toEqual({
         filesLeft: true,
       });
       expect(readdirSync(dir).filter((name) => LEFTOVER_NAME.test(name))).toHaveLength(1);
     },
   );
+});
+
+describe('putting back a folder a refused deletion left aside (X3 review)', () => {
+  it('puts back the folder of a profile whose row exists, once nothing stands in its place', async () => {
+    const dir = profilesDir();
+    profileWith(dir, PROFILE);
+    profileWith(dir, OTHER);
+    moved(await detachProfileFolder(dir, PROFILE));
+    moved(await detachProfileFolder(dir, OTHER));
+    // OTHER's place is taken again: its leftover stays, and is reported.
+    mkdirSync(join(dir, OTHER));
+    const left = await restoreStrandedFolders(dir, (id) => id === PROFILE || id === OTHER);
+    expect(left).toEqual([OTHER]);
+    expect(readdirSync(join(dir, PROFILE))).toEqual(['history']);
+    expect(readdirSync(dir).filter((name) => LEFTOVER_NAME.test(name))).toHaveLength(1);
+  });
+
+  it('leaves the leftover of a deleted profile for the sweep', async () => {
+    const dir = profilesDir();
+    profileWith(dir, PROFILE);
+    moved(await detachProfileFolder(dir, PROFILE));
+    expect(await restoreStrandedFolders(dir, () => false)).toEqual([]);
+    expect(existsSync(join(dir, PROFILE))).toBe(false);
+    expect(readdirSync(dir).filter((name) => LEFTOVER_NAME.test(name))).toHaveLength(1);
+  });
 });

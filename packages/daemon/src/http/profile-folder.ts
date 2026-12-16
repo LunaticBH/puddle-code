@@ -4,42 +4,46 @@
  * removed on the daemon's thread in one synchronous call, and the owner is
  * never told every file went when some remain.
  *
- * 1. `detachProfileFolder` moves `profiles/<id>` to
- *    `profiles/.deleting-<16 hex>/<id>` in one rename, before any row goes. It
- *    either works or changes nothing: a rename Windows refuses while something
- *    holds a file open is retried for about 1.5 s and then refused.
- * 2. The caller deletes the rows (or puts the folder back with
+ * 1. `restoreStrandedFolders` first puts back any leftover that still holds a
+ *    profile whose row exists (a refused deletion whose putting back failed),
+ *    so that profile's chats and accounts are seen again and counted.
+ * 2. `detachProfileFolder` renames `profiles/<id>` to its sibling
+ *    `profiles/.deleting-<16 hex>-<id>`, before any row goes. It makes no new
+ *    folder, so a full disk does not stop it. It either works or changes
+ *    nothing: a rename Windows refuses while something holds a file open is
+ *    retried for about 1.5 s and then refused.
+ * 3. The caller deletes the rows (or puts the folder back with
  *    `restoreProfileFolder` when a refusal comes after the move).
- * 3. `removeProfileLeftovers` removes the moved folder entry by entry off the
- *    daemon's thread with bounded retries (`tree-removal.ts`), then any leftover an earlier deletion could
- *    not remove. It reports whether files of this deletion remain.
+ * 4. `removeProfileLeftovers` removes the moved folder entry by entry off the
+ *    daemon's thread with bounded retries (`tree-removal.ts`), then any
+ *    leftover an earlier deletion could not remove. It reports whether files
+ *    of this deletion remain.
  *
  * A leftover's name starts with a dot and is never a profile id, so it is
  * never listed, counted or adopted as a profile, and a new profile with the
- * same id gets a fresh folder. A leftover that still holds a profile whose row
- * exists (a putting back that failed) is never swept. The host purge removes
- * the whole profiles folder and counts what leftovers hold. Nothing runs at
- * daemon boot.
+ * same id gets a fresh folder. A leftover of a profile whose row exists is
+ * never swept. The host purge removes the whole profiles folder and counts what
+ * leftovers hold. Nothing runs at daemon boot.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, readdir, rename, rmdir } from 'node:fs/promises';
+import { lstat, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { removeTree } from './tree-removal.js';
 
-/** A leftover's name in the profiles folder. */
-export const LEFTOVER_NAME = /^\.deleting-[0-9a-f]{16}$/;
+/** A leftover's name in the profiles folder. Its group is the profile id. */
+export const LEFTOVER_NAME = /^\.deleting-[0-9a-f]{16}-([0-9a-f]{10})$/;
 const PROFILE_ID = /^[0-9a-f]{10}$/;
 /** Waits between refused Windows renames: about 1.5 s in all. */
 export const MOVE_RETRY_DELAYS_MS: readonly number[] = [100, 200, 400, 800];
 /** Codes Windows gives a rename while a handle is open inside the folder. */
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
-/** At most this many earlier leftovers are swept by one deletion. */
+/** At most this many earlier leftovers are swept, or put back, by one deletion. */
 export const SWEEP_LEFTOVERS = 16;
 
 export interface FolderOps {
   rename(from: string, to: string): Promise<void>;
-  mkdir(path: string, options: { mode: number }): Promise<unknown>;
-  rmdir(path: string): Promise<void>;
+  /** Whether anything stands at `path`, never following a link. */
+  exists(path: string): Promise<boolean>;
   /** Removes a whole tree off the daemon's thread (`tree-removal.ts`). */
   remove(path: string): Promise<void>;
   readdir(path: string): Promise<string[]>;
@@ -48,23 +52,29 @@ export interface FolderOps {
 
 export const nodeFolderOps: FolderOps = {
   rename,
-  mkdir,
-  rmdir,
+  exists: (path) =>
+    lstat(path).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => error.code !== 'ENOENT',
+    ),
   remove: (path) => removeTree(path),
   readdir: (path) => readdir(path),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
 export interface DetachedFolder {
-  /** `profiles/.deleting-<16 hex>`, the leftover removed as a whole. */
+  /** `profiles/.deleting-<16 hex>-<id>`, where the folder now is. */
   leftover: string;
-  /** The profile's folder inside it. */
-  folder: string;
   /** Where the folder was. */
   original: string;
 }
 
 export type Detached = DetachedFolder | 'missing' | { refused: string };
+
+interface Options {
+  ops?: FolderOps;
+  platform?: NodeJS.Platform;
+}
 
 function code(error: unknown): string {
   return typeof (error as NodeJS.ErrnoException)?.code === 'string'
@@ -72,82 +82,70 @@ function code(error: unknown): string {
     : 'unknown';
 }
 
-/**
- * Moves the profile's folder aside. `missing` when it has no folder, and
- * `{refused}` with the error code when the rename is refused, in both cases
- * with nothing left behind.
- */
-export async function detachProfileFolder(
-  profilesDir: string,
-  profile: string,
-  options: { ops?: FolderOps; platform?: NodeJS.Platform } = {},
-): Promise<Detached> {
-  if (!PROFILE_ID.test(profile)) throw new Error('Not a profile id');
-  const ops = options.ops ?? nodeFolderOps;
-  const platform = options.platform ?? process.platform;
-  const leftover = join(profilesDir, `.deleting-${randomBytes(8).toString('hex')}`);
-  const original = join(profilesDir, profile);
-  const folder = join(leftover, profile);
-  // Created exclusively: a name taken by chance fails here, before any move.
-  await ops.mkdir(leftover, { mode: 0o700 });
+/** The profile id a leftover's name holds, or null for any other name. */
+export function leftoverProfile(name: string): string | null {
+  return LEFTOVER_NAME.exec(name)?.[1] ?? null;
+}
+
+/** Renames `from` to `to`, retrying a busy Windows rename. The refusal's code, or null. */
+async function renameRetrying(
+  from: string,
+  to: string,
+  ops: FolderOps,
+  platform: NodeJS.Platform,
+): Promise<string | null> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await ops.rename(original, folder);
-      return { leftover, folder, original };
+      await ops.rename(from, to);
+      return null;
     } catch (error) {
       const failed = code(error);
       const wait =
         platform === 'win32' && BUSY.has(failed) ? MOVE_RETRY_DELAYS_MS[attempt] : undefined;
-      if (wait !== undefined) {
-        await ops.sleep(wait);
-        continue;
-      }
-      await ops.rmdir(leftover).catch(() => undefined);
-      return failed === 'ENOENT' ? 'missing' : { refused: failed };
-    }
-  }
-}
-
-/** Puts a moved folder back. True when it is back where it was. */
-export async function restoreProfileFolder(
-  detached: DetachedFolder,
-  options: { ops?: FolderOps; platform?: NodeJS.Platform } = {},
-): Promise<boolean> {
-  const ops = options.ops ?? nodeFolderOps;
-  const platform = options.platform ?? process.platform;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await ops.rename(detached.folder, detached.original);
-      await ops.rmdir(detached.leftover).catch(() => undefined);
-      return true;
-    } catch (error) {
-      const wait =
-        platform === 'win32' && BUSY.has(code(error)) ? MOVE_RETRY_DELAYS_MS[attempt] : undefined;
-      if (wait === undefined) return false;
+      if (wait === undefined) return failed;
       await ops.sleep(wait);
     }
   }
 }
 
-/** Removes one leftover, with its bounded retries. True when it is gone. */
-async function removeLeftover(ops: FolderOps, leftover: string): Promise<boolean> {
-  try {
-    await ops.remove(leftover);
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * Moves the profile's folder aside. `missing` when it has no folder, and
+ * `{refused}` with the error code when the rename is refused, in both cases
+ * with nothing changed.
+ */
+export async function detachProfileFolder(
+  profilesDir: string,
+  profile: string,
+  options: Options = {},
+): Promise<Detached> {
+  if (!PROFILE_ID.test(profile)) throw new Error('Not a profile id');
+  const ops = options.ops ?? nodeFolderOps;
+  const platform = options.platform ?? process.platform;
+  // A sibling, so the move needs no new folder. The random part keeps a name
+  // taken by chance, or a leftover of the same id, from being replaced.
+  const leftover = join(profilesDir, `.deleting-${randomBytes(8).toString('hex')}-${profile}`);
+  const original = join(profilesDir, profile);
+  const refused = await renameRetrying(original, leftover, ops, platform);
+  if (refused === null) return { leftover, original };
+  return refused === 'ENOENT' ? 'missing' : { refused };
 }
 
-/**
- * Leftovers of earlier deletions in the profiles folder, except one that
- * holds a profile whose row still exists.
- */
-async function earlierLeftovers(
+/** Puts a moved folder back. True when it is back where it was. */
+export async function restoreProfileFolder(
+  detached: DetachedFolder,
+  options: Options = {},
+): Promise<boolean> {
+  const ops = options.ops ?? nodeFolderOps;
+  const platform = options.platform ?? process.platform;
+  if (await ops.exists(detached.original).catch(() => true)) return false;
+  return (await renameRetrying(detached.leftover, detached.original, ops, platform)) === null;
+}
+
+/** Leftover names in the profiles folder, at most `SWEEP_LEFTOVERS` that `wanted` keeps. */
+async function leftoverNames(
   ops: FolderOps,
   profilesDir: string,
-  isProfile: (id: string) => boolean,
-  except: string | null,
+  wanted: (name: string, profile: string) => boolean,
 ): Promise<string[]> {
   let names: string[];
   try {
@@ -158,39 +156,61 @@ async function earlierLeftovers(
   const found: string[] = [];
   for (const name of names) {
     if (found.length === SWEEP_LEFTOVERS) break;
-    if (!LEFTOVER_NAME.test(name)) continue;
-    const leftover = join(profilesDir, name);
-    if (leftover === except) continue;
-    let inside: string[];
-    try {
-      inside = await ops.readdir(leftover);
-    } catch {
-      continue;
-    }
-    if (inside.some((entry) => PROFILE_ID.test(entry) && isProfile(entry))) continue;
-    found.push(leftover);
+    const profile = leftoverProfile(name);
+    if (profile !== null && wanted(name, profile)) found.push(name);
   }
   return found;
 }
 
 /**
+ * Puts back each leftover that holds a profile whose row still exists, when
+ * nothing stands at `profiles/<id>`. One listing of the profiles folder when
+ * there is nothing to put back. The ids still left aside, for the caller to
+ * report, are returned.
+ */
+export async function restoreStrandedFolders(
+  profilesDir: string,
+  isProfile: (id: string) => boolean,
+  options: Options = {},
+): Promise<string[]> {
+  const ops = options.ops ?? nodeFolderOps;
+  const stranded = await leftoverNames(ops, profilesDir, (_name, profile) => isProfile(profile));
+  const left: string[] = [];
+  for (const name of stranded) {
+    const profile = leftoverProfile(name)!;
+    const back = await restoreProfileFolder(
+      { leftover: join(profilesDir, name), original: join(profilesDir, profile) },
+      options,
+    );
+    if (!back) left.push(profile);
+  }
+  return left;
+}
+
+/**
  * Removes this deletion's moved folder (null when the profile had none), then
- * earlier leftovers. Never throws. `filesLeft` is about this deletion only.
+ * earlier leftovers, skipping a leftover of a profile whose row exists. Never
+ * throws. `filesLeft` is about this deletion only.
  */
 export async function removeProfileLeftovers(
   profilesDir: string,
   detached: DetachedFolder | null,
   isProfile: (id: string) => boolean,
-  ops: FolderOps = nodeFolderOps,
+  options: { ops?: FolderOps } = {},
 ): Promise<{ filesLeft: boolean }> {
-  const filesLeft = detached ? !(await removeLeftover(ops, detached.leftover)) : false;
-  for (const leftover of await earlierLeftovers(
-    ops,
-    profilesDir,
-    isProfile,
-    detached?.leftover ?? null,
-  )) {
-    await removeLeftover(ops, leftover);
-  }
+  const ops = options.ops ?? nodeFolderOps;
+  const removed = async (path: string) => {
+    try {
+      await ops.remove(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const filesLeft = detached ? !(await removed(detached.leftover)) : false;
+  const earlier = await leftoverNames(ops, profilesDir, (name, profile) => {
+    return join(profilesDir, name) !== detached?.leftover && !isProfile(profile);
+  });
+  for (const name of earlier) await removed(join(profilesDir, name));
   return { filesLeft };
 }
