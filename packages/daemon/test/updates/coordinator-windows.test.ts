@@ -107,6 +107,7 @@ it('refuses purge on Windows before reading, and removal without a selected rele
       ['--inspect-removal'],
       ['--inspect-removal-result'],
       ['--inspect-purge'],
+      ['--count-purge-history'],
       ['--prepare-purge', 'x'],
       ['--apply-purge', 'a', 'b', 'c'],
       ['--prepare-removal'],
@@ -122,6 +123,7 @@ it('refuses purge on Windows before reading, and removal without a selected rele
     expect(errors).toEqual([
       'The recorded host removal could not be inspected or restored',
       'The recorded host removal could not be inspected or restored',
+      WINDOWS_PURGE_REFUSAL,
       WINDOWS_PURGE_REFUSAL,
       WINDOWS_PURGE_REFUSAL,
       WINDOWS_PURGE_REFUSAL,

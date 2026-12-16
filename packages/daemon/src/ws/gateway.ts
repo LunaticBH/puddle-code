@@ -271,6 +271,24 @@ export class WsGateway {
     }
   }
 
+  /**
+   * An import's progress or the end of an import that changed the archive
+   * (28.77), to every status subscriber. Profile-scoped with no session:
+   * `send` drops it for every remote lease, so only local/SSH connections,
+   * which are host-wide, receive it.
+   */
+  historyEvent(
+    message: Extract<WsServerMessage, { t: 'history-import' } | { t: 'history-changed' }>,
+  ): void {
+    for (const ws of this.statusSubs) {
+      try {
+        this.send(ws, message);
+      } catch {
+        /* A lost viewer must not change an import. */
+      }
+    }
+  }
+
   /** Terminal views attached to a stream's terminal (the login watch, K21). */
   viewerCount(stream: string, term: string): number {
     return this.viewers.get(this.key(stream, term))?.size ?? 0;

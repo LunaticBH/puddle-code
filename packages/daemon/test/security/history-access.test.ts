@@ -1,0 +1,101 @@
+import { Hono } from 'hono';
+import { afterEach, expect, it } from 'vitest';
+import { openDatabase } from '../../src/db/db.js';
+import { AccountStore } from '../../src/db/stores/accounts.js';
+import { ProfileStore } from '../../src/db/stores/profiles.js';
+import { ProjectStore } from '../../src/db/stores/projects.js';
+import { RepoStore } from '../../src/db/stores/repos.js';
+import { SessionStore } from '../../src/db/stores/sessions.js';
+import { ApiError } from '../../src/http/errors.js';
+import { LeaseRegistry } from '../../src/security/leases.js';
+import { bearerAuth } from '../../src/security/middleware.js';
+import { ProfileAccess, profileAccessMiddleware } from '../../src/security/profile-access.js';
+
+/**
+ * History imports (application 28.77, memory and history M5) are local/SSH
+ * only: a remote lease, even of the profile's own, reaches no import route in
+ * any method and receives neither history event. A remote scope review comes
+ * later (memory and history roadmap section 8).
+ */
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  cleanup
+    .splice(0)
+    .reverse()
+    .forEach((close) => close());
+});
+
+const METHODS = ['GET', 'POST', 'DELETE'] as const;
+
+function fixture() {
+  const db = openDatabase(':memory:');
+  cleanup.push(() => db.close());
+  const stores = {
+    profiles: new ProfileStore(db),
+    projects: new ProjectStore(db),
+    sessions: new SessionStore(db),
+    accounts: new AccountStore(db),
+    repos: new RepoStore(db),
+  };
+  const profile = stores.profiles.create({ name: 'one', branch_prefix: '' });
+  const authority = new LeaseRegistry();
+  cleanup.push(() => authority.dispose());
+  const app = new Hono();
+  app.onError((error, c) =>
+    c.json({ error: 'denied' }, error instanceof ApiError ? (error.status as 403) : 500),
+  );
+  app.use('/api/*', bearerAuth(authority));
+  app.use(
+    '/api/*',
+    profileAccessMiddleware({ ...stores, service: { list: (f) => stores.sessions.list(f) } }),
+  );
+  const reached: string[] = [];
+  app.all('/api/profiles/:id/history/*', (c) => {
+    reached.push(`${c.req.method} ${c.req.path}`);
+    return c.json({});
+  });
+  const request = (method: string, path: string, token: string) =>
+    app.request(path, { method, headers: { authorization: `Bearer ${token}` } });
+  return { stores, profile, authority, request, reached };
+}
+
+it('denies every import route in every method to a remote lease of the same profile', async () => {
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const paths = [
+    `/api/profiles/${f.profile.id}/history/imports`,
+    `/api/profiles/${f.profile.id}/history/imports/0123456789abcdef`,
+    `/api/profiles/${f.profile.id}/history`,
+  ];
+  for (const path of paths)
+    for (const method of METHODS)
+      expect((await f.request(method, path, remote)).status, `${method} ${path}`).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches them.
+  const local = f.authority.create().token;
+  expect((await f.request('POST', paths[0]!, local)).status).toBe(200);
+  expect((await f.request('DELETE', paths[1]!, local)).status).toBe(200);
+  expect(f.reached).toHaveLength(2);
+});
+
+it('sends a remote lease neither history event, even for its own profile', () => {
+  const f = fixture();
+  const access = new ProfileAccess(f.stores);
+  const running = {
+    t: 'history-import' as const,
+    profile_id: f.profile.id,
+    import: {
+      id: '0123456789abcdef',
+      profile_id: f.profile.id,
+      account_id: null,
+      state: 'running' as const,
+      phase: 'reading' as const,
+      done: 1,
+      total: 3,
+      bytes: 10,
+      error: null,
+    },
+  };
+  expect(access.event(f.profile.id, running)).toBeNull();
+  expect(access.event(f.profile.id, { t: 'history-changed', profile_id: f.profile.id })).toBeNull();
+});

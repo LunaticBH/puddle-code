@@ -296,6 +296,28 @@ export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 export const patchProfileSettingsRequestSchema = z.record(z.string(), z.unknown());
 
 /**
+ * `DELETE /api/profiles/:id` (28.77, SPEC §6): `history=delete` confirms that
+ * the profile's conversations go with it. Without it a profile whose
+ * transcript store or Claude app archive is not empty is refused with 409
+ * `profile_has_history` and these details. An older host ignores the query.
+ */
+export const deleteProfileQuerySchema = z
+  .object({ history: z.literal('delete').optional() })
+  .strict();
+export type DeleteProfileQuery = z.infer<typeof deleteProfileQuerySchema>;
+
+/** The details of 409 `profile_has_history` (28.77). Counts only. */
+export const profileHistoryCountsSchema = z
+  .object({
+    /** Agent conversations of the profile: its catalogue, or its transcript store's files. */
+    conversations: z.number().int().nonnegative(),
+    /** Chats in the profile's Claude app archive. */
+    archived_chats: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ProfileHistoryCounts = z.infer<typeof profileHistoryCountsSchema>;
+
+/**
  * Untitled drafts (protocol 10.3, SPEC §8): worktree-AGNOSTIC scratch files a
  * pane's blank-strip double-click creates, held in the profile's own
  * `profiles/<id>/untitled/` directory until an explicit save-as places them

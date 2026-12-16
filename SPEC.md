@@ -3093,6 +3093,12 @@ Signal     POST /agent-signal {nonce, state} | {nonce,event,agent_session_ref?,c
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
+                                             # 28.77: then 409 profile_has_history {details: {conversations, archived_chats}} while the profile holds
+                                             # agent conversations or archived Claude app chats, unless `?history=delete` (strict query, else 400
+                                             # invalid_query). The message names both counts and says confirming needs a newer Puddle. With the
+                                             # query: its history import is cancelled and awaited, then its history worker drained, then rows and
+                                             # folder go. Counts: the catalogue's row count (or, at 0, at most 1000 store entries of transcript
+                                             # files), and the archive manifest header's `chats` (else at most 100000 chat file names), §11
            GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON — §11 Settings)
            # PATCH refuses an invalid merged result with 400 invalid_request (28.37); a changed transcriptRetentionDays is applied to every account of the profile (§5)
            # turning sharedAgentConfig on (28.38) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
@@ -3118,6 +3124,20 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/state      PUT (the profile's ui_state JSON — one workspace shared across its projects; debounced writes; 404 no_state until first write, no cross-profile seeding — §11)
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard
+           POST /api/profiles/:id/history/imports         # 28.77, local/SSH: a Claude app export upload → 202 HistoryImport {id, profile_id, account_id,
+                                             # state, phase, done, total, bytes, error}. Multipart: one `account_id` field, an account of this
+                                             # profile (else 400 invalid_account / account_required), then 1 to 8 file parts, streamed into the
+                                             # import's staging as part-<n>.zip (mode 0600, the browser's name never read). Storage admission
+                                             # before the first byte, using a declared length. A ninth part, a part past 2 GiB or a body past
+                                             # 8 GiB is 413 history_import_too_large {limit} as the bytes pass. A part not starting with a ZIP
+                                             # signature is 400 history_import_not_zip. 409 history_import_running, 503 host_maintenance during a
+                                             # pause or deletion, 507 storage_full. The import runs outside the request and never holds host
+                                             # admission. A failed, cancelled, disconnected or paused upload or import leaves no staging.
+           GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
+           GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
+                                             # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
+                                             # running. 400 invalid_import, 404 not_found
+           DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next conversation boundary, or the upload at once → 204, idempotent
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
 Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.60: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
@@ -3390,6 +3410,9 @@ server → client:
   {t:'transcript-reset', session, reason}      # 28.47: truncated, replaced or missing, reload the newest page
   {t:'transcript-subscribed', session}         # 28.47: the one reply to a subscription that is followed now
   {t:'transcript-unavailable', session, reason} # 28.47: the one reply to a refused subscription, busy or refused
+  {t:'history-import', profile_id, import}    # 28.77: an import's state, at most four a second per import, the final state always sent
+  {t:'history-changed', profile_id}            # 28.77: an import that ended changed the profile's archive, once at its end
+                                               # (both to every local/SSH status subscriber, dropped for remote leases and by the connector)
   {t:'exit',    session, term, code}
   {t:'error',   message}
 ```
@@ -4299,6 +4322,32 @@ A chat project (application 28.55, chat mode C30) is an ordinary project whose f
 - **Attachments.** `uploads/` is not git-excluded in a chat project, so attachments stay visible in `git status` and in search, and attachment replies carry no `uploads_tracked`.
 - **Remote.** Remote leases cannot create chat projects or change `chatProjectsRoot`: the connector has no row for the route, and profile access refuses both. The project list carries `kind` to remote devices too.
 - **Browser (chat mode C32).** On local and SSH hosts with application 28.55 or later the dashboard offers "New chat project" (name, folder, abbreviation, colour). The folder field starts at the profile's `chatProjectsRoot` or `~/puddle-chats` and is sent as `parent` only when it was edited. An empty pane of a chat project shows the project's home (`web/features/chat/projects/`): its non-archived sessions newest first by `last_activity_at`, falling back to `updated_at`, a search that matches every word in the title or `agent_title` ignoring case, New chat, Instructions (the folder's `CLAUDE.md` in an editor tab) and the shared session menu, so rename and archive use the existing routes. The new-session dialogue for a chat project offers only the account (or terminal), sends `separate_branch` and `separate_worktree` as false and never sends `base_branch`, `branch` or `join_worktree`. A new agent chat there opens in the chat view. Archiving only hides a chat: no transcript is removed and unarchiving brings back its whole history. The local phone layout shows no project home.
+
+### Conversation history in the profile folder
+
+A profile's conversations live in its own folder (memory and history M4 and M5). Agent transcripts
+sit in its transcript store, `profiles/<id>/sessions/`. Imported Claude app chats sit in its archive,
+`profiles/<id>/history/claude-app/`: the manifest, one chat file per chat, recovered artifacts and
+one report per import under `reports/`. An upload is staged under `history/imports/<id>/` and the
+staging is removed when its import ends, whatever the ending. Every folder is mode 0700 and a link
+at any level is refused.
+
+- **Imports (28.77).** Local and SSH only, through the routes in §6. The daemon builds its history
+  workers and import coordinator once at startup and starts nothing then: no thread, timer or
+  folder until an upload arrives. One import per profile runs at a time. A host maintenance pause
+  stops new uploads, ends running uploads at once and running imports at their next conversation
+  boundary, and waits for their staging to go, in the first pause phase beside request admission.
+  Shutdown closes imports and every history worker before application writers are released.
+- **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
+  the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
+  the owner confirms with `history=delete`. Settings shows the counts in one line in the same
+  dialog. With the confirmation the daemon cancels the profile's import and waits for it, drains
+  the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
+  catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
+  chat count, or a bounded count of chat file names.
+- **Purging a host.** The purge review names how many agent conversations and archived Claude app
+  chats the purge deletes, counted from the profile folders' files without opening the database.
+  Only a 28.77 host is asked. The deletion itself is the purge's existing deletion of `profiles/`.
 
 ### Workspace and inline motion
 

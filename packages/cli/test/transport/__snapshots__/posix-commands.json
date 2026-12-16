@@ -208,6 +208,19 @@
         "outcome": "resolved"
       }
     ],
+    "count purge history": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --count-purge-history"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
     "prepare purge": [
       {
         "op": "exec",

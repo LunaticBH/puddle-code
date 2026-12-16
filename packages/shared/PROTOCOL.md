@@ -74,6 +74,42 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.77** (memory and history M5) adds Claude app export imports and the profile
+deletion guard. Local/SSH only: the profile access middleware refuses every path below for a
+remote lease, the connector has no row for them, and both new WS messages are dropped for every
+remote lease and by the connector.
+
+- `POST /api/profiles/:id/history/imports` takes a multipart body: one `account_id` field, one of
+  the profile's accounts, then 1 to 8 file parts. It answers 202 with a strict `HistoryImport` once
+  the body is staged, and the import runs outside the request. Errors are 400 `invalid_account`,
+  `account_required`, `invalid_upload`, `nothing_uploaded` and `history_import_not_zip`, 409
+  `history_import_running`, `history_import_cancelled` (cancelled during its upload) and
+  `history_path_unsafe`, 413 `history_import_too_large` with `details.limit` (`parts`,
+  `partBytes` or `totalBytes`), 503 `host_maintenance`, `history_busy`, `storage_unavailable` and
+  `history_unavailable`, and 507 `storage_full`. Every message is a fixed sentence, never a path or
+  text from the export.
+- `GET .../history/imports` answers `{running, last}`. `GET .../history/imports/:import` answers
+  `{import, report}`, the report strict and bounded, null while the import runs. 400
+  `invalid_import` for a malformed id, 404 `not_found` for an unknown one. `DELETE .../history/imports/:import`
+  cancels and answers 204, idempotently.
+- WS `history-import` `{profile_id, import}` reports progress, at most four a second per import,
+  and always the final state. WS `history-changed` `{profile_id}` is sent once when an import ended
+  having changed the archive. Both go to every local/SSH status subscriber, whose leases are
+  host-wide.
+- `DELETE /api/profiles/:id` takes an optional strict query `history=delete`. A profile holding
+  agent conversations or archived Claude app chats is refused with 409 `profile_has_history`, its
+  `details` `{conversations, archived_chats}`, unless the query is present. The refusals that came
+  before (404, 409 `profile_in_use`) still come first and are unchanged. The message names both
+  counts and says confirming needs a newer Puddle, so an older client that shows only the message
+  is understandable. An older client cannot delete such a profile, the one break this minor
+  accepts. An unknown query value is 400 `invalid_query`.
+- The selected host helper gains `--count-purge-history`, whose private output is the strict
+  `hostPurgeHistorySchema` (counts only). A CLI asks for it only from a 28.77 host, so an older
+  helper never receives the unknown action. Windows refuses it with the other purge actions.
+
+`HISTORY_IMPORT_FEATURE` names the minor for clients. No runtime, database or remote-framing
+version changes.
+
 Application **28.76** (K25 review) lets the migration dialog say when a switch by hand would be
 refused for turning skip-permissions off. `GET /api/agents` gains an optional
 `skip_downgrade_check: true`, sent only for an agent whose host may refuse a resume or switch that

@@ -107,6 +107,7 @@ packages/daemon/test/history/archive/format.test.ts
 packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
 packages/daemon/test/history/archive/store.test.ts
+packages/daemon/test/history/import/events.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
@@ -121,6 +122,7 @@ packages/daemon/test/host/lifecycle/background.test.ts
 packages/daemon/test/host/lifecycle/shutdown.test.ts
 packages/daemon/test/host/posix-invariance.test.ts
 packages/daemon/test/host/removal/controller-contention.test.ts
+packages/daemon/test/host/removal/purge-history.test.ts
 packages/daemon/test/host/removal/runtimes.test.ts
 packages/daemon/test/host/removal/startup.test.ts
 packages/daemon/test/host/removal/windows/guard-windows.test.ts
@@ -149,11 +151,13 @@ packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
+packages/daemon/test/http/history-import-routes.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts
 packages/daemon/test/http/migration-skip-downgrade-route.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
+packages/daemon/test/http/profile-delete-history.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
 packages/daemon/test/http/projects-routes.test.ts
 packages/daemon/test/http/repos-routes.test.ts
@@ -362,6 +366,7 @@ packages/daemon/test/runtime/windows-daemon.test.ts
 packages/daemon/test/scripts/claude-export-shapes.test.ts
 packages/daemon/test/security/claims-reparse.test.ts
 packages/daemon/test/security/connection-authority.test.ts
+packages/daemon/test/security/history-access.test.ts
 packages/daemon/test/security/host-control-proof.test.ts
 packages/daemon/test/security/host-updates.test.ts
 packages/daemon/test/security/login-access.test.ts

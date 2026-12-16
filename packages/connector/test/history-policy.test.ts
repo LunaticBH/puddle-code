@@ -1,0 +1,61 @@
+import { expect, it } from 'vitest';
+import { permittedEvent, permittedRequest } from '../src/policy.js';
+
+/**
+ * History imports (application 28.77, memory and history M5) stay local/SSH:
+ * the connector has no row for them in any method, and drops both history
+ * events. The neighbouring profile routes it does allow are unchanged.
+ */
+const request = (method: string, path: string, body?: unknown) =>
+  permittedRequest({
+    t: 'request',
+    id: crypto.randomUUID(),
+    method,
+    path,
+    ...(body !== undefined ? { body } : {}),
+  } as Parameters<typeof permittedRequest>[0]);
+
+it('refuses every history import route in every method', () => {
+  for (const path of [
+    '/api/profiles/a1b2c3d4e5/history/imports',
+    '/api/profiles/a1b2c3d4e5/history/imports/0123456789abcdef',
+    '/api/profiles/a1b2c3d4e5/history',
+    '/api/profiles/a1b2c3d4e5/history/imports?x=1',
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+  // A profile's deletion stays refused too, with or without the history query.
+  for (const path of ['/api/profiles/a1b2c3d4e5', '/api/profiles/a1b2c3d4e5?history=delete'])
+    expect(() => request('DELETE', path)).toThrow();
+  // The neighbouring reads it allows still pass.
+  for (const path of [
+    '/api/profiles',
+    '/api/profiles/a1b2c3d4e5/settings',
+    '/api/profiles/a1b2c3d4e5/state',
+  ])
+    expect(request('GET', path).path).toBe(path);
+});
+
+it('drops both history events', () => {
+  expect(permittedEvent({ t: 'history-changed', profile_id: 'a1b2c3d4e5' })).toBeNull();
+  expect(
+    permittedEvent({
+      t: 'history-import',
+      profile_id: 'a1b2c3d4e5',
+      import: {
+        id: '0123456789abcdef',
+        profile_id: 'a1b2c3d4e5',
+        account_id: 3,
+        state: 'completed',
+        phase: null,
+        done: 3,
+        total: 3,
+        bytes: 10,
+        error: null,
+      },
+    }),
+  ).toBeNull();
+});

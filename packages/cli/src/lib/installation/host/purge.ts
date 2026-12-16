@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  HISTORY_IMPORT_FEATURE,
   supportsApplicationFeature,
   hostPurgeApplySchema,
+  hostPurgeHistorySchema,
   hostPurgeReviewSchema,
+  type HostPurgeHistory,
   type HostPurgeReview,
 } from '@puddle/shared';
 import type { Transport } from '../../transport/transport.js';
@@ -37,6 +40,38 @@ export async function inspectHostPurge(transport: Transport): Promise<HostPurgeR
   } catch {
     throw failure();
   }
+}
+
+/**
+ * The conversations a purge deletes, for its review (28.77): counts only.
+ * Null from an older host, which has no such helper action, or when the
+ * counts cannot be read. The purge never depends on them.
+ */
+export async function countHostPurgeHistory(
+  transport: Transport,
+): Promise<HostPurgeHistory | null> {
+  try {
+    const capabilities = await selectedHostCapabilities(transport);
+    if (!supportsApplicationFeature(capabilities?.application, HISTORY_IMPORT_FEATURE)) return null;
+    const result = await transport.exec(`${selectedHostHelper} --count-purge-history`, {
+      timeoutMs: 30_000,
+    });
+    if (result.code !== 0 || Buffer.byteLength(result.stdout) > 4096) return null;
+    return hostPurgeHistorySchema.parse(JSON.parse(result.stdout));
+  } catch {
+    return null;
+  }
+}
+
+/** The purge review's line about the profiles' conversations. */
+export function purgeHistoryLine(counts: HostPurgeHistory): string {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const floor = counts.partial ? 'at least ' : '';
+  return (
+    `Purge also deletes ${floor}${plural(counts.conversations, 'agent conversation', 'agent conversations')} ` +
+    `in the profiles' transcript stores and ${floor}${plural(counts.archived_chats, 'archived Claude app chat', 'archived Claude app chats')} ` +
+    `in their Claude app archives (${plural(counts.profiles, 'profile', 'profiles')} counted).`
+  );
 }
 
 export async function prepareHostPurge(transport: Transport, id: string): Promise<HostPurgeReview> {

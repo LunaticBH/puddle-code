@@ -11,6 +11,8 @@ import {
   putUntitledRequestSchema,
   sharedConfigItemRequestSchema,
   untitledNameSchema,
+  deleteProfileQuerySchema,
+  type ProfileHistoryCounts,
   type CreateUntitledResponse,
   type PutUntitledResponse,
   type SharedConfigApplyResponse,
@@ -36,6 +38,19 @@ import { ApiError } from '../errors.js';
 import { removeDirWithin } from '../fs-cleanup.js';
 import { hexIdParam, parseBody } from '../validate.js';
 
+/**
+ * The 409 message, for an older client that shows only it: the counts, and
+ * that confirming needs a newer Puddle.
+ */
+export function profileHistoryMessage(counts: ProfileHistoryCounts): string {
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  return (
+    `This profile holds ${plural(counts.conversations, 'agent conversation')} and ` +
+    `${plural(counts.archived_chats, 'archived Claude app chat')}. Deleting it deletes them. ` +
+    'Confirming this needs a newer Puddle.'
+  );
+}
+
 export function profileRoutes(deps: {
   profiles: ProfileStore;
   profileStates: ProfileStateStore;
@@ -47,6 +62,14 @@ export function profileRoutes(deps: {
     ProfileSharedConfig,
     'enable' | 'checkProfile' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
   >;
+  /**
+   * The profile's conversations for the deletion guard (28.77): their counts,
+   * and ending its history import and worker before the folder goes.
+   */
+  history?: {
+    counts(profile: string): Promise<ProfileHistoryCounts>;
+    end(profile: string): Promise<() => void>;
+  };
   /** The host's platform, `process.platform` by default. */
   platform?: NodeJS.Platform;
   /** Where the agent's binary is looked up, `process.env` by default. */
@@ -125,9 +148,28 @@ export function profileRoutes(deps: {
       })
       .delete('/:id', async (c) => {
         const id = hexIdParam(c);
-        // 409 while any of its sessions is non-archived; cascade otherwise.
-        deps.removals.deleteProfile(id);
-        await removeDirWithin(deps.paths.profilesDir, join(deps.paths.profilesDir, id));
+        const query = deleteProfileQuerySchema.safeParse(c.req.query());
+        if (!query.success) throw ApiError.badRequest('invalid_query', 'Unknown deletion query');
+        // 409 while any of its sessions is non-archived, before anything else (28.77).
+        deps.removals.assertProfileDeletable(id);
+        let release: (() => void) | undefined;
+        if (deps.history) {
+          // The conversations go with the folder, so they need the owner's yes (28.77).
+          const counts = await deps.history.counts(id);
+          if ((counts.conversations > 0 || counts.archived_chats > 0) && !query.data.history) {
+            throw ApiError.conflict('profile_has_history', profileHistoryMessage(counts), counts);
+          }
+          // An open handle blocks the folder's removal on Windows: end the
+          // profile's import and then its worker first.
+          release = await deps.history.end(id);
+        }
+        try {
+          // The refusals run again after the awaits: a session may have started.
+          deps.removals.deleteProfile(id);
+          await removeDirWithin(deps.paths.profilesDir, join(deps.paths.profilesDir, id));
+        } finally {
+          release?.();
+        }
         return c.body(null, 204);
       })
       // Workspace ui_state is profile-keyed (SPEC §11): one snapshot per

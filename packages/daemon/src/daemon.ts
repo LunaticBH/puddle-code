@@ -91,6 +91,9 @@ import { daemonUpdatePause } from './updates/maintenance/daemon.js';
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
+import { HistoryWorkers } from './history/worker/pool.js';
+import { HistoryImports } from './history/import/coordinator.js';
+import { CRITICAL_BYTES } from './storage/inspect.js';
 import { HostBackgroundTasks } from './host/lifecycle/background.js';
 import { ReleaseCollectionMaintenance } from './host/installation/collection/maintenance.js';
 import { logHeldReleaseCollection } from './host/installation/collection/held.js';
@@ -819,11 +822,25 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       loginAnswers.flagChanged(account);
       gateway.accountChanged(account);
     });
+    // Claude app export imports (28.77). Nothing starts here: the worker thread,
+    // its timer and the history folders appear only when an import starts.
+    const historyWorkers = new HistoryWorkers();
+    const historyImports = new HistoryImports({
+      profilesDir: paths.profilesDir,
+      workers: historyWorkers,
+      admission: (targets) => storage.assertAdmission(targets),
+      freeBytes: async (target) =>
+        (await storage.inspectPaths([target]))[0]?.available_bytes ?? null,
+      floorBytes: CRITICAL_BYTES,
+      emit: (event) => gateway.historyEvent(event),
+    });
+    failedStartup.push(() => historyImports.close());
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
       admission,
       api: {
+        historyImports,
         storage,
         paths,
         profiles,
@@ -1112,6 +1129,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const releaseChecks = new HostReleaseChecks({ home: paths.home, changed: announceHostUpdates });
     failedStartup.push(() => releaseChecks.close());
     const pauseParticipants = {
+      history: historyImports,
       upkeep,
       retention,
       programmes: puddlang,
@@ -1244,6 +1262,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         // Close admission synchronously, before any asynchronous cleanup yields.
         admission.close();
         terminalIO.close();
+        // Ends uploads at once and imports at their next conversation boundary,
+        // removes their staging and ends every history worker thread (28.77).
+        const historyClosed = historyImports.close();
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1266,6 +1287,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           huddleCrashRecovery?.close(),
         ]);
         stopping = (async () => {
+          // An upload holds admission, so it ends before admission drains below.
+          await historyClosed.catch(() => undefined);
           await huddlesClosed;
           await collectionClosed;
           await runtimeLauncher?.close();

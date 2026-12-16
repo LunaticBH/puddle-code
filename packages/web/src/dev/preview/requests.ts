@@ -66,6 +66,24 @@ export async function previewRequest(
     Object.assign(profile, patch);
     return json(profile);
   }
+  // The profile holds synthetic conversations, so a plain deletion is refused as a
+  // 28.77 host refuses it. The confirmed deletion needs a daemon.
+  if (route === `/api/profiles/${profile.id}` && method === 'DELETE') {
+    if (url.searchParams.get('history') === 'delete') return unavailable();
+    const counts = { conversations: 12, archived_chats: 348 };
+    return Response.json(
+      {
+        error: {
+          code: 'profile_has_history',
+          message:
+            'This profile holds 12 agent conversations and 348 archived Claude app chats. ' +
+            'Deleting it deletes them. Confirming this needs a newer Puddle.',
+          details: counts,
+        },
+      },
+      { status: 409 },
+    );
+  }
   if (route === `/api/profiles/${profile.id}/settings` && ['GET', 'PATCH'].includes(method)) {
     if (method === 'PATCH') Object.assign(settings, patch);
     return json(settings);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { agentNotificationSchema } from '../notifications.js';
 import { sessionPromptSchema, sessionStatusSchema } from '../api/agents/sessions.js';
 import { loginStateSchema } from '../api/agents/accounts.js';
+import { historyImportSchema } from '../api/history/imports.js';
 
 /** Terminal ids within a stream: the agent PTY or numbered shells. */
 export const termId = z.string().regex(/^(agent|shell-[0-9]+)$/);
@@ -207,6 +208,18 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     outcome: z.enum(['rebound', 'focused-existing']),
   }),
   z.object({ t: z.literal('sessions-changed'), project_ids: z.array(z.string()) }),
+  /**
+   * An import's progress (28.77): at most four a second per import while it
+   * runs, and always one with its final state. Profile-scoped, with no
+   * session: local/SSH connections only, never a remote lease.
+   */
+  z.object({
+    t: z.literal('history-import'),
+    profile_id: z.string(),
+    import: historyImportSchema,
+  }),
+  /** Once when an import that changed the profile's archive ends (28.77). Local/SSH only. */
+  z.object({ t: z.literal('history-changed'), profile_id: z.string() }),
   /**
    * A followed transcript grew (28.47): pull `after=<newer>`. At most one per
    * session per 100 ms per connection.

@@ -119,6 +119,7 @@ import {
 import { hasPersistentHostInstallation } from '../../src/lib/installation/host/presence.js';
 import {
   applyHostPurge,
+  countHostPurgeHistory,
   inspectHostPurge,
   prepareHostPurge,
 } from '../../src/lib/installation/host/purge.js';
@@ -268,6 +269,8 @@ interface HostState {
   removal: string;
   purge: string;
   persistent: boolean;
+  /** A newer host's application version, for a step gated on it. */
+  application?: { major: number; minor: number };
 }
 
 function posixHost(state: HostState) {
@@ -281,11 +284,18 @@ function posixHost(state: HostState) {
     if (command.startsWith('command -v gzip')) return { code: state.gzip ? 0 : 1 };
     if (command.includes(' -e ') && command.includes('process.exit(3)'))
       return { code: state.helperCached ? 0 : 3 };
-    if (command.includes('head -c 32769')) return answer(capabilities);
+    if (command.includes('head -c 32769'))
+      return answer(
+        state.application
+          ? JSON.stringify({ ...JSON.parse(capabilities), application: state.application })
+          : capabilities,
+      );
     if (command.includes('--inspect-removal-result')) return answer('{}');
     if (command.includes('--inspect-removal')) return answer(state.removal);
     if (command.includes('--prepare-removal'))
       return answer(JSON.stringify({ id: REMOVAL_ID, fingerprint: FINGERPRINT, owners: [] }));
+    if (command.includes('--count-purge-history'))
+      return answer('{"profiles":1,"conversations":2,"archived_chats":3,"partial":false}');
     if (command.includes('--inspect-purge')) return answer(state.purge);
     if (command.includes('--prepare-purge')) return answer(state.purge);
     if (command.includes('connector.mjs --version'))
@@ -405,6 +415,10 @@ async function recordCallSites(hostPlatform: 'linux' | 'darwin') {
     attempt_id: null,
   };
   await step('inspect purge', (t) => inspectHostPurge(t));
+  // Declared for 28.77: the purge review's conversation counts, one new helper action.
+  await step('count purge history', (t) => countHostPurgeHistory(t), {
+    application: { major: 28, minor: 77 },
+  });
   await step('prepare purge', (t) => prepareHostPurge(t, PURGE_ID), {
     purge: JSON.stringify(purge),
   });

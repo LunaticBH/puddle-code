@@ -2,7 +2,12 @@ import type { Command } from './args.js';
 import { confirm } from './prompt.js';
 import type { Logger } from '../lib/types.js';
 import type { Transport } from '../lib/transport/transport.js';
-import { prepareHostPurge, applyHostPurge } from '../lib/installation/host/purge.js';
+import {
+  prepareHostPurge,
+  applyHostPurge,
+  countHostPurgeHistory,
+  purgeHistoryLine,
+} from '../lib/installation/host/purge.js';
 
 /** Purge consent is distinct from runtime stop consent and ordinary daemon removal. */
 export async function purgeRemovedHost(
@@ -34,6 +39,10 @@ export async function purgeRemovedHost(
   logger.warn(
     'Purge deletes managed worktrees, profiles, agent configuration and session history. Installation locks, private recovery records (including saved service definitions) and retained releases remain.',
   );
+  // Counts only, from a 28.77 host. An older host or an unreadable count names nothing more.
+  const history = await countHostPurgeHistory(transport);
+  if (history && (history.conversations > 0 || history.archived_chats > 0))
+    logger.warn(purgeHistoryLine(history));
   if (
     !(await confirm(
       review.phase === 'deleting'

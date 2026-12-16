@@ -77,6 +77,9 @@ export class ProfileAccess {
     // Pending prompts (28.50) stay local/SSH until the reviewed remote package
     // (chat-mode C33), even for the lease's own sessions.
     if (message.t === 'agent-prompt') return null;
+    // History imports (28.77) are local/SSH only, even for the lease's own
+    // profile, until a remote scope review (memory and history roadmap section 8).
+    if (message.t === 'history-import' || message.t === 'history-changed') return null;
     if ('session' in message)
       return message.session && this.session(profile, message.session) ? message : null;
     switch (message.t) {

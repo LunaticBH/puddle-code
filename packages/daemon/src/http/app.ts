@@ -65,6 +65,9 @@ import { huddleAuthoringRoutes } from './routes/execution/huddle/authoring.js';
 import type { HuddleExecutionService } from '../huddle/execution/service.js';
 import { huddleExecutionRoutes } from './routes/execution/huddle/execution.js';
 import type { TranscriptService } from '../sessions/transcript/service.js';
+import type { HistoryImports } from '../history/import/coordinator.js';
+import { profileDeletionHistory } from '../history/deletion.js';
+import { historyImportRoutes } from './routes/history/imports.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -103,6 +106,8 @@ export interface AppDeps {
     huddles?: HuddleService;
     huddleExecution?: HuddleExecutionService;
     transcripts: TranscriptService;
+    /** Claude app export imports and the deletion guard's history work (28.77). */
+    historyImports?: HistoryImports;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -153,7 +158,19 @@ export function buildApp(deps: AppDeps): Hono {
   if (deps.api) {
     const api = deps.api;
     if (api.storage) app.get('/api/storage', (c) => c.json(api.storage!.status()));
-    app.route('/api/profiles', profileRoutes(api));
+    const historyImports = api.historyImports;
+    app.route(
+      '/api/profiles',
+      profileRoutes({
+        ...api,
+        history: profileDeletionHistory({
+          profilesDir: api.paths.profilesDir,
+          removals: api.removals,
+          ...(historyImports ? { historyImports } : {}),
+        }),
+      }),
+    );
+    if (historyImports) app.route('/api/profiles', historyImportRoutes({ ...api, historyImports }));
     app.route('/api/profiles', parityRoutes(api));
     const gateway = deps.ws?.gateway;
     app.route(

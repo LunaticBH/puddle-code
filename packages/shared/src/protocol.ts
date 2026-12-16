@@ -453,7 +453,10 @@
 // `agent_type`: ids were always open strings, so an older client lists it with a fallback icon.
 // 28.76: optional `skip_downgrade_check` on `GET /api/agents`, and the migration preflight's
 // optional `permissions=1` query with its reply's optional `skip_downgrade_refused`.
-export const PROTOCOL_VERSION = { major: 28, minor: 76 } as const;
+// 28.77: local/SSH Claude app export imports, `POST`, `GET` and `DELETE
+// /api/profiles/:id/history/imports[/:import]`, the WS `history-import` and `history-changed`
+// messages, and `history=delete` on profile deletion with 409 `profile_has_history`.
+export const PROTOCOL_VERSION = { major: 28, minor: 77 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

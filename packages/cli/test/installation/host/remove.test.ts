@@ -55,6 +55,8 @@ function fixture(kind: 'local' | 'ssh' = 'local') {
     rejectPurge: false,
     purgeBatches: 0,
     nonzeroPurgeReply: false,
+    application: null as { major: number; minor: number } | null,
+    purgeHistory: { profiles: 2, conversations: 0, archived_chats: 0, partial: false } as unknown,
   };
   const commands: string[] = [];
   const transport: Transport = {
@@ -68,8 +70,10 @@ function fixture(kind: 'local' | 'ssh' = 'local') {
       if (command.includes('HOST_CAPABILITIES')) {
         const capabilities = hostReleaseCapabilities('0.4.0');
         if (state.old) capabilities.application = { major: 25, minor: 18 };
+        if (state.application) capabilities.application = state.application;
         output = capabilities;
-      } else if (command.includes('--inspect-purge')) output = state.purge;
+      } else if (command.includes('--count-purge-history')) output = state.purgeHistory;
+      else if (command.includes('--inspect-purge')) output = state.purge;
       else if (command.includes('--prepare-purge')) {
         state.purge = {
           id: review.id,
@@ -263,6 +267,45 @@ it.each(['local', 'ssh'] as const)(
     );
   },
 );
+
+it('names the conversations a purge deletes from a 28.77 host, and nothing from an older one', async () => {
+  const f = fixture();
+  f.state.rebooted = true;
+  f.state.purgeHistory = { profiles: 2, conversations: 7, archived_chats: 1, partial: false };
+  await runRemove(
+    { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
+    f.logger,
+  );
+  expect(f.logger.warn).toHaveBeenCalledWith(
+    "Purge also deletes 7 agent conversations in the profiles' transcript stores and " +
+      '1 archived Claude app chat in their Claude app archives (2 profiles counted).',
+  );
+  expect(f.commands.filter((command) => command.includes('--count-purge-history'))).toHaveLength(1);
+
+  // A host before 28.77 never receives the unknown helper action.
+  const older = fixture();
+  older.state.rebooted = true;
+  older.state.application = { major: 28, minor: 76 };
+  await runRemove(
+    { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
+    older.logger,
+  );
+  expect(older.state.purge?.phase).toBe('complete');
+  expect(older.commands.some((command) => command.includes('--count-purge-history'))).toBe(false);
+
+  // An unreadable count names nothing and the purge goes on.
+  const unreadable = fixture();
+  unreadable.state.rebooted = true;
+  unreadable.state.purgeHistory = { conversations: 'many' };
+  await runRemove(
+    { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
+    unreadable.logger,
+  );
+  expect(unreadable.state.purge?.phase).toBe('complete');
+  expect(unreadable.logger.warn).not.toHaveBeenCalledWith(
+    expect.stringContaining('Purge also deletes'),
+  );
+});
 
 it('does not turn an old purge receipt into success after a rejected new attempt', async () => {
   const f = fixture();

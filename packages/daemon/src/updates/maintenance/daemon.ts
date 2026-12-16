@@ -8,6 +8,11 @@ type Participant = Pick<HostAdmission, 'pause'>;
 /** Application writers drain while their downstream launch/observation services stay live. */
 export function daemonUpdatePause(deps: {
   clients: readonly Participant[];
+  /**
+   * History imports (28.77). Paused with the clients, because a running upload
+   * holds client admission: pausing it ends the upload, so admission drains.
+   */
+  history?: Participant;
   upkeep: Participant;
   retention: Participant;
   programmes: Participant;
@@ -32,7 +37,7 @@ export function daemonUpdatePause(deps: {
   refreshAccounts(): void;
 }) {
   const pause = new HostUpdatePause([
-    [...deps.clients, deps.upkeep, deps.retention],
+    [...deps.clients, ...(deps.history ? [deps.history] : []), deps.upkeep, deps.retention],
     [
       deps.programmes,
       ...(deps.autoContinue ? [deps.autoContinue] : []),

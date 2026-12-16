@@ -16,6 +16,7 @@ import {
 } from '../removal/coordinator.js';
 import { hostRemovalFinishSchema, hostPurgeApplySchema } from '@puddle/shared';
 import { prepareHostPurge, applyHostPurge } from '../removal/purge/coordinator.js';
+import { countPurgeHistory } from '../removal/purge/history.js';
 import { inspectHostPurge } from '../removal/purge/records.js';
 import {
   inspectShutdownServices,
@@ -47,6 +48,7 @@ export async function runHostInstallationEntry(
         '--inspect-removal',
         '--inspect-removal-result',
         '--inspect-purge',
+        '--count-purge-history',
       ].includes(action!)) ||
     (action === '--prepare-purge' && args.length === 4) ||
     (action === '--apply-purge' && args.length === 6) ||
@@ -61,7 +63,9 @@ export async function runHostInstallationEntry(
     return false;
   if (
     platform === 'win32' &&
-    ['--inspect-purge', '--prepare-purge', '--apply-purge'].includes(action!)
+    ['--inspect-purge', '--count-purge-history', '--prepare-purge', '--apply-purge'].includes(
+      action!,
+    )
   ) {
     console.error(WINDOWS_PURGE_REFUSAL);
     process.exitCode = 1;
@@ -119,6 +123,9 @@ export async function runHostInstallationEntry(
       );
     else if (action === '--inspect-removal') console.log(JSON.stringify(inspectHostRemoval(home)));
     else if (action === '--inspect-purge') console.log(JSON.stringify(inspectHostPurge(home)));
+    // Counts for the purge review (28.77): files only, never the database.
+    else if (action === '--count-purge-history')
+      console.log(JSON.stringify(await countPurgeHistory(home)));
     else if (action === '--prepare-purge')
       console.log(
         JSON.stringify(

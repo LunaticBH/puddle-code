@@ -18,8 +18,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../../components/ui/select';
+import type { ProfileHistoryCounts } from '@puddle/shared';
 import {
   useAccounts,
+  useDaemonVersion,
   useDeleteProfile,
   usePatchProfile,
   usePatchProfileSettings,
@@ -30,6 +32,7 @@ import { closeSettings } from '../../../lib/navigation/hash-route';
 import { profileStore, useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
 import { ProfileAppearance } from './profile-appearance';
+import { deletionHistory, historyLine } from './profile-deletion';
 
 const NONE = '__none__';
 
@@ -42,11 +45,19 @@ export function ProfileSection() {
   const patchProfile = usePatchProfile();
   const patchSettings = usePatchProfileSettings(profileId ?? '');
   const deleteProfile = useDeleteProfile();
+  const version = useDaemonVersion();
 
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [typedName, setTypedName] = useState('');
+  // Set once the host refused with the profile's conversation counts (28.77).
+  const [history, setHistory] = useState<ProfileHistoryCounts | null>(null);
+  const closeDelete = () => {
+    setConfirmingDelete(false);
+    setTypedName('');
+    setHistory(null);
+  };
   useEffect(() => {
     if (profile) {
       setName(profile.name);
@@ -149,10 +160,7 @@ export function ProfileSection() {
       <Dialog
         open={confirmingDelete}
         onOpenChange={(open) => {
-          if (!open) {
-            setConfirmingDelete(false);
-            setTypedName('');
-          }
+          if (!open) closeDelete();
         }}
       >
         <DialogContent>
@@ -166,6 +174,11 @@ export function ProfileSection() {
               and terminal logs on disk are untouched. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
+          {history && (
+            <p data-history-line className="text-sm text-fg">
+              {historyLine(history)}
+            </p>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="delete-confirm-name">
               Type <span className="text-fg">{profile.name}</span> to confirm
@@ -178,33 +191,40 @@ export function ProfileSection() {
             />
           </div>
           <DialogFooter>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setConfirmingDelete(false);
-                setTypedName('');
-              }}
-            >
+            <Button variant="ghost" onClick={closeDelete}>
               Cancel
             </Button>
             <Button
               variant="danger"
               disabled={typedName !== profile.name || deleteProfile.isPending}
               onClick={() =>
-                deleteProfile.mutate(profile.id, {
-                  onSuccess: () => {
-                    closeSettings();
-                    profileStore.set(null); // back to the picker
+                deleteProfile.mutate(
+                  { id: profile.id, history: history !== null },
+                  {
+                    onSuccess: (result) => {
+                      if (result.deleted) {
+                        closeSettings();
+                        profileStore.set(null); // back to the picker
+                        return;
+                      }
+                      // The host named the profile's conversations: the same dialog
+                      // says so, and its confirmation deletes them too.
+                      const counts = history
+                        ? null
+                        : deletionHistory(result.refusal, version.data?.protocol);
+                      if (counts) {
+                        setHistory(counts);
+                        return;
+                      }
+                      closeDelete();
+                      toastError(result.refusal);
+                    },
+                    onError: () => closeDelete(),
                   },
-                  onError: (e) => {
-                    setConfirmingDelete(false);
-                    setTypedName('');
-                    toastError(e);
-                  },
-                })
+                )
               }
             >
-              Delete profile
+              {history ? 'Delete profile and history' : 'Delete profile'}
             </Button>
           </DialogFooter>
         </DialogContent>

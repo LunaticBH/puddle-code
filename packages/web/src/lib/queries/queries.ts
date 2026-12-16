@@ -33,7 +33,7 @@ import type {
   UiStateSnapshot,
   VersionResponse,
 } from '@puddle/shared';
-import { api } from '../transport/api';
+import { api, ApiError } from '../transport/api';
 import { markProfileParityStale } from './parity-queries';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
@@ -395,8 +395,27 @@ export function usePatchAccount() {
 export function useDeleteProfile() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api<void>('DELETE', `/api/profiles/${id}`),
-    onSuccess: () => {
+    // `history` only after the host named the profile's conversations (28.77). That
+    // refusal is the dialog's second state, not a failure, so it resolves instead of
+    // reaching the global error toast.
+    mutationFn: async ({
+      id,
+      history = false,
+    }: {
+      id: string;
+      history?: boolean;
+    }): Promise<{ deleted: true } | { deleted: false; refusal: ApiError }> => {
+      try {
+        await api<void>('DELETE', `/api/profiles/${id}${history ? '?history=delete' : ''}`);
+        return { deleted: true };
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'profile_has_history')
+          return { deleted: false, refusal: error };
+        throw error;
+      }
+    },
+    onSuccess: (result) => {
+      if (!result.deleted) return;
       qc.clear(); // everything under the profile is gone
       void invalidateEverywhere(qc, ['profiles']);
     },

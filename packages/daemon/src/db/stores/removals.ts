@@ -39,8 +39,33 @@ export class RemovalStore {
     return { config_dir: account.config_dir };
   }
 
+  /** The catalogue's conversations of the profile: one indexed count (28.77 deletion guard). */
+  countConversations(profileId: string): number {
+    return (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM agent_conversations WHERE profile_id = ?`)
+        .get(profileId) as { n: number }
+    ).n;
+  }
+
   /** 409 unless every session in every project of the profile is archived. */
   deleteProfile(profileId: string): { config_dirs: string[] } {
+    this.assertProfileDeletable(profileId);
+    const configDirs = (
+      this.db
+        .prepare(`SELECT config_dir FROM accounts WHERE profile_id = ?`)
+        .all(profileId) as Array<{ config_dir: string }>
+    ).map((row) => row.config_dir);
+    this.deleteProfileRows(profileId);
+    return { config_dirs: configDirs };
+  }
+
+  /**
+   * The refusals of `deleteProfile`, with no write: 404 for an unknown
+   * profile, 409 `profile_in_use` for a running programme or a non-archived
+   * session. The route runs them before its history check (28.77).
+   */
+  assertProfileDeletable(profileId: string): void {
     const profile = this.db.prepare(`SELECT id FROM profiles WHERE id = ?`).get(profileId) as
       { id: string } | undefined;
     if (!profile) throw ApiError.notFound('profile', profileId);
@@ -69,13 +94,9 @@ export class RemovalStore {
         `profile has ${live.n} non-archived session(s) — archive them first`,
       );
     }
+  }
 
-    const configDirs = (
-      this.db
-        .prepare(`SELECT config_dir FROM accounts WHERE profile_id = ?`)
-        .all(profileId) as Array<{ config_dir: string }>
-    ).map((row) => row.config_dir);
-
+  private deleteProfileRows(profileId: string): void {
     this.db.transaction(() => {
       const sessionFilter = `project_id IN (SELECT id FROM projects WHERE profile_id = ?)
                              OR account_id IN (SELECT id FROM accounts WHERE profile_id = ?)`;
@@ -92,6 +113,5 @@ export class RemovalStore {
       this.db.prepare(`DELETE FROM accounts WHERE profile_id = ?`).run(profileId);
       this.db.prepare(`DELETE FROM profiles WHERE id = ?`).run(profileId);
     })();
-    return { config_dirs: configDirs };
   }
 }
