@@ -1,7 +1,7 @@
 import { basename, dirname, join } from 'node:path';
 import type { ChatTranscriptHooks } from '../../adapter.js';
 import { claudeConflictCopyLabel } from '../share.js';
-import { locateClaudeTranscript, isSafeClaudeRef } from './locate.js';
+import { findClaudeTranscript, isSafeClaudeRef } from './locate.js';
 import { projectClaudeLine } from './project.js';
 import { claudeChainLink, claudeLeafUuid, claudeSkipType } from './records.js';
 import { CLAUDE_TRANSCRIPT_CHECKED, isUncheckedClaudeVersion } from './version.js';
@@ -20,7 +20,7 @@ const isAgentId = (agentId: string) => /^[0-9a-f]{1,64}$/.test(agentId);
  * fact R6: no Claude Code version is pinned for this layout.
  */
 export const claudeChatTranscript: ChatTranscriptHooks = {
-  locate: (ref, account) => locateClaudeTranscript(account.config_dir, ref),
+  locate: (ref, account) => findClaudeTranscript(account.config_dir, ref),
   transcriptName: (ref) => `${ref}.jsonl`,
   conflictCopyLabel: claudeConflictCopyLabel,
   subagentPath(transcriptPath, agentId) {

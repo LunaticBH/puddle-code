@@ -521,7 +521,12 @@ export interface McpServerCommand {
  * through `sessions/transcript/` and never parses agent records itself.
  */
 export interface ChatTranscriptHooks extends TranscriptProjector {
-  /** The transcript of conversation `ref` in this account folder, found without blocking. */
+  /**
+   * The transcript of conversation `ref` in this account folder, found without
+   * blocking. Null only when it is positively not there: a passing fault of
+   * the file system rejects, so the history index never takes it for a
+   * missing transcript.
+   */
   locate(ref: string, account: Pick<Account, 'config_dir'>): Promise<string | null>;
   /**
    * The file name the transcript of `ref` must still have once its links are

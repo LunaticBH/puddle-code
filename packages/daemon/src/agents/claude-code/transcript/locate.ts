@@ -35,13 +35,31 @@ export function forgetTranscriptPath(configDir: string, ref: string): void {
   paths.delete(key(configDir, ref));
 }
 
-const isFile = async (path: string) => (await stat(path).catch(() => null))?.isFile() === true;
+/** Codes that say a path is not there, as against a passing fault. */
+const ABSENT = new Set(['ENOENT', 'ENOTDIR']);
 
-/** The transcript of conversation `ref` in this account folder, or null. */
-export async function locateClaudeTranscript(
-  configDir: string,
-  ref: string,
-): Promise<string | null> {
+function absent(error: unknown): boolean {
+  return ABSENT.has(String((error as NodeJS.ErrnoException | null)?.code));
+}
+
+/** True for a file, false for anything else or nothing. Throws a passing fault. */
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (absent(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * The transcript of conversation `ref` in this account folder, or null only
+ * when it is positively not there. A passing fault (`EMFILE`, `EACCES`, a
+ * sharing violation) on the projects folder or a candidate throws, unless the
+ * transcript is found in another project folder anyway, so a caller never
+ * takes it for a missing transcript (history index, M8a review).
+ */
+export async function findClaudeTranscript(configDir: string, ref: string): Promise<string | null> {
   if (!isSafeClaudeRef(ref)) return null;
   const cached = cachedTranscriptPath(configDir, ref);
   if (cached) {
@@ -49,12 +67,33 @@ export async function locateClaudeTranscript(
     forgetTranscriptPath(configDir, ref);
   }
   const root = join(configDir, 'projects');
-  for (const dir of await readdir(root).catch(() => [] as string[])) {
-    const candidate = join(root, dir, `${ref}.jsonl`);
-    if (await isFile(candidate)) {
-      rememberTranscriptPath(configDir, ref, candidate);
-      return candidate;
-    }
+  let dirs: string[];
+  try {
+    dirs = await readdir(root);
+  } catch (error) {
+    if (absent(error)) return null;
+    throw error;
   }
+  let fault: unknown = null;
+  for (const dir of dirs) {
+    const candidate = join(root, dir, `${ref}.jsonl`);
+    try {
+      if (!(await isFile(candidate))) continue;
+    } catch (error) {
+      fault ??= error;
+      continue;
+    }
+    rememberTranscriptPath(configDir, ref, candidate);
+    return candidate;
+  }
+  if (fault !== null) throw fault;
   return null;
+}
+
+/** The transcript of conversation `ref` in this account folder, or null, a fault included. */
+export async function locateClaudeTranscript(
+  configDir: string,
+  ref: string,
+): Promise<string | null> {
+  return findClaudeTranscript(configDir, ref).catch(() => null);
 }
