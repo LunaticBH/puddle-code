@@ -465,10 +465,10 @@ Browser checks, headless in WSL (Chromium) against the UI preview:
 - `test/dev/perf-dialogs.mjs` adds the import dialog, opened with its account and import reads held: mount 88 ms in light and 87 ms in dark, height 356 px before and after the reads answered. The screenshots of it pending and loaded were looked at.
 - `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and, last, `perf-popups.mjs` pass, with medians of Settings mount 61 ms and settle 107 ms, New agent 29 and 98 ms, Layouts 13 and 97 ms, the host menu 19 and 93 ms.
 
-Gates, on the M7 code:
+Gates, on `e9aed26b`:
 
-- Windows 11 x64: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The new tests with the importers of `ws.ts`, `AssistantText.tsx` and the preview's request handler: 16 files, 172 passed.
-- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same tests and importers: 24 files, 282 passed. All of `packages/web/test`: 241 files, 1,971 passed, one failed, `ports/forward-link.test.ts` "uses desktop authorisation before opening an application invitation in a fresh browser", a failure known before this package, in a test and module M7 does not change.
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The new tests with the importers of `ws.ts`, `AssistantText.tsx` and the preview's request handler: 24 files, 283 passed.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same 24 files pass within the whole run. All of `packages/web/test`: 241 files, 1,972 passed, one failed, `ports/forward-link.test.ts` "uses desktop authorisation before opening an application invitation in a fresh browser", a failure known before this package, in a test and module M7 does not change.
 
 ## Not tested
 
