@@ -12,10 +12,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { Dir, OpenDirOptions } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { PARALLEL, removeTree } from '../../src/http/tree-removal.js';
+import { PARALLEL, removeTree, type TreeFs } from '../../src/http/tree-removal.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -73,4 +75,32 @@ it('starts no entry once its signal has fired, and says why', async () => {
   stop.abort(new Error('shutting down'));
   await expect(removeTree(tree, { signal: stop.signal })).rejects.toThrow('shutting down');
   expect(readFileSync(join(tree, 'a', 'kept.md'), 'utf8')).toBe('x');
+});
+
+it('reads a folder again when its listing skipped an entry during the removal', async () => {
+  // Some file systems (macOS HFS+, APFS and SMB among them) may skip entries
+  // while a directory changes under its reader. The first listing of `skipped`
+  // here leaves one file out, as such a reader would.
+  const root = scratch();
+  const tree = join(root, 'tree');
+  const skipped = join(tree, 'skipped');
+  mkdirSync(skipped, { recursive: true });
+  for (let n = 0; n < 5; n++) writeFileSync(join(skipped, `${n}.md`), 'x');
+  let listings = 0;
+  const fs: TreeFs = {
+    ...fsp,
+    opendir: (async (path: string, options?: OpenDirOptions) => {
+      const dir = await fsp.opendir(path, options);
+      if (path !== skipped || listings++ > 0) return dir;
+      return {
+        close: () => dir.close(),
+        async *[Symbol.asyncIterator]() {
+          for await (const entry of dir) if (entry.name !== '3.md') yield entry;
+        },
+      } as unknown as Dir;
+    }) as TreeFs['opendir'],
+  };
+  await removeTree(tree, { fs, sleep: async () => {} });
+  expect(existsSync(tree)).toBe(false);
+  expect(listings).toBe(2);
 });

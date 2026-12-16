@@ -14,21 +14,29 @@
  * reaped, too many open files) is retried `RETRIES` times, 100 ms more each
  * time, about 1.5 s in all, as `rm`'s `maxRetries` does. On Windows a file
  * refused with `EPERM` is made writable once, for a read-only file. Any other
- * failure is thrown, and the caller reports what is left. When `signal` fires
- * (shutdown or a maintenance pause) no new entry is started: the calls in
- * flight settle and the signal's reason is thrown.
+ * failure is thrown, and the caller reports what is left. A folder still not
+ * empty after its entries went is listed again, up to `PASSES` times, since
+ * some file systems skip entries of a folder that changes while it is read.
+ * When `signal` fires (shutdown or a host update pause) no new entry is
+ * started: the calls in flight settle and the signal's reason is thrown.
  */
-import { chmod, lstat, opendir, rmdir, unlink } from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** Entries removed at once in one directory. */
 export const PARALLEL = 16;
 export const RETRIES = 5;
+/** Listings of one folder before its removal falls back to waiting. */
+export const PASSES = 3;
 const RETRY_STEP_MS = 100;
 const PASSING = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
 
+/** The file system calls the walk makes. Tests inject them. */
+export type TreeFs = Pick<typeof fsp, 'chmod' | 'lstat' | 'opendir' | 'rmdir' | 'unlink'>;
+
 export interface TreeRemovalOptions {
   platform?: NodeJS.Platform;
+  fs?: TreeFs;
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
 }
@@ -64,14 +72,22 @@ export async function removeTree(path: string, options: TreeRemovalOptions = {})
   const platform = options.platform ?? process.platform;
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const { signal } = options;
+  const { chmod, lstat, opendir, rmdir, unlink } = options.fs ?? fsp;
   const removeFile = (file: string) =>
     retrying(
       () => unlink(file),
       sleep,
       platform === 'win32' ? () => chmod(file, 0o666) : undefined,
     );
-  const removeDir = async (dir: string): Promise<void> => {
-    const handle = await opendir(dir, { bufferSize: 32 });
+  /** Removes every entry `dir` lists now. */
+  const emptyDir = async (dir: string): Promise<void> => {
+    let handle;
+    try {
+      handle = await opendir(dir, { bufferSize: 32 });
+    } catch (error) {
+      if (code(error) === 'ENOENT') return;
+      throw error;
+    }
     const running = new Set<Promise<void>>();
     let failure: unknown = null;
     try {
@@ -102,8 +118,25 @@ export async function removeTree(path: string, options: TreeRemovalOptions = {})
       await handle.close().catch(() => undefined);
     }
     if (failure) throw failure;
-    signal?.throwIfAborted();
-    await retrying(() => rmdir(dir), sleep);
+  };
+  const removeDir = async (dir: string): Promise<void> => {
+    for (let pass = 1; ; pass++) {
+      await emptyDir(dir);
+      signal?.throwIfAborted();
+      try {
+        await rmdir(dir);
+        return;
+      } catch (error) {
+        const failed = code(error);
+        if (failed === 'ENOENT') return;
+        // A listing that skipped an entry while the folder changed under it:
+        // read it again, as Go's RemoveAll does, before waiting on it.
+        if (failed === 'ENOTEMPTY' && pass < PASSES) continue;
+        if (!PASSING.has(failed)) throw error;
+      }
+      await retrying(() => rmdir(dir), sleep);
+      return;
+    }
   };
   signal?.throwIfAborted();
   let info;
