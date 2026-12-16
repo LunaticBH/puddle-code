@@ -222,6 +222,38 @@ describe('history worker', () => {
     await bRunning;
   });
 
+  it('closes a warm thread that next wants a long task while the long slot is taken, so reads still run (X2 review)', async () => {
+    const pool = harness.pool({ threads: 2, idleMs: 60_000 });
+    const longTask = { ...untilCancelledContract, long: true };
+    const a = new AbortController();
+    const b = new AbortController();
+    const started: string[] = [];
+    const aRunning = pool
+      .run('aaaaaaaaaa', longTask, {}, { signal: a.signal, onProgress: () => started.push('a') })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(started).toEqual(['a']));
+    // B's short task warms the second thread, then B asks for a long one.
+    await pool.run('bbbbbbbbbb', threadIdContract, {});
+    expect(pool.threads()).toBe(2);
+    const bRunning = pool
+      .run('bbbbbbbbbb', longTask, {}, { signal: b.signal, onProgress: () => started.push('b') })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(pool.threads()).toBe(1));
+    let read = false;
+    const cRead = pool.run('cccccccccc', threadIdContract, {}).then((id) => {
+      read = true;
+      return id;
+    });
+    await vi.waitFor(() => expect(read).toBe(true), { timeout: 5_000 });
+    expect(typeof (await cRead)).toBe('number');
+    expect(started).toEqual(['a']);
+    a.abort();
+    await aRunning;
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']));
+    b.abort();
+    await bRunning;
+  });
+
   it('keeps the calling thread within the loop-delay gate while the worker blocks, and the gate catches a block on the calling thread', async (context) => {
     const blocked = await gateLoopDelay(async () => {
       const end = performance.now() + 100;
