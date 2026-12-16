@@ -24,7 +24,9 @@ import { ZipFile } from 'yazl';
 import { historyImportSchema } from '@puddle/shared';
 import type { EventTimers } from '../../src/history/import/events.js';
 import { STAGED_IMPORT_MS } from '../../src/history/import/service.js';
-import { UPLOAD_IDLE_MS } from '../../src/history/import/upload.js';
+import { receiveExportUpload, UPLOAD_IDLE_MS } from '../../src/history/import/upload.js';
+import { ApiError } from '../../src/http/errors.js';
+import { historyApiError } from '../../src/http/routes/history/errors.js';
 import { historyPaths } from '../../src/history/paths.js';
 import { chat } from '../helpers/history-archive.js';
 import { historyWorkerHarness } from '../helpers/history-worker.js';
@@ -390,6 +392,49 @@ describe('failures carry no path, file name or export text (F27)', () => {
     const seen = JSON.stringify([text, w.events, ...logs.map((spy) => spy.mock.calls)]);
     for (const marker of ['NAME-MARKER', 'TEXT-MARKER', w.profilesDir, dir, 'part-2']) {
       expect(seen).not.toContain(marker);
+    }
+  });
+
+  it('answers an error the parser did not raise with 500 history_import_failed, logging only its kind (X2 review)', async () => {
+    const logs = (['error', 'warn', 'log', 'info'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    cleanups.push(() => logs.forEach((spy) => spy.mockRestore()));
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-history-ends-'));
+    scratch.push(dir);
+    const body = multipart('3', [['NAME-MARKER.zip', await exportOf(1)]]);
+    const request = new Request('http://127.0.0.1/upload', {
+      method: 'POST',
+      headers: {
+        'content-type': `multipart/form-data; boundary=${BOUNDARY}`,
+        'content-length': String(body.length),
+      },
+      body,
+    });
+    let error: unknown;
+    try {
+      await receiveExportUpload(request, {
+        limits: { parts: 8, partBytes: 64 * MiB, totalBytes: 64 * MiB },
+        signal: new AbortController().signal,
+        account: () => {},
+        staging: async () => dir,
+        timers: silentTimers,
+        // A defect in a caller's callback, carrying text that must go nowhere.
+        received: () => {
+          throw new TypeError(`TEXT-MARKER ${dir}`);
+        },
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    const answer = historyApiError(error) as ApiError;
+    expect(answer).toBeInstanceOf(ApiError);
+    expect([answer.status, answer.code]).toEqual([500, 'history_import_failed']);
+    const logged = logs.flatMap((spy) => spy.mock.calls);
+    expect(logged).toHaveLength(1);
+    expect(JSON.stringify(logged)).toContain('TypeError');
+    for (const marker of ['NAME-MARKER', 'TEXT-MARKER', dir]) {
+      expect(JSON.stringify([answer.message, logged])).not.toContain(marker);
     }
   });
 

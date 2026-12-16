@@ -3137,9 +3137,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # as the floor nears, and the upload stops with 507 storage_full before the volume would fall
                                              # under 256 MiB. No byte from the client for 10 minutes ends it with 408 history_upload_idle. Time
                                              # the daemon spends on bytes it has (a free-space probe, the parser, a staging write) does not
-                                             # count. A staging file error
-                                             # is 500 history_import_failed and a form the parser cannot read 400 invalid_upload, both with a
-                                             # fixed message and nothing logged. The import runs outside the request and never holds host
+                                             # count. A staging file error is 500 history_import_failed and a form the parser cannot read 400
+                                             # invalid_upload, both with a fixed message and nothing logged. Any other error is a defect: 500
+                                             # history_import_failed, logged by its kind alone (such as TypeError). The import runs outside the request and never holds host
                                              # admission. A failed, cancelled, disconnected, idle or paused upload or import leaves no staging,
                                              # and a request that ends before it is staged frees the profile at once.
                                              # Neither the daemon, the frontend gateway nor Vite in development limits how long a whole request

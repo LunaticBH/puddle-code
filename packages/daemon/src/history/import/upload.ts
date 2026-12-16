@@ -23,10 +23,11 @@
  *   what is left, cleared when the upload ends (X2). Only time spent waiting
  *   for the client counts: while the daemon works on a chunk (a probe, the
  *   parser, a staging write) the timer arms itself again (X2 review).
- * - Every failure leaves as a typed error with a fixed message: a file
- *   system error is `history_import_failed` (or a storage stop), a form busboy
- *   cannot read is 400 `invalid_upload`. No path, browser file name or export
- *   text reaches an error (X2).
+ * - Every failure leaves as a typed error with a fixed message: a form busboy
+ *   cannot read is 400 `invalid_upload`, a file system error
+ *   `history_import_failed` (or a storage stop), and any other error
+ *   `history_import_failed`, logged by its kind alone. No path, browser file
+ *   name or export text reaches an error or a log (X2).
  *
  * The caller owns the staging folder and removes it on every failure.
  */
@@ -159,6 +160,12 @@ export async function receiveExportUpload(
   let parser: ReturnType<typeof busboy> | undefined;
   let input: Readable | undefined;
   let failure: unknown;
+  // Errors busboy raised: only these mean the form could not be read.
+  const formErrors = new WeakSet<object>();
+  const formError = (error: unknown) => {
+    if (typeof error === 'object' && error !== null) formErrors.add(error);
+    fail(error);
+  };
   const fail = (error: unknown) => {
     failure ??= error;
     // The parser is destroyed in `finally`, never here: `fail` can run inside
@@ -190,7 +197,7 @@ export async function receiveExportUpload(
     } catch {
       throw ApiError.badRequest('invalid_upload', 'Expected a multipart form with a boundary');
     }
-    parser.on('error', fail);
+    parser.on('error', formError);
     parser.on('filesLimit', () => fail(tooLarge('parts')));
     parser.on('partsLimit', () => fail(tooLarge('parts')));
     parser.on('fieldsLimit', () =>
@@ -209,7 +216,7 @@ export async function receiveExportUpload(
       }
     });
     parser.on('file', (_field, file) => {
-      file.on('error', fail);
+      file.on('error', formError);
       file.on('limit', () => fail(tooLarge('partBytes')));
       if (!accepted) {
         fail(ApiError.badRequest('account_required', 'Choose the account the export came from'));
@@ -251,9 +258,10 @@ export async function receiveExportUpload(
         // every wait here also ends at the abort.
         await untilAborted(
           new Promise<void>((resolve, reject) =>
-            parser!.write(chunk.subarray(start, start + CHUNK_BYTES), (error) =>
-              error ? reject(error) : resolve(),
-            ),
+            parser!.write(chunk.subarray(start, start + CHUNK_BYTES), (error) => {
+              if (error) formErrors.add(error);
+              return error ? reject(error) : resolve();
+            }),
           ),
           signal,
         );
@@ -267,7 +275,10 @@ export async function receiveExportUpload(
     await untilAborted(
       new Promise<void>((resolve, reject) => {
         parser!.once('error', reject);
-        parser!.end((error?: Error | null) => (error ? reject(error) : resolve()));
+        parser!.end((error?: Error | null) => {
+          if (error) formErrors.add(error);
+          return error ? reject(error) : resolve();
+        });
       }),
       signal,
     );
@@ -280,7 +291,7 @@ export async function receiveExportUpload(
     return { parts, bytes };
   } catch (error) {
     fail(error);
-    throw publicFailure(failure);
+    throw publicFailure(failure, formErrors);
   } finally {
     if (idle !== null) timers.clear(idle);
     input?.destroy();
@@ -290,18 +301,28 @@ export async function receiveExportUpload(
 }
 
 /**
- * A failure as the owner may see it (X2). Typed errors pass. A full volume is
- * a storage stop, an aborted request a cancel, any other file system error
- * `history_import_failed`, and anything else a form busboy could not read.
- * The original error, which can name a path, goes nowhere.
+ * A failure as the owner may see it (X2). Typed errors pass. An error busboy
+ * raised is a form it could not read, a full volume a storage stop, an aborted
+ * request a cancel and any other file system error `history_import_failed`.
+ * Anything else is a defect: `history_import_failed` too, logged by its kind
+ * alone (X2 review). The original error, which can name a path, goes nowhere.
  */
-function publicFailure(error: unknown): unknown {
+function publicFailure(error: unknown, formErrors: WeakSet<object>): unknown {
   if (isHistoryError(error) || error instanceof ApiError) return error;
+  if (typeof error === 'object' && error !== null && formErrors.has(error)) {
+    return ApiError.badRequest('invalid_upload', 'The upload is not a multipart form this accepts');
+  }
   if (isStorageFull(error)) return new HistoryError('history_import_storage_full');
   const fields = (error ?? {}) as { name?: unknown; code?: unknown; syscall?: unknown };
   if (fields.name === 'AbortError') return new HistoryError('history_import_cancelled');
-  if (typeof fields.syscall === 'string' || typeof fields.code === 'string') {
-    return new HistoryError('history_import_failed');
+  if (typeof fields.syscall !== 'string' && typeof fields.code !== 'string') {
+    console.warn(`History upload failed unexpectedly: ${errorKind(error)}`);
   }
-  return ApiError.badRequest('invalid_upload', 'The upload is not a multipart form this accepts');
+  return new HistoryError('history_import_failed');
+}
+
+/** An error's constructor name when it is a plain identifier, never its message. */
+function errorKind(error: unknown): string {
+  const name: unknown = (error as { constructor?: { name?: unknown } } | null)?.constructor?.name;
+  return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(name) ? name : 'unknown';
 }
