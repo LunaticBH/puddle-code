@@ -52,6 +52,53 @@ export function asideName(uuid: string): string {
   return `.puddle-aside-${randomBytes(8).toString('hex')}.${uuid}`;
 }
 
+/**
+ * Flags for reading an archive file by name: no link at the last component
+ * where `O_NOFOLLOW` exists, and `O_NONBLOCK`, so a FIFO swapped in after the
+ * `lstat` cannot block the open (X1). Both are 0 on Windows, where `lstat`
+ * stands in and no file system FIFO exists.
+ */
+export const READ_FLAGS =
+  constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+export type RegularOpen =
+  | { state: 'missing' }
+  /** A link, a folder, a FIFO or another special file, or an `lstat` that failed otherwise. */
+  | { state: 'unsafe' }
+  | { state: 'ok'; handle: fsp.FileHandle; size: number };
+
+/**
+ * Opens `path` for reading only when it is a regular file: its type is
+ * checked with `lstat` before the open and again on the opened handle, so a
+ * FIFO or device in its place is never read and never blocks a thread.
+ */
+export async function openRegular(
+  fs: Pick<ArchiveFs, 'lstat' | 'open'>,
+  path: string,
+): Promise<RegularOpen> {
+  let stats;
+  try {
+    stats = await fs.lstat(path);
+  } catch (error) {
+    return errorCode(error) === 'ENOENT' ? { state: 'missing' } : { state: 'unsafe' };
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'unsafe' };
+  let handle: fsp.FileHandle;
+  try {
+    handle = await fs.open(path, READ_FLAGS);
+  } catch (error) {
+    return errorCode(error) === 'ENOENT' ? { state: 'missing' } : { state: 'unsafe' };
+  }
+  try {
+    const opened = await handle.stat();
+    if (opened.isFile()) return { state: 'ok', handle, size: opened.size };
+  } catch {
+    // Read as unsafe below.
+  }
+  await handle.close().catch(() => {});
+  return { state: 'unsafe' };
+}
+
 /** Codes Windows gives a rename over a file another process holds open. */
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 

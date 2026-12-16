@@ -20,9 +20,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { HistoryError } from '../errors.js';
 import {
-  errorCode,
   keepBeside,
   listDir,
+  openRegular,
   replaceFile,
   utcDay,
   type ArchiveFs,
@@ -89,15 +89,11 @@ export async function readManifest(
   path: string,
   limit = ARCHIVE_CHATS,
 ): Promise<ManifestRead> {
-  let stats;
-  try {
-    stats = await fs.lstat(path);
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return { state: 'missing' };
-    return { state: 'corrupt' };
-  }
-  if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'corrupt' };
-  const handle = await fs.open(path, 'r');
+  // The type is checked before the open, so a FIFO there never blocks (X1).
+  const opened = await openRegular(fs, path);
+  if (opened.state === 'missing') return { state: 'missing' };
+  if (opened.state === 'unsafe') return { state: 'corrupt' };
+  const handle = opened.handle;
   const entries = new Map<string, ManifestEntry>();
   let header: z.infer<typeof manifestHeaderSchema> | null = null;
   try {

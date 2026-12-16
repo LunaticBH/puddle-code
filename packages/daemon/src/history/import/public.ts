@@ -5,7 +5,7 @@
  * conversation ids only. A report file is read bounded and validated, and a
  * code the owner has no word for becomes `history_import_failed`.
  */
-import { lstat, readFile } from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   HISTORY_IMPORT_ERRORS,
@@ -16,6 +16,7 @@ import {
 } from '@puddle/shared';
 import { importReportSchema, type ImportReport } from '../archive/report.js';
 import type { HistoryErrorCode } from '../errors.js';
+import { openRegular } from '../files.js';
 import { historyDirExists, historyPaths, IMPORT_ID } from '../paths.js';
 
 /** A report holds at most two lists of 1,000 entries and the reader's per-part counts. */
@@ -66,10 +67,23 @@ export async function readPublicReport(
   try {
     if (!(await historyDirExists(paths, paths.reports))) return null;
     const file = join(paths.reports, `${id}.json`);
-    const stats = await lstat(file);
-    if (!stats.isFile() || stats.size > REPORT_FILE_BYTES) return null;
-    const text = await readFile(file, 'utf8');
-    if (Buffer.byteLength(text) > REPORT_FILE_BYTES) return null;
+    // The type is checked before the open and on the handle, so a FIFO never blocks (X1).
+    const opened = await openRegular(fsp, file);
+    if (opened.state !== 'ok') return null;
+    let text: string;
+    try {
+      if (opened.size > REPORT_FILE_BYTES) return null;
+      const buffer = Buffer.alloc(opened.size);
+      let got = 0;
+      while (got < buffer.length) {
+        const { bytesRead } = await opened.handle.read(buffer, got, buffer.length - got, got);
+        if (bytesRead === 0) break;
+        got += bytesRead;
+      }
+      text = buffer.toString('utf8', 0, got);
+    } finally {
+      await opened.handle.close().catch(() => undefined);
+    }
     const parsed = importReportSchema.safeParse(JSON.parse(text));
     if (!parsed.success || parsed.data.import_id !== id) return null;
     return publicReport(parsed.data);

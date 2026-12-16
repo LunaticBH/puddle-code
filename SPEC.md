@@ -4391,7 +4391,10 @@ at any level is refused.
   waits for it, drains the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
   chat count, or a bounded count of chat file names. A walk that stops at its bound makes the
-  counts a floor, and the message and the dialog say "at least".
+  counts a floor, and the message and the dialog say "at least". A FIFO or other special file
+  where the manifest goes is never opened: the archive counts as at least one chat, as a floor,
+  so the deletion still asks. Every archive file read by name (the manifest, offsets, chat files,
+  front matter and reports) has its type checked before the open and again on the handle.
 - **Purging a host.** The purge review names how many agent conversations and archived Claude app
   chats the purge deletes, counted from the profile folders' files without opening the database.
   Only a 28.77 host is asked. The counts say "at least" when more than 256 profile folders were

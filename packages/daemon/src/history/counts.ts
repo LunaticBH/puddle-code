@@ -11,16 +11,20 @@
  * - `archived_chats` is the `chats` count in the first line of
  *   `manifest.jsonl`, read up to `HEADER_BYTES`. A missing or unreadable
  *   header falls back to counting `<uuid>.md` names in `conversations/`, at
- *   most `ARCHIVE_ENTRIES` of them.
+ *   most `ARCHIVE_ENTRIES` of them. A FIFO or other special file where the
+ *   manifest goes is never opened: it counts as present, at least 1 and
+ *   `partial`, so deletion still asks.
  *
  * When either walk stops at its bound with entries left unread, the counts are
  * a floor and carry `partial: true`, so a warning can say "at least".
  */
 import type { Dir } from 'node:fs';
-import { open, opendir } from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
+import { opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProfileHistoryCounts } from '@puddle/shared';
 import { manifestHeaderSchema, MANIFEST_FILE } from './archive/manifest.js';
+import { openRegular } from './files.js';
 import { historyDirExists, historyPaths } from './paths.js';
 
 export const STORE_ENTRIES = 1_000;
@@ -112,14 +116,17 @@ async function archivedChats(profilesDir: string, profile: string, limit: number
     return none;
   }
   const header = await readHeader(join(paths.claudeApp, MANIFEST_FILE));
-  if (header !== null) return { count: header, truncated: false };
+  if (typeof header === 'number') return { count: header, truncated: false };
+  // A FIFO or other special file where the manifest goes is present with its
+  // count unknown: the folder is counted and the result is a floor of at least 1.
+  const unknown = header === 'unsafe';
   let count = 0;
-  let truncated = false;
+  let truncated = unknown;
   let handle: Dir;
   try {
     handle = await opendir(paths.conversations);
   } catch {
-    return none;
+    return unknown ? { count: 1, truncated: true } : none;
   }
   try {
     let seen = 0;
@@ -133,16 +140,19 @@ async function archivedChats(profilesDir: string, profile: string, limit: number
   } finally {
     await handle.close().catch(() => undefined);
   }
-  return { count, truncated };
+  return { count: unknown ? Math.max(1, count) : count, truncated };
 }
 
-async function readHeader(file: string): Promise<number | null> {
-  let handle;
-  try {
-    handle = await open(file, 'r');
-  } catch {
-    return null;
-  }
+/**
+ * The manifest header's chat count, null when there is no readable header,
+ * or `unsafe` when something other than a regular file stands there. The
+ * type is checked before the open, so a FIFO never blocks the count.
+ */
+async function readHeader(file: string): Promise<number | null | 'unsafe'> {
+  const opened = await openRegular(fsp, file);
+  if (opened.state === 'missing') return null;
+  if (opened.state === 'unsafe') return 'unsafe';
+  const handle = opened.handle;
   try {
     const buffer = Buffer.alloc(HEADER_BYTES);
     const { bytesRead } = await handle.read(buffer, 0, HEADER_BYTES, 0);

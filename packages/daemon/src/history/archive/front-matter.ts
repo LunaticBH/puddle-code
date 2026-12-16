@@ -9,7 +9,7 @@
  * unreadable, never as a guess.
  */
 import { DIGEST_PREFIX } from './digest.js';
-import { errorCode, type ArchiveFs } from '../files.js';
+import { errorCode, openRegular, type ArchiveFs } from '../files.js';
 
 export const FRONT_MATTER_BYTES = 8 * 1024;
 
@@ -98,12 +98,11 @@ export async function readFrontMatter(fs: ArchiveFs, path: string): Promise<Fron
     return { state: 'unreadable' };
   }
   if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'unsafe' };
-  let handle;
-  try {
-    handle = await fs.open(path, 'r');
-  } catch {
-    return { state: 'unreadable' };
-  }
+  // Checked again on the handle, so a FIFO swapped in after the lstat never blocks (X1).
+  const opened = await openRegular(fs, path);
+  if (opened.state === 'missing') return { state: 'missing' };
+  if (opened.state === 'unsafe') return { state: 'unsafe' };
+  const handle = opened.handle;
   try {
     const buffer = Buffer.alloc(FRONT_MATTER_BYTES);
     let got = 0;

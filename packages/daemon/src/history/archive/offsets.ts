@@ -18,7 +18,7 @@
  * one marker scan (M6).
  */
 import { join } from 'node:path';
-import { errorCode, replaceFile, type ArchiveFs, type RenameRetry } from '../files.js';
+import { openRegular, replaceFile, type ArchiveFs, type RenameRetry } from '../files.js';
 import type { MessageOffset } from './format.js';
 
 export const OFFSETS_VERSION = 1;
@@ -107,18 +107,15 @@ export async function readOffsets(
   chatBytes: number,
   range: { from: number; to: number },
 ): Promise<OffsetsRead> {
-  let stats;
-  try {
-    stats = await fs.lstat(path);
-  } catch (error) {
-    return errorCode(error) === 'ENOENT' ? { state: 'missing' } : { state: 'stale' };
-  }
-  if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'stale' };
-  const handle = await fs.open(path, 'r');
+  // The type is checked before the open and on the handle, so a FIFO never blocks (X1).
+  const opened = await openRegular(fs, path);
+  if (opened.state === 'missing') return { state: 'missing' };
+  if (opened.state === 'unsafe') return { state: 'stale' };
+  const handle = opened.handle;
   try {
     return await readOffsetsFrom(
       (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
-      stats.size,
+      opened.size,
       chatBytes,
       range,
     );
