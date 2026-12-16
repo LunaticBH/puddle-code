@@ -63,3 +63,14 @@ it('takes a missing path as removed and removes a single file', async () => {
   await removeTree(file);
   expect(existsSync(file)).toBe(false);
 });
+
+it('starts no entry once its signal has fired, and says why', async () => {
+  const root = scratch();
+  const tree = join(root, 'tree');
+  mkdirSync(join(tree, 'a'), { recursive: true });
+  writeFileSync(join(tree, 'a', 'kept.md'), 'x');
+  const stop = new AbortController();
+  stop.abort(new Error('shutting down'));
+  await expect(removeTree(tree, { signal: stop.signal })).rejects.toThrow('shutting down');
+  expect(readFileSync(join(tree, 'a', 'kept.md'), 'utf8')).toBe('x');
+});

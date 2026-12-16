@@ -91,6 +91,12 @@ export function profileRoutes(deps: {
   catalogue?: {
     pause(): { drain(timeoutMs?: number): Promise<void>; release(): void };
   };
+  /**
+   * Fires when shutdown or a maintenance pause starts draining requests
+   * (`HostAdmission.draining`). A folder's removal then stops, so the drain
+   * is not held, and the reply says files were left (X3 review).
+   */
+  draining?: () => AbortSignal;
   /** The folder steps of a deletion (`profile-folder.ts`). Tests inject them. */
   folderOps?: FolderOps;
   /** The host's platform, `process.platform` by default. */
@@ -106,6 +112,21 @@ export function profileRoutes(deps: {
       return false;
     }
   }
+
+  /**
+   * Deletions run their refusals, counts, pause, move and row deletion one at
+   * a time: the catalogue's pause has a single holder, so a second deletion
+   * would be refused with 503, and a folder being moved must not be put back
+   * by another deletion's restoring step (X3 review).
+   */
+  let deletions: Promise<unknown> = Promise.resolve();
+  function oneDeletionAtATime<T>(step: () => Promise<T>): Promise<T> {
+    const turn = deletions.then(step);
+    deletions = turn.catch(() => undefined);
+    return turn;
+  }
+  /** Leftovers this daemon is removing now, which no other deletion sweeps. */
+  const removing = new Set<string>();
 
   function requireSharedConfig(profileId: string): void {
     if (!deps.sharedConfig.isEnabled(profileId)) {
@@ -186,83 +207,105 @@ export function profileRoutes(deps: {
         deps.removals.assertProfileDeletable(id);
         const platform = deps.platform ?? process.platform;
         const ops = deps.folderOps ?? nodeFolderOps;
-        // No upload may start between the count and the end of the profile's import.
-        const held = deps.history?.hold(id);
-        let release: (() => void) | undefined;
-        let detached: DetachedFolder | null;
-        try {
-          // A folder an earlier refused deletion could not put back goes back
-          // first, so its profile's chats are seen and counted (X3).
-          await restoreStrandedFolders(deps.paths.profilesDir, profileExists, { ops, platform });
-          if (deps.history) {
-            // The conversations go with the folder, so they need the owner's yes (28.77).
-            const counts = await deps.history.counts(id);
-            const holds =
-              counts.conversations > 0 || counts.archived_chats > 0 || counts.importing === true;
-            if (holds && !query.data.history) {
-              throw ApiError.conflict('profile_has_history', profileHistoryMessage(counts), counts);
-            }
-            // An open handle blocks the folder's move on Windows: end the
-            // profile's archive reads, import and worker first.
-            release = await deps.history.end(id);
-          }
-          // The refusals run again after the awaits: a session may have started.
+        const detached = await oneDeletionAtATime(async (): Promise<DetachedFolder | null> => {
+          // Again once it is this deletion's turn: another may have deleted it.
           deps.removals.assertProfileDeletable(id);
-          const watchers = platform === 'win32' ? deps.catalogue?.pause() : undefined;
+          // No upload may start between the count and the end of the profile's import.
+          const held = deps.history?.hold(id);
+          let release: (() => void) | undefined;
           try {
-            // Scans in flight close their handles first. One that outlasts
-            // this bound shows as a refused move below.
-            await watchers?.drain(5_000).catch(() => undefined);
-            // Moved aside in one rename that works or changes nothing, so the
-            // rows go only once the folder is out of the profile's name (X3).
-            const moved = await detachProfileFolder(deps.paths.profilesDir, id, { ops, platform });
-            if (typeof moved === 'object' && 'refused' in moved) {
-              // A full disk: the move needs no new folder, so this is rare.
-              if (isStorageFull({ code: moved.refused })) {
-                throw new ApiError(
-                  507,
-                  'storage_full',
-                  "Storage is full and the profile's folder could not be moved aside, so " +
-                    'nothing was deleted. Free some space and try again.',
+            // A folder an earlier refused deletion could not put back goes back
+            // first, so its profile's chats are seen and counted (X3).
+            await restoreStrandedFolders(deps.paths.profilesDir, profileExists, { ops, platform });
+            if (deps.history) {
+              // The conversations go with the folder, so they need the owner's yes (28.77).
+              const counts = await deps.history.counts(id);
+              const holds =
+                counts.conversations > 0 || counts.archived_chats > 0 || counts.importing === true;
+              if (holds && !query.data.history) {
+                throw ApiError.conflict(
+                  'profile_has_history',
+                  profileHistoryMessage(counts),
+                  counts,
                 );
               }
-              throw ApiError.conflict(
-                'profile_folder_busy',
-                "The profile's folder could not be moved aside, so nothing was deleted. " +
-                  'Something may have a file in it open. Close it and try again.',
-              );
+              // An open handle blocks the folder's move on Windows: end the
+              // profile's archive reads, import and worker first.
+              release = await deps.history.end(id);
             }
-            detached = moved === 'missing' ? null : moved;
+            // The refusals run again after the awaits: a session may have started.
+            deps.removals.assertProfileDeletable(id);
+            const watchers = platform === 'win32' ? deps.catalogue?.pause() : undefined;
             try {
-              deps.removals.deleteProfile(id);
-            } catch (error) {
-              if (detached && !(await restoreProfileFolder(detached, { ops, platform }))) {
-                // Nothing is deleted, but the profile's files are aside until
-                // the next deletion puts them back: say so, not a bare 500.
-                throw new ApiError(
-                  500,
-                  'profile_folder_stranded',
-                  'The profile was not deleted, but its folder could not be put back, so its ' +
-                    'chats and accounts are hidden for now. Puddle puts the folder back the next ' +
-                    'time a profile is deleted.',
+              // Scans in flight close their handles first. One that outlasts
+              // this bound shows as a refused move below.
+              await watchers?.drain(5_000).catch(() => undefined);
+              // Moved aside in one rename that works or changes nothing, so the
+              // rows go only once the folder is out of the profile's name (X3).
+              const moved = await detachProfileFolder(deps.paths.profilesDir, id, {
+                ops,
+                platform,
+              });
+              if (typeof moved === 'object' && 'refused' in moved) {
+                // A full disk: the move needs no new folder, so this is rare.
+                if (isStorageFull({ code: moved.refused })) {
+                  throw new ApiError(
+                    507,
+                    'storage_full',
+                    "Storage is full and the profile's folder could not be moved aside, so " +
+                      'nothing was deleted. Free some space and try again.',
+                  );
+                }
+                throw ApiError.conflict(
+                  'profile_folder_busy',
+                  "The profile's folder could not be moved aside, so nothing was deleted. " +
+                    'Something may have a file in it open. Close it and try again.',
                 );
               }
-              throw error;
+              const folder = moved === 'missing' ? null : moved;
+              try {
+                deps.removals.deleteProfile(id);
+              } catch (error) {
+                if (folder && !(await restoreProfileFolder(folder, { ops, platform }))) {
+                  // Nothing is deleted, but the profile's files are aside until
+                  // the next deletion puts them back: say so, not a bare 500.
+                  throw new ApiError(
+                    500,
+                    'profile_folder_stranded',
+                    'The profile was not deleted, but its folder could not be put back, so its ' +
+                      'chats and accounts are hidden for now. Puddle puts the folder back the next ' +
+                      'time a profile is deleted.',
+                  );
+                }
+                throw error;
+              }
+              if (folder) removing.add(folder.leftover);
+              return folder;
+            } finally {
+              watchers?.release();
             }
           } finally {
-            watchers?.release();
+            release?.();
+            held?.();
           }
+        });
+        // Off the daemon's thread with bounded retries, ended early by shutdown
+        // or a maintenance pause. Earlier leftovers go too.
+        let filesLeft: boolean;
+        try {
+          ({ filesLeft } = await removeProfileLeftovers(
+            deps.paths.profilesDir,
+            detached,
+            profileExists,
+            {
+              ops,
+              busy: removing,
+              ...(deps.draining ? { signal: deps.draining() } : {}),
+            },
+          ));
         } finally {
-          release?.();
-          held?.();
+          if (detached) removing.delete(detached.leftover);
         }
-        // Off the daemon's thread with bounded retries. Earlier leftovers go too.
-        const { filesLeft } = await removeProfileLeftovers(
-          deps.paths.profilesDir,
-          detached,
-          profileExists,
-          { ops },
-        );
         if (filesLeft) return c.json<DeleteProfileResponse>({ files_left: true }, 200);
         return c.body(null, 204);
       })

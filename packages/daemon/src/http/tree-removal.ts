@@ -14,7 +14,9 @@
  * reaped, too many open files) is retried `RETRIES` times, 100 ms more each
  * time, about 1.5 s in all, as `rm`'s `maxRetries` does. On Windows a file
  * refused with `EPERM` is made writable once, for a read-only file. Any other
- * failure is thrown, and the caller reports what is left.
+ * failure is thrown, and the caller reports what is left. When `signal` fires
+ * (shutdown or a maintenance pause) no new entry is started: the calls in
+ * flight settle and the signal's reason is thrown.
  */
 import { chmod, lstat, opendir, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -28,6 +30,7 @@ const PASSING = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
 export interface TreeRemovalOptions {
   platform?: NodeJS.Platform;
   sleep?: (ms: number) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException)?.code ?? '';
@@ -60,6 +63,7 @@ async function retrying(
 export async function removeTree(path: string, options: TreeRemovalOptions = {}): Promise<void> {
   const platform = options.platform ?? process.platform;
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const { signal } = options;
   const removeFile = (file: string) =>
     retrying(
       () => unlink(file),
@@ -72,6 +76,10 @@ export async function removeTree(path: string, options: TreeRemovalOptions = {})
     let failure: unknown = null;
     try {
       for await (const entry of handle) {
+        if (signal?.aborted) {
+          failure ??= signal.reason;
+          break;
+        }
         const target = join(dir, entry.name);
         if (entry.isDirectory()) {
           // One folder at a time, so open handles stay bounded by the depth.
@@ -94,8 +102,10 @@ export async function removeTree(path: string, options: TreeRemovalOptions = {})
       await handle.close().catch(() => undefined);
     }
     if (failure) throw failure;
+    signal?.throwIfAborted();
     await retrying(() => rmdir(dir), sleep);
   };
+  signal?.throwIfAborted();
   let info;
   try {
     info = await lstat(path);

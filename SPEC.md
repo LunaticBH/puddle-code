@@ -4471,7 +4471,9 @@ at any level is refused.
   next profile deletion puts the folder back before it counts anything. On Windows
   the conversation catalogue's watchers are paused for the rename and the row deletion. Then the
   rows go, then the renamed folder is removed by a bounded asynchronous walk with retries, so the
-  daemon keeps answering. Files that stay make the reply 200 `{files_left: true}`, which the
+  daemon keeps answering. Shutdown and a host update pause stop the walk, so their drain is never
+  held by it, while release collection's routine pause does not. Deletions run their steps up to
+  the row deletion one at a time. Files that stay make the reply 200 `{files_left: true}`, which the
   dialog says in plain words. The leftover is never listed or counted as a profile. The next
   profile deletion removes up to 16 earlier leftovers of deleted profiles, and a host purge counts and deletes them
   with `profiles/`. There is no work at boot. The counts are cheap: the

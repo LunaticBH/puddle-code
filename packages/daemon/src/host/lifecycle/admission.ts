@@ -14,6 +14,19 @@ export class HostAdmission {
   private active = 0;
   private readonly changed = new Set<() => void>();
   private readonly awaiting = new Set<() => void>();
+  /** Aborted while a pause that stops long work is held, and from close on. */
+  private stopping = new AbortController();
+
+  /**
+   * Aborts when admission closes (shutdown) or a pause taken with
+   * `stopLongWork` (a host update) is held, so admitted work that could run
+   * for minutes, such as removing a deleted profile's folder, stops in time
+   * for the drain. Release collection's routine pause does not stop it. A
+   * fresh signal follows that pause's release.
+   */
+  draining(): AbortSignal {
+    return this.stopping.signal;
+  }
 
   assertOpen(): void {
     if (this.held || this.closed) throw unavailable();
@@ -71,9 +84,13 @@ export class HostAdmission {
   }
 
   /** A single coordinator holds the pause; a stale release cannot reopen a later hold. */
-  pause(): { drain(timeoutMs?: number): Promise<void>; release(): void } {
+  pause(options: { stopLongWork?: boolean } = {}): {
+    drain(timeoutMs?: number): Promise<void>;
+    release(): void;
+  } {
     this.assertOpen();
     this.held = true;
+    if (options.stopLongWork) this.stopping.abort(unavailable());
     let released = false;
     return {
       drain: (timeoutMs = 30_000) => this.wait(timeoutMs, () => !released),
@@ -81,6 +98,7 @@ export class HostAdmission {
         if (released) return;
         released = true;
         this.held = false;
+        if (this.stopping.signal.aborted && !this.closed) this.stopping = new AbortController();
         this.notify();
       },
     };
@@ -89,6 +107,7 @@ export class HostAdmission {
   /** Shutdown is irreversible even when a preceding coordinator releases its pause. */
   close(): void {
     this.closed = true;
+    this.stopping.abort(unavailable());
     this.notify();
   }
 

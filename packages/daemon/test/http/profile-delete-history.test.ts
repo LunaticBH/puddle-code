@@ -29,6 +29,7 @@ import { profileDeletionHistory } from '../../src/history/deletion.js';
 import { HistoryImports, type HistoryEvent } from '../../src/history/import/coordinator.js';
 import type { ImportInput } from '../../src/history/import/run.js';
 import { historyPaths } from '../../src/history/paths.js';
+import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 import { ApiError } from '../../src/http/errors.js';
 import { LEFTOVER_NAME, nodeFolderOps, type FolderOps } from '../../src/http/profile-folder.js';
 import { historyImportRoutes } from '../../src/http/routes/history/imports.js';
@@ -54,8 +55,14 @@ let folderOps: FolderOps;
 let platform: NodeJS.Platform;
 /** Holds the guard's count until released, when a test sets it. */
 let countGate: Promise<void> | null;
-/** A stand-in for the conversation catalogue, recording its pause. */
+/**
+ * A stand-in for the conversation catalogue, recording its pause. Its pause
+ * has a single holder and refuses a second, as the real one does.
+ */
 const catalogueSteps: string[] = [];
+let catalogueHeld = false;
+/** The host's request admission, which the route's removal listens to. */
+let admission: HostAdmission;
 
 beforeEach(() => {
   fx = fixture();
@@ -65,6 +72,8 @@ beforeEach(() => {
   platform = process.platform;
   countGate = null;
   catalogueSteps.length = 0;
+  catalogueHeld = false;
+  admission = new HostAdmission();
   const pool = harness.pool();
   const workers = {
     run: pool.run.bind(pool),
@@ -104,9 +113,11 @@ beforeEach(() => {
         )
       : c.json({ error: { code: 'internal', message: String(err) } }, 500),
   );
+  app.use('/api/*', (_c, next) => admission.run(next));
   app.route(
     '/api/profiles',
     profileRoutes({
+      draining: () => admission.draining(),
       ...fx.stores,
       ...fx,
       sharedConfig: new ProfileSharedConfig({
@@ -138,10 +149,17 @@ beforeEach(() => {
       },
       catalogue: {
         pause: () => {
+          if (catalogueHeld) {
+            throw new ApiError(503, 'host_maintenance', 'The catalogue is paused already.');
+          }
+          catalogueHeld = true;
           catalogueSteps.push('paused');
           return {
             drain: async () => void catalogueSteps.push('drained'),
-            release: () => void catalogueSteps.push('released'),
+            release: () => {
+              catalogueHeld = false;
+              catalogueSteps.push('released');
+            },
           };
         },
       },
@@ -486,6 +504,61 @@ describe('removing the profile folder (X3, F7, F11, F14)', () => {
     expect(leftovers()).toEqual([]);
     // Windows: the conversation catalogue's watchers were paused for the move, then released.
     expect(catalogueSteps).toEqual(['paused', 'drained', 'released']);
+  });
+
+  it('stops a slow removal when shutdown starts, so the drain completes, and says files are left', async () => {
+    let removing = false;
+    folderOps = {
+      ...nodeFolderOps,
+      // A removal of a huge archive: it ends only when told to stop.
+      remove: (_path, signal) => {
+        removing = true;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    };
+    mkdirSync(profileDir(), { recursive: true });
+    writeFileSync(join(profileDir(), 'f'), 'x');
+    const deletion = remove();
+    await vi.waitFor(() => expect(removing).toBe(true));
+    // The stop sequence closes admission and drains requests.
+    admission.close();
+    await admission.drain(1_000);
+    const reply = await deletion;
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual({ files_left: true });
+    expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
+    expect(leftovers()).toHaveLength(1);
+  });
+
+  it('deletes two profiles at once on Windows, one pause of the catalogue after the other', async () => {
+    platform = 'win32';
+    const other = fx.stores.profiles.create({ name: 'other', branch_prefix: '' });
+    mkdirSync(profileDir(), { recursive: true });
+    mkdirSync(join(fx.paths.profilesDir, other.id));
+    const [first, second] = await Promise.all([
+      remove(),
+      app.request(`/api/profiles/${other.id}`, { method: 'DELETE' }),
+    ]);
+    expect([first.status, second.status]).toEqual([204, 204]);
+    expect(catalogueSteps).toEqual([
+      'paused',
+      'drained',
+      'released',
+      'paused',
+      'drained',
+      'released',
+    ]);
+    expect(readdirSync(fx.paths.profilesDir)).toEqual([]);
+  });
+
+  it('deletes a profile once when two deletions of it arrive together', async () => {
+    mkdirSync(profileDir(), { recursive: true });
+    writeFileSync(join(profileDir(), 'f'), 'x');
+    const replies = await Promise.all([remove(), remove()]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([204, 404]);
+    expect(readdirSync(fx.paths.profilesDir)).toEqual([]);
   });
 
   it('answers 507 storage_full with nothing changed when a full disk refuses the move', async () => {

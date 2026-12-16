@@ -167,6 +167,7 @@ export function buildApp(deps: AppDeps): Hono {
       '/api/profiles',
       profileRoutes({
         ...api,
+        ...(deps.admission ? { draining: () => deps.admission!.draining() } : {}),
         history: profileDeletionHistory({
           profilesDir: api.paths.profilesDir,
           removals: api.removals,

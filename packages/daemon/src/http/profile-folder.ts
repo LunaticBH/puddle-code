@@ -16,8 +16,9 @@
  *    `restoreProfileFolder` when a refusal comes after the move).
  * 4. `removeProfileLeftovers` removes the moved folder entry by entry off the
  *    daemon's thread with bounded retries (`tree-removal.ts`), then any
- *    leftover an earlier deletion could not remove. It reports whether files
- *    of this deletion remain.
+ *    leftover an earlier deletion could not remove. It stops when its signal
+ *    fires (shutdown or a maintenance pause) and reports whether files of
+ *    this deletion remain.
  *
  * A leftover's name starts with a dot and is never a profile id, so it is
  * never listed, counted or adopted as a profile, and a new profile with the
@@ -45,7 +46,7 @@ export interface FolderOps {
   /** Whether anything stands at `path`, never following a link. */
   exists(path: string): Promise<boolean>;
   /** Removes a whole tree off the daemon's thread (`tree-removal.ts`). */
-  remove(path: string): Promise<void>;
+  remove(path: string, signal?: AbortSignal): Promise<void>;
   readdir(path: string): Promise<string[]>;
   sleep(ms: number): Promise<void>;
 }
@@ -57,7 +58,7 @@ export const nodeFolderOps: FolderOps = {
       () => true,
       (error: NodeJS.ErrnoException) => error.code !== 'ENOENT',
     ),
-  remove: (path) => removeTree(path),
+  remove: (path, signal) => removeTree(path, signal ? { signal } : {}),
   readdir: (path) => readdir(path),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
@@ -189,19 +190,22 @@ export async function restoreStrandedFolders(
 
 /**
  * Removes this deletion's moved folder (null when the profile had none), then
- * earlier leftovers, skipping a leftover of a profile whose row exists. Never
- * throws. `filesLeft` is about this deletion only.
+ * earlier leftovers, skipping a leftover of a profile whose row exists and any
+ * in `busy` (another deletion's, still being removed). Never throws, and stops
+ * once `signal` fires. `filesLeft` is about this deletion only.
  */
 export async function removeProfileLeftovers(
   profilesDir: string,
   detached: DetachedFolder | null,
   isProfile: (id: string) => boolean,
-  options: { ops?: FolderOps } = {},
+  options: { ops?: FolderOps; signal?: AbortSignal; busy?: ReadonlySet<string> } = {},
 ): Promise<{ filesLeft: boolean }> {
   const ops = options.ops ?? nodeFolderOps;
+  const { signal } = options;
   const removed = async (path: string) => {
+    if (signal?.aborted) return false;
     try {
-      await ops.remove(path);
+      await ops.remove(path, signal);
       return true;
     } catch {
       return false;
@@ -209,8 +213,12 @@ export async function removeProfileLeftovers(
   };
   const filesLeft = detached ? !(await removed(detached.leftover)) : false;
   const earlier = await leftoverNames(ops, profilesDir, (name, profile) => {
-    return join(profilesDir, name) !== detached?.leftover && !isProfile(profile);
+    const path = join(profilesDir, name);
+    return path !== detached?.leftover && !options.busy?.has(path) && !isProfile(profile);
   });
-  for (const name of earlier) await removed(join(profilesDir, name));
+  for (const name of earlier) {
+    if (signal?.aborted) break;
+    await removed(join(profilesDir, name));
+  }
   return { filesLeft };
 }

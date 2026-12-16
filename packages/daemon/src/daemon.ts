@@ -88,7 +88,11 @@ import { stageRemoteHostUpdate } from './updates/remote/staging.js';
 import { remoteMaintenanceAuthority } from './security/remote/maintenance.js';
 import { HostReleaseChecks } from './updates/catalogue/releases.js';
 import { hostUpdateCatalogue } from './updates/catalogue/inventory.js';
-import { daemonUpdatePause, releaseCollectionPause } from './updates/maintenance/daemon.js';
+import {
+  daemonUpdatePause,
+  releaseCollectionPause,
+  stoppingLongWork,
+} from './updates/maintenance/daemon.js';
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
@@ -1185,7 +1189,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           releases: releaseChecks,
         }),
       inspection: updateInspection,
-      pauseDaemon: daemonUpdatePause({ ...pauseParticipants, clients: [admission, terminalIO] }),
+      pauseDaemon: daemonUpdatePause({
+        ...pauseParticipants,
+        clients: [stoppingLongWork(admission), terminalIO],
+      }),
       observeAdoption: (operation, nonce) => updateAdoption.review(operation, nonce),
       inspectAdoption: (operation) => updateAdoption.review(operation),
       continueRecovery: async (operation, authorised) => {

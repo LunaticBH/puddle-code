@@ -4,6 +4,7 @@ import { HostUpdatePause } from '../../../src/updates/maintenance/pause.js';
 import {
   daemonUpdatePause,
   releaseCollectionPause,
+  stoppingLongWork,
 } from '../../../src/updates/maintenance/daemon.js';
 
 it('drains launches before pausing the discovery and reconciliation they require', async () => {
@@ -213,4 +214,36 @@ it('leaves history imports running through a release collection pause, and pause
   expect(() => history.assertOpen()).toThrow('maintenance');
   update.release();
   history.assertOpen();
+});
+
+it('tells long admitted work to stop for an update pause, never for release collection (X3 review)', async () => {
+  // A deleted profile's folder removal listens to this signal.
+  const admission = new HostAdmission();
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  };
+  const collection = await releaseCollectionPause({ ...participants, clients: [admission] })();
+  expect(admission.draining().aborted).toBe(false);
+  collection.release();
+  const update = await daemonUpdatePause({
+    ...participants,
+    clients: [stoppingLongWork(admission)],
+  })();
+  expect(admission.draining().aborted).toBe(true);
+  update.release();
+  expect(admission.draining().aborted).toBe(false);
 });

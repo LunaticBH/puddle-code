@@ -141,3 +141,23 @@ it('bounds undispatched programme waiters separately from active work', async ()
   expect((await finished).every((result) => result.status === 'rejected')).toBe(true);
   hold.release();
 });
+
+describe('the draining signal (memory and history X3 review)', () => {
+  it('fires for a pause that stops long work and for close, never for a routine pause', () => {
+    const admission = new HostAdmission();
+    const first = admission.draining();
+    // Release collection's routine pause leaves long work running.
+    admission.pause().release();
+    expect(first.aborted).toBe(false);
+    const hold = admission.pause({ stopLongWork: true });
+    expect(first.aborted).toBe(true);
+    // Work that asks while that pause is held is told at once.
+    expect(admission.draining().aborted).toBe(true);
+    hold.release();
+    const second = admission.draining();
+    expect(second.aborted).toBe(false);
+    admission.close();
+    expect(second.aborted).toBe(true);
+    expect(admission.draining().aborted).toBe(true);
+  });
+});

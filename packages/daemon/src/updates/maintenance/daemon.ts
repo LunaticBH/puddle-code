@@ -86,6 +86,16 @@ export function daemonUpdatePause(deps: {
 }
 
 /**
+ * Request admission as a host update pauses it: long admitted work, such as
+ * removing a deleted profile's folder, is told to stop so the drain is not
+ * held (`HostAdmission.draining`). Release collection pauses admission
+ * plainly, so a routine pass never cuts such work short.
+ */
+export function stoppingLongWork(admission: Pick<HostAdmission, 'pause'>): Participant {
+  return { pause: () => admission.pause({ stopLongWork: true }) };
+}
+
+/**
  * Release collection's pause: the update pause without history imports. An
  * import creates no release reference, and collection runs every 30 minutes
  * off Windows, so it must not end a running upload or import. An upload holds
