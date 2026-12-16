@@ -16,7 +16,8 @@
  *   (`reconcile.ts`, X1): from the same listing of `conversations/`, a chat
  *   file it lacks is adopted, an entry whose file is gone is dropped, and the
  *   chats an ended import changed are read again. When that changes the
- *   manifest it is written, and the reply says so.
+ *   manifest it is written, and the reply says so. A write that stays busy
+ *   still answers the reconciled chats, uncached, and the next list writes.
  * - The parsed, sorted manifest and the superseded counts are kept for the
  *   next request, keyed by the manifest's and the conversations folder's
  *   size, change time and identity, so a filter typed letter by letter does
@@ -192,6 +193,7 @@ export async function listArchive(
         };
       }
     }
+    let recorded = true;
     if (write) {
       const written = await writeManifest(
         fs,
@@ -199,10 +201,16 @@ export async function listArchive(
         entries,
         deps.retry ?? realRenameRetry(),
       );
-      if (written === 'busy') throw new HistoryError('history_busy');
+      if (written === 'busy') {
+        // A rebuild has nothing readable to serve until it is written.
+        if (read.state !== 'ok') throw new HistoryError('history_busy');
+        // A reconcile still answers from what it read. Nothing is cleared
+        // or cached, so the next list reconciles and writes again (X1 review).
+        recorded = false;
+      }
     }
     // The manifest now records every chat the pending file names.
-    if (pending) await clearPending(fs, paths.claudeApp);
+    if (pending && recorded) await clearPending(fs, paths.claudeApp);
     const sorted = [...entries.values()].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
     listed = {
       key,

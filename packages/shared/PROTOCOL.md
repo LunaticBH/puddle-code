@@ -90,9 +90,10 @@ never a title, text or path.
   when there were more) and its count of superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt, or a readable one
   was reconciled with the chat files on disk (`reason` `reconciled`: files it lacked adopted,
   entries whose file was gone dropped, chats an ended import changed read again), and what was
-  lost with it: account ids, continued projects. 400 `invalid_query` or `invalid_range` (a cursor
+  lost with it: account ids, continued projects. A reconcile whose manifest write stays busy still
+  answers its chats, and the next list writes it. 400 `invalid_query` or `invalid_range` (a cursor
   this archive never gave), 409 `history_archive_newer`, 503 `history_busy` when the worker stays
-  busy for two seconds.
+  busy for two seconds, or when a rebuilt manifest cannot be written.
 - `GET .../archive/:uuid?from=&before=&part=&limit=` answers the chat's header (front matter
   and artifact table, at most 1000 entries) and up to 100 messages, at most 256 KiB: forward from
   message `from`, or backward ending at message `before - 1` (a number past the end is the end),

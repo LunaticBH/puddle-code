@@ -6,7 +6,7 @@
  * an ended import changed shows what its file now says. Every archive is
  * written by M4's real import of a synthetic export.
  */
-import { rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryArchiveListResponse } from '@puddle/shared';
@@ -16,6 +16,7 @@ import {
   readManifest,
   writeManifest,
 } from '../../../src/history/archive/manifest.js';
+import { PENDING_FILE } from '../../../src/history/archive/pending.js';
 import { profileHistoryCounts } from '../../../src/history/counts.js';
 import { nodeArchiveFs } from '../../../src/history/files.js';
 import { createStagingDir } from '../../../src/history/import/staging.js';
@@ -163,6 +164,35 @@ describe('an import that ended after three of five chats', () => {
     );
     expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
     expectReconciled(await listArchive(listInput(world)));
+  });
+
+  it("still lists every chat while the list's own manifest write stays busy (X1 review)", async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const refused = hookedFs((call, args) => {
+      if (call === 'rename' && String(args[1]).endsWith(MANIFEST_FILE)) throw codeError('EIO');
+    });
+    await world.importExport(
+      { conversations: second.conversations!.slice(0, 3) },
+      { deps: { fs: refused, checkpoint: NO_CHECKPOINT } },
+    );
+    const pendingFile = join(world.paths.claudeApp, PENDING_FILE);
+    expect(existsSync(pendingFile)).toBe(true);
+    // A Windows sharing violation on every rename over the manifest, past the retries.
+    const busy = hookedFs((call, args) => {
+      if (call === 'rename' && String(args[1]).endsWith(MANIFEST_FILE)) throw codeError('EBUSY');
+    });
+    const deps = { fs: busy, retry: noWaitRetry('win32') };
+    expectReconciled(await listArchive(listInput(world), deps));
+    // Nothing recorded, so nothing cleared or cached: the next list reconciles again.
+    expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
+    expect(existsSync(pendingFile)).toBe(true);
+    expectReconciled(await listArchive(listInput(world), deps));
+    // Once the write goes through, the manifest records them and the pending file goes.
+    expectReconciled(await listArchive(listInput(world)));
+    expect(await manifestUuids(world)).toEqual([1, 2, 3, 4, 5].map(uuidFor).sort());
+    expect(existsSync(pendingFile)).toBe(false);
+    expect((await listArchive(listInput(world))).rebuilt).toBeNull();
   });
 });
 
