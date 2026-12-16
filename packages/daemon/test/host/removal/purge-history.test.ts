@@ -71,3 +71,38 @@ it('says the counts are a floor when a profile walk stops at its bound', async (
     partial: true,
   });
 });
+
+it('counts the files a profile deletion left behind, never as a profile', async () => {
+  const dir = home();
+  // X3: a deletion that could not remove every file leaves the profile folder
+  // under a private name. The purge deletes it, so its review counts it.
+  const store = join(
+    dir,
+    'profiles',
+    '.deleting-0123456789abcdef',
+    'a1b2c3d4e5',
+    'sessions',
+    'claude-code',
+    'key',
+  );
+  mkdirSync(store, { recursive: true });
+  writeFileSync(join(store, 'a.jsonl'), '{}\n');
+  const app = join(
+    dir,
+    'profiles',
+    '.deleting-0123456789abcdef',
+    'a1b2c3d4e5',
+    'history',
+    'claude-app',
+  );
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, 'manifest.jsonl'), `${JSON.stringify({ version: 1, chats: 2 })}\n`);
+  // A name that only looks like a leftover is not one.
+  mkdirSync(join(dir, 'profiles', '.deleting-xyz', 'f6a7b8c9d0', 'sessions'), { recursive: true });
+  expect(await countPurgeHistory(dir)).toEqual({
+    profiles: 0,
+    conversations: 1,
+    archived_chats: 2,
+    partial: false,
+  });
+});

@@ -3,6 +3,7 @@ import {
   HISTORY_IMPORT_FEATURE,
   PROTOCOL_VERSION,
   deleteProfileQuerySchema,
+  deleteProfileResponseSchema,
   historyImportReportSchema,
   historyImportResponseSchema,
   historyImportSchema,
@@ -132,6 +133,21 @@ describe('history imports (28.77)', () => {
     const floor = { conversations: 997, archived_chats: 0, partial: true };
     expect(profileHistoryCountsSchema.parse(floor)).toEqual(floor);
     expect(profileHistoryCountsSchema.safeParse({ ...floor, partial: false }).success).toBe(false);
+    // An import staged, uploading or running for the profile is history too (X3).
+    const importing = { conversations: 0, archived_chats: 0, importing: true };
+    expect(profileHistoryCountsSchema.parse(importing)).toEqual(importing);
+    expect(profileHistoryCountsSchema.safeParse({ ...importing, importing: false }).success).toBe(
+      false,
+    );
+  });
+
+  it('reads a deletion that left files behind', () => {
+    // 204 when every file went. 200 with this strict body when some remain (X3).
+    expect(deleteProfileResponseSchema.parse({ files_left: true })).toEqual({ files_left: true });
+    expect(deleteProfileResponseSchema.safeParse({ files_left: false }).success).toBe(false);
+    expect(deleteProfileResponseSchema.safeParse({ files_left: true, path: '/x' }).success).toBe(
+      false,
+    );
   });
 });
 

@@ -313,11 +313,30 @@ export const profileHistoryCountsSchema = z
     conversations: z.number().int().nonnegative(),
     /** Chats in the profile's Claude app archive. */
     archived_chats: z.number().int().nonnegative(),
-    /** Present when a bounded walk stopped with entries unread: the counts are a floor. */
+    /**
+     * Present when a bounded walk stopped with entries unread, or when
+     * something other than a folder stands where the archive goes: the counts
+     * are a floor.
+     */
     partial: z.literal(true).optional(),
+    /**
+     * Present when a Claude app import is staged, uploading or running for the
+     * profile (X3). Deletion then asks whatever the counts say.
+     */
+    importing: z.literal(true).optional(),
   })
   .strict();
 export type ProfileHistoryCounts = z.infer<typeof profileHistoryCountsSchema>;
+
+/**
+ * The reply of `DELETE /api/profiles/:id` when the profile is deleted but some
+ * of its files could not be removed yet (28.77, X3): 200 with this body. A
+ * deletion that removed every file answers 204 as before. The files left are
+ * kept under a private name in the profiles folder, never listed or counted as
+ * a profile, and removed at the next profile deletion or host purge.
+ */
+export const deleteProfileResponseSchema = z.object({ files_left: z.literal(true) }).strict();
+export type DeleteProfileResponse = z.infer<typeof deleteProfileResponseSchema>;
 
 /**
  * Untitled drafts (protocol 10.3, SPEC §8): worktree-AGNOSTIC scratch files a

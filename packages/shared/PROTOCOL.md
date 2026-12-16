@@ -154,9 +154,17 @@ remote lease and by the connector.
   host-wide.
 - `DELETE /api/profiles/:id` takes an optional strict query `history=delete`. A profile holding
   agent conversations or archived Claude app chats is refused with 409 `profile_has_history`, its
-  `details` `{conversations, archived_chats, partial?}`, unless the query is present. `partial: true`
-  says a bounded count stopped with entries unread, so the counts are a floor. The refusals that came
-  before (404, 409 `profile_in_use`) still come first and are unchanged. The message names both
+  `details` `{conversations, archived_chats, partial?, importing?}`, unless the query is present. `partial: true`
+  says a bounded count stopped with entries unread, so the counts are a floor, or that something
+  other than a folder is where the archive goes. `importing: true` says a history import is staged,
+  uploading or running, which is refused the same way even with no chat counted yet. The refusals
+  that came before (404, 409 `profile_in_use`) still come first and are unchanged. A confirmed
+  deletion first moves the profile folder aside under a private name. When it cannot (a file in it
+  held open on Windows), the deletion is refused with 409 `profile_folder_busy` and nothing changes.
+  The rows go next, then the folder's files, removed without blocking the daemon. When some could
+  not be removed the reply is 200 `{files_left: true}` (`deleteProfileResponseSchema`), not 204.
+  The profile is gone, and the next profile deletion or a host purge removes what was left. A
+  client that reads only the status sees a success either way. The message names both
   counts and says confirming needs a newer Puddle, so an older client that shows only the message
   is understandable. An older client cannot delete such a profile, the one break this minor
   accepts. An unknown query value is 400 `invalid_query`.

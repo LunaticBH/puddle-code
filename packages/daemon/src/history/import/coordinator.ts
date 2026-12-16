@@ -84,7 +84,8 @@ export class HistoryImports {
   private readonly events: CoalescedEvents<HistoryImport>;
   private readonly current = new Map<string, Current>();
   private readonly last = new Map<string, HistoryImport>();
-  private readonly ending = new Set<string>();
+  /** Holds on new uploads, per profile: profile deletions in progress (X3). */
+  private readonly ending = new Map<string, number>();
   private paused = false;
   private closed = false;
 
@@ -298,7 +299,7 @@ export class HistoryImports {
    * is removed. New uploads of it are refused until the returned release.
    */
   async endProfile(profile: string, observe?: (step: string) => void): Promise<() => void> {
-    this.ending.add(profile);
+    const release = this.holdUploads(profile);
     const current = this.current.get(profile);
     if (current) {
       current.upload.abort(new HistoryError('history_import_cancelled'));
@@ -311,12 +312,29 @@ export class HistoryImports {
     observe?.('import-ended');
     await drained;
     observe?.('worker-drained');
-    return () => this.ending.delete(profile);
+    return release;
   }
 
-  /** Whether `profile` has an upload or import, for tests. */
+  /**
+   * Refuses new uploads of `profile` until the returned release, at once and
+   * without ending anything: a profile deletion holds it from before its
+   * guard counts (X3), so no import can start between the count and its end.
+   */
+  holdUploads(profile: string): () => void {
+    this.ending.set(profile, (this.ending.get(profile) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const held = (this.ending.get(profile) ?? 1) - 1;
+      if (held > 0) this.ending.set(profile, held);
+      else this.ending.delete(profile);
+    };
+  }
+
+  /** Whether `profile` has an upload or import, staged or running (X3, F12). */
   busy(profile: string): boolean {
-    return this.current.has(profile);
+    return this.current.has(profile) || this.service.status(profile).state !== 'idle';
   }
 
   private async stopAll(): Promise<void> {

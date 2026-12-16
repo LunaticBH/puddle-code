@@ -10,10 +10,14 @@
  *   following a link.
  * - `archived_chats` is the `chats` count in the first line of
  *   `manifest.jsonl`, read up to `HEADER_BYTES`. A missing or unreadable
- *   header, or one of 0, falls back to counting `<uuid>.md` names in `conversations/`, at
- *   most `ARCHIVE_ENTRIES` of them. A FIFO or other special file where the
- *   manifest goes is never opened: it counts as present, at least 1 and
- *   `partial`, so deletion still asks.
+ *   header, one of 0, or a `manifest.pending` beside it (an import ended
+ *   before its manifest write, so the list will reconcile the manifest with
+ *   the files, X1) falls back to counting `<uuid>.md` names in
+ *   `conversations/`, the chats the list shows, at most `ARCHIVE_ENTRIES`
+ *   entries. A FIFO or other special file where the manifest goes is never
+ *   opened, and a link or other unsafe entry on the way to the archive is
+ *   never followed: either counts as present, at least 1 and `partial`, so
+ *   deletion still asks (X3).
  *
  * When either walk stops at its bound with entries left unread, the counts are
  * a floor and carry `partial: true`, so a warning can say "at least".
@@ -24,6 +28,7 @@ import { opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProfileHistoryCounts } from '@puddle/shared';
 import { manifestHeaderSchema, MANIFEST_FILE } from './archive/manifest.js';
+import { PENDING_FILE } from './archive/pending.js';
 import { openRegular } from './files.js';
 import { historyDirExists, historyPaths } from './paths.js';
 
@@ -108,26 +113,34 @@ async function storeTranscripts(
 
 async function archivedChats(profilesDir: string, profile: string, limit: number): Promise<Walked> {
   const none: Walked = { count: 0, truncated: false };
+  // Present, its count unknown: deletion asks, and says "at least".
+  const unknown: Walked = { count: 1, truncated: true };
   const paths = historyPaths(profilesDir, profile);
   try {
     if (!(await historyDirExists(paths, paths.claudeApp))) return none;
   } catch {
-    // A link in the history folder: counted from nothing, and deletion still asks.
-    return none;
+    // A link or other unsafe entry on the way to the archive is never followed.
+    return unknown;
   }
   const header = await readHeader(join(paths.claudeApp, MANIFEST_FILE));
-  // A header of 0 may be behind the files (an import ended before its manifest write), so the folder is counted.
-  if (typeof header === 'number' && header > 0) return { count: header, truncated: false };
+  // A header of 0, or one beside a pending file, may be behind the files (an
+  // import ended before its manifest write), so the folder is counted, as the
+  // list will reconcile it.
+  const behind = await pendingPresent(join(paths.claudeApp, PENDING_FILE));
+  if (typeof header === 'number' && header > 0 && !behind) {
+    return { count: header, truncated: false };
+  }
   // A FIFO or other special file where the manifest goes is present with its
   // count unknown: the folder is counted and the result is a floor of at least 1.
-  const unknown = header === 'unsafe';
+  const special = header === 'unsafe';
   let count = 0;
-  let truncated = unknown;
+  let truncated = special;
   let handle: Dir;
   try {
     handle = await opendir(paths.conversations);
   } catch {
-    return unknown ? { count: 1, truncated: true } : none;
+    if (special) return unknown;
+    return typeof header === 'number' ? { count: header, truncated: false } : none;
   }
   try {
     let seen = 0;
@@ -141,7 +154,20 @@ async function archivedChats(profilesDir: string, profile: string, limit: number
   } finally {
     await handle.close().catch(() => undefined);
   }
-  return { count: unknown ? Math.max(1, count) : count, truncated };
+  if (special) return { count: Math.max(1, count), truncated };
+  // A walk cut at its bound is a floor: the header may know more.
+  if (truncated && typeof header === 'number') return { count: Math.max(header, count), truncated };
+  return { count, truncated };
+}
+
+/** Whether anything stands at `manifest.pending`, never opening it. */
+async function pendingPresent(file: string): Promise<boolean> {
+  try {
+    await fsp.lstat(file);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
 }
 
 /**

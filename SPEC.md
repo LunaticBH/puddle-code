@@ -3100,6 +3100,11 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # folder go. Counts: the catalogue's row count (or, at 0, at most 1000 store entries of transcript
                                              # files), and the archive manifest header's `chats` (else at most 100000 chat file names), §11.
                                              # `details.partial: true` when a walk stopped at its bound: the counts are a floor ("at least")
+                                             # X3: `details.importing: true` while an import is staged, uploading or running (refused too),
+                                             # and `partial` when a link or other entry stands where the archive goes. Confirmed: the folder
+                                             # is moved aside to profiles/.deleting-<16 hex>/<id> first (409 profile_folder_busy, nothing
+                                             # changed, when it cannot be), then rows, then its files removed without blocking the daemon.
+                                             # 200 {files_left: true} instead of 204 when some stayed: the next deletion or a purge removes them
            GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON — §11 Settings)
            # PATCH refuses an invalid merged result with 400 invalid_request (28.37); a changed transcriptRetentionDays is applied to every account of the profile (§5)
            # turning sharedAgentConfig on (28.38) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
@@ -4448,11 +4453,23 @@ at any level is refused.
   dialog. With the confirmation the daemon ends the profile's archive reads (new ones answer 503
   `host_maintenance`, a read waiting for the worker is withdrawn, artifact downloads are ended
   and their files closed, and reads in flight are awaited), cancels the profile's import and
-  waits for it, drains the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
+  waits for it, drains the profile's history worker, then deletes the rows and the folder. A
+  history import that is staged, uploading or running counts as history too (`importing`), and
+  no upload can start while the counts are read. The folder is first renamed inside `profiles/`
+  to `.deleting-<16 hex>/<id>`, one atomic step: when that fails (on Windows, a file held open in
+  it) the deletion is refused with 409 `profile_folder_busy` and nothing has changed. On Windows
+  the conversation catalogue's watchers are paused for the rename and the row deletion. Then the
+  rows go, then the renamed folder is removed by a bounded asynchronous walk with retries, so the
+  daemon keeps answering. Files that stay make the reply 200 `{files_left: true}`, which the
+  dialog says in plain words. The leftover is never listed or counted as a profile. The next
+  profile deletion removes up to 16 earlier leftovers, and a host purge counts and deletes them
+  with `profiles/`. There is no work at boot. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
-  chat count, or, when it is missing, unreadable or 0, a bounded count of chat file names. A walk that stops at its bound makes the
+  chat count, or, when it is missing, unreadable or 0 or an ended import left `manifest.pending`
+  beside it, a bounded count of chat file names. A walk that stops at its bound makes the
   counts a floor, and the message and the dialog say "at least". A FIFO or other special file
-  where the manifest goes is never opened: the archive counts as at least one chat, as a floor,
+  where the manifest goes is never opened, nor is a link or other entry where the archive folder
+  goes: the archive counts as at least one chat, as a floor,
   so the deletion still asks, and so does a manifest that is there but would not open. Every
   archive file read by name (the manifest, offsets, chat files, front matter and reports) has its
   type checked before the open and again on the handle. Only its type makes a file unsafe: a
@@ -4461,8 +4478,8 @@ at any level is refused.
 - **Purging a host.** The purge review names how many agent conversations and archived Claude app
   chats the purge deletes, counted from the profile folders' files without opening the database.
   Only a 28.77 host is asked. The counts say "at least" when more than 256 profile folders were
-  there or a profile's walk stopped at its bound. The deletion itself is the purge's existing
-  deletion of `profiles/`.
+  there or a profile's walk stopped at its bound. A profile deletion's leftover folder is counted
+  too, never as a profile. The deletion itself is the purge's existing deletion of `profiles/`.
 
 ### Workspace and inline motion
 

@@ -375,4 +375,25 @@ describe('the deletion count', () => {
     });
     expect(counts.archived_chats).toBe(2);
   });
+
+  it('agrees with the list for an ended import whose manifest is behind (X3, F12)', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [1, 2, 3].map(chat) });
+    const manifest = join(world.paths.claudeApp, MANIFEST_FILE);
+    const behind = readFileSync(manifest, 'utf8');
+    await world.importExport({ conversations: [1, 2, 3, 4, 5].map(chat) });
+    // An import that ended before its manifest write: the header still says
+    // three, and the pending file names the chats it wrote after that.
+    writeFileSync(manifest, behind);
+    writeFileSync(join(world.paths.claudeApp, PENDING_FILE), `${uuidFor(4)}\n${uuidFor(5)}\n`);
+    const count = () =>
+      profileHistoryCounts({
+        profilesDir: world!.profilesDir,
+        profile: PROFILE,
+        catalogued: () => 0,
+      });
+    expect((await count()).archived_chats).toBe(5);
+    expect((await listArchive(listInput(world))).total).toBe(5);
+    expect((await count()).archived_chats).toBe(5);
+  });
 });

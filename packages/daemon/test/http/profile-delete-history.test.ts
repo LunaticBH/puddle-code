@@ -7,12 +7,22 @@
  * export here is synthetic.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { historyImportSchema } from '@puddle/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteProfileResponseSchema, historyImportSchema } from '@puddle/shared';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { KeyedMutex } from '../../src/git/mutex.js';
 import { profileDeletionHistory } from '../../src/history/deletion.js';
@@ -20,6 +30,7 @@ import { HistoryImports, type HistoryEvent } from '../../src/history/import/coor
 import type { ImportInput } from '../../src/history/import/run.js';
 import { historyPaths } from '../../src/history/paths.js';
 import { ApiError } from '../../src/http/errors.js';
+import { LEFTOVER_NAME, nodeFolderOps, type FolderOps } from '../../src/http/profile-folder.js';
 import { historyImportRoutes } from '../../src/http/routes/history/imports.js';
 import { profileRoutes } from '../../src/http/routes/profiles.js';
 import { exportZip } from '../helpers/claude-export.js';
@@ -27,6 +38,7 @@ import { fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 import { chat } from '../helpers/history-archive.js';
 import { multipart } from '../helpers/history-imports.js';
 import { historyWorkerHarness } from '../helpers/history-worker.js';
+import { expectLoopDelayGate, gateLoopDelay } from '../helpers/loop-delay.js';
 import { testImportContract } from '../helpers/history-worker-tasks.js';
 
 const harness = historyWorkerHarness();
@@ -36,11 +48,23 @@ let imports: HistoryImports;
 let events: HistoryEvent[];
 let steps: string[];
 const scratch: string[] = [];
+/** The folder steps the route takes, replaced by a test. */
+let folderOps: FolderOps;
+/** The host platform the route is told, replaced by a test. */
+let platform: NodeJS.Platform;
+/** Holds the guard's count until released, when a test sets it. */
+let countGate: Promise<void> | null;
+/** A stand-in for the conversation catalogue, recording its pause. */
+const catalogueSteps: string[] = [];
 
 beforeEach(() => {
   fx = fixture();
   events = [];
   steps = [];
+  folderOps = nodeFolderOps;
+  platform = process.platform;
+  countGate = null;
+  catalogueSteps.length = 0;
   const pool = harness.pool();
   const workers = {
     run: pool.run.bind(pool),
@@ -91,28 +115,69 @@ beforeEach(() => {
         paths: fx.paths,
         mutex: new KeyedMutex(),
       }),
-      history: profileDeletionHistory({
-        profilesDir: fx.paths.profilesDir,
-        removals: fx.stores.removals,
-        historyImports: imports,
-        historyArchive: {
-          end: async () => {
-            steps.push('archive-ended');
-            return () => steps.push('archive-released');
+      history: gatedCounts(
+        profileDeletionHistory({
+          profilesDir: fx.paths.profilesDir,
+          removals: fx.stores.removals,
+          historyImports: imports,
+          historyArchive: {
+            end: async () => {
+              steps.push('archive-ended');
+              return () => steps.push('archive-released');
+            },
           },
+          // Small walk bounds, so a test can reach them with a few files.
+          limits: { store: 12, archive: 12 },
+        }),
+      ),
+      get folderOps() {
+        return folderOps;
+      },
+      get platform() {
+        return platform;
+      },
+      catalogue: {
+        pause: () => {
+          catalogueSteps.push('paused');
+          return {
+            drain: async () => void catalogueSteps.push('drained'),
+            release: () => void catalogueSteps.push('released'),
+          };
         },
-        // Small walk bounds, so a test can reach them with a few files.
-        limits: { store: 12, archive: 12 },
-      }),
+      },
     }),
   );
   app.route('/api/profiles', historyImportRoutes({ ...fx.stores, historyImports: imports }));
 });
 
+/** The deletion's history side, its count held while `countGate` is set. */
+function gatedCounts(history: ReturnType<typeof profileDeletionHistory>) {
+  return {
+    ...history,
+    counts: async (profile: string) => {
+      await countGate;
+      return history.counts(profile);
+    },
+  };
+}
+
 afterEach(async () => {
   await imports.close();
+  // A test may have taken write permission from a folder: give it back first.
+  if (process.platform !== 'win32') openModes(fx.paths.profilesDir);
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function openModes(dir: string): void {
+  try {
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) openModes(join(dir, entry.name));
+    }
+  } catch {
+    // Already gone.
+  }
+}
 
 const remove = (query = '') =>
   app.request(`/api/profiles/${fx.ids.profile}${query}`, { method: 'DELETE' });
@@ -208,7 +273,12 @@ describe('deleting a profile that holds conversations', () => {
     const removals = fx.stores.removals;
     const original = removals.deleteProfile.bind(removals);
     removals.deleteProfile = (id) => {
-      steps.push(`rows-deleted:${existsSync(profileDir()) ? 'folder-present' : 'folder-gone'}`);
+      // The folder is moved aside in one rename before the rows go, and its
+      // files are removed after them (X3).
+      const aside = readdirSync(fx.paths.profilesDir).some((name) => LEFTOVER_NAME.test(name));
+      steps.push(
+        `rows-deleted:${existsSync(profileDir()) ? 'folder-in-place' : aside ? 'folder-aside' : 'folder-gone'}`,
+      );
       return original(id);
     };
     const reply = await remove('?history=delete');
@@ -218,7 +288,7 @@ describe('deleting a profile that holds conversations', () => {
     // order, both before the rows go.
     expect(steps[0]).toBe('archive-ended');
     expect([...steps.slice(1, 3)].sort()).toEqual(['import-cancelled', 'worker-drained']);
-    expect(steps.slice(3)).toEqual(['rows-deleted:folder-present', 'archive-released']);
+    expect(steps.slice(3)).toEqual(['rows-deleted:folder-aside', 'archive-released']);
     expect(existsSync(profileDir())).toBe(false);
     expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
     expect(imports.busy(fx.ids.profile)).toBe(false);
@@ -264,4 +334,188 @@ describe('the refusals that came before', () => {
     expect(steps).toEqual([]);
     expect(existsSync(profileDir())).toBe(true);
   });
+});
+
+describe('what an import or a link in the archive counts as (X3, F12)', () => {
+  it('asks while an import runs for the profile, whatever the counts say', async () => {
+    const body = multipart(String(fx.ids.account), [['a.zip', await zip()]]);
+    const started = await app.request(`/api/profiles/${fx.ids.profile}/history/imports`, {
+      method: 'POST',
+      body,
+      headers: {
+        'content-type': 'multipart/form-data; boundary=puddle-test-boundary',
+        'content-length': String(body.length),
+      },
+    });
+    expect(started.status).toBe(202);
+    const reply = await remove();
+    expect(reply.status).toBe(409);
+    const refusal = (await reply.json()) as { error: { code: string; details: unknown } };
+    expect(refusal.error.code).toBe('profile_has_history');
+    expect(refusal.error.details).toMatchObject({ importing: true });
+    // Nothing was ended or deleted: the import still runs.
+    expect(imports.busy(fx.ids.profile)).toBe(true);
+    expect(steps).toEqual([]);
+    expect(existsSync(profileDir())).toBe(true);
+    expect((await remove('?history=delete')).status).toBe(204);
+    expect(imports.busy(fx.ids.profile)).toBe(false);
+  });
+
+  it('refuses an upload that arrives while the guard counts', async () => {
+    let release!: () => void;
+    countGate = new Promise((resolve) => (release = resolve));
+    const deletion = remove();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const body = multipart(String(fx.ids.account), [['a.zip', await zip()]]);
+    const upload = await app.request(`/api/profiles/${fx.ids.profile}/history/imports`, {
+      method: 'POST',
+      body,
+      headers: {
+        'content-type': 'multipart/form-data; boundary=puddle-test-boundary',
+        'content-length': String(body.length),
+      },
+    });
+    expect(upload.status).toBe(503);
+    release();
+    // Nothing was imported, so the plain deletion goes ahead.
+    expect((await deletion).status).toBe(204);
+    expect(imports.busy(fx.ids.profile)).toBe(false);
+  });
+
+  it('counts a link where the history folder goes as present, its count unknown', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-delete-link-'));
+    scratch.push(outside);
+    mkdirSync(join(outside, 'claude-app', 'conversations'), { recursive: true });
+    writeFileSync(join(outside, 'claude-app', 'conversations', 'kept.md'), 'outside');
+    mkdirSync(profileDir(), { recursive: true });
+    // A junction on Windows needs no privilege. POSIX takes a directory link.
+    symlinkSync(outside, join(profileDir(), 'history'), 'junction');
+    const reply = await remove();
+    expect(reply.status).toBe(409);
+    expect(((await reply.json()) as { error: { details: unknown } }).error.details).toEqual({
+      conversations: 0,
+      archived_chats: 1,
+      partial: true,
+    });
+    expect((await remove('?history=delete')).status).toBe(204);
+    // The link went with the profile. What it pointed at is untouched.
+    expect(readFileSync(join(outside, 'claude-app', 'conversations', 'kept.md'), 'utf8')).toBe(
+      'outside',
+    );
+  });
+});
+
+describe('removing the profile folder (X3, F7, F11, F14)', () => {
+  const leftovers = () =>
+    readdirSync(fx.paths.profilesDir).filter((name) => LEFTOVER_NAME.test(name));
+
+  it('answers other requests while a slow removal runs, then 204 once it is gone', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let removing = false;
+    folderOps = {
+      ...nodeFolderOps,
+      remove: async (path) => {
+        removing = true;
+        await held;
+        await nodeFolderOps.remove(path);
+      },
+    };
+    let settled = false;
+    const deletion = remove().then((reply) => {
+      settled = true;
+      return reply;
+    });
+    await vi.waitFor(() => expect(removing).toBe(true));
+    // The rows went first: the profile is no longer listed, and its folder is out of the way.
+    const listed = await app.request('/api/profiles');
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as Array<{ id: string }>).map((p) => p.id)).not.toContain(
+      fx.ids.profile,
+    );
+    expect(existsSync(profileDir())).toBe(false);
+    expect(settled).toBe(false);
+    release();
+    const reply = await deletion;
+    expect(reply.status).toBe(204);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('says files are left after a busy removal, and the next deletion removes them', async () => {
+    let refusals = 1;
+    folderOps = {
+      ...nodeFolderOps,
+      remove: async (path) => {
+        if (refusals-- > 0) throw Object.assign(new Error('EBUSY: held'), { code: 'EBUSY' });
+        await nodeFolderOps.remove(path);
+      },
+    };
+    mkdirSync(profileDir(), { recursive: true });
+    writeFileSync(join(profileDir(), 'f'), 'x');
+    const reply = await remove();
+    expect(reply.status).toBe(200);
+    expect(deleteProfileResponseSchema.parse(await reply.json())).toEqual({ files_left: true });
+    expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
+    expect(leftovers()).toHaveLength(1);
+    // Never listed, and never taken for a profile.
+    expect(((await (await app.request('/api/profiles')).json()) as unknown[]).length).toBe(0);
+    const other = fx.stores.profiles.create({ name: 'other', branch_prefix: '' });
+    mkdirSync(join(fx.paths.profilesDir, other.id));
+    const next = await app.request(`/api/profiles/${other.id}`, { method: 'DELETE' });
+    expect(next.status).toBe(204);
+    expect(readdirSync(fx.paths.profilesDir)).toEqual([]);
+  });
+
+  it('refuses with nothing changed when the folder cannot be moved aside', async () => {
+    platform = 'win32';
+    folderOps = {
+      ...nodeFolderOps,
+      sleep: async () => {},
+      rename: async () => {
+        throw Object.assign(new Error('EPERM: held'), { code: 'EPERM' });
+      },
+    };
+    mkdirSync(profileDir(), { recursive: true });
+    const reply = await remove();
+    expect(reply.status).toBe(409);
+    expect(((await reply.json()) as { error: { code: string } }).error.code).toBe(
+      'profile_folder_busy',
+    );
+    expect(fx.stores.profiles.get(fx.ids.profile).id).toBe(fx.ids.profile);
+    expect(existsSync(profileDir())).toBe(true);
+    expect(leftovers()).toEqual([]);
+    // Windows: the conversation catalogue's watchers were paused for the move, then released.
+    expect(catalogueSteps).toEqual(['paused', 'drained', 'released']);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    // POSIX only: Windows has no folder write permission to take away, and root ignores it.
+    'says files are left, never 500, for an entry it has no permission to remove',
+    async () => {
+      const locked = join(profileDir(), 'history', 'claude-app', 'conversations');
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, 'chat.txt'), 'x');
+      chmodSync(locked, 0o500);
+      const reply = await remove('?history=delete');
+      expect(reply.status).toBe(200);
+      expect(await reply.json()).toEqual({ files_left: true });
+      expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
+      expect(leftovers()).toHaveLength(1);
+    },
+  );
+
+  it('keeps the event loop free while a large archive is deleted', async (ctx) => {
+    // About 20,000 files in 100 folders, the shape of a large archive.
+    const archive = join(profileDir(), 'history', 'claude-app');
+    for (let d = 0; d < 100; d++) {
+      const sub = join(archive, 'artifacts', `folder-${d}`);
+      mkdirSync(sub, { recursive: true });
+      for (let n = 0; n < 200; n++) writeFileSync(join(sub, `${n}.md`), 'x');
+    }
+    const { result, verdict } = await gateLoopDelay(() => remove('?history=delete'));
+    expect(result.status).toBe(204);
+    expect(existsSync(profileDir())).toBe(false);
+    console.log(`profile deletion loop delay: ${verdict.summary}`);
+    expectLoopDelayGate(verdict, (note) => ctx.skip(note));
+  }, 120_000);
 });

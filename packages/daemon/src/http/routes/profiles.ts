@@ -12,6 +12,7 @@ import {
   sharedConfigItemRequestSchema,
   untitledNameSchema,
   deleteProfileQuerySchema,
+  type DeleteProfileResponse,
   type ProfileHistoryCounts,
   type CreateUntitledResponse,
   type PutUntitledResponse,
@@ -35,7 +36,14 @@ import type { RemovalStore } from '../../db/stores/removals.js';
 import type { PuddlePaths } from '../../paths.js';
 import { templateRefusal } from '../../sessions/migration/windows-continue.js';
 import { ApiError } from '../errors.js';
-import { removeDirWithin } from '../fs-cleanup.js';
+import {
+  detachProfileFolder,
+  nodeFolderOps,
+  removeProfileLeftovers,
+  restoreProfileFolder,
+  type DetachedFolder,
+  type FolderOps,
+} from '../profile-folder.js';
 import { hexIdParam, parseBody } from '../validate.js';
 
 /**
@@ -69,14 +77,34 @@ export function profileRoutes(deps: {
    * and ending its history import and worker before the folder goes.
    */
   history?: {
+    hold(profile: string): () => void;
     counts(profile: string): Promise<ProfileHistoryCounts>;
     end(profile: string): Promise<() => void>;
   };
+  /**
+   * The conversation catalogue's pause. On Windows a watcher inside the
+   * profile's folder makes the rename that moves it aside fail, so the
+   * watchers stop for that rename and the rows' deletion (X3).
+   */
+  catalogue?: {
+    pause(): { drain(timeoutMs?: number): Promise<void>; release(): void };
+  };
+  /** The folder steps of a deletion (`profile-folder.ts`). Tests inject them. */
+  folderOps?: FolderOps;
   /** The host's platform, `process.platform` by default. */
   platform?: NodeJS.Platform;
   /** Where the agent's binary is looked up, `process.env` by default. */
   environment?: Environment;
 }): Hono {
+  function profileExists(profile: string): boolean {
+    try {
+      deps.profiles.get(profile);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function requireSharedConfig(profileId: string): void {
     if (!deps.sharedConfig.isEnabled(profileId)) {
       throw ApiError.conflict('shared_config_off', `shared agent config is off for ${profileId}`);
@@ -154,24 +182,66 @@ export function profileRoutes(deps: {
         if (!query.success) throw ApiError.badRequest('invalid_query', 'Unknown deletion query');
         // 409 while any of its sessions is non-archived, before anything else (28.77).
         deps.removals.assertProfileDeletable(id);
+        const platform = deps.platform ?? process.platform;
+        const ops = deps.folderOps ?? nodeFolderOps;
+        // No upload may start between the count and the end of the profile's import.
+        const held = deps.history?.hold(id);
         let release: (() => void) | undefined;
-        if (deps.history) {
-          // The conversations go with the folder, so they need the owner's yes (28.77).
-          const counts = await deps.history.counts(id);
-          if ((counts.conversations > 0 || counts.archived_chats > 0) && !query.data.history) {
-            throw ApiError.conflict('profile_has_history', profileHistoryMessage(counts), counts);
-          }
-          // An open handle blocks the folder's removal on Windows: end the
-          // profile's import and then its worker first.
-          release = await deps.history.end(id);
-        }
+        let detached: DetachedFolder | null;
         try {
+          if (deps.history) {
+            // The conversations go with the folder, so they need the owner's yes (28.77).
+            const counts = await deps.history.counts(id);
+            const holds =
+              counts.conversations > 0 || counts.archived_chats > 0 || counts.importing === true;
+            if (holds && !query.data.history) {
+              throw ApiError.conflict('profile_has_history', profileHistoryMessage(counts), counts);
+            }
+            // An open handle blocks the folder's move on Windows: end the
+            // profile's archive reads, import and worker first.
+            release = await deps.history.end(id);
+          }
           // The refusals run again after the awaits: a session may have started.
-          deps.removals.deleteProfile(id);
-          await removeDirWithin(deps.paths.profilesDir, join(deps.paths.profilesDir, id));
+          deps.removals.assertProfileDeletable(id);
+          const watchers = platform === 'win32' ? deps.catalogue?.pause() : undefined;
+          try {
+            // Scans in flight close their handles first. One that outlasts
+            // this bound shows as a refused move below.
+            await watchers?.drain(5_000).catch(() => undefined);
+            // Moved aside in one rename that works or changes nothing, so the
+            // rows go only once the folder is out of the profile's name (X3).
+            const moved = await detachProfileFolder(deps.paths.profilesDir, id, { ops, platform });
+            if (typeof moved === 'object' && 'refused' in moved) {
+              throw ApiError.conflict(
+                'profile_folder_busy',
+                "The profile's folder could not be moved aside, so nothing was deleted. " +
+                  'Something may have a file in it open. Close it and try again.',
+              );
+            }
+            detached = moved === 'missing' ? null : moved;
+            try {
+              deps.removals.deleteProfile(id);
+            } catch (error) {
+              if (detached && !(await restoreProfileFolder(detached, { ops, platform }))) {
+                console.warn(`profile ${id} was refused but its folder could not be put back`);
+              }
+              throw error;
+            }
+          } finally {
+            watchers?.release();
+          }
         } finally {
           release?.();
+          held?.();
         }
+        // Off the daemon's thread with bounded retries. Earlier leftovers go too.
+        const { filesLeft } = await removeProfileLeftovers(
+          deps.paths.profilesDir,
+          detached,
+          (profile) => profileExists(profile),
+          ops,
+        );
+        if (filesLeft) return c.json<DeleteProfileResponse>({ files_left: true }, 200);
         return c.body(null, 204);
       })
       // Workspace ui_state is profile-keyed (SPEC §11): one snapshot per

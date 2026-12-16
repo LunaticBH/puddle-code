@@ -173,12 +173,14 @@ packages/daemon/test/http/migration-skip-downgrade-route.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
 packages/daemon/test/http/profile-delete-history.test.ts
+packages/daemon/test/http/profile-folder.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
 packages/daemon/test/http/projects-routes.test.ts
 packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts
+packages/daemon/test/http/tree-removal.test.ts
 packages/daemon/test/http/windows-file-listing.test.ts
 packages/daemon/test/http/windows-fs-ops.test.ts
 packages/daemon/test/http/windows-paths.test.ts

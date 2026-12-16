@@ -11,6 +11,12 @@ import type { HistoryArchive } from './archive/service.js';
 import type { HistoryImports } from './import/coordinator.js';
 
 export interface ProfileDeletionHistory {
+  /**
+   * Refuses new uploads of the profile at once, until released. Taken before
+   * the counts, so no import starts between the count and `end` (X3).
+   */
+  hold(profile: string): () => void;
+  /** The counts, with `importing` when an import is staged, uploading or running (X3). */
   counts(profile: string): Promise<ProfileHistoryCounts>;
   /**
    * Ends archive reads, then the import, then the worker. Resolves with the
@@ -23,20 +29,24 @@ export function profileDeletionHistory(options: {
   profilesDir: string;
   removals: Pick<RemovalStore, 'countConversations'>;
   /** Absent when imports are not wired: there is then nothing to end. */
-  historyImports?: Pick<HistoryImports, 'endProfile'>;
+  historyImports?: Pick<HistoryImports, 'endProfile' | 'holdUploads' | 'busy'>;
   /** Absent when archive reads are not wired. */
   historyArchive?: Pick<HistoryArchive, 'end'>;
   /** The counts' walk bounds. Tests shrink them. */
   limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
   return {
-    counts: (profile) =>
-      profileHistoryCounts({
+    hold: (profile) => options.historyImports?.holdUploads(profile) ?? (() => {}),
+    counts: async (profile) => {
+      const counts = await profileHistoryCounts({
         profilesDir: options.profilesDir,
         profile,
         catalogued: () => options.removals.countConversations(profile),
         ...(options.limits ? { limits: options.limits } : {}),
-      }),
+      });
+      // Read after the counts' awaits: an import is history whatever they say.
+      return options.historyImports?.busy(profile) ? { ...counts, importing: true } : counts;
+    },
     end: async (profile) => {
       // Reads first: a rebuild they start needs the worker the import ending then drains.
       const archive = options.historyArchive ? await options.historyArchive.end(profile) : () => {};
