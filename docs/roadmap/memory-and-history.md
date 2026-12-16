@@ -211,7 +211,7 @@ A chat file has this structure (illustration, not real data):
 <!-- prettier-ignore -->
 ```markdown
 ---
-puddle_archive: 1
+puddle_archive: 2
 source: "claude-app-export"
 uuid: "0b6f..."
 title: "Untitled chat, 3 March 2026"
@@ -244,6 +244,7 @@ The message text.
 Rules:
 
 - Front matter values are JSON strings, which are valid YAML. `account` is the label of the Puddle account the owner picked at import, never the Claude account uuid, and the manifest keeps that account's id. An empty name becomes `Untitled chat, <date>`.
+- A title longer than 1,000 characters is cut there and in the heading, the front matter says `title_cut: 1` with `title_digest` of the whole title, and the whole title is a one-line JSON string under `## Full title`, after the table and before `## Messages` (format 2, X1). So the front matter always fits its 8 KiB bound.
 - Each message starts with one marker comment holding its number, sender, time and uuid, with absent fields left out, then a heading. Markdown renderers hide the comment, and Puddle's reader splits on it.
 - Prose comes from `content` blocks, never the flat `text` field (evenfall guide). A message with no content blocks falls back to `text` with the placeholder sentence removed.
 - Thinking, tool calls, tool results, attachment text and unknown blocks go into fenced blocks with the info strings `thinking`, `tool-call <name>`, `tool-result <name>`, `attachment <file name>` and `unknown <type>`. Each fence is one backtick longer than the longest backtick run inside, measured before writing. A block over 1 MiB is spooled to the import's own `spool/` folder first, never the system temp folder. Unknown blocks keep their JSON.

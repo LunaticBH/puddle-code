@@ -14,25 +14,19 @@ import {
   type HistoryArchiveHeader,
 } from '@puddle/shared';
 import { parseFrontMatter } from './front-matter.js';
+import { cutTitle } from './title.js';
 
 /** Bytes of a chat file read for its header. */
 export const HEADER_BYTES = 256 * 1024;
 
 const TABLE_HEADING = '\n## Artifacts and claude.ai links\n';
 const MESSAGES_HEADING = '\n## Messages\n';
+/** Written after the table when the title was cut (format 2): the table ends there. */
+const FULL_TITLE_HEADING = '\n## Full title\n';
 const ROW = /^\| ([1-9][0-9]{0,8}) \|/;
 const MENTION = /^message ([1-9][0-9]{0,8})$/;
 
 type Entry = HistoryArchiveHeader['entries'][number];
-
-/** Text cut to `HISTORY_ARCHIVE_LIMITS.titleChars` code points, and whether it was. */
-export function cutTitle(title: string): { title: string; cut: boolean } {
-  const limit = HISTORY_ARCHIVE_LIMITS.titleChars;
-  if (title.length <= limit) return { title, cut: false };
-  const points = Array.from(title);
-  if (points.length <= limit) return { title, cut: false };
-  return { title: points.slice(0, limit).join(''), cut: true };
-}
 
 /** The cells of one table row, split on `|` not written as `\|`, each unescaped. */
 export function rowCells(line: string): string[] | null {
@@ -101,7 +95,8 @@ export function parseChatHeader(
   const entries: Entry[] = [];
   let cut = false;
   const table = text.indexOf(TABLE_HEADING);
-  const messages = text.indexOf(MESSAGES_HEADING);
+  const full = table === -1 ? -1 : text.indexOf(FULL_TITLE_HEADING, table);
+  const messages = full !== -1 ? full : text.indexOf(MESSAGES_HEADING);
   if (table !== -1) {
     const end = messages === -1 ? text.length : messages;
     if (messages === -1) cut = true;
@@ -122,7 +117,7 @@ export function parseChatHeader(
   return {
     uuid,
     title: title.title,
-    title_cut: title.cut,
+    title_cut: title.cut || fields.title_cut === 1,
     created: fields.created ?? null,
     updated: fields.updated ?? null,
     messages: fields.messages,

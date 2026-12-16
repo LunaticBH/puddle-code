@@ -111,7 +111,7 @@ describe('front matter', () => {
       expect(heading).toBeDefined();
       expect((await scanMarkers([Buffer.from(text)])).length).toBe(1);
     }
-    expect(ARCHIVE_FORMAT_VERSION).toBe(1);
+    expect(ARCHIVE_FORMAT_VERSION).toBe(2);
   });
 
   it('names an empty or missing title "Untitled chat, <date>" in UTC', async () => {

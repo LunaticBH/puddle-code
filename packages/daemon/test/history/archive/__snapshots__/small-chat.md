@@ -1,5 +1,5 @@
 ---
-puddle_archive: 1
+puddle_archive: 2
 source: "claude-app-export"
 uuid: "00000000-0000-4000-8000-000000000100"
 title: "Day out"

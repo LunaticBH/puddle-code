@@ -49,6 +49,8 @@ export const manifestEntrySchema = z
   .object({
     uuid: z.string().regex(UUID),
     title: z.string(),
+    /** Present when the chat file cut the title (X1): the whole title is in the file. */
+    title_cut: z.literal(true).optional(),
     created: z.string().nullable(),
     updated: z.string().nullable(),
     messages: count,
@@ -180,6 +182,7 @@ export function entryFromFrontMatter(
   return {
     uuid,
     title: fields.title ?? 'Untitled chat',
+    ...(fields.title_cut === 1 ? { title_cut: true as const } : {}),
     created: fields.created ?? null,
     updated: fields.updated ?? null,
     messages: fields.messages,

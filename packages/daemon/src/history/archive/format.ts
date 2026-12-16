@@ -25,11 +25,15 @@ import { SourceDigest } from './digest.js';
 import { analyseMessage, MessageWriter, messageUuid } from './message.js';
 import { stringField, type ArchiveConversation, type Spool } from './model.js';
 import { ArchiveOutput, type ArchiveSink } from './output.js';
+import { archiveTitleOf } from './title.js';
 
 export type { ArchiveSink } from './output.js';
 
-/** The archive file format version, `puddle_archive` in the front matter. */
-export const ARCHIVE_FORMAT_VERSION = 1;
+/**
+ * The archive file format version, `puddle_archive` in the front matter.
+ * 2 (X1) cuts a long title and keeps it whole under "## Full title".
+ */
+export const ARCHIVE_FORMAT_VERSION = 2;
 export const ARCHIVE_SOURCE = 'claude-app-export';
 
 export interface WriteArchiveOptions {
@@ -61,7 +65,9 @@ export interface ArchiveArtifact extends RecoveredArtifact {
 }
 
 export interface ArchiveWriteResult {
+  /** The title as the front matter holds it, cut to `TITLE_CHARS` (`title.ts`). */
   title: string;
+  titleCut: boolean;
   /** Bytes written. */
   bytes: number;
   messages: MessageOffset[];
@@ -156,7 +162,8 @@ export async function writeArchive(
   const header = conversation.header;
   const created = parseExportTime(stringField(header, 'created_at'));
   const updated = parseExportTime(stringField(header, 'updated_at'));
-  const title = archiveTitle(stringField(header, 'name'), created);
+  const titled = archiveTitleOf(archiveTitle(stringField(header, 'name'), created));
+  const title = titled.title;
 
   // First pass: digest, count, links and artifacts.
   const digest = new SourceDigest();
@@ -178,6 +185,8 @@ export async function writeArchive(
   const uuid = stringField(header, 'uuid');
   if (uuid !== undefined) front.push(`uuid: ${yamlString(uuid)}`);
   front.push(`title: ${yamlString(title)}`);
+  if (titled.digest !== null)
+    front.push('title_cut: 1', `title_digest: ${yamlString(titled.digest)}`);
   const createdIso = created === null ? null : isoSeconds(created);
   const updatedIso = updated === null ? null : isoSeconds(updated);
   if (createdIso !== null) front.push(`created: ${yamlString(createdIso)}`);
@@ -187,8 +196,11 @@ export async function writeArchive(
   front.push(`source_digest: ${yamlString(digest.digest())}`, '---');
   await out.write(
     `${front.join('\n')}\n\n# ${oneLine(title)}\n\n${summary(digest.count, created, updated)}\n\n` +
-      `## Artifacts and claude.ai links\n\n${table(links, artifacts)}\n## Messages\n\n`,
+      `## Artifacts and claude.ai links\n\n${table(links, artifacts)}\n`,
   );
+  // The whole title, on one line after the table: the header never has to parse it.
+  if (titled.cut) await out.write(`## Full title\n\n${yamlString(titled.full)}\n\n`);
+  await out.write('## Messages\n\n');
 
   // Second pass: every message under its marker.
   const writer = new MessageWriter(out);
@@ -208,5 +220,13 @@ export async function writeArchive(
   await out.end();
   const last = offsets.at(-1);
   if (last) last.length = out.offset - last.offset;
-  return { title, bytes: out.offset, messages: offsets, digest, links, artifacts };
+  return {
+    title,
+    titleCut: titled.cut,
+    bytes: out.offset,
+    messages: offsets,
+    digest,
+    links,
+    artifacts,
+  };
 }

@@ -9,6 +9,7 @@
 import { readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ARCHIVE_FORMAT_VERSION } from '../../../src/history/archive/format.js';
 import { readManifest } from '../../../src/history/archive/manifest.js';
 import { readChatOffsets } from '../../../src/history/archive/offsets.js';
 import { nodeArchiveFs } from '../../../src/history/files.js';
@@ -76,7 +77,7 @@ describe('the first import', () => {
       messages: 5,
       account: ACCOUNT,
       file: `conversations/${uuidFor(2)}.md`,
-      archive_format: 1,
+      archive_format: ARCHIVE_FORMAT_VERSION,
       continued: [],
     });
     // The offsets file locates each message in the chat file.
@@ -129,12 +130,13 @@ describe('re-rendering in place', () => {
     await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
     // An older archive format on chat 1.
     const one = world.read(world.chatPath(1));
-    writeFileSync(world.chatPath(1), one.replace('puddle_archive: 1', 'puddle_archive: 0'));
+    const current = `puddle_archive: ${ARCHIVE_FORMAT_VERSION}`;
+    writeFileSync(world.chatPath(1), one.replace(current, 'puddle_archive: 1'));
     const { summary } = await world.importExport({
       conversations: [chat(1), chat(2, { title: 'TITLE-MARKER renamed' }), chat(3)],
     });
     expect(summary.counts).toMatchObject({ rerendered: 2, unchanged: 1, superseded: 0 });
-    expect(world.read(world.chatPath(1))).toContain('puddle_archive: 1');
+    expect(world.read(world.chatPath(1))).toContain(current);
     expect(world.read(world.chatPath(2))).toContain('TITLE-MARKER renamed');
     const other = { id: 9, label: 'Account nine' };
     const third = await world.importExport(

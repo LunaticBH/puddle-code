@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryArchiveMessage, HistoryArchivePage } from '@puddle/shared';
 import { HISTORY_ARCHIVE_LIMITS } from '@puddle/shared';
+import { ARCHIVE_FORMAT_VERSION } from '../../../src/history/archive/format.js';
 import { HEADER_BYTES } from '../../../src/history/archive/header.js';
 import { offsetsHeader, offsetsRecord } from '../../../src/history/archive/offsets.js';
 import { partText } from '../../../src/history/archive/parts.js';
@@ -494,7 +495,7 @@ describe('structure', () => {
       title_cut: false,
       messages: 2,
       account: 'Account three',
-      archive_format: 1,
+      archive_format: ARCHIVE_FORMAT_VERSION,
       entries_cut: false,
     });
     expect(page.chat.created).toMatch(/^2026-03-03T10:00:00Z$/);

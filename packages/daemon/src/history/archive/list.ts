@@ -33,7 +33,7 @@ import {
   type RenameRetry,
 } from '../files.js';
 import { historyDirExists, historyPaths } from '../paths.js';
-import { cutTitle } from './header.js';
+import { cutTitle } from './title.js';
 import {
   loadManifest,
   MANIFEST_FILE,
@@ -108,7 +108,7 @@ function chatOf(entry: ManifestEntry, superseded: number): HistoryArchiveChat {
   return {
     uuid: entry.uuid,
     title: title.title,
-    title_cut: title.cut,
+    title_cut: title.cut || entry.title_cut === true,
     created: entry.created,
     updated: entry.updated,
     messages: entry.messages,

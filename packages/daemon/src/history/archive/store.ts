@@ -61,6 +61,7 @@ import { ARCHIVE_CHATS, chatFile, entryFromFrontMatter, type ManifestEntry } fro
 import { stringField, textChunks } from './model.js';
 import { artifactFileName, NameAllocator, pathFits } from './names.js';
 import { offsetsName, writeOffsets } from './offsets.js';
+import { archiveTitleOf } from './title.js';
 import {
   emptyCounts,
   type ArchiveOutcome,
@@ -102,6 +103,8 @@ class RenderTooLarge extends Error {}
 
 interface Expected {
   title: string;
+  /** The whole title's digest when the front matter holds it cut (X1). */
+  titleDigest: string | null;
   created: string | null;
   updated: string | null;
   label: string | null;
@@ -186,8 +189,10 @@ export class ArchiveStore {
     const header = item.conversation.header;
     const created = parseExportTime(stringField(header, 'created_at'));
     const updated = parseExportTime(stringField(header, 'updated_at'));
+    const titled = archiveTitleOf(archiveTitle(stringField(header, 'name'), created));
     const expected: Expected = {
-      title: archiveTitle(stringField(header, 'name'), created),
+      title: titled.title,
+      titleDigest: titled.digest,
       created: created === null ? null : isoSeconds(created),
       updated: updated === null ? null : isoSeconds(updated),
       label: this.options.account?.label ?? null,
@@ -268,6 +273,7 @@ export class ArchiveStore {
         {
           uuid,
           title: rendered.title,
+          ...(rendered.titleCut ? { title_cut: true as const } : {}),
           created: null,
           updated: null,
           messages: rendered.messages.length,
@@ -548,6 +554,7 @@ function decide(disk: FrontMatterRead, digest: SourceDigest, expected: Expected)
     const same =
       fields.puddle_archive === ARCHIVE_FORMAT_VERSION &&
       (fields.title ?? null) === expected.title &&
+      (fields.title_digest ?? null) === expected.titleDigest &&
       (fields.created ?? null) === expected.created &&
       (fields.updated ?? null) === expected.updated &&
       (fields.account ?? null) === expected.label;

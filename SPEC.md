@@ -4354,7 +4354,9 @@ A chat project (application 28.55, chat mode C30) is an ordinary project whose f
 A profile's conversations live in its own folder (memory and history M4 and M5). Agent transcripts
 sit in its transcript store, `profiles/<id>/sessions/`. Imported Claude app chats sit in its archive,
 `profiles/<id>/history/claude-app/`: the manifest, one chat file per chat, recovered artifacts and
-one report per import under `reports/`. An upload is staged under `history/imports/<id>/` and the
+one report per import under `reports/`. A chat title longer than 1,000 characters is cut in the
+front matter, the heading, the list and the header, marked as cut, and kept whole in the chat file
+under `## Full title`. An upload is staged under `history/imports/<id>/` and the
 staging is removed when its import ends, whatever the ending. Every folder is mode 0700 and a link
 at any level is refused.
 

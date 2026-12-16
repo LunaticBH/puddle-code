@@ -17,6 +17,10 @@ export interface ArchiveFrontMatter {
   puddle_archive: number;
   uuid?: string;
   title?: string;
+  /** 1 when `title` was cut (X1): the whole title is under "## Full title". */
+  title_cut?: number;
+  /** The digest of the whole title, when it was cut. */
+  title_digest?: string;
   created?: string;
   updated?: string;
   messages: number;
@@ -34,11 +38,12 @@ export type FrontMatterRead =
 
 const LINE = /^([a-z_]{1,40}): (.*)$/;
 const DIGEST = new RegExp(`^${DIGEST_PREFIX}[0-9a-f]{64}$`);
-const NUMBERS = new Set(['puddle_archive', 'messages', 'artifacts']);
+const NUMBERS = new Set(['puddle_archive', 'messages', 'artifacts', 'title_cut']);
 const STRINGS = new Set([
   'source',
   'uuid',
   'title',
+  'title_digest',
   'created',
   'updated',
   'account',
@@ -79,12 +84,14 @@ export function parseFrontMatter(head: Buffer): ArchiveFrontMatter | null {
   if (typeof archive !== 'number' || typeof messages !== 'number') return null;
   if (typeof digest !== 'string' || !DIGEST.test(digest)) return null;
   const out: ArchiveFrontMatter = { puddle_archive: archive, messages, source_digest: digest };
-  for (const key of ['uuid', 'title', 'created', 'updated', 'account'] as const) {
+  for (const key of ['uuid', 'title', 'title_digest', 'created', 'updated', 'account'] as const) {
     const value = values.get(key);
     if (typeof value === 'string') out[key] = value;
   }
   const artifacts = values.get('artifacts');
   if (typeof artifacts === 'number') out.artifacts = artifacts;
+  const titleCut = values.get('title_cut');
+  if (typeof titleCut === 'number') out.title_cut = titleCut;
   return out;
 }
 
