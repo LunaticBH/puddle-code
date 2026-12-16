@@ -98,7 +98,8 @@ remote lease and by the connector.
   host-wide.
 - `DELETE /api/profiles/:id` takes an optional strict query `history=delete`. A profile holding
   agent conversations or archived Claude app chats is refused with 409 `profile_has_history`, its
-  `details` `{conversations, archived_chats}`, unless the query is present. The refusals that came
+  `details` `{conversations, archived_chats, partial?}`, unless the query is present. `partial: true`
+  says a bounded count stopped with entries unread, so the counts are a floor. The refusals that came
   before (404, 409 `profile_in_use`) still come first and are unchanged. The message names both
   counts and says confirming needs a newer Puddle, so an older client that shows only the message
   is understandable. An older client cannot delete such a profile, the one break this minor

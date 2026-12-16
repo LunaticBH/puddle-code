@@ -3098,7 +3098,8 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # invalid_query). The message names both counts and says confirming needs a newer Puddle. With the
                                              # query: its history import is cancelled and awaited, then its history worker drained, then rows and
                                              # folder go. Counts: the catalogue's row count (or, at 0, at most 1000 store entries of transcript
-                                             # files), and the archive manifest header's `chats` (else at most 100000 chat file names), §11
+                                             # files), and the archive manifest header's `chats` (else at most 100000 chat file names), §11.
+                                             # `details.partial: true` when a walk stopped at its bound: the counts are a floor ("at least")
            GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON — §11 Settings)
            # PATCH refuses an invalid merged result with 400 invalid_request (28.37); a changed transcriptRetentionDays is applied to every account of the profile (§5)
            # turning sharedAgentConfig on (28.38) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
@@ -4339,6 +4340,7 @@ at any level is refused.
   folder until an upload arrives. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next conversation
   boundary, and waits for their staging to go, in the first pause phase beside request admission.
+  Only the update pause includes imports: release collection's pause leaves them running.
   Shutdown closes imports and every history worker before application writers are released.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
@@ -4346,10 +4348,13 @@ at any level is refused.
   dialog. With the confirmation the daemon cancels the profile's import and waits for it, drains
   the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
-  chat count, or a bounded count of chat file names.
+  chat count, or a bounded count of chat file names. A walk that stops at its bound makes the
+  counts a floor, and the message and the dialog say "at least".
 - **Purging a host.** The purge review names how many agent conversations and archived Claude app
   chats the purge deletes, counted from the profile folders' files without opening the database.
-  Only a 28.77 host is asked. The deletion itself is the purge's existing deletion of `profiles/`.
+  Only a 28.77 host is asked. The counts say "at least" when more than 256 profile folders were
+  there or a profile's walk stopped at its bound. The deletion itself is the purge's existing
+  deletion of `profiles/`.
 
 ### Workspace and inline motion
 

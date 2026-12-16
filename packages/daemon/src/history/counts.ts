@@ -12,6 +12,9 @@
  *   `manifest.jsonl`, read up to `HEADER_BYTES`. A missing or unreadable
  *   header falls back to counting `<uuid>.md` names in `conversations/`, at
  *   most `ARCHIVE_ENTRIES` of them.
+ *
+ * When either walk stops at its bound with entries left unread, the counts are
+ * a floor and carry `partial: true`, so a warning can say "at least".
  */
 import type { Dir } from 'node:fs';
 import { open, opendir } from 'node:fs/promises';
@@ -25,23 +28,55 @@ export const ARCHIVE_ENTRIES = 100_000;
 const HEADER_BYTES = 4 * 1024;
 const CHAT_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.md$/;
 
+/** The walks' entry bounds. Tests shrink them. */
+export interface HistoryCountLimits {
+  store?: number;
+  archive?: number;
+}
+
+interface Walked {
+  count: number;
+  /** The walk stopped at its bound with entries left unread. */
+  truncated: boolean;
+}
+
 export async function profileHistoryCounts(options: {
   profilesDir: string;
   profile: string;
   /** The catalogue's conversation count for the profile. */
   catalogued: () => number;
+  limits?: HistoryCountLimits;
 }): Promise<ProfileHistoryCounts> {
   const catalogued = options.catalogued();
-  const conversations =
-    catalogued > 0 ? catalogued : await storeTranscripts(options.profilesDir, options.profile);
-  const archived_chats = await archivedChats(options.profilesDir, options.profile);
-  return { conversations, archived_chats };
+  const store: Walked =
+    catalogued > 0
+      ? { count: catalogued, truncated: false }
+      : await storeTranscripts(
+          options.profilesDir,
+          options.profile,
+          options.limits?.store ?? STORE_ENTRIES,
+        );
+  const archive = await archivedChats(
+    options.profilesDir,
+    options.profile,
+    options.limits?.archive ?? ARCHIVE_ENTRIES,
+  );
+  return {
+    conversations: store.count,
+    archived_chats: archive.count,
+    ...(store.truncated || archive.truncated ? { partial: true as const } : {}),
+  };
 }
 
-/** Transcript files under `sessions/<agent>/<key>/`, counting at most `STORE_ENTRIES` entries. */
-async function storeTranscripts(profilesDir: string, profile: string): Promise<number> {
-  let budget = STORE_ENTRIES;
+/** Transcript files under `sessions/<agent>/<key>/`, reading at most `limit` entries. */
+async function storeTranscripts(
+  profilesDir: string,
+  profile: string,
+  limit: number,
+): Promise<Walked> {
+  let budget = limit;
   let count = 0;
+  let truncated = false;
   const walk = async (dir: string, depth: number): Promise<void> => {
     let handle: Dir;
     try {
@@ -51,7 +86,10 @@ async function storeTranscripts(profilesDir: string, profile: string): Promise<n
     }
     try {
       for await (const entry of handle) {
-        if (--budget < 0) return;
+        if (--budget < 0) {
+          truncated = true;
+          return;
+        }
         if (depth < 2 && entry.isDirectory()) await walk(join(dir, entry.name), depth + 1);
         else if (depth === 2 && entry.isFile() && entry.name.endsWith('.jsonl')) count++;
         if (budget < 0) return;
@@ -61,36 +99,41 @@ async function storeTranscripts(profilesDir: string, profile: string): Promise<n
     }
   };
   await walk(join(profilesDir, profile, 'sessions'), 0);
-  return count;
+  return { count, truncated };
 }
 
-async function archivedChats(profilesDir: string, profile: string): Promise<number> {
+async function archivedChats(profilesDir: string, profile: string, limit: number): Promise<Walked> {
+  const none: Walked = { count: 0, truncated: false };
   const paths = historyPaths(profilesDir, profile);
   try {
-    if (!(await historyDirExists(paths, paths.claudeApp))) return 0;
+    if (!(await historyDirExists(paths, paths.claudeApp))) return none;
   } catch {
     // A link in the history folder: counted from nothing, and deletion still asks.
-    return 0;
+    return none;
   }
   const header = await readHeader(join(paths.claudeApp, MANIFEST_FILE));
-  if (header !== null) return header;
+  if (header !== null) return { count: header, truncated: false };
   let count = 0;
+  let truncated = false;
   let handle: Dir;
   try {
     handle = await opendir(paths.conversations);
   } catch {
-    return 0;
+    return none;
   }
   try {
     let seen = 0;
     for await (const entry of handle) {
-      if (++seen > ARCHIVE_ENTRIES) break;
+      if (++seen > limit) {
+        truncated = true;
+        break;
+      }
       if (entry.isFile() && CHAT_FILE.test(entry.name)) count++;
     }
   } finally {
     await handle.close().catch(() => undefined);
   }
-  return count;
+  return { count, truncated };
 }
 
 async function readHeader(file: string): Promise<number | null> {

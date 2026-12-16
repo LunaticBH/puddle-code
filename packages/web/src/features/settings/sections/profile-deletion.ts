@@ -27,11 +27,12 @@ export function deletionHistory(
   return counts.success ? counts.data : null;
 }
 
-const plural = (n: number, one: string, many: string) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 /** The one plain line the dialog shows once the host has named the counts. */
 export function historyLine(counts: ProfileHistoryCounts): string {
+  // A count that stopped at the host's bound is a floor.
+  const floor = counts.partial ? 'at least ' : '';
+  const plural = (n: number, one: string, many: string) =>
+    `${floor}${n.toLocaleString()} ${n === 1 ? one : many}`;
   const parts = [
     counts.conversations > 0
       ? plural(counts.conversations, 'agent conversation', 'agent conversations')

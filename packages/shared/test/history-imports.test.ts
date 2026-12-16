@@ -98,6 +98,10 @@ describe('history imports (28.77)', () => {
     expect(
       profileHistoryCountsSchema.safeParse({ conversations: -1, archived_chats: 0 }).success,
     ).toBe(false);
+    // A count that stopped at its bound is a floor, and says so.
+    const floor = { conversations: 997, archived_chats: 0, partial: true };
+    expect(profileHistoryCountsSchema.parse(floor)).toEqual(floor);
+    expect(profileHistoryCountsSchema.safeParse({ ...floor, partial: false }).success).toBe(false);
   });
 });
 

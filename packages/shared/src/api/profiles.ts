@@ -313,6 +313,8 @@ export const profileHistoryCountsSchema = z
     conversations: z.number().int().nonnegative(),
     /** Chats in the profile's Claude app archive. */
     archived_chats: z.number().int().nonnegative(),
+    /** Present when a bounded walk stopped with entries unread: the counts are a floor. */
+    partial: z.literal(true).optional(),
   })
   .strict();
 export type ProfileHistoryCounts = z.infer<typeof profileHistoryCountsSchema>;

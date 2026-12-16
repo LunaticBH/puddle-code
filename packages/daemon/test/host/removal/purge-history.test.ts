@@ -45,3 +45,29 @@ it('counts each profile folder, and nothing for a home without profiles', async 
   expect(counted).toEqual({ profiles: 2, conversations: 2, archived_chats: 4, partial: false });
   expect(JSON.stringify(counted)).not.toContain(dir);
 });
+
+it('says the counts are a floor when a profile walk stops at its bound', async () => {
+  const dir = home();
+  const store = join(dir, 'profiles', 'a1b2c3d4e5', 'sessions', 'claude-code', 'key');
+  mkdirSync(store, { recursive: true });
+  for (let n = 0; n < 6; n++) writeFileSync(join(store, `${n}.jsonl`), '{}\n');
+  const exact = await countPurgeHistory(dir, { store: 9 });
+  expect(exact).toEqual({ profiles: 1, conversations: 6, archived_chats: 0, partial: false });
+  // Two folders and five files fill a budget of seven: one file is unread.
+  const floor = await countPurgeHistory(dir, { store: 7 });
+  expect(floor).toEqual({ profiles: 1, conversations: 5, archived_chats: 0, partial: true });
+  // A header-less archive counted past its bound is a floor too.
+  const chats = join(dir, 'profiles', 'f6a7b8c9d0', 'history', 'claude-app', 'conversations');
+  mkdirSync(chats, { recursive: true });
+  for (let n = 1; n <= 3; n++) {
+    writeFileSync(join(chats, `00000000-0000-4000-8000-00000000000${n}.md`), 'x');
+  }
+  expect(await countPurgeHistory(dir, { store: 9, archive: 3 })).toMatchObject({
+    archived_chats: 3,
+    partial: false,
+  });
+  expect(await countPurgeHistory(dir, { store: 9, archive: 2 })).toMatchObject({
+    archived_chats: 2,
+    partial: true,
+  });
+});

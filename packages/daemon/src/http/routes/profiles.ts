@@ -43,7 +43,9 @@ import { hexIdParam, parseBody } from '../validate.js';
  * that confirming needs a newer Puddle.
  */
 export function profileHistoryMessage(counts: ProfileHistoryCounts): string {
-  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  // A count that stopped at its bound is a floor.
+  const floor = counts.partial ? 'at least ' : '';
+  const plural = (n: number, one: string) => `${floor}${n} ${one}${n === 1 ? '' : 's'}`;
   return (
     `This profile holds ${plural(counts.conversations, 'agent conversation')} and ` +
     `${plural(counts.archived_chats, 'archived Claude app chat')}. Deleting it deletes them. ` +

@@ -54,4 +54,13 @@ describe('historyLine', () => {
       '1 archived Claude app chat.',
     );
   });
+
+  it('says at least when a count stopped at its bound', () => {
+    const counts = { conversations: 997, archived_chats: 4, partial: true as const };
+    expect(deletionHistory(refusal(counts), current)).toEqual(counts);
+    expect(historyLine(counts)).toBe(
+      'It also holds at least 997 agent conversations and at least 4 archived Claude app chats. ' +
+        'They are deleted with it and cannot be recovered.',
+    );
+  });
 });

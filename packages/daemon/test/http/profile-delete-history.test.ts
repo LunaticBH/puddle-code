@@ -95,6 +95,8 @@ beforeEach(() => {
         profilesDir: fx.paths.profilesDir,
         removals: fx.stores.removals,
         historyImports: imports,
+        // Small walk bounds, so a test can reach them with a few files.
+        limits: { store: 12, archive: 12 },
       }),
     }),
   );
@@ -151,6 +153,19 @@ describe('deleting a profile that holds conversations', () => {
     expect(fx.stores.profiles.get(fx.ids.profile).id).toBe(fx.ids.profile);
     expect(existsSync(profileDir())).toBe(true);
     expect(fx.stores.removals.countConversations(fx.ids.profile)).toBe(2);
+  });
+
+  it('names a count that stopped at its bound as a floor', async () => {
+    const store = join(profileDir(), 'sessions', 'claude-code', 'key');
+    mkdirSync(store, { recursive: true });
+    for (let n = 0; n < 12; n++) writeFileSync(join(store, `${n}.jsonl`), '{}\n');
+    const reply = await remove();
+    expect(reply.status).toBe(409);
+    const body = (await reply.json()) as { error: { message: string; details: unknown } };
+    // Two folders and ten files fill the budget of twelve: two files are unread.
+    expect(body.error.details).toEqual({ conversations: 10, archived_chats: 0, partial: true });
+    expect(body.error.message).toContain('at least 10 agent conversations');
+    expect(existsSync(profileDir())).toBe(true);
   });
 
   it('counts transcript files the catalogue never saw, and archive chats without a header', async () => {

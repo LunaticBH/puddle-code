@@ -6,7 +6,7 @@
  */
 import type { ProfileHistoryCounts } from '@puddle/shared';
 import type { RemovalStore } from '../db/stores/removals.js';
-import { profileHistoryCounts } from './counts.js';
+import { profileHistoryCounts, type HistoryCountLimits } from './counts.js';
 import type { HistoryImports } from './import/coordinator.js';
 
 export interface ProfileDeletionHistory {
@@ -20,6 +20,8 @@ export function profileDeletionHistory(options: {
   removals: Pick<RemovalStore, 'countConversations'>;
   /** Absent when imports are not wired: there is then nothing to end. */
   historyImports?: Pick<HistoryImports, 'endProfile'>;
+  /** The counts' walk bounds. Tests shrink them. */
+  limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
   return {
     counts: (profile) =>
@@ -27,6 +29,7 @@ export function profileDeletionHistory(options: {
         profilesDir: options.profilesDir,
         profile,
         catalogued: () => options.removals.countConversations(profile),
+        ...(options.limits ? { limits: options.limits } : {}),
       }),
     end: (profile) =>
       options.historyImports
