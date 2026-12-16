@@ -6,11 +6,12 @@
  * an ended import changed shows what its file now says. Every archive is
  * written by M4's real import of a synthetic export.
  */
-import { existsSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryArchiveListResponse } from '@puddle/shared';
 import { listArchive } from '../../../src/history/archive/list.js';
+import { setListCache } from '../../../src/history/archive/list-cache.js';
 import {
   MANIFEST_FILE,
   readManifest,
@@ -28,6 +29,7 @@ import {
   archiveWorld,
   chat,
   codeError,
+  DAY,
   hookedFs,
   noWaitRetry,
   NOW,
@@ -260,6 +262,104 @@ describe('checkpoints', () => {
     ).rejects.toMatchObject({ code: 'history_worker_failed' });
     // Checkpoints after the second and fourth chats, then the fifth was written unrecorded.
     expect(await manifestUuids(world)).toEqual([1, 4, 5, 6, 7].map(uuidFor).sort());
+  });
+});
+
+describe('a pending path that is not a file (X1 review)', () => {
+  const pendingOf = (w: ArchiveWorld) => join(w.paths.claudeApp, PENDING_FILE);
+  const keptOf = (w: ArchiveWorld) => join(w.paths.claudeApp, `${PENDING_FILE}.unsafe-${DAY}-1`);
+
+  /** A folder at `manifest.pending` holding a file of its own. */
+  function folderAtPending(w: ArchiveWorld): void {
+    rmSync(pendingOf(w), { force: true });
+    mkdirSync(pendingOf(w), { mode: 0o700 });
+    writeFileSync(join(pendingOf(w), 'KEEP.txt'), 'kept');
+  }
+
+  const expectKept = (w: ArchiveWorld) => {
+    expect(existsSync(pendingOf(w))).toBe(false);
+    expect(readFileSync(join(keptOf(w), 'KEEP.txt'), 'utf8')).toBe('kept');
+  };
+
+  it('is set aside, kept, before an import writes any chat, and no chat is skipped', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1)] });
+    folderAtPending(world);
+    const run = await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    expect(run.summary.counts).toMatchObject({ new: 2, unchanged: 1, skipped: 0 });
+    expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
+    expectKept(world);
+  });
+
+  it('is set aside by the list once the manifest records every chat, so it is read once', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2)] });
+    folderAtPending(world);
+    const list = await listArchive(listInput(world));
+    expect(list.total).toBe(2);
+    expectKept(world);
+    // A later uncached list reads no chat's front matter.
+    setListCache(null);
+    const reads = hookedFs(() => {});
+    expect((await listArchive(listInput(world), { fs: reads })).total).toBe(2);
+    expect(reads.calls.filter(([call, path]) => call === 'open' && path.endsWith('.md'))).toEqual(
+      [],
+    );
+  });
+
+  it('that appears during an import ends it at the next chat, losing nothing', async () => {
+    world = archiveWorld();
+    let caught: unknown;
+    await world
+      .importExport(
+        { conversations: [chat(1), chat(2), chat(3)] },
+        {
+          id: '7200000000000001',
+          deps: {
+            checkpoint: NO_CHECKPOINT,
+            afterConversation: async (done) => {
+              if (done === 1) folderAtPending(world!);
+            },
+          },
+        },
+      )
+      .catch((error: unknown) => (caught = error));
+    expect(caught).toMatchObject({ code: 'history_path_unsafe' });
+    // Chat 1 was written and recorded by the closing write, which also set the folder aside.
+    expect(await manifestUuids(world)).toEqual([uuidFor(1)]);
+    expectKept(world);
+    expect(world.tree().filter((rel) => rel.includes('.puddle-tmp-'))).toEqual([]);
+    // The next import writes the rest.
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
+  });
+
+  it('a passing failure to name a chat writes it anyway and records it at once', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1)] });
+    let opens = 0;
+    const fs = hookedFs((call, args) => {
+      if (call === 'open' && String(args[0]).endsWith(PENDING_FILE) && ++opens === 1) {
+        throw codeError('EBUSY');
+      }
+    });
+    let afterFirst: string[] = [];
+    const run = await world.importExport(
+      { conversations: [chat(2), chat(3), chat(4)] },
+      {
+        deps: {
+          fs,
+          checkpoint: NO_CHECKPOINT,
+          afterConversation: async (done) => {
+            if (done === 1) afterFirst = await manifestUuids(world!);
+          },
+        },
+      },
+    );
+    expect(run.summary.counts).toMatchObject({ new: 3, skipped: 0 });
+    // Chat 2 had no pending line, so the manifest recorded it right after it was written.
+    expect(afterFirst).toEqual([1, 2].map(uuidFor).sort());
+    expect(await manifestUuids(world)).toEqual([1, 2, 3, 4].map(uuidFor).sort());
   });
 });
 

@@ -13,10 +13,17 @@
  * makes a chat be read again. The append is not synced: a terminated process
  * keeps what it wrote, and a power cut that loses the line also leaves the
  * next import to read the chat's front matter when it is offered again.
+ *
+ * Something other than a regular file at `manifest.pending` (a folder, a
+ * FIFO, a link) is never written to or deleted (X1 review). A reader takes it
+ * as naming every chat, and once a manifest write has recorded them it is set
+ * aside as `manifest.pending.unsafe-<yyyymmdd>-<n>`, kept with whatever it
+ * holds, so the path is free for the next pending line.
  */
 import { constants } from 'node:fs';
 import { join } from 'node:path';
-import { errorCode, openRegular, type ArchiveFs } from '../files.js';
+import { HistoryError } from '../errors.js';
+import { errorCode, freeName, openRegular, utcDay, type ArchiveFs } from '../files.js';
 import { readFrontMatter } from './front-matter.js';
 import { entryFromFrontMatter, type ManifestEntry } from './manifest.js';
 
@@ -32,22 +39,42 @@ const APPEND_FLAGS =
   (constants.O_NOFOLLOW ?? 0) |
   (constants.O_NONBLOCK ?? 0);
 
-/** Appends `uuid` to the pending file in `claudeAppDir`. Throws when it cannot. */
+/** Open codes that mean something other than a regular file stands at the path. */
+const TYPE_REFUSED = new Set(['ELOOP', 'EISDIR', 'ENXIO', 'ENODEV']);
+
+/** The kept name of a pending path that is not a regular file. */
+export function unsafePendingName(day: string, n: number): string {
+  return `${PENDING_FILE}.unsafe-${day}-${n}`;
+}
+
+/**
+ * Appends `uuid` to the pending file in `claudeAppDir`. Something other than
+ * a regular file there throws `history_path_unsafe`, which ends the import
+ * at this chat. Any other failure is thrown as it is.
+ */
 export async function appendPending(
   fs: ArchiveFs,
   claudeAppDir: string,
   uuid: string,
 ): Promise<void> {
   const path = join(claudeAppDir, PENDING_FILE);
+  const unsafe = () => new HistoryError('history_path_unsafe');
+  let stats;
   try {
-    const stats = await fs.lstat(path);
-    if (stats.isSymbolicLink() || !stats.isFile()) throw new Error('pending file not a file');
+    stats = await fs.lstat(path);
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  const handle = await fs.open(path, APPEND_FLAGS, 0o600);
+  if (stats && (stats.isSymbolicLink() || !stats.isFile())) throw unsafe();
+  let handle;
   try {
-    if (!(await handle.stat()).isFile()) throw new Error('pending file not a file');
+    handle = await fs.open(path, APPEND_FLAGS, 0o600);
+  } catch (error) {
+    if (TYPE_REFUSED.has(errorCode(error))) throw unsafe();
+    throw error;
+  }
+  try {
+    if (!(await handle.stat()).isFile()) throw unsafe();
     await handle.write(`${uuid}\n`);
   } finally {
     await handle.close();
@@ -57,8 +84,10 @@ export async function appendPending(
 export type PendingRead =
   | { state: 'none' }
   | { state: 'some'; uuids: Set<string> }
-  /** Too large, unreadable or not a regular file: every entry is read again. */
-  | { state: 'all' };
+  /** Too large or unreadable: every entry is read again. */
+  | { state: 'all' }
+  /** Not a regular file: every entry is read again, and the path is set aside once recorded. */
+  | { state: 'unsafe' };
 
 export async function readPending(fs: ArchiveFs, claudeAppDir: string): Promise<PendingRead> {
   let opened;
@@ -69,7 +98,7 @@ export async function readPending(fs: ArchiveFs, claudeAppDir: string): Promise<
     return { state: 'all' };
   }
   if (opened.state === 'missing') return { state: 'none' };
-  if (opened.state === 'unsafe') return { state: 'all' };
+  if (opened.state === 'unsafe') return { state: 'unsafe' };
   const handle = opened.handle;
   try {
     if (opened.size > PENDING_BYTES) return { state: 'all' };
@@ -93,9 +122,36 @@ export async function readPending(fs: ArchiveFs, claudeAppDir: string): Promise<
   }
 }
 
-/** Removes the pending file after a manifest write that recorded every chat it names. */
-export async function clearPending(fs: ArchiveFs, claudeAppDir: string): Promise<void> {
-  await fs.rm(join(claudeAppDir, PENDING_FILE), { force: true }).catch(() => {});
+/**
+ * Clears the pending path after a manifest write that recorded every chat it
+ * names: a regular file is removed, and anything else is set aside under
+ * `unsafePendingName`, never deleted. Resolves to whether the path is free.
+ */
+export async function clearPending(
+  fs: ArchiveFs,
+  claudeAppDir: string,
+  now: number,
+): Promise<boolean> {
+  const path = join(claudeAppDir, PENDING_FILE);
+  try {
+    let stats;
+    try {
+      stats = await fs.lstat(path);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return true;
+      throw error;
+    }
+    if (stats.isFile() && !stats.isSymbolicLink()) {
+      await fs.rm(path, { force: true });
+      return true;
+    }
+    const day = utcDay(now);
+    const kept = await freeName(fs, claudeAppDir, (n) => unsafePendingName(day, n));
+    await fs.rename(path, join(claudeAppDir, kept));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface PendingApplied {
@@ -120,7 +176,7 @@ export async function applyPending(
 ): Promise<PendingApplied> {
   const out: PendingApplied = { changed: false, unreadable: 0, lostAccountIds: false };
   if (pending.state === 'none') return out;
-  const uuids = pending.state === 'all' ? [...entries.keys()] : [...pending.uuids];
+  const uuids = pending.state === 'some' ? [...pending.uuids] : [...entries.keys()];
   for (const uuid of uuids) {
     const previous = entries.get(uuid);
     if (!previous) continue;

@@ -210,7 +210,7 @@ export async function listArchive(
       }
     }
     // The manifest now records every chat the pending file names.
-    if (pending && recorded) await clearPending(fs, paths.claudeApp);
+    if (pending && recorded) await clearPending(fs, paths.claudeApp, input.now);
     const sorted = [...entries.values()].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
     listed = {
       key,

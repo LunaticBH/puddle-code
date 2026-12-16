@@ -153,6 +153,22 @@ export async function runImport(
   // Chats an earlier import changed but never recorded: read again before anything else.
   const pending = await readPending(fs, paths.claudeApp);
   const applied = await applyPending(fs, paths.conversations, manifest.entries, pending);
+  if (pending.state === 'unsafe') {
+    // Something other than a file stands where pending lines go. Every entry
+    // was read again above: record that now and set the thing aside, before
+    // any chat is written, so each chat can still be named (X1 review).
+    let written;
+    try {
+      written = await writeManifest(fs, paths.claudeApp, manifest.entries, deps.retry);
+    } catch (caught) {
+      if (isStorageFull(caught)) throw new HistoryError('history_import_storage_full');
+      throw caught;
+    }
+    if (written === 'busy') throw new HistoryError('history_busy');
+    if (!(await clearPending(fs, paths.claudeApp, input.now))) {
+      throw new HistoryError('history_path_unsafe');
+    }
+  }
   const guard = new StorageGuard([paths.claudeApp, staging.dir], deps.probe, deps.checkBytes);
   const store = new ArchiveStore({
     fs,
@@ -173,16 +189,24 @@ export async function runImport(
   const checkpoint = deps.checkpoint ?? IMPORT_CHECKPOINT;
   let checkpointChanges = 0;
   let checkpointBytes = 0;
-  /** Writes the manifest when a batch is due. A failed write is retried at the next batch. */
+  /**
+   * Writes the manifest when a batch is due, or at once after a chat whose
+   * pending line could not be written (X1 review). A failed write is retried
+   * at the next batch.
+   */
   const maybeCheckpoint = async () => {
+    const forced = store.unrecorded;
+    store.unrecorded = false;
     const changes = store.changes - checkpointChanges;
-    if (changes === 0) return;
-    if (changes < checkpoint.conversations && guard.bytes - checkpointBytes < checkpoint.bytes)
-      return;
+    if (!forced) {
+      if (changes === 0) return;
+      if (changes < checkpoint.conversations && guard.bytes - checkpointBytes < checkpoint.bytes)
+        return;
+    }
     checkpointChanges = store.changes;
     checkpointBytes = guard.bytes;
     if (await attempt(() => writeManifest(fs, paths.claudeApp, store.entries, deps.retry))) {
-      await clearPending(fs, paths.claudeApp);
+      await clearPending(fs, paths.claudeApp, input.now);
     }
   };
 
@@ -245,7 +269,9 @@ export async function runImport(
     );
   }
   // Every chat the pending file names is recorded now, or was never changed.
-  if (manifestWritten || !(store.dirty || rebuilt)) await clearPending(fs, paths.claudeApp);
+  if (manifestWritten || !(store.dirty || rebuilt)) {
+    await clearPending(fs, paths.claudeApp, input.now);
+  }
   let indexWritten = false;
   if (store.dirty || rebuilt || !(await exists(fs, join(paths.claudeApp, INDEX_FILE)))) {
     indexWritten = await attempt(() => writeIndex(fs, paths.claudeApp, store.entries, deps.retry));

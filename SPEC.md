@@ -4368,7 +4368,12 @@ at any level is refused.
 - **Imports (28.77).** Local and SSH only, through the routes in §6. An import writes its manifest
   every 1,000 changed chats or 256 MiB written, and names each chat in `manifest.pending` before it
   commits the chat's file, so an import that ends early loses at most one batch from the manifest
-  and the next list or import reads those chats again. The daemon builds its history
+  and the next list or import reads those chats again. A chat whose line cannot be appended is
+  still written, and the manifest is written right after it. Something other than a regular file
+  at `manifest.pending` is never written to or deleted: every chat is read again, and once a
+  manifest write records them it is kept beside as `manifest.pending.unsafe-<yyyymmdd>-<n>`. An
+  import that finds it does this before writing any chat, and one that meets it later ends with
+  `history_path_unsafe` at that chat. The daemon builds its history
   workers and import coordinator once at startup and starts nothing then: no thread, timer or
   folder until an upload arrives. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next conversation

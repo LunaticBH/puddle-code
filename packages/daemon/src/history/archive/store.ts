@@ -131,6 +131,11 @@ export class ArchiveStore {
   dirty = false;
   /** Manifest entries added or changed, for the import's checkpoints. */
   changes = 0;
+  /**
+   * True once a chat was written without its pending line, so the import
+   * writes the manifest at once to record it (X1 review).
+   */
+  unrecorded = false;
   /** Every uuid this import offered. */
   readonly offered = new Set<string>();
   private readonly day: string;
@@ -293,11 +298,14 @@ export class ArchiveStore {
 
       // Named before the commit, so an import that ends before its manifest
       // write still leaves the next list this chat to read again (X1).
+      // A passing failure does not skip the chat: it is written, and the
+      // import writes the manifest right after it (X1 review). Something
+      // other than a file at the pending path ends the import here.
       try {
         await appendPending(fs, paths.claudeApp, uuid);
       } catch (error) {
-        if (isStorageFull(error)) throw error;
-        return this.skip(item, uuid, 'write_failed');
+        if (isStorageFull(error) || isHistoryError(error)) throw error;
+        this.unrecorded = true;
       }
 
       let kept: number | null = null;
