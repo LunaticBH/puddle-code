@@ -211,4 +211,28 @@ describe('the route', () => {
     writeFileSync(mark, own);
     expect(await served(world, 1)).toBe('TEXT-MARKER one');
   });
+
+  it('holds, never calls missing, the unmarked artifacts of a chat written before format 2 (X1 review)', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [withArtifacts('TEXT-MARKER one')] });
+    // As an archive format 1 build left it: no `artifact_files`, no mark.
+    const file = world.chatPath(1);
+    const text = world.read(file);
+    expect(text).toMatch(/^puddle_archive: 2$/m);
+    expect(text).toMatch(/^artifact_files: 1\n/m);
+    writeFileSync(
+      file,
+      text
+        .replace(/^puddle_archive: 2$/m, 'puddle_archive: 1')
+        .replace(/^artifact_files: 1\n/m, ''),
+    );
+    rmSync(join(world.paths.artifacts, UUID, '.puddle-source'));
+    expect(await served(world, 1)).toBe('history_artifacts_held');
+    // A number with no file stays missing.
+    expect(await served(world, 2)).toBe('history_archive_missing');
+    // The next import writes the chat in the current format, and its artifact is served.
+    const next = await world.importExport({ conversations: [withArtifacts('TEXT-MARKER one')] });
+    expect(next.summary.counts.rerendered).toBe(1);
+    expect(await served(world, 1)).toBe('TEXT-MARKER one');
+  });
 });

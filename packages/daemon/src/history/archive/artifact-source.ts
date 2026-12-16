@@ -13,6 +13,13 @@ import { openRegular, type ArchiveFs } from '../files.js';
 
 export const ARTIFACT_SOURCE_FILE = '.puddle-source';
 
+/**
+ * The first archive format (`puddle_archive`) whose artifacts folders carry a
+ * mark and whose front matter says `artifact_files`. An older chat file's
+ * folder has neither, so its artifacts are held until an import writes them.
+ */
+export const MARKED_ARCHIVE_FORMAT = 2;
+
 /** At most this many bytes of a mark are read. A real one is 72. */
 export const ARTIFACT_SOURCE_BYTES = 128;
 

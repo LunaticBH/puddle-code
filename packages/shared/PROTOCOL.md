@@ -115,8 +115,9 @@ never a title, text or path.
   leading zeros, else 400 `invalid_artifact`) as `text/plain; charset=utf-8`, at most 16 MiB (413
   `artifact_too_large`), as an attachment with `nosniff`, `default-src 'none'; sandbox`,
   `no-store` and `no-referrer`. It serves only from a folder bound to the chat file's current
-  version. One left from another version, or missing while the chat says it has artifact files, is
-  409 `artifacts_held` until a later import writes the folder again.
+  version. One left from another version, missing while the chat says it has artifact files, or
+  unmarked with the artifact's file in it for a chat written before archive format 2, is 409
+  `artifacts_held` until a later import writes the folder again.
 
 Application **28.77** (memory and history M5) adds Claude app export imports and the profile
 deletion guard. Local/SSH only: the profile access middleware refuses every path below for a

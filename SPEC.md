@@ -4397,7 +4397,8 @@ at any level is refused.
   (`artifact_files`). An artifact is served only when the folder's mark matches the chat's digest,
   checked again once the file is open. A folder an import could not move or put back is refused
   with 409 `artifacts_held`, never served as the newer chat's, and is counted as `held` in the
-  report. Nothing in it is removed: it keeps its name, a superseded name, or an aside name that
+  report. The unmarked folder of a chat written before archive format 2 is refused the same way
+  until the next import writes it again. Nothing in it is removed: it keeps its name, a superseded name, or an aside name that
   the end of the import or the next import's start puts back. The next import writes the chat's
   artifacts again even when the chat is unchanged.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of

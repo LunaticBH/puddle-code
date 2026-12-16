@@ -29,7 +29,11 @@ import type { HistoryTaskContract } from '../worker/contract.js';
 import { realHistoryClock, type HistoryClock } from '../worker/host.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import { archiveListContract, archiveOffsetsContract } from '../worker/tasks/contracts.js';
-import { ARTIFACT_SOURCE_BYTES, parseArtifactSource } from './artifact-source.js';
+import {
+  ARTIFACT_SOURCE_BYTES,
+  MARKED_ARCHIVE_FORMAT,
+  parseArtifactSource,
+} from './artifact-source.js';
 import { FRONT_MATTER_BYTES, parseFrontMatter, type ArchiveFrontMatter } from './front-matter.js';
 import {
   readBlock,
@@ -245,14 +249,21 @@ export class HistoryArchive {
       }
       if (front === null) throw new HistoryError('history_artifacts_held');
       const digest = front.source_digest;
-      const expected = (front.artifact_files ?? 0) > 0;
-      const refused = () =>
-        new HistoryError(expected ? 'history_artifacts_held' : 'history_archive_missing');
-      if ((await this.artifactMark(paths, uuid, text)) !== digest) throw refused();
       const prefix = `${n}-`;
-      const name = (await listArtifactFolder(paths, uuid, text))
-        .filter((entry) => entry.startsWith(prefix))
-        .sort()[0];
+      const named = async () =>
+        (await listArtifactFolder(paths, uuid, text))
+          .filter((entry) => entry.startsWith(prefix))
+          .sort()[0];
+      if ((await this.artifactMark(paths, uuid, text)) !== digest) {
+        // A chat that says it has artifact files is held. So is one written
+        // before marks existed (format 1), when its folder has the file: the
+        // next import writes it again in the current format (X1 review).
+        const held =
+          (front.artifact_files ?? 0) > 0 ||
+          (front.puddle_archive < MARKED_ARCHIVE_FORMAT && (await named()) !== undefined);
+        throw new HistoryError(held ? 'history_artifacts_held' : 'history_archive_missing');
+      }
+      const name = await named();
       if (name === undefined) throw new HistoryError('history_archive_missing');
       const file = await openArchiveText(paths, { kind: 'artifact', uuid, name }, text);
       try {
