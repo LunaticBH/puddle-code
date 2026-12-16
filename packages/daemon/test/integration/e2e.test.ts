@@ -685,9 +685,30 @@ describe('daemon end-to-end (Phase 1 acceptance)', () => {
     expect(existsSync(alice2.config_dir)).toBe(false);
     expect(existsSync(alice1.config_dir)).toBe(true);
 
-    // Profile deletion sweeps projects, remaining accounts, and the profile dir.
-    const profileGone = await c.req('DELETE', `/api/profiles/${profile.id}`);
+    // The profile holds the conversations its agent sessions had (28.77): a
+    // plain deletion names them and changes nothing.
+    const historyBlocked = await c.req('DELETE', `/api/profiles/${profile.id}`);
+    expect(historyBlocked.status).toBe(409);
+    const refusal = (await historyBlocked.json()) as {
+      error: { code: string; details: { conversations: number; archived_chats: number } };
+    };
+    expect(refusal.error.code).toBe('profile_has_history');
+    // Every agent session above recorded a native conversation in the catalogue.
+    expect(refusal.error.details.conversations).toBeGreaterThan(0);
+    expect(refusal.error.details).toEqual({
+      conversations: refusal.error.details.conversations,
+      archived_chats: 0,
+    });
+    expect((await c.json<Array<{ id: string }>>('GET', '/api/profiles')).map((p) => p.id)).toEqual([
+      profile.id,
+    ]);
+    expect(existsSync(join(daemon.paths.profilesDir, profile.id))).toBe(true);
+    expect(existsSync(alice1.config_dir)).toBe(true);
+
+    // Confirmed, it sweeps projects, remaining accounts, and the profile dir.
+    const profileGone = await c.req('DELETE', `/api/profiles/${profile.id}?history=delete`);
     expect(profileGone.status).toBe(204);
+    expect(existsSync(join(daemon.paths.profilesDir, profile.id))).toBe(false);
     expect(await c.json<unknown[]>('GET', '/api/profiles')).toEqual([]);
     expect(await c.json<unknown[]>('GET', '/api/projects')).toEqual([]);
     expect(existsSync(join(daemon.paths.profilesDir, 'alice'))).toBe(false);
