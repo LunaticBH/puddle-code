@@ -276,6 +276,32 @@ describe('cut blocks and ranges', () => {
     expect((await readBlock(deps, UUID, prose.offset, prose.length)).toString()).toBe('run it');
   }, 60_000);
 
+  it('checks a range by reading only up to its end, not to the end of its part', async () => {
+    // One part of many lines and one part of a single 5 MiB line.
+    const lines = Array.from({ length: 120_000 }, (_, i) => `row ${i} of the result`).join('\n');
+    const single = 'x'.repeat(5 * 1024 * 1024);
+    const w = await importChat([
+      human(1, [textBlock('start')]),
+      assistant(2, [toolResultBlock(lines, { name: 'rows' })]),
+      assistant(3, [toolResultBlock(single, { name: 'line' })]),
+    ]);
+    const plain = readDeps(w.paths, countingFs());
+    const rows = (await readPage(plain, UUID, { from: 2 })).messages[0]!.parts[0]!;
+    const line = (await readPage(plain, UUID, { from: 3 })).messages[0]!.parts[0]!;
+    expect(rows.length).toBeGreaterThan(2 * 1024 * 1024);
+    for (const part of [rows, line]) {
+      const length = HISTORY_ARCHIVE_LIMITS.rangeBytes;
+      const offset = part.offset + 256 * 1024;
+      const fs = countingFs();
+      const bytes = await readBlock(readDeps(w.paths, fs), UUID, offset, length);
+      expect(bytes.equals(fileBytes(w.chatPath(1)).subarray(offset, offset + length))).toBe(true);
+      // The probe reads from the message's marker to the range's end and one chunk more, then
+      // the range itself. Never the rest of a part of several MiB.
+      const reach = offset + length - (part.offset - 200);
+      expect(fs.total(w.chatPath(1))).toBeLessThan(reach + 2 * 64 * 1024 + length);
+    }
+  }, 60_000);
+
   it('sends a message over the page cap alone, its parts cut to what is left and none dropped', async () => {
     const blocks = Array.from({ length: 8 }, (_, i) =>
       toolResultBlock(`${i}`.repeat(100 * 1024), { name: `t${i}` }),

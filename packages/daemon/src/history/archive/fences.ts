@@ -359,6 +359,21 @@ export class ArchiveLines {
     return this.fence > 0;
   }
 
+  /** The open Puddle fence's length in backticks, or 0 outside one. */
+  get fenceTicks(): number {
+    return this.fence;
+  }
+
+  /** The first byte of the line not yet classified (the input's end when none is open). */
+  get pendingStart(): number {
+    return this.lineStart;
+  }
+
+  /** The byte after the last one pushed. */
+  get position(): number {
+    return this.offset;
+  }
+
   push(chunk: Uint8Array): void {
     let i = 0;
     while (i < chunk.length) {

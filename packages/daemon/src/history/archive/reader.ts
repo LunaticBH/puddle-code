@@ -17,7 +17,8 @@
  *   fit an empty page is sent alone with its parts cut to what is left.
  *   Every part says its offset, length and the bytes it shows.
  * - `readBlock` serves a byte range only when it lies inside one part of the
- *   message holding it, checked from the file.
+ *   message holding it, checked from the file by `partHolding`, which reads
+ *   from the message's marker only as far as the range's end proves it.
  */
 import {
   HISTORY_ARCHIVE_LIMITS,
@@ -29,7 +30,7 @@ import type { HistoryPaths } from '../paths.js';
 import type { MessageOffset } from './format.js';
 import { HEADER_BYTES, parseChatHeader } from './header.js';
 import { readOffsetsFrom, type OffsetsRead } from './offsets.js';
-import { insidePart, layoutMessage, partText, type MessageLayout } from './parts.js';
+import { layoutMessage, partHolding, partText, type MessageLayout } from './parts.js';
 import { withArchiveText, type ArchiveTextFile, type TextReaderOptions } from './text-reader.js';
 
 /** What a part and a message cost a page beyond their text, for their other fields. */
@@ -217,9 +218,9 @@ export function readBlock(
       const record = await withOffsets(deps, uuid, file.size, (read) => recordAt(read, offset));
       if (record === STALE) return STALE;
       if (record === null) throw new HistoryError('history_range_invalid');
-      const layout = await layoutMessage(file, record);
-      if (!layout) return STALE;
-      if (!insidePart(layout, offset, length)) throw new HistoryError('history_range_invalid');
+      const holding = await partHolding(file, record, offset, length);
+      if (holding === null) return STALE;
+      if (holding === false) throw new HistoryError('history_range_invalid');
       return file.read(offset, length);
     }),
   );

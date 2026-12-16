@@ -73,15 +73,11 @@ class Layout {
     const index = this.index++;
     this.lastEnd = line.contentEnd;
     if (index === 0) {
-      const fields = line.kind === 'marker' ? line.fields : null;
-      if (
-        !fields ||
-        fields.number !== this.record.number ||
-        (fields.uuid ?? undefined) !== this.record.uuid
-      ) {
+      if (line.kind !== 'marker' || !markerMatches(line, this.record)) {
         this.stale = true;
         return;
       }
+      const fields = line.fields;
       this.sender = fields.sender ?? null;
       this.time = fields.time ?? null;
       this.uuid = fields.uuid ?? null;
@@ -195,9 +191,158 @@ export async function partText(
   return { text: span.type === 'prose' ? unescapeProse(raw) : raw, shown };
 }
 
-/** Whether `[offset, offset + length)` lies inside one part of `layout`. */
-export function insidePart(layout: MessageLayout, offset: number, length: number): boolean {
-  return layout.parts.some(
-    (part) => offset >= part.offset && offset + length <= part.offset + part.length,
+/** The part a range was found inside: its type and its first byte. */
+export interface HoldingPart {
+  type: HistoryArchivePartType;
+  offset: number;
+}
+
+/**
+ * Decides whether `[offset, end)` lies inside one part of a message, from its
+ * marker on, by the same line rules as `Layout` and with no listing cap. It
+ * decides as soon as the lines read prove it, so a range costs the bytes
+ * from the marker to the range's end, never the rest of a long part:
+ *
+ * - inside a fence that opened before `offset`, once a line that starts past
+ *   `end` arrives (or the line being read is already longer than the fence's
+ *   closer could be), no closer can fall in the range,
+ * - inside prose that started before `offset`, once a non-blank line reaches
+ *   `end`,
+ * - a part that starts after `offset`, or ends inside the range, refuses it.
+ */
+class RangeProbe {
+  verdict: HoldingPart | false | null = null;
+  stale = false;
+  private index = 0;
+  private proseStart: number | null = null;
+  private proseEnd = 0;
+  private fence: { kind: HistoryArchivePartType; contentStart: number } | null = null;
+  private lastEnd = 0;
+
+  constructor(
+    private readonly record: MessageOffset,
+    private readonly offset: number,
+    private readonly end: number,
+  ) {}
+
+  get done(): boolean {
+    return this.stale || this.verdict !== null;
+  }
+
+  line(line: ArchiveLine): void {
+    if (this.done) return;
+    const index = this.index++;
+    this.lastEnd = line.contentEnd;
+    if (index === 0) {
+      if (!markerMatches(line, this.record)) this.stale = true;
+      return;
+    }
+    if (line.kind === 'marker') {
+      this.stale = true;
+      return;
+    }
+    if (this.fence) {
+      const start = this.fence.contentStart;
+      if (line.kind === 'closer') {
+        this.decide(this.fence.kind, start, line.start > start ? line.start - 1 : start);
+        this.fence = null;
+      } else if (start <= this.offset && line.start > this.end) {
+        // Every line starting inside the range was content: no closer cut it.
+        this.verdict = { type: this.fence.kind, offset: start };
+      }
+      return;
+    }
+    if (index === 1 && line.kind === 'text' && line.head?.startsWith('### ')) return;
+    if (line.kind === 'text') {
+      if (line.contentEnd <= line.start) return;
+      if (this.proseStart === null) {
+        if (line.start > this.offset) {
+          this.verdict = false;
+          return;
+        }
+        this.proseStart = line.start;
+      }
+      this.proseEnd = line.contentEnd;
+      if (this.proseEnd >= this.end) this.verdict = { type: 'prose', offset: this.proseStart };
+    } else if (line.kind === 'opener') {
+      this.flushProse();
+      if (this.done) return;
+      if (line.end > this.offset) {
+        this.verdict = false;
+        return;
+      }
+      this.fence = { kind: line.info.kind, contentStart: line.end };
+    }
+  }
+
+  /** After each chunk: a fence line longer than its closer, reaching past `end`, decides too. */
+  pushed(lines: ArchiveLines): void {
+    if (this.done || !this.fence || this.fence.contentStart > this.offset) return;
+    if (lines.position <= this.end) return;
+    const pending = lines.pendingStart;
+    if (pending > this.end || lines.position - pending > lines.fenceTicks)
+      this.verdict = { type: this.fence.kind, offset: this.fence.contentStart };
+  }
+
+  finish(): void {
+    if (this.done) return;
+    if (this.fence) {
+      const start = this.fence.contentStart;
+      this.decide(this.fence.kind, start, Math.max(start, this.lastEnd));
+    } else {
+      this.flushProse();
+    }
+    if (this.verdict === null) this.verdict = false;
+  }
+
+  private flushProse(): void {
+    if (this.proseStart === null) return;
+    this.decide('prose', this.proseStart, this.proseEnd);
+    this.proseStart = null;
+  }
+
+  /** A part `[start, stop)` holds the range, refuses it, or lies before it. */
+  private decide(type: HistoryArchivePartType, start: number, stop: number): void {
+    if (stop <= this.offset) return;
+    this.verdict = start <= this.offset && this.end <= stop ? { type, offset: start } : false;
+  }
+}
+
+function markerMatches(line: ArchiveLine, record: MessageOffset): boolean {
+  const fields = line.kind === 'marker' ? line.fields : null;
+  return (
+    fields !== null && fields.number === record.number && (fields.uuid ?? undefined) === record.uuid
   );
+}
+
+/**
+ * The part of the message `record` describes that holds `[offset, offset +
+ * length)`, false when none does, or null when the range does not hold
+ * exactly that message (stale offsets).
+ */
+export async function partHolding(
+  file: ArchiveTextFile,
+  record: MessageOffset,
+  offset: number,
+  length: number,
+): Promise<HoldingPart | false | null> {
+  if (record.length <= 0 || record.offset + record.length > file.size) return null;
+  const probe = new RangeProbe(record, offset, offset + length);
+  const lines = new ArchiveLines((line) => probe.line(line), record.offset);
+  const end = record.offset + record.length;
+  for (let position = record.offset; position < end && !probe.done;) {
+    const step = Math.min(TEXT_CALL_BYTES, end - position);
+    for await (const chunk of file.chunks(position, step)) {
+      lines.push(chunk);
+      probe.pushed(lines);
+      if (probe.done) break;
+    }
+    position += step;
+  }
+  if (!probe.done) {
+    lines.end();
+    probe.finish();
+  }
+  if (probe.stale) return null;
+  return probe.verdict ?? false;
 }
