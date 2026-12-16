@@ -97,6 +97,7 @@ describe('history archive schemas (28.78)', () => {
           artifacts: 0,
           account: { id: null, label: 'Account' },
           continued: [],
+          continued_cut: false,
           superseded: 1,
         },
       ],

@@ -86,8 +86,8 @@ never a title, text or path.
   newest first by updated, then created, then uuid, with `total`, `matched` and an opaque `next`
   cursor. `q` (1 to 200 characters) is a case-insensitive substring of the title, matched as plain
   text on the server. Each chat carries uuid, title (cut at 1000 characters, `title_cut`), dates,
-  message and artifact counts, account, continued projects (at most 50) and its count of
-  superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt and that
+  message and artifact counts, account, continued projects (at most 50, `continued_cut` true
+  when there were more) and its count of superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt and that
   account ids and continued projects were lost. 400 `invalid_query` or `invalid_range` (a cursor
   this archive never gave), 409 `history_archive_newer`, 503 `history_busy` when the worker stays
   busy for two seconds.

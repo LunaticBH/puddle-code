@@ -102,6 +102,8 @@ export const historyArchiveChatSchema = z
         z.object({ project_id: z.string().regex(/^[0-9a-f]{10}$/), created: z.string() }).strict(),
       )
       .max(HISTORY_ARCHIVE_LIMITS.continued),
+    /** True when the chat was continued into more projects than `continued` lists. */
+    continued_cut: z.boolean(),
     /** Older differing copies kept beside the chat (D10). No route reads them yet. */
     superseded: count,
   })

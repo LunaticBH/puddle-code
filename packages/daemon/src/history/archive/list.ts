@@ -12,6 +12,11 @@
  * - A missing manifest is rebuilt from front matter (M4's `rebuildManifest`)
  *   and written. A corrupt one is kept beside and rebuilt, and a newer one is
  *   refused, as M4's `loadManifest` does. The reply says what was lost.
+ * - The parsed, sorted manifest and the superseded counts are kept for the
+ *   next request, keyed by the manifest's and the conversations folder's
+ *   size, change time and identity, so a filter typed letter by letter does
+ *   not parse the manifest again. The cache lives in the worker's module, so
+ *   it goes when the worker ends after its idle period.
  */
 import {
   HISTORY_ARCHIVE_LIMITS,
@@ -99,6 +104,7 @@ export function decodeCursor(cursor: string): SortKey {
 
 function chatOf(entry: ManifestEntry, superseded: number): HistoryArchiveChat {
   const title = cutTitle(entry.title);
+  const cut = entry.continued.length > HISTORY_ARCHIVE_LIMITS.continued;
   return {
     uuid: entry.uuid,
     title: title.title,
@@ -109,8 +115,41 @@ function chatOf(entry: ManifestEntry, superseded: number): HistoryArchiveChat {
     artifacts: entry.artifacts,
     account: entry.account,
     continued: entry.continued.slice(0, HISTORY_ARCHIVE_LIMITS.continued),
+    continued_cut: cut,
     superseded,
   };
+}
+
+/** One profile's sorted manifest and superseded counts, as the last request read them. */
+interface ListCache {
+  key: string;
+  entries: ManifestEntry[];
+  /** Each entry's title in lower case, for `q`. */
+  titles: string[];
+  superseded: Map<string, number>;
+}
+
+/** The worker serves one profile, so one entry is enough. It dies with the worker. */
+let cache: ListCache | null = null;
+
+/** A path's size, change time and identity, or null when it is not there. */
+async function stamp(fs: ArchiveFs, path: string): Promise<string | null> {
+  try {
+    const stats = await fs.lstat(path);
+    return `${stats.size}:${stats.mtimeMs}:${stats.dev}:${stats.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+async function supersededCounts(fs: ArchiveFs, dir: string | null): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (dir === null) return counts;
+  for (const name of await listDir(fs, dir)) {
+    const match = SUPERSEDED.exec(name);
+    if (match) counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export async function listArchive(
@@ -129,57 +168,65 @@ export async function listArchive(
   // Every level is checked, and a missing archive is simply empty: nothing is created.
   if (!(await historyDirExists(paths, paths.claudeApp, fs))) return empty;
   const manifestPath = join(paths.claudeApp, MANIFEST_FILE);
-  const read = await readManifest(fs, manifestPath);
-  if (read.state === 'newer') throw new HistoryError('history_archive_newer');
   const conversations = (await historyDirExists(paths, paths.conversations, fs))
     ? paths.conversations
     : null;
-  if (read.state === 'missing' && conversations === null) return empty;
-  const loaded =
-    read.state === 'ok'
-      ? { entries: read.entries, rebuilt: null }
-      : await loadManifest(fs, paths.claudeApp, paths.conversations, input.now, undefined, read);
-  if (loaded.rebuilt) {
-    const written = await writeManifest(
-      fs,
-      paths.claudeApp,
-      loaded.entries,
-      deps.retry ?? realRenameRetry(),
-    );
-    if (written === 'busy') throw new HistoryError('history_busy');
-  }
-  const superseded = new Map<string, number>();
-  if (conversations !== null) {
-    for (const name of await listDir(fs, conversations)) {
-      const match = SUPERSEDED.exec(name);
-      if (match) superseded.set(match[1]!, (superseded.get(match[1]!) ?? 0) + 1);
+  // Taken before the reads, so a change during them makes the next key differ.
+  const manifestStamp = await stamp(fs, manifestPath);
+  const key = `${manifestPath}|${manifestStamp}|${conversations ? await stamp(fs, conversations) : '-'}`;
+  let listed: ListCache;
+  let rebuilt: HistoryArchiveListResponse['rebuilt'] = null;
+  if (manifestStamp !== null && cache?.key === key) {
+    listed = cache;
+  } else {
+    const read = await readManifest(fs, manifestPath);
+    if (read.state === 'newer') throw new HistoryError('history_archive_newer');
+    if (read.state === 'missing' && conversations === null) return empty;
+    const loaded =
+      read.state === 'ok'
+        ? { entries: read.entries, rebuilt: null }
+        : await loadManifest(fs, paths.claudeApp, paths.conversations, input.now, undefined, read);
+    if (loaded.rebuilt) {
+      const written = await writeManifest(
+        fs,
+        paths.claudeApp,
+        loaded.entries,
+        deps.retry ?? realRenameRetry(),
+      );
+      if (written === 'busy') throw new HistoryError('history_busy');
+      rebuilt = {
+        reason: loaded.rebuilt.reason,
+        lost: ['account_ids', 'continued_projects'],
+        unreadable: loaded.rebuilt.unreadable,
+        omitted: loaded.rebuilt.omitted,
+      };
     }
+    const entries = [...loaded.entries.values()].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
+    listed = {
+      key,
+      entries,
+      titles: entries.map((entry) => entry.title.toLowerCase()),
+      superseded: await supersededCounts(fs, conversations),
+    };
+    // A rebuilt manifest was just written anew, so its stamp is not the key: the next request reads it.
+    cache = loaded.rebuilt ? null : listed;
   }
   const needle = input.q?.toLowerCase() ?? null;
   const after = input.cursor === null ? null : decodeCursor(input.cursor);
-  const matched: ManifestEntry[] = [];
-  for (const entry of loaded.entries.values()) {
-    if (needle !== null && !entry.title.toLowerCase().includes(needle)) continue;
-    matched.push(entry);
-  }
-  matched.sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
+  const matched =
+    needle === null
+      ? listed.entries
+      : listed.entries.filter((_, index) => listed.titles[index]!.includes(needle));
   const start =
     after === null ? 0 : matched.findIndex((entry) => compareKeys(keyOf(entry), after) > 0);
   const from = start === -1 ? matched.length : start;
   const page = matched.slice(from, from + input.limit);
   const more = from + page.length < matched.length;
   return {
-    chats: page.map((entry) => chatOf(entry, superseded.get(entry.uuid) ?? 0)),
-    total: loaded.entries.size,
+    chats: page.map((entry) => chatOf(entry, listed.superseded.get(entry.uuid) ?? 0)),
+    total: listed.entries.length,
     matched: matched.length,
     next: more && page.length > 0 ? encodeCursor(keyOf(page.at(-1)!)) : null,
-    rebuilt: loaded.rebuilt
-      ? {
-          reason: loaded.rebuilt.reason,
-          lost: ['account_ids', 'continued_projects'],
-          unreadable: loaded.rebuilt.unreadable,
-          omitted: loaded.rebuilt.omitted,
-        }
-      : null,
+    rebuilt,
   };
 }

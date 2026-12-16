@@ -3143,7 +3143,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next conversation boundary, or the upload at once → 204, idempotent
            GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.78, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
-                                             # case-insensitive plain substring of the title, matched here. A missing manifest is rebuilt and a
+                                             # case-insensitive plain substring of the title, matched here. Each chat lists at most 50 continued
+                                             # projects, `continued_cut` saying when there were more. The worker keeps the parsed manifest
+                                             # until the manifest or the conversations folder changes, or it ends. A missing manifest is rebuilt and a
                                              # corrupt one kept beside, `rebuilt` naming what was lost. 409 history_archive_newer, 400
                                              # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import.
            GET  /api/profiles/:id/history/archive/:uuid?from=&before=&part=&limit= # 28.78, local/SSH: {chat (header), total, first, last,
