@@ -181,6 +181,7 @@ export async function runImport(
     retry: deps.retry,
     written: (bytes) => guard.add(bytes),
     stopped: () => guard.stopped,
+    cancelled: () => context.cancelled,
     ...(deps.renderBytes !== undefined ? { renderBytes: deps.renderBytes } : {}),
     ...(deps.chats !== undefined ? { chats: deps.chats } : {}),
   });

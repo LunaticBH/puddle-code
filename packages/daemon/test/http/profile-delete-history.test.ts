@@ -209,13 +209,12 @@ describe('deleting a profile that holds conversations', () => {
     };
     const reply = await remove('?history=delete');
     expect(reply.status).toBe(204);
-    expect(steps).toEqual([
-      'archive-ended',
-      'import-cancelled',
-      'worker-drained',
-      'rows-deleted:folder-present',
-      'archive-released',
-    ]);
+    // The worker's drain starts with the cancel, so its terminate deadline
+    // bounds an import that does not stop (X2, F18): the two end in either
+    // order, both before the rows go.
+    expect(steps[0]).toBe('archive-ended');
+    expect([...steps.slice(1, 3)].sort()).toEqual(['import-cancelled', 'worker-drained']);
+    expect(steps.slice(3)).toEqual(['rows-deleted:folder-present', 'archive-released']);
     expect(existsSync(profileDir())).toBe(false);
     expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
     expect(imports.busy(fx.ids.profile)).toBe(false);

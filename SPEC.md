@@ -3140,7 +3140,7 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
                                              # running. 400 invalid_import, 404 not_found
-           DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next conversation boundary, or the upload at once → 204, idempotent
+           DELETE /api/profiles/:id/history/imports/:import # 28.77, local/SSH: cancel at the next message or write, or the upload at once → 204, idempotent
            GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.78, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
                                              # case-insensitive plain substring of the title, matched here. Each chat lists at most 50 continued
@@ -4379,8 +4379,14 @@ at any level is refused.
   profile (`HISTORY_WORKER_THREADS`): another profile's request waits for one inside its bounded
   queue and the read's two second wait, and an idle thread of another profile closes early to
   make room. A running task is never ended for it. One import per profile runs at a time. A host maintenance pause
-  stops new uploads, ends running uploads at once and running imports at their next conversation
-  boundary, and waits for their staging to go, in the first pause phase beside request admission.
+  stops new uploads, ends running uploads at once and running imports at their next message or
+  write, and waits for their staging to go, in the first pause phase beside request admission.
+  A cancel, a pause, shutdown and profile deletion all stop an import inside the chat being
+  written: the chat's temp file is removed and the chat is not written, so the next import writes
+  it. The worst case is one message read and one render write, then the temp file and staging
+  removal (a pause inside a 200 MiB chat settled in about 0.3 seconds in the test). Profile deletion
+  starts the worker's drain with the cancel, so a worker that does not stop is terminated at the
+  20 second deadline, the last resort.
   Only the update pause includes imports: release collection's pause leaves them running.
   Shutdown closes imports and every history worker before application writers are released.
 - **Reading (28.78).** Local and SSH only, through the archive routes in §6. The chat list and an

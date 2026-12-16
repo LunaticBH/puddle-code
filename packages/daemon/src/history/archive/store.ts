@@ -96,6 +96,12 @@ export interface ArchiveStoreOptions {
   written?: (bytes: number) => void;
   /** True once the storage check stopped the import: the next write throws a storage stop. */
   stopped?: () => boolean;
+  /**
+   * True once the import is cancelled (a cancel, a pause, shutdown or profile
+   * deletion): the next render or artifact write throws
+   * `history_import_cancelled`, so the chat being written is not written (X2).
+   */
+  cancelled?: () => boolean;
   renderBytes?: number;
   chats?: number;
 }
@@ -209,7 +215,7 @@ export class ArchiveStore {
       updated: updated === null ? null : isoSeconds(updated),
       label: this.options.account?.label ?? null,
     };
-    const digest = await digestMessages(item.conversation.messages());
+    const digest = await digestMessages(this.checked(item.conversation.messages()));
     let outcome = decide(disk, digest, expected);
     // A chat whose artifacts folder is not its own yet is written again (X1).
     if (outcome === 'unchanged' && disk.state === 'ok' && (await this.artifactsHeld(uuid, disk))) {
@@ -276,14 +282,19 @@ export class ArchiveStore {
       try {
         rendered = await writeNewFile(fs, temp, (write) => {
           let bytes = 0;
-          return writeArchive(item.conversation, {
+          // Both of the writer's passes over the messages stop at a cancellation (X2).
+          const conversation = {
+            header: item.conversation.header,
+            messages: () => this.checked(item.conversation.messages()),
+          };
+          return writeArchive(conversation, {
             spool,
             ...(this.options.account ? { account: this.options.account.label } : {}),
             sink: {
               write: async (chunk) => {
                 bytes += chunk.length;
                 if (bytes > cap) throw new RenderTooLarge();
-                this.checkStorage();
+                this.checkStop();
                 await write(chunk);
                 this.options.written?.(chunk.length);
               },
@@ -453,9 +464,22 @@ export class ArchiveStore {
     return `${uuid}.superseded-${this.day}-${n}`;
   }
 
-  /** Throws a storage stop once the running check has stopped the import. */
-  private checkStorage(): void {
+  /**
+   * Throws a storage stop once the running check has stopped the import, and
+   * a cancellation once the import is cancelled. Both end the chat being
+   * written before it is committed, its temp files removed.
+   */
+  private checkStop(): void {
     if (this.options.stopped?.()) throw new HistoryError('history_import_storage_full');
+    if (this.options.cancelled?.()) throw new HistoryError('history_import_cancelled');
+  }
+
+  /** The conversation's messages, stopping at a cancellation between two of them. */
+  private async *checked<T>(messages: Iterable<T> | AsyncIterable<T>): AsyncIterable<T> {
+    for await (const message of messages) {
+      this.checkStop();
+      yield message;
+    }
   }
 
   /**
@@ -497,7 +521,7 @@ export class ArchiveStore {
           for await (const chunk of textChunks(artifact.content)) {
             const bytes = encoder.encode(chunk);
             if (bytes.length > 0) {
-              this.checkStorage();
+              this.checkStop();
               await write(bytes);
               this.options.written?.(bytes.length);
             }

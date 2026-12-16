@@ -194,7 +194,7 @@ export class HistoryImportService {
     return slot.done;
   }
 
-  /** Stops the running import of `profile` at its next conversation boundary. */
+  /** Stops the running import of `profile` at its next message or write. */
   cancel(profile: string): boolean {
     const slot = this.slots.get(profile);
     if (!slot || slot.state !== 'running' || !slot.controller) return false;

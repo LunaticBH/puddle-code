@@ -10,7 +10,7 @@
  *   never holds `HostAdmission` (roadmap section 2.7).
  * - A failed, refused, disconnected or paused upload discards its staging.
  * - `pause()` refuses new uploads, ends running uploads at once and running
- *   imports at their next conversation boundary, and waits until their staging
+ *   imports at their next message or write, and waits until their staging
  *   is gone. `close()` does the same for good and ends every worker thread.
  * - `endProfile` ends one profile's import and worker before its folder is
  *   removed, and refuses new uploads for it until released.
@@ -228,7 +228,7 @@ export class HistoryImports {
     };
   }
 
-  /** Cancels `id` at its next conversation boundary, or its upload at once. Idempotent. */
+  /** Cancels `id` at its next message or write, or its upload at once. Idempotent. */
   cancel(profile: string, id: string): boolean {
     const current = this.current.get(profile);
     if (!current || current.id !== id) return false;
@@ -272,10 +272,13 @@ export class HistoryImports {
     if (current) {
       current.upload.abort(new HistoryError('history_import_cancelled'));
       this.service.cancel(profile);
-      await current.settled;
     }
+    // Started with the cancel, so the worker's terminate deadline bounds an
+    // import that does not reach its next stop (X2, F18).
+    const drained = this.options.workers.drainProfile(profile);
+    if (current) await current.settled;
     observe?.('import-ended');
-    await this.options.workers.drainProfile(profile);
+    await drained;
     observe?.('worker-drained');
     return () => this.ending.delete(profile);
   }

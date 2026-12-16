@@ -115,6 +115,7 @@ packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
 packages/daemon/test/history/archive/store.test.ts
 packages/daemon/test/history/archive/text-reader.test.ts
+packages/daemon/test/history/import/drain.test.ts
 packages/daemon/test/history/import/events.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
