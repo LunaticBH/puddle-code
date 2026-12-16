@@ -318,6 +318,7 @@ describe('a chat, its blocks and artifacts', () => {
       expect(block.headers.get('content-type')).toBe('application/octet-stream');
       expect(block.headers.get('x-content-type-options')).toBe('nosniff');
       expect(block.headers.get('content-disposition')).toMatch(/^attachment;/);
+      expect(block.headers.get('x-puddle-part')).toBe('tool-result');
       rest += Buffer.from(await block.arrayBuffer()).toString('utf8');
       at += length;
     }

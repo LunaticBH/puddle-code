@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HISTORY_ARCHIVE_FEATURE,
   HISTORY_ARCHIVE_LIMITS,
+  HISTORY_ARCHIVE_PART_HEADER,
   PROTOCOL_VERSION,
   historyArchiveArtifactNumberSchema,
   historyArchiveBlockQuerySchema,
@@ -77,6 +78,7 @@ describe('history archive schemas (28.78)', () => {
       { length: '1' },
     ])
       expect(historyArchiveBlockQuerySchema.safeParse(bad).success).toBe(false);
+    expect(HISTORY_ARCHIVE_PART_HEADER).toBe('x-puddle-part');
     expect(historyArchiveArtifactNumberSchema.parse('3')).toBe(3);
     for (const bad of ['0', '-1', 'x', '1.5', '01'])
       expect(historyArchiveArtifactNumberSchema.safeParse(bad).success, bad).toBe(false);

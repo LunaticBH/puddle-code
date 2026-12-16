@@ -100,9 +100,12 @@ archive is 404 `not_found`. Messages are fixed sentences, never a title, text or
   one spends the page. Then `rest` {offset, length, part} names the next part, and
   `?from=<n>&part=<part>` answers that message alone from there (`part` needs `from`). 503
   `history_archive_changed` when the file changed while read, `history_busy` as above.
-- `GET .../archive/:uuid/block?offset=&length=` answers at most 256 KiB of raw bytes as
+- `GET .../archive/:uuid/block?offset=&length=` answers at most 256 KiB as
   `application/octet-stream`, only inside one part (a fence's content or a prose run), checked
-  against the file. The client joins ranges before decoding. 400 `invalid_range` otherwise.
+  against the file. `x-puddle-part` names the part's type. A fence's range is its raw bytes. A
+  prose range has the archive's escape removed from each line that starts inside it, so it can be
+  shorter than `length`, and the next range still starts at `offset + length`. The client joins
+  ranges before decoding. 400 `invalid_range` otherwise.
 - `GET .../archive/:uuid/artifacts/:n` streams recovered artifact `n` (a positive decimal without
   leading zeros, else 400 `invalid_artifact`) as `text/plain; charset=utf-8`, at most 16 MiB (413
   `artifact_too_large`), as an attachment with `nosniff`, `default-src 'none'; sandbox`,

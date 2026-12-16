@@ -13,11 +13,14 @@
  * script, so they are served the strictest way the daemon serves untrusted
  * file text (`/download`): a download, never inline, with `nosniff`, a
  * sandboxing content security policy and no caching. The artifact is
- * `text/plain`, the block `application/octet-stream`.
+ * `text/plain`, the block `application/octet-stream`. The block's
+ * `x-puddle-part` header names the type of the part its range lies in, and a
+ * prose range comes with the archive's escape removed (`readBlock`).
  */
 import { Hono, type Context } from 'hono';
 import type { ZodType } from 'zod';
 import {
+  HISTORY_ARCHIVE_PART_HEADER,
   historyArchiveArtifactNumberSchema,
   historyArchiveBlockQuerySchema,
   historyArchiveListQuerySchema,
@@ -86,10 +89,15 @@ export function historyArchiveRoutes(deps: HistoryArchiveRouteDeps): Hono {
       const profile = deps.profiles.get(hexIdParam(c)).id;
       const uuid = chatUuid(c);
       const { offset, length } = query(c, historyArchiveBlockQuerySchema);
-      const bytes = await mapped(() => deps.historyArchive.block(profile, uuid, offset, length));
+      const { bytes, type } = await mapped(() =>
+        deps.historyArchive.block(profile, uuid, offset, length),
+      );
       // A copy of at most 256 KiB, in a buffer of its own.
       return new Response(new Uint8Array(bytes), {
-        headers: untrustedTextHeaders('application/octet-stream', 'block.bin', bytes.length),
+        headers: {
+          ...untrustedTextHeaders('application/octet-stream', 'block.bin', bytes.length),
+          [HISTORY_ARCHIVE_PART_HEADER]: type,
+        },
       });
     })
     .get('/:id/history/archive/:uuid/artifacts/:n', async (c) => {

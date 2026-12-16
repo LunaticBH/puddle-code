@@ -3154,8 +3154,11 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # {offset, length, part} names the next part, read with `from=<n>&part=<part>`. Found at the .offsets
                                              # records, each checked against its marker. Stale offsets are rebuilt in the worker. 400
                                              # invalid_chat or invalid_query, 404.
-           GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB of raw bytes inside one part,
-                                             # application/octet-stream, as a download with nosniff. 400 invalid_range otherwise.
+           GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB inside one part,
+                                             # application/octet-stream, as a download with nosniff, `x-puddle-part` naming the part's type.
+                                             # A fence's bytes come raw. Prose comes with the escape removed from each line starting inside the
+                                             # range, so it can be shorter than length: the next range still starts at offset + length. 400
+                                             # invalid_range otherwise.
            GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # 28.78, local/SSH: recovered artifact n as text/plain, at most 16 MiB
                                              # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
                                              # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
@@ -4370,7 +4373,8 @@ at any level is refused.
   are 64 KiB chunks, at most 8 MiB a call. A message is found at its `.offsets` record and its
   marker line must match the record's number and uuid, else the offsets are rebuilt once in the
   worker. Messages are split into parts by the writer's own fence rules only. The block route
-  serves raw bytes and the client joins ranges before decoding. Text inside JSON is cut at a
+  serves a fence's raw bytes and prose with the archive's escape removed line by line (decided
+  from each line's start in the file), and the client joins ranges before decoding. Text inside JSON is cut at a
   character boundary. Reads hold request admission, so the update pause drains them, and
   superseded copies are counted but never read.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of

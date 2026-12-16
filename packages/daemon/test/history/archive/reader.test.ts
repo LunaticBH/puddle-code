@@ -5,7 +5,9 @@ import type { HistoryArchiveMessage, HistoryArchivePage } from '@puddle/shared';
 import { HISTORY_ARCHIVE_LIMITS } from '@puddle/shared';
 import { HEADER_BYTES } from '../../../src/history/archive/header.js';
 import { offsetsHeader, offsetsRecord } from '../../../src/history/archive/offsets.js';
+import { partText } from '../../../src/history/archive/parts.js';
 import { readBlock, readPage } from '../../../src/history/archive/reader.js';
+import { withArchiveText } from '../../../src/history/archive/text-reader.js';
 import { HistoryError } from '../../../src/history/errors.js';
 import type { JsonObject, JsonValue } from '../../../src/history/archive/model.js';
 import {
@@ -294,7 +296,7 @@ describe('cut blocks and ranges', () => {
     const pieces = [Buffer.from(part.text)];
     for (let at = part.offset + part.shown; at < part.offset + part.length;) {
       const length = Math.min(HISTORY_ARCHIVE_LIMITS.rangeBytes, part.offset + part.length - at);
-      pieces.push(await readBlock(deps, UUID, at, length));
+      pieces.push((await readBlock(deps, UUID, at, length)).bytes);
       at += length;
     }
     expect(Buffer.concat(pieces).equals(Buffer.from(big))).toBe(true);
@@ -310,7 +312,9 @@ describe('cut blocks and ranges', () => {
     await refused(part.offset, HISTORY_ARCHIVE_LIMITS.rangeBytes + 1);
     // A message's prose is one part too, and a range inside it is served.
     const prose = (await readPage(deps, UUID, {})).messages[0]!.parts[0]!;
-    expect((await readBlock(deps, UUID, prose.offset, prose.length)).toString()).toBe('run it');
+    expect((await readBlock(deps, UUID, prose.offset, prose.length)).bytes.toString()).toBe(
+      'run it',
+    );
   }, 60_000);
 
   it('checks a range by reading only up to its end, not to the end of its part', async () => {
@@ -330,7 +334,7 @@ describe('cut blocks and ranges', () => {
       const length = HISTORY_ARCHIVE_LIMITS.rangeBytes;
       const offset = part.offset + 256 * 1024;
       const fs = countingFs();
-      const bytes = await readBlock(readDeps(w.paths, fs), UUID, offset, length);
+      const { bytes } = await readBlock(readDeps(w.paths, fs), UUID, offset, length);
       expect(bytes.equals(fileBytes(w.chatPath(1)).subarray(offset, offset + length))).toBe(true);
       // The probe reads from the message's marker to the range's end and one chunk more, then
       // the range itself. Never the rest of a part of several MiB.
@@ -408,7 +412,9 @@ describe('cut blocks and ranges', () => {
     expect(all.at(-1)!.text).toBe('out 699');
     // A range inside a part past the listing cap is served like any other.
     const last = all.at(-1)!;
-    expect((await readBlock(deps, UUID, last.offset, last.length)).toString()).toBe('out 699');
+    expect((await readBlock(deps, UUID, last.offset, last.length)).bytes.toString()).toBe(
+      'out 699',
+    );
   });
 });
 
@@ -436,6 +442,40 @@ describe('structure', () => {
     ]);
     expect(page.messages[2]!.parts[0]!.text).toBe('<!-- puddle:m 99 human -->');
   });
+
+  it('reads cut prose back as the owner wrote it, whatever line a page or range cuts', async () => {
+    const lines = [
+      'plain start',
+      '<!-- puddle:m 5 human -->',
+      '\\<!-- puddle:m 2 -->',
+      '\\\\\\```tool-result x',
+      '````thinking',
+      '```thinking',
+      'a \\<!-- puddle: inside a line',
+      'end',
+    ];
+    const text = lines.join('\n');
+    const w = await importChat([human(1, [textBlock(text)]), assistant(2, [textBlock('ok')])]);
+    const deps = readDeps(w.paths, countingFs());
+    const part = (await readPage(deps, UUID, {})).messages[0]!.parts[0]!;
+    expect(part).toMatchObject({ type: 'prose', text });
+    const span = { type: 'prose' as const, name: null, offset: part.offset, length: part.length };
+    // Every cut: the page's text up to it, then the rest in ranges of 3 bytes, joined.
+    for (let cut = 0; cut < part.length; cut++) {
+      const shown = await withArchiveText(w.paths, { kind: 'chat', uuid: UUID }, {}, (file) =>
+        partText(file, span, cut),
+      );
+      expect(shown.shown).toBe(cut);
+      const pieces = [Buffer.from(shown.text)];
+      for (let at = part.offset + cut; at < part.offset + part.length; at += 3) {
+        const length = Math.min(3, part.offset + part.length - at);
+        const block = await readBlock(deps, UUID, at, length);
+        expect(block.type).toBe('prose');
+        pieces.push(block.bytes);
+      }
+      expect(Buffer.concat(pieces).toString(), `cut ${cut}`).toBe(text);
+    }
+  }, 60_000);
 
   it('reads the header: title, dates, counts, account, links and recovered artifacts', async () => {
     const w = await importChat(

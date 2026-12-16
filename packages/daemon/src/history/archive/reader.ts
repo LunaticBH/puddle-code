@@ -26,6 +26,7 @@ import {
   HISTORY_ARCHIVE_LIMITS,
   type HistoryArchiveMessage,
   type HistoryArchivePage,
+  type HistoryArchivePartType,
 } from '@puddle/shared';
 import { HistoryError } from '../errors.js';
 import type { HistoryPaths } from '../paths.js';
@@ -39,6 +40,7 @@ import {
   type MessageLayout,
   type PartSpan,
 } from './parts.js';
+import { unescapeProseBytes } from './prose.js';
 import { withArchiveText, type ArchiveTextFile, type TextReaderOptions } from './text-reader.js';
 
 /** What a part and a message cost a page beyond their text, for their other fields. */
@@ -257,16 +259,25 @@ async function recordAt(read: RangeRead, offset: number): Promise<MessageOffset 
   return found && offset < found.offset + found.length ? found : null;
 }
 
+/** A range of one part: its bytes, and the type of the part they lie in. */
+export interface ArchiveBlock {
+  bytes: Buffer;
+  type: HistoryArchivePartType;
+}
+
 /**
  * Bytes `offset` to `offset + length` of the chat file, only when they lie
- * inside one part of one message, as the file says.
+ * inside one part of one message, as the file says. A fence's bytes come as
+ * they are. Prose comes with the archive's escape removed from every line
+ * that starts inside the range, so it can be shorter than `length`: the next
+ * range still starts at `offset + length`.
  */
 export function readBlock(
   deps: ArchiveReadDeps,
   uuid: string,
   offset: number,
   length: number,
-): Promise<Buffer> {
+): Promise<ArchiveBlock> {
   if (length < 1 || length > HISTORY_ARCHIVE_LIMITS.rangeBytes || offset < 0)
     return Promise.reject(new HistoryError('history_range_invalid'));
   return withFreshOffsets(deps, uuid, () =>
@@ -278,7 +289,13 @@ export function readBlock(
       const holding = await partHolding(file, record, offset, length);
       if (holding === null) return STALE;
       if (holding === false) throw new HistoryError('history_range_invalid');
-      return file.read(offset, length);
+      const bytes = await file.read(offset, length);
+      if (holding.type !== 'prose') return { bytes, type: holding.type };
+      const end = record.offset + record.length;
+      return {
+        bytes: await unescapeProseBytes(file, bytes, offset, holding.offset, end),
+        type: holding.type,
+      };
     }),
   );
 }

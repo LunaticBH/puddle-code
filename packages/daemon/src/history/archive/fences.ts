@@ -284,11 +284,21 @@ export function escapeProse(text: string): string {
   return escaper.push(text) + escaper.end();
 }
 
+/**
+ * Whether a prose line in the file carries the escape, so its first backslash
+ * is not the owner's. `line` may be only the line's start, as long as it
+ * holds every backslash and backtick it begins with and the dozen characters
+ * after them, or the whole line.
+ */
+export function isEscapedProseLine(line: string): boolean {
+  return ESCAPED.test(line);
+}
+
 /** Reverses `escapeProse`: one leading backslash fewer on each escaped line. */
 export function unescapeProse(text: string): string {
   return text
     .split('\n')
-    .map((line) => (ESCAPED.test(line) ? line.slice(1) : line))
+    .map((line) => (isEscapedProseLine(line) ? line.slice(1) : line))
     .join('\n');
 }
 

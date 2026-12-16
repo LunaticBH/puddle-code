@@ -14,7 +14,7 @@
  * - every other run of lines is prose, without the blank lines at either end.
  *   A fenced code block the owner wrote is prose, and adjacent prose blocks
  *   read back as one part. Prose keeps the archive's one escape in the file,
- *   and `unescapeProse` removes it from the text a page shows.
+ *   and `prose.ts` removes it from the text a page or a range shows.
  *
  * A layout reads the message from its marker, in calls of at most
  * `TEXT_CALL_BYTES`. It passes over the first `skip` parts unlisted and lists
@@ -24,8 +24,9 @@
  * listing can go on from it.
  */
 import { HISTORY_ARCHIVE_LIMITS, type HistoryArchivePartType } from '@puddle/shared';
-import { ArchiveLines, unescapeProse, type ArchiveLine, type FenceInfo } from './fences.js';
+import { ArchiveLines, type ArchiveLine, type FenceInfo } from './fences.js';
 import type { MessageOffset } from './format.js';
+import { unescapeProseBytes } from './prose.js';
 import { TEXT_CALL_BYTES, utf8Boundary, type ArchiveTextFile } from './text-reader.js';
 
 export interface PartSpan {
@@ -220,7 +221,9 @@ export async function layoutMessage(
 
 /**
  * The first `allowance` bytes of `span` as text, cut back to a character
- * boundary, with how many file bytes it shows. Prose loses its escape.
+ * boundary, with how many file bytes it shows. Prose loses its escape on
+ * every line that starts in the text, decided from the whole line's start in
+ * the file (`prose.ts`), so a cut inside an escaped line's start is harmless.
  */
 export async function partText(
   file: ArchiveTextFile,
@@ -232,8 +235,16 @@ export async function partText(
   // Three bytes more show whether the cut falls inside a character.
   const bytes = await file.read(span.offset, Math.min(span.length, wanted + 3));
   const shown = wanted < span.length ? utf8Boundary(bytes, wanted) : span.length;
-  const raw = bytes.toString('utf8', 0, shown);
-  return { text: span.type === 'prose' ? unescapeProse(raw) : raw, shown };
+  if (span.type !== 'prose') return { text: bytes.toString('utf8', 0, shown), shown };
+  const end = span.offset + span.length;
+  const text = await unescapeProseBytes(
+    file,
+    bytes.subarray(0, shown),
+    span.offset,
+    span.offset,
+    end,
+  );
+  return { text: text.toString('utf8'), shown };
 }
 
 /** The part a range was found inside: its type and its first byte. */

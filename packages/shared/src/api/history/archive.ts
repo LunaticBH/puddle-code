@@ -272,6 +272,15 @@ export const historyArchivePageSchema = z
   .strict();
 export type HistoryArchivePage = z.infer<typeof historyArchivePageSchema>;
 
+/**
+ * The `block` reply's header naming the type of the part its range lies in.
+ * A fence's range is its bytes as they are. A prose range comes with the
+ * archive's escape removed from each line that starts inside it, so it can be
+ * shorter than the `length` asked for: the next range still starts at
+ * `offset + length`, and the joined ranges read as the owner wrote them.
+ */
+export const HISTORY_ARCHIVE_PART_HEADER = 'x-puddle-part';
+
 export const historyArchiveBlockQuerySchema = z
   .object({
     offset: decimal(0, Number.MAX_SAFE_INTEGER),
