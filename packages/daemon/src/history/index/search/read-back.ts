@@ -57,6 +57,17 @@ export const SEARCH_READS = 120;
 export const SEARCH_LOCATES = 60;
 /** Bytes read and parsed in one search. One transcript line may be 8 MiB. */
 export const SEARCH_READ_BYTES = 16 * 1024 * 1024;
+/**
+ * Rows in a row of one conversation that held only the wider expression a
+ * probe found them with (`wide`), before the read-back moves to the next
+ * conversation (M9a review). A partly typed last word starts many words.
+ */
+export const SEARCH_WIDE_RUN = 3;
+/**
+ * Wide rows in one search: a share of `SEARCH_READS`, so rows that were never
+ * going to show cannot spend the reads every conversation shares.
+ */
+export const SEARCH_WIDE_READS = 40;
 
 export type SearchDeps = Omit<CatchUpDeps, 'probe' | 'onItem'> & {
   observe?: SearchObserver;
@@ -84,6 +95,8 @@ export interface FoundConversation {
 export interface ReadBackResult {
   conversations: FoundConversation[];
   partial: boolean;
+  /** Rows a wider probe found were left unread (`SEARCH_WIDE_RUN`, `SEARCH_WIDE_READS`). */
+  cut: boolean;
   reset: boolean;
 }
 
@@ -112,8 +125,6 @@ export interface ReadBackInput {
   index: HistoryIndex;
   /** What a hit's text must match (`SearchExpression.strict`). */
   strict: string;
-  /** The probe's expressions: a candidate's text must match the one that found it, or the index is behind. */
-  probes: readonly string[];
   /** Grouped by source, conversations best first, each source's rows best first. */
   groups: ReadonlyArray<{ source: number; rows: readonly Candidate[] }>;
   limit: number;
@@ -134,6 +145,8 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
   const used = new Set<string>();
   const found: FoundConversation[] = [];
   let partial = false;
+  let cut = false;
+  let wideSeen = 0;
   const reset = new Set<number>();
 
   const mark = (id: number, fields: string) => {
@@ -187,17 +200,28 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
     return result;
   };
 
-  const take = (texts: readonly IndexText[], row: Candidate, key: string): Verdict | 'none' => {
+  /**
+   * `texts` are all the texts of one line or header, `key` names it: a text is
+   * named by its place among them, so two rows of one place never share a name
+   * unless they share a text. `fits` narrows them further (an artifact's message).
+   */
+  const take = (
+    texts: readonly IndexText[],
+    row: Candidate,
+    key: string,
+    fits: (text: IndexText) => boolean = () => true,
+  ): Verdict | 'none' => {
     const eligible = texts
       .map((text, at) => ({ text, at }))
       .filter(
-        ({ text }) => text.role === row.role && (row.uuid === null || text.uuid === row.uuid),
+        ({ text }) =>
+          text.role === row.role && (row.uuid === null || text.uuid === row.uuid) && fits(text),
       );
     if (eligible.length === 0) return 'none';
     const checked = input.check.check(
       eligible.map(({ text }) => text.text),
       input.strict,
-      input.probes[row.probe],
+      row.held,
     );
     let matched = false;
     let wide = false;
@@ -268,12 +292,15 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
       messages.set(key, got);
     }
     if (got.kind !== 'ok') return got;
-    const texts = artifact
-      ? got.texts.filter(
+    // An artifact row matches the titles of its own message (null equals null).
+    const verdict = artifact
+      ? take(
+          got.texts,
+          { ...row, uuid: null },
+          key,
           (text) => (text as IndexText & { message: number | null }).message === row.number,
         )
-      : got.texts;
-    const verdict = take(texts, artifact ? { ...row, uuid: null } : row, key);
+      : take(got.texts, row, key);
     if (verdict === 'none') return { kind: 'reset' };
     if (verdict.kind !== 'hit') return verdict;
     return {
@@ -282,26 +309,45 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
     };
   };
 
-  try {
-    for (const group of input.groups) {
-      if (found.length >= input.limit) break;
-      step();
-      const info = source(group.source);
-      if (!info || info.state !== 'live') continue;
-      const hits: FoundHit[] = [];
+  for (const group of input.groups) {
+    if (found.length >= input.limit) break;
+    step();
+    const info = source(group.source);
+    if (!info || info.state !== 'live') continue;
+    const hits: FoundHit[] = [];
+    let spentHere = false;
+    // Wide verdicts in a row in this conversation.
+    let run = 0;
+    try {
       for (const row of group.rows) {
         if (hits.length >= input.hits) break;
+        if (row.wide && wideSeen >= SEARCH_WIDE_READS) {
+          // The wider probe's rows have had their share of the reads.
+          cut = true;
+          continue;
+        }
         step();
         const place = await locate(info);
         let verdict: Verdict;
         if (place.kind === 'chat') verdict = await verifyChat(info, place, row);
         else if (place.kind === 'archive') verdict = await verifyArchive(info, place, row);
         else verdict = place;
+        if (verdict.kind === 'wide') {
+          wideSeen += 1;
+          run += 1;
+          if (run >= SEARCH_WIDE_RUN) {
+            // Its next rows are likely more of the same: the next conversation.
+            cut = true;
+            break;
+          }
+          continue;
+        }
+        run = 0;
         if (verdict.kind === 'hit') {
           hits.push(verdict.hit);
           continue;
         }
-        if (verdict.kind === 'duplicate' || verdict.kind === 'wide') continue;
+        if (verdict.kind === 'duplicate') continue;
         if (verdict.kind === 'partial') {
           partial = true;
           // A located source that failed passes for this reply: its other rows may still read.
@@ -320,13 +366,16 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
         hits.length = 0;
         break;
       }
-      if (hits.length > 0) found.push({ source: info, hits });
+    } catch (error) {
+      if (!(error instanceof Spent)) throw error;
+      // A bound ran out inside this conversation: the hits it already read back stay.
+      partial = true;
+      spentHere = true;
     }
-  } catch (error) {
-    if (!(error instanceof Spent)) throw error;
-    partial = true;
+    if (hits.length > 0) found.push({ source: info, hits });
+    if (spentHere) break;
   }
-  return { conversations: found, partial, reset: reset.size > 0 };
+  return { conversations: found, partial, cut, reset: reset.size > 0 };
 }
 
 async function locateChatSource(

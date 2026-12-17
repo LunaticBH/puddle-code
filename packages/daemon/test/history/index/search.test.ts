@@ -24,7 +24,14 @@ import {
   testIndexSearchContract,
 } from '../../helpers/history-index-tasks.js';
 import { historyWorkerHarness } from '../../helpers/history-worker.js';
-import { uuidFor } from '../../helpers/claude-export.js';
+import { expectLoopDelayGate, gateLoopDelay } from '../../helpers/loop-delay.js';
+import {
+  artifactToolUse,
+  assistant,
+  human,
+  textBlock as exportText,
+  uuidFor,
+} from '../../helpers/claude-export.js';
 
 const harness = historyWorkerHarness();
 const worlds: Array<{ dispose(): void | Promise<void> }> = [];
@@ -366,6 +373,49 @@ describe('the read-back', () => {
     expect(reply.opened).toBe(SEARCH_READS);
   });
 
+  it('keeps the hits already checked when a bound runs out inside their conversation (M9a review)', async () => {
+    const w = world();
+    const builder = new ClaudeTranscriptBuilder(refFor(1));
+    // The shortest line ranks first. The others are rewritten below, each read
+    // back to no match, until the read bound runs out inside this conversation.
+    builder.user('berry');
+    for (let i = 0; i < SEARCH_READS + 10; i++) builder.user(`berry line ${i}`);
+    await w.write(refFor(1), builder);
+    await w.sources([{ id: 1, ref: refFor(1), title: null, updated: null }]);
+    await w.catchUpAll();
+    const path = w.transcriptPath(refFor(1));
+    writeFileSync(path, readFileSync(path, 'utf8').replaceAll('berry line', 'xxxxx line'));
+    const reply = await search(w, 'berry');
+    expect(reply.partial).toBe(true);
+    expect(found(reply)).toEqual([1]);
+    expect(reply.conversations[0]!.hits.map((hit) => hit.snippet)).toEqual(['berry']);
+  });
+
+  it('spends no more than a few reads on a conversation whose rows only start the last word (M9a review)', async () => {
+    const w = world();
+    // The newer conversation: lines that start `pin` but never `pine`.
+    const wheels = new ClaudeTranscriptBuilder(refFor(1));
+    for (let i = 0; i < 200; i++) wheels.user(`pinwheel ${i}`);
+    await w.write(refFor(1), wheels);
+    // The older one holds the true hit, in a long line that ranks after them.
+    const fruit = new ClaudeTranscriptBuilder(refFor(2));
+    fruit.user(`pineapple ${'filler '.repeat(40)}`);
+    await w.write(refFor(2), fruit);
+    await w.sources([
+      { id: 1, ref: refFor(1), title: null, updated: '2026-02-01T00:00:00.000Z' },
+      { id: 2, ref: refFor(2), title: null, updated: '2026-01-01T00:00:00.000Z' },
+    ]);
+    await w.catchUpAll();
+    const reply = await search(w, 'pine');
+    expect(found(reply)).toEqual([2]);
+    expect(marked(reply.conversations[0]!.hits[0]!)).toEqual(['pineapple']);
+    // Rows of `pin…` were left unread: not every match was looked at.
+    expect(reply.cut).toBe(true);
+    expect(reply.partial).toBe(false);
+    expect(reply.reset).toBe(false);
+    expect(reply.opened).toBeLessThan(20);
+  });
+
   it('stops at the locate bound with partial set', async () => {
     const texts = Array.from({ length: SEARCH_LOCATES + 5 }, (_, i) => `cherry ${i}`);
     const w = await corpus(texts);
@@ -476,6 +526,42 @@ describe('archive chats', () => {
     expect(changed.reset).toBe(true);
   });
 
+  it('gives a hit for each matching artifact title, under different messages (M9a review)', async () => {
+    const { a, w } = await archived();
+    await a.importExport({
+      conversations: [
+        chat(1, {
+          extra: {
+            chat_messages: [
+              human(1000, [exportText('first question')]),
+              assistant(1001, [
+                artifactToolUse('create', { id: 'a1', title: 'almond report', content: 'x' }),
+              ]),
+              human(1002, [exportText('second question')]),
+              assistant(1003, [
+                artifactToolUse('create', { id: 'a2', title: 'almond summary', content: 'y' }),
+              ]),
+            ],
+          },
+        }),
+      ],
+    });
+    await w.run(indexArchiveSourcesContract, {
+      profilesDir: w.profilesDir,
+      profile: w.profile,
+      now: NOW,
+      after: null,
+    });
+    await w.catchUpAll();
+    const reply = await search(w, 'almond', { scope: 'archive' });
+    expect(reply.conversations).toHaveLength(1);
+    const hits = reply.conversations[0]!.hits;
+    expect(hits.map((hit) => hit.role)).toEqual(['artifact', 'artifact']);
+    expect(hits.map((hit) => hit.snippet).sort()).toEqual(['almond report', 'almond summary']);
+    expect(new Set(hits.map((hit) => JSON.stringify(hit.target))).size).toBe(2);
+    expect(reply).toMatchObject({ partial: false, reset: false });
+  });
+
   it('resets an archive chat whose digest changed', async () => {
     const { a, w } = await archived();
     await a.importExport({ conversations: [chat(1, { text: (i) => `hazel ${i}` })] });
@@ -523,10 +609,48 @@ describe('the probe', () => {
     expect(probe.ms).toBeLessThan(1_000);
   });
 
+  it('never asks FTS5 for an AND of words that are each common (M9a review)', async () => {
+    const w = await corpus(['quince one']);
+    await w.run(testIndexFillContract, {
+      profilesDir: w.profilesDir,
+      profile: w.profile,
+      rows: 30_000,
+      sources: 50,
+      common: 'quince',
+      alternate: 'medlar',
+    });
+    // Each word is in 15,000 rows and they never share one: FTS5's AND would
+    // walk both lists with no row to yield, out of reach of the clock.
+    const apart = await search(w, 'quince medlar');
+    expect(apart.conversations).toEqual([]);
+    const steps = apart.statements.map((s) => s.name);
+    expect(steps).toContain('count');
+    expect(steps).toContain('window');
+    expect(steps).not.toContain('rank');
+    // With a rare word, FTS5's AND is bounded by it: one statement, no windows.
+    const rare = await search(w, 'quince one');
+    expect(found(rare)).toEqual([1]);
+    expect(rare.statements.map((s) => s.name)).not.toContain('window');
+  });
+
   it('throws history_slow past its budget', async () => {
     const w = await corpus(['olive one']);
     await expect(search(w, 'olive', { stepMs: 1_000 })).rejects.toMatchObject({
       code: 'history_slow',
     });
+  });
+
+  it('gives history_slow while the calling thread stays free (M9a review)', async (context) => {
+    const w = await corpus(['olive one']);
+    // The worker's thread is held 400 ms, as one long statement would hold
+    // it, then the stepped clock passes the budget.
+    const { result, verdict } = await gateLoopDelay(() =>
+      search(w, 'olive', { stepMs: 1_000, spinMs: 400 }).then(
+        () => null,
+        (error: unknown) => error,
+      ),
+    );
+    expect(result).toMatchObject({ code: 'history_slow' });
+    expectLoopDelayGate(verdict, (note) => context.skip(note));
   });
 });

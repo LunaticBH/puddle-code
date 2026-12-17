@@ -17,11 +17,15 @@ export type SearchObserver = (step: SearchStep, ms: number) => void;
 
 export type SearchStep =
   | 'tokenise'
-  /** Before the probe's first row, or its end when it has none. */
-  | 'first'
-  /** The probe's longest stride of `SEARCH_CLOCK_ROWS` rows, or its tail. */
+  /** A probe statement counting one term's rows, up to `SEARCH_RARE_ROWS` (`scan.ts`). */
+  | 'count'
+  /** A probe statement over the whole index, iterated and stopped by the clock. */
+  | 'scan'
+  /** A probe statement of one term inside one rowid window. */
+  | 'window'
+  /** The longest the probe held the thread without a look at the clock. */
   | 'stride'
-  /** The whole probe, iterated and stopped by the clock. */
+  /** The whole probe, every statement, iterated and stopped by the clock. */
   | 'probe'
   | 'rank'
   | 'check'

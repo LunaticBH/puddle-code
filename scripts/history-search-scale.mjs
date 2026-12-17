@@ -12,9 +12,10 @@
 // proves nothing about a large index: these numbers are the proof, and no
 // statement may take more than 250 ms.
 //
-// The rows: "lorem" is in nine rows of ten, "ipsum" in one of two, each row
-// holds two of `--words` words named v000000 to v999999 (so v123 starts 1,000
-// of them), and "quuxrare" is in five rows. Rows belong to chat sources whose
+// The rows: "lorem" is in nine rows of ten, "ipsum" in one of two, "dolor" and
+// "sitamet" each in two of five and never in the same row, each row holds two
+// of `--words` words named v000000 to v999999 (so v123 starts 1,000 of them),
+// and "quuxrare" is in five rows. Rows belong to chat sources whose
 // transcripts do not exist, so every read-back finds its source missing: the
 // read-back's own statements are bounded by its read counts, not the index.
 //
@@ -103,6 +104,9 @@ const DRIVER = [
   '        const parts = [];',
   '        if (id % 10 !== 0) parts.push("lorem");',
   '        if (id % 2 === 0) parts.push("ipsum");',
+  '        // Two common words that never meet: FTS5 AND would walk both lists (M9a review).',
+  '        if (id % 5 < 2) parts.push("dolor");',
+  '        else if (id % 5 < 4) parts.push("sitamet");',
   '        parts.push(word(id % o.words), word((id * 7919 + 13) % o.words));',
   '        if (id % Math.floor(o.rows / 5) === 7) parts.push("quuxrare");',
   '        text.run(id, parts.join(" "));',
@@ -190,6 +194,9 @@ try {
     ['4-character start of the common word', 'lore'],
     ['rare word', 'quuxrare'],
     ['two-word phrase', 'lorem ipsum'],
+    ['two common words that never meet', 'dolor sitamet'],
+    ['two common words that never meet, the last as a prefix', 'dolor sit'],
+    ['two common words that never meet, the last partly typed', 'dolor sita'],
   ];
   const worst = new Map();
   for (const [name, q] of cases) {
@@ -205,7 +212,9 @@ try {
         for (const [step, ms] of run.steps) {
           const seen = steps.get(step) ?? { count: 0, max: 0 };
           steps.set(step, { count: seen.count + 1, max: Math.max(seen.max, ms) });
-          if (step !== 'probe') worst.set(step, Math.max(worst.get(step) ?? 0, ms));
+          // `probe` and `scan` run until the clock stops them: `stride` is their longest hold.
+          if (step !== 'probe' && step !== 'scan')
+            worst.set(step, Math.max(worst.get(step) ?? 0, ms));
         }
         const shown = [...steps]
           .map(
@@ -225,7 +234,7 @@ try {
     `longest single statement: ${[...worst].map(([s, ms]) => `${s} ${ms.toFixed(1)}`).join(', ')} ms`,
   );
   console.log(
-    'probe is one iterated statement stopped by the search clock: its "first" and "stride" are the longest SQLite holds the thread',
+    'probe and scan are iterated and stopped by the search clock: "stride" is the longest SQLite held the thread between two looks at it',
   );
   if (over.length) {
     failed = true;

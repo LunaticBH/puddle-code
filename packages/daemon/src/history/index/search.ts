@@ -130,7 +130,6 @@ export async function searchIndex(
     const back = await readBack({
       index,
       strict: expression.strict,
-      probes: expression.probes,
       groups: group(found.candidates),
       limit: input.limit,
       hits: input.hits,
@@ -143,7 +142,7 @@ export async function searchIndex(
     return {
       conversations: back.conversations,
       counts: counts(),
-      cut: found.cut,
+      cut: found.cut || back.cut,
       partial: back.partial,
       reset: back.reset,
     };

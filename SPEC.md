@@ -3217,10 +3217,13 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # tokenizer builds the expression, each word a quoted phrase, the last token whole (1
                                              # character), a prefix (2 or 3) or the whole word and then the words it starts (4 or more).
                                              # The probe streams the newest rows first, keeps at most 20,000 in 500 ms, and ranks with
-                                             # bm25 only when it saw every match and they were at most 20,000. Otherwise by time. Every hit
-                                             # is read back from its transcript or archive chat and checked again before it is returned.
+                                             # bm25 only when it saw every match and they were at most 20,000. Otherwise by time. Two or
+                                             # more terms that are each in more than 10,000 rows are probed one term at a time in rowid
+                                             # windows, newest first, and then never ranked. Every hit is read back from its transcript or
+                                             # archive chat and checked again before it is returned, and a conversation whose rows only
+                                             # start a partly typed last word is left after three of them (forty in one search).
                                              # cut: not every match was looked at. partial: a match could not be checked this time, or the
-                                             # read-back bounds (120 reads, 60 sources, 16 MiB) ran out. project_cut: the project holds more
+                                             # read-back bounds (120 reads, 60 sources, 16 MiB) ran out, keeping the hits already checked. project_cut: the project holds more
                                              # than 2,000 conversations. coverage {known, caught_up, parked, building, stopped}. Two
                                              # searches of a profile run, eight wait, the next is 503 history_busy, as is one the worker has
                                              # not started two seconds after admission, or one with no index window. 400
@@ -4518,8 +4521,13 @@ at any level is refused.
   was indexed, and every word typed is a quoted phrase, never query syntax. A last token of four
   characters or more is probed twice, as the whole word and then by its first three characters,
   which the prefix index serves, and each kept row is then checked against the strict prefix. No
-  vocabulary of the index is read: that reads every document of each word it lists. `bm25` runs
-  only on a match set the probe saw end at 20,000 rows or fewer. Every hit is read back from its
+  vocabulary of the index is read: that reads every document of each word it lists. FTS5's own
+  AND walks its terms' lists until they meet in a row, out of reach of the clock, so it runs only
+  when one term is in at most 10,000 rows (each term is counted first, up to that bound).
+  Otherwise each term is read alone inside rowid windows, newest first, with the window's bounds
+  bound as integers (FTS5 ignores a rowid bound bound as a REAL). `bm25` runs only on a match set
+  the probe saw end at 20,000 rows or fewer, never after windows. The clock is looked at every 64
+  rows of every probe statement. Every hit is read back from its
   place and checked again on a TEMP table before it is shown. A line that no longer holds the text
   marks its source for a fresh read, and the search asks for a pass at once. The daemon's thread
   only admits (two handed to the worker per profile, eight waiting), reads the project's

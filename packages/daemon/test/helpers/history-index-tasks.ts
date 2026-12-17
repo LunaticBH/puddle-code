@@ -403,6 +403,11 @@ export const testIndexSearchContract = defineContract({
       .regex(/^E[A-Z]+$/)
       .optional(),
     stepMs: z.number().int().positive().optional(),
+    /**
+     * Holds the worker's thread this long before searching, as one long SQLite
+     * statement would: the daemon's thread must stay free meanwhile.
+     */
+    spinMs: z.number().int().positive().max(2_000).optional(),
     /** Reports progress, then waits for the cancel before searching. */
     hold: z.boolean().optional(),
   }),
@@ -426,6 +431,11 @@ export const testIndexFillContract = defineContract({
       rows: z.number().int().positive().max(1_000_000),
       sources: z.number().int().positive().max(10_000),
       common: z.string().regex(/^[a-z]{2,32}$/),
+      /** Odd rows hold this word instead of `common`: the two never share a row. */
+      alternate: z
+        .string()
+        .regex(/^[a-z]{2,32}$/)
+        .optional(),
     })
     .strict(),
   output: z.object({ rows: z.number().int() }).strict(),
@@ -469,6 +479,12 @@ const testIndexSearchTask = defineTask({
       context.progress({ at: 0 });
       while (!context.cancelled) await new Promise((resolve) => setTimeout(resolve, 5));
       context.throwIfCancelled();
+    }
+    if (input.spinMs) {
+      const until = performance.now() + input.spinMs;
+      while (performance.now() < until) {
+        // Busy on purpose: the thread runs nothing else meanwhile.
+      }
     }
     let jumps = 0;
     const base = performance.now();
@@ -553,7 +569,8 @@ const testIndexFillTask = defineTask({
       for (let i = 0; i < input.rows; i++) {
         const at = new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
         const made = message.get(ids[i % ids.length], at) as { id: number };
-        text.run(made.id, `${input.common} w${i.toString(36)}`);
+        const word = input.alternate !== undefined && i % 2 === 1 ? input.alternate : input.common;
+        text.run(made.id, `${word} w${i.toString(36)}`);
       }
     })();
     return { rows: input.rows };
