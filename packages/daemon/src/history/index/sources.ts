@@ -104,6 +104,71 @@ export type GuardedTranscript =
   | { state: 'missing' }
   | { state: 'deferred' };
 
+/** An account a transcript is looked for in. */
+export interface TranscriptAccount {
+  id: number;
+  agent: string;
+  configDir: string;
+}
+
+/**
+ * Finds conversation `ref`'s transcript in `accounts` of its agent, the
+ * preferred account first, each folder checked to lie inside the profile and
+ * the file checked by `guardTranscript`. Asynchronous calls only. Shared by
+ * the index's catch-up and search (with the accounts the index recorded) and
+ * the conversation page (M9b, with the profile's accounts).
+ *
+ * `missing` or `refused` only when every account was looked in: a passing
+ * fault on an account folder or in the adapter's lookup (which throws for
+ * one, `ChatTranscriptHooks.locate`) answers `deferred`, never done or gone.
+ */
+export async function locateTranscript(
+  accounts: readonly TranscriptAccount[],
+  source: { agent: string | null; ref: string; account: number | null },
+  hooks: ChatTranscriptHooks,
+  place: { profilesDir: string; profile: string },
+  platform: NodeJS.Platform = process.platform,
+  fs: SourceFs = nodeSourceFs,
+): Promise<GuardedTranscript> {
+  const ordered = accounts
+    .filter((account) => account.agent === source.agent)
+    .sort((a, b) => Number(b.id === source.account) - Number(a.id === source.account));
+  let outcome: 'missing' | 'refused' | 'deferred' = 'missing';
+  let fault = false;
+  for (const account of ordered) {
+    const placed = await accountInProfile(
+      account.configDir,
+      place.profilesDir,
+      place.profile,
+      platform,
+      fs,
+    );
+    if (placed === 'deferred') fault = true;
+    if (placed !== 'inside') continue;
+    let located: string | null;
+    try {
+      located = await hooks.locate(source.ref, { config_dir: account.configDir });
+    } catch {
+      fault = true;
+      continue;
+    }
+    if (!located) continue;
+    const guarded = await guardTranscript(
+      hooks,
+      located,
+      source.ref,
+      place.profilesDir,
+      platform,
+      fs,
+    );
+    if (guarded.state === 'ok') return guarded;
+    if (guarded.state === 'refused' || outcome === 'missing') outcome = guarded.state;
+  }
+  // An account not looked in may hold the real transcript: neither missing nor refused yet.
+  if (fault) return { state: 'deferred' };
+  return { state: outcome };
+}
+
 /**
  * The located transcript, checked. A passing fault (`EACCES`, `EMFILE`, a
  * sharing violation) defers: it never refuses a source for good.

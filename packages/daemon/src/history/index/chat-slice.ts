@@ -26,7 +26,7 @@ import {
   type Row,
   type SourceRow,
 } from './slice.js';
-import { accountInProfile, guardTranscript } from './sources.js';
+import { locateTranscript } from './sources.js';
 import { chatTexts } from './text.js';
 
 const pause = (context: CatchUpContext) => async () => {
@@ -48,47 +48,16 @@ export async function locateChat(
   | { state: 'ok'; path: string; identity: LineFileIdentity }
   | { state: 'missing' | 'refused' | 'deferred' }
 > {
-  const accounts = recordedAccounts(index.db)
-    .filter((account) => account.agent === source.agent)
-    .sort((a, b) => Number(b.id === source.account) - Number(a.id === source.account));
-  let outcome: 'missing' | 'refused' | 'deferred' = 'missing';
-  // `missing` or `refused` only when every account was looked in: a passing
-  // fault on an account folder or in the adapter's lookup (which throws for
-  // one, `ChatTranscriptHooks.locate`) leaves the source for later and never
-  // marks it done or gone (M8a review).
-  let fault = false;
-  for (const account of accounts) {
-    const placed = await accountInProfile(
-      account.configDir,
-      index.profilesDir,
-      index.profile,
-      deps.platform,
-      deps.sourceFs,
-    );
-    if (placed === 'deferred') fault = true;
-    if (placed !== 'inside') continue;
-    let located: string | null;
-    try {
-      located = await hooks.locate(source.ref!, { config_dir: account.configDir });
-    } catch {
-      fault = true;
-      continue;
-    }
-    if (!located) continue;
-    const guarded = await guardTranscript(
-      hooks,
-      located,
-      source.ref!,
-      index.profilesDir,
-      deps.platform,
-      deps.sourceFs,
-    );
-    if (guarded.state === 'ok') return guarded;
-    if (guarded.state === 'refused' || outcome === 'missing') outcome = guarded.state;
-  }
-  // An account not looked in may hold the real transcript: neither missing nor refused yet.
-  if (fault) return { state: 'deferred' };
-  return { state: outcome };
+  // A passing fault leaves the source for later and never marks it done or
+  // gone (M8a review): see `locateTranscript`.
+  return locateTranscript(
+    recordedAccounts(index.db),
+    { agent: source.agent, ref: source.ref!, account: source.account },
+    hooks,
+    index,
+    deps.platform,
+    deps.sourceFs,
+  );
 }
 
 export async function readChat(
