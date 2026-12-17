@@ -152,7 +152,8 @@ function WorkspaceInner() {
   const projectDetail = detail.data?.project.id === projectId ? detail.data : undefined;
   const accounts = useAccounts(detail.data?.project.profile_id).data ?? [];
   const renderTitle = useSessionTitleRenderer();
-  const daemonProtocol = useDaemonVersion().data?.protocol;
+  const daemonVersion = useDaemonVersion();
+  const daemonProtocol = daemonVersion.data?.protocol;
 
   // Profile-keyed (SPEC §11): the layout tree is shared across projects, so the
   // tiling area needs every session it may hold a tab for — whatever the
@@ -514,6 +515,12 @@ function WorkspaceInner() {
     onNavigate: () => setNarrowSessions(false),
     claimScrollDriver,
     requestDiscard: drafts.requestDiscard,
+    reveal: {
+      versionKnown: daemonVersion.data !== undefined,
+      versionFailed: daemonVersion.isError && daemonVersion.data === undefined,
+      availability: terminalViews.availability,
+      defaultView: terminalViews.defaultView,
+    },
   });
   const sidebarSessionSelection = useSidebarSessionSelection(sessionGroups, closeTab);
 

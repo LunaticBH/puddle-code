@@ -116,6 +116,21 @@ describe('live chat transcript', () => {
     },
   );
 
+  it('hands a reset to the store as a reset, never as the owner asking for the newest page', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
+    const source = fakeSource();
+    followTranscript(chat, 'session-1', source);
+    await chat.ensureLoaded();
+    const reset = vi.spyOn(chat, 'reset');
+    const loadNewest = vi.spyOn(chat, 'loadNewest');
+    source.handlers.get('session-1')!.onReset('replaced');
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(loadNewest).not.toHaveBeenCalled();
+    await chat.idle();
+    chat.dispose();
+  });
+
   it('catches up once the first page is shown when subscribed while it loads', async () => {
     const daemon = fakeDaemon(conversation(2));
     const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });

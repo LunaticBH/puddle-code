@@ -2,6 +2,7 @@ import { huddleShellSupported } from '../../huddle/documents/queries';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { Session, TabRef, TerminalTabView } from '@puddle/shared';
+import { toast } from 'sonner';
 import { huddleSourcePaths } from '@puddle/shared';
 import { tabKind } from '../../editor/tabs/editor-tabs';
 import { wsManager } from '../../../lib/transport/ws';
@@ -10,6 +11,7 @@ import { pendingOpenOptions, takePendingOpen, type PendingOpen } from './pending
 import {
   allLeaves,
   findLeaf,
+  storedTerminalView,
   tabRefKey,
   terminalViewOf,
   type DropEdge,
@@ -21,6 +23,21 @@ import {
   hasInactiveSavedSession,
   consumeNativeSessionActivation,
 } from '../../windows/navigation/session-restoration';
+import type { ChatAvailability } from '../../chat/availability';
+import { CHAT_REVEAL_LINES } from '../../chat/reveal/messages';
+import { clearPendingChatReveal, requestChatReveal } from '../../chat/reveal/pending';
+import { chatRevealAction, clearChatRevealState, readChatReveal } from '../../chat/reveal/state';
+import { setPhoneViewChoice } from '../../mobile/use-phone-view';
+
+/** What a chat reveal needs to know about the host before it opens a session (M10a). */
+export interface WorkspaceRevealInputs {
+  /** The daemon version query has data. */
+  versionKnown: boolean;
+  /** The daemon version query failed with no data. */
+  versionFailed: boolean;
+  availability: (session: string) => ChatAvailability;
+  defaultView: TerminalTabView;
+}
 
 /** Own URL restoration, terminal navigation and closed-tab history for a workspace. */
 export function useWorkspaceTabs({
@@ -35,6 +52,7 @@ export function useWorkspaceTabs({
   onNavigate,
   claimScrollDriver,
   requestDiscard,
+  reveal,
 }: {
   layout: LayoutController;
   uiState: UiStateHandle;
@@ -47,6 +65,7 @@ export function useWorkspaceTabs({
   onNavigate: () => void;
   claimScrollDriver: (id: string) => void;
   requestDiscard: (leafId: string, ref: TabRef, signal?: AbortSignal) => Promise<boolean>;
+  reveal: WorkspaceRevealInputs;
 }) {
   const params = useParams();
   const projectId = params['id'] ?? '';
@@ -58,6 +77,19 @@ export function useWorkspaceTabs({
     activeSessionId
       ? location.key
       : null;
+  // A chat reveal for the active session (M10a), one-shot router state like
+  // the notification's. It does not depend on the version: the run waits for it.
+  const revealKey =
+    readChatReveal(location.state)?.session === activeSessionId && activeSessionId !== null
+      ? location.key
+      : null;
+  const revealReady = revealKey !== null && (reveal.versionKnown || reveal.versionFailed);
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  // Location keys whose reveal a run took: never twice, even on a remount.
+  const consumedReveals = useRef(new Set<string>());
   const route = useRef({ projectId, activeSessionId });
   route.current = { projectId, activeSessionId };
   const layoutRef = useRef(layout);
@@ -167,15 +199,50 @@ export function useWorkspaceTabs({
   // leaf's active tab, so clicking a file tab that shares the pane would flip
   // straight back to the terminal. Hence the ref-based `uiState`/`layout` access
   // and the deps limited to what actually changes on navigation.
+  //
+  // A chat reveal is decided first: it waits, before anything is used up,
+  // until the session is listed and the version read has settled, so the tab
+  // opens once, in the view the reveal needs.
   useEffect(() => {
     if (!restored) return;
+    const here = locationRef.current;
+    const target = readChatReveal(here.state);
+    const hostState: unknown = window.history.state;
+    const inputs = revealRef.current;
+    const revealing = chatRevealAction({
+      reveal: target,
+      key: here.key,
+      live: readChatReveal(
+        typeof hostState === 'object' && hostState !== null
+          ? (hostState as { usr?: unknown }).usr
+          : null,
+      ),
+      consumed: consumedReveals.current,
+      activeSession: activeSessionId,
+      listed: tabSessions.some((session) => session.id === activeSessionId),
+      versionKnown: inputs.versionKnown,
+      versionFailed: inputs.versionFailed,
+      availability: activeSessionId === null ? 'unavailable' : inputs.availability(activeSessionId),
+      narrow: isNarrowRef.current,
+    });
+    if (revealing === 'wait') return;
+    // Taken in this run, which opens the session, and cleared from the entry.
+    const finishReveal = () => {
+      if (revealing === 'none' || target === null) return;
+      consumedReveals.current.add(here.key);
+      if (revealing === 'reveal') requestChatReveal(target.session, target.cursor, here.key);
+      else toast(revealing === 'terminal' ? CHAT_REVEAL_LINES.terminal : CHAT_REVEAL_LINES.failed);
+      clearChatRevealState();
+    };
     const initial = firstSessionBinding.current;
     firstSessionBinding.current = false;
     if (isNarrowRef.current) {
       if (activeSessionId) {
         setPhoneSelection(activeSessionId);
         setPhoneVisited((ids) => (ids.includes(activeSessionId) ? ids : [...ids, activeSessionId]));
+        if (revealing === 'reveal') setPhoneViewChoice(activeSessionId, 'chat');
       }
+      finishReveal();
       onNavigateRef.current();
       return;
     }
@@ -185,15 +252,17 @@ export function useWorkspaceTabs({
       justClosedActive.current = null; // close completed; the URL caught up
       return;
     }
+    // A notification click and a chat reveal both open the session they name.
+    const named = notificationKey !== null || revealing !== 'none';
     if (
       initial &&
-      !notificationKey &&
+      !named &&
       desktopWindowContext() &&
       hasInactiveSavedSession(uiStateRef.current.current(), activeSessionId)
     )
       return;
     // Don't re-open the tab we're closing while the URL param still lags.
-    if (activeSessionId === justClosedActive.current && !notificationKey) return;
+    if (activeSessionId === justClosedActive.current && !named) return;
     justClosedActive.current = null;
     // A gesture that had to cross projects to reach its layout (see
     // `pendingOpen`) says how the tab lands; any other navigation is a plain
@@ -211,14 +280,36 @@ export function useWorkspaceTabs({
     pendingOpen.current = keep;
     if (!selected || (selected.kind === 'huddle' && !huddleShellSupported())) return;
     // A native switch into another project's layout lands here with its view.
-    layoutRef.current.ensureSession(selected, pendingOpenOptions(intent, activeSessionId));
+    // A reveal stores the chat view as the tab toggle does, in the same call.
+    const options = pendingOpenOptions(intent, activeSessionId);
+    layoutRef.current.ensureSession(
+      selected,
+      revealing === 'reveal'
+        ? { ...options, view: storedTerminalView('chat', inputs.defaultView) }
+        : options,
+    );
+    finishReveal();
     const ui = uiStateRef.current;
     if (ui.snapshot.active_session !== activeSessionId) {
       ui.update({ active_session: activeSessionId });
     }
     if (notificationKey && desktopWindowContext())
       consumeNativeSessionActivation(activeSessionId, notificationKey);
-  }, [restored, activeSessionId, activeSessionKind, notificationKey, projectReady]);
+    // `revealReady`, never the version alone: without a reveal the run must
+    // not repeat when the version arrives (see above).
+  }, [
+    restored,
+    activeSessionId,
+    activeSessionKind,
+    notificationKey,
+    projectReady,
+    revealKey,
+    revealReady,
+  ]);
+
+  // A pending reveal belongs to its history entry: another drops it.
+  useEffect(() => clearPendingChatReveal(location.key), [location.key]);
+  useEffect(() => () => clearPendingChatReveal(), []);
 
   // Closing a session from the sidebar / its lifecycle menu removes its terminal
   // from the tree; if it was the URL-bound one, drop the binding.

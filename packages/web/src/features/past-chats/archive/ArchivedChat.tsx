@@ -9,6 +9,8 @@ import type {
 import { ApiError } from '../../../lib/transport/api';
 import { wsManager } from '../../../lib/transport/ws';
 import { anchorShift, pickAnchors, type ChatAnchor } from '../../chat/scroll-anchor';
+import { markRevealed } from '../../chat/reveal/mark';
+import { reducedMotion } from '../../../lib/appearance/motion';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { ArchivedPart } from './ArchivedPart';
 import { ChatTable } from './ChatTable';
@@ -178,16 +180,24 @@ function ChatView({
     if (shift !== 0) element.scrollTop += shift;
   }, [held]);
 
-  // A reveal puts its message at the top once it is in the page.
+  // A reveal puts its message at the top once it is in the page. The message
+  // the router state named is highlighted as a chat reveal's is (M10a), once.
   const revealing = useRef<number | null>(null);
+  const named = useRef<number | null>(null);
+  const clearMark = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const number = revealing.current;
     if (number === null) return;
     revealing.current = null;
-    scroller.current
-      ?.querySelector(`[data-archive-message="${number}"]`)
-      ?.scrollIntoView({ block: 'start' });
+    clearMark.current?.();
+    clearMark.current = null;
+    const node = scroller.current?.querySelector(`[data-archive-message="${number}"]`);
+    node?.scrollIntoView({ block: 'start' });
+    if (node && number === named.current && scroller.current)
+      clearMark.current = markRevealed(node, scroller.current, { reduced: reducedMotion() });
+    named.current = null;
   }, [held]);
+  useEffect(() => () => clearMark.current?.(), []);
 
   /** Opens the chat at a message (or 1), replacing what is held. */
   const open = useCallback(
@@ -252,6 +262,7 @@ function ChatView({
       clearing.current = false;
       return;
     }
+    named.current = reveal;
     open(reveal, false);
     if (reveal !== null) {
       clearing.current = true;
@@ -279,6 +290,7 @@ function ChatView({
         if (changed(error)) {
           // Read again from the first held message, once.
           setReloaded(true);
+          named.current = null;
           open(messagesIn(held)[0]?.number ?? null, true);
           return;
         }
@@ -329,7 +341,10 @@ function ChatView({
 
   const messages = messagesIn(held);
   /** Reads the chat again from its first held message. */
-  const reload = () => open(messages[0]?.number ?? opening.current, false);
+  const reload = () => {
+    named.current = null;
+    open(messages[0]?.number ?? opening.current, false);
+  };
 
   return (
     <div data-archive-chat={uuid} className="flex h-full flex-col">

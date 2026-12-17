@@ -31,6 +31,12 @@ const ArchivePage = lazy(() =>
 const ArchivedChat = lazy(() =>
   import('./features/past-chats/archive/ArchivedChat').then((m) => ({ default: m.ArchivedChat })),
 );
+// The UI preview's navigation hook for browser checks (memory and history
+// M10a). The guard `main.tsx` uses, so the production build drops the chunk.
+const PreviewNavigation =
+  import.meta.env.DEV && import.meta.env.MODE === 'ui-preview'
+    ? lazy(() => import('./dev/preview/navigation').then((m) => ({ default: m.PreviewNavigation })))
+    : null;
 
 function Gated() {
   const profileId = useCurrentProfileId();
@@ -76,6 +82,12 @@ function Gated() {
                 </Route>
               </Routes>
             </Suspense>
+            {PreviewNavigation !== null ? (
+              // Its own boundary, so its chunk never suspends the routes.
+              <Suspense fallback={null}>
+                <PreviewNavigation />
+              </Suspense>
+            ) : null}
           </ProjectWindowRouter>
         </BrowserRouter>
       )}

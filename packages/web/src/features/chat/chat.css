@@ -132,3 +132,26 @@
 .chat-quiet .chat-prose {
   color: var(--text-secondary);
 }
+
+/*
+ * A revealed message (memory and history M10a). The fill is its own rule, a
+ * shadow over the item's own background, so it shows where reduced motion
+ * turns animation off and a bubble's fill never jumps back when it goes. With
+ * motion it holds, then fades once; `markRevealed` clears it when it ends.
+ */
+[data-chat-revealed] {
+  border-radius: var(--radius-2xl, 1rem);
+  box-shadow: inset 0 0 0 100vmax var(--selection);
+}
+[data-chat-revealed='fade'] {
+  animation: chat-revealed 1500ms ease-out forwards;
+}
+@keyframes chat-revealed {
+  0%,
+  60% {
+    box-shadow: inset 0 0 0 100vmax var(--selection);
+  }
+  100% {
+    box-shadow: inset 0 0 0 100vmax transparent;
+  }
+}

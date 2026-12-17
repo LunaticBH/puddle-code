@@ -9,6 +9,11 @@ const viewStore = keyedStore<TerminalTabView | undefined>(
   (key, view) => storePhoneView(key, view),
 );
 
+/** Stores the phone's choice for a session from outside a component (a chat reveal, M10a). */
+export function setPhoneViewChoice(session: string, view: TerminalTabView | undefined): void {
+  viewStore.set(phoneViewKey(session), view);
+}
+
 /**
  * The phone's stored Chat or Terminal choice for a session (chat-mode C20),
  * undefined when none was made. The setter stores undefined for the view the

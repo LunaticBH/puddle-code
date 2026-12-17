@@ -10,7 +10,7 @@ export interface TranscriptHintSource {
 
 /**
  * Drives a chat store from its transcript's WS hints (chat-mode C11). A change
- * pulls `after=<newer>`, a reset reloads the newest page, and a subscription
+ * pulls `after=<newer>`, a reset reloads the newest page (after a pending reveal), and a subscription
  * the daemon confirms again (after a reconnect, leaving the queue or a retry)
  * catches up with one pull, since hints in the gap were lost. A confirmation
  * that comes before the first page is shown catches up once that page is
@@ -48,7 +48,8 @@ export function followTranscript(
     },
     onUnavailable: () => onFollowing?.(false),
     onChanged: () => void store.pullNewer(),
-    onReset: () => void store.loadNewest(),
+    // Not the owner's request: a pending reveal goes on (M10a).
+    onReset: () => void store.reset(),
   });
   return () => {
     stopWaiting();

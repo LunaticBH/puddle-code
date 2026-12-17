@@ -13,6 +13,7 @@ import {
 } from '../../src/dev/preview/chat';
 import {
   ChatStore,
+  EMPTY_CHAT_SNAPSHOT,
   type ChatPageQuery,
   type ChatStoreOptions,
 } from '../../src/features/chat/state/chat-store';
@@ -661,5 +662,471 @@ describe('chat store restore (C15)', () => {
     await chat.ensureRestored('l20');
     expect(chat.getSnapshot().hidden).toBe(5);
     expect(chat.getSnapshot().hiddenTypes).toEqual({ meta: 3, 'attachment:date': 2 });
+  });
+});
+
+/**
+ * A request gate over a fake daemon (M10a): while `holding`, requests wait for
+ * `release()` and end as aborted when their signal aborts, as the browser's
+ * fetch does. Each held request is listed with its query.
+ */
+function gate(daemon: ReturnType<typeof fakeDaemon>) {
+  const held: Array<{ query: ChatPageQuery; aborted: boolean; release: () => void }> = [];
+  const control = {
+    holding: false,
+    held,
+    fetch(query: ChatPageQuery, signal: AbortSignal): Promise<TranscriptPageResponse> {
+      if (!control.holding) return daemon.fetchPage(query);
+      return new Promise((resolve, reject) => {
+        const entry = {
+          query,
+          aborted: false,
+          release: () => void daemon.fetchPage(query).then(resolve, reject),
+        };
+        held.push(entry);
+        signal.addEventListener(
+          'abort',
+          () => {
+            entry.aborted = true;
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          },
+          { once: true },
+        );
+      });
+    },
+    /** Lets every held request through and stops holding. */
+    release() {
+      control.holding = false;
+      for (const entry of held.splice(0)) if (!entry.aborted) entry.release();
+    },
+  };
+  return control;
+}
+
+/** Lets queued promise callbacks run, with no timer. */
+async function settle() {
+  for (let n = 0; n < 50; n += 1) await Promise.resolve();
+}
+
+/** A store whose requests go through `gate`. */
+function gatedStore(
+  daemon: ReturnType<typeof fakeDaemon>,
+  options: Partial<ChatStoreOptions> = {},
+) {
+  const control = gate(daemon);
+  const made = store(daemon, {
+    fetchPage: (query, signal) => control.fetch(query, signal),
+    ...options,
+  });
+  return { ...made, control };
+}
+
+const revealOf = (chat: ChatStore) => chat.getSnapshot().reveal;
+
+describe('chat store reveal (M10a)', () => {
+  it('starts empty, and publishes pending at once on an idle store, then the window around the cursor', async () => {
+    expect(EMPTY_CHAT_SNAPSHOT.reveal).toBeNull();
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    const id = chat.revealAt('l20');
+    expect(id).toBe(1);
+    expect(revealOf(chat)).toEqual({ id: 1, outcome: 'pending', entry: null });
+    expect(chat.getSnapshot().status).toBe('loading');
+    await chat.idle();
+    expect(daemon.calls).toEqual([
+      { after: 'l20', limit: 10 },
+      { before: 'l20', limit: 10 },
+    ]);
+    expect(ids(chat)).toEqual(conversation(20, 10).map((entry) => entry.id));
+    expect(revealOf(chat)).toEqual({ id: 1, outcome: 'shown', entry: 'u20' });
+    expect(chat.getSnapshot().generation).toBe(1);
+    expect(chat.getSnapshot().reading).toBe('older');
+    expect(chat.revealAt('l30')).toBe(2);
+    await chat.idle();
+  });
+
+  it('keeps the old window while pending, and sends the new window and shown in one emit', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    const before = chat.getSnapshot().entries;
+    const seen: Array<{ entries: readonly unknown[]; outcome: string | undefined }> = [];
+    chat.subscribe(() =>
+      seen.push({ entries: chat.getSnapshot().entries, outcome: revealOf(chat)?.outcome }),
+    );
+    chat.revealAt('l12');
+    expect(seen).toEqual([{ entries: before, outcome: 'pending' }]);
+    expect(chat.getSnapshot().status).toBe('ready');
+    await chat.idle();
+    const shown = seen.filter((snapshot) => snapshot.outcome === 'shown');
+    expect(shown).toHaveLength(1);
+    expect(seen.at(-1)?.outcome).toBe('shown');
+    expect(
+      seen.every((snapshot) => snapshot.outcome !== 'shown' || snapshot.entries !== before),
+    ).toBe(true);
+    expect(seen.filter((snapshot) => snapshot.entries === before).map((s) => s.outcome)).toEqual([
+      'pending',
+    ]);
+    expect(ids(chat)[0]).toBe('u2');
+    expect(ids(chat)).toContain('u12');
+  });
+
+  it('aborts a newest load in flight and shows the reveal instead', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    void chat.loadNewest();
+    await settle();
+    expect(control.held.map((entry) => entry.query)).toEqual([{ limit: 10 }]);
+    chat.revealAt('l20');
+    expect(control.held[0]!.aborted).toBe(true);
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    expect(ids(chat)).toContain('u20');
+    expect(ids(chat)).not.toContain('a49');
+  });
+
+  it('aborts a restore in flight and takes its cursor as the fallback', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    void chat.ensureRestored('l30');
+    await settle();
+    expect(control.held.map((entry) => entry.query)).toEqual([{ after: 'l30', limit: 10 }]);
+    chat.revealAt('l20');
+    expect(control.held[0]!.aborted).toBe(true);
+    // The reveal is refused: a store with no window opens at the restore's cursor.
+    daemon.override.push(() => apiError(409, 'transcript_cursor_stale'));
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('changed');
+    expect(daemon.calls.slice(-2)).toEqual([
+      { after: 'l30', limit: 10 },
+      { before: 'l30', limit: 10 },
+    ]);
+    expect(ids(chat)).toContain('u30');
+    expect(daemon.calls.some((call) => Object.keys(call).length === 1)).toBe(false);
+  });
+
+  it('aborts a newer pull in flight', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    await chat.loadNewest();
+    control.holding = true;
+    daemon.entries.push(...conversation(2, 50));
+    void chat.pullNewer();
+    await settle();
+    expect(control.held[0]!.query.after).toBeDefined();
+    chat.revealAt('l20');
+    expect(control.held[0]!.aborted).toBe(true);
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    expect(ids(chat)).toContain('u20');
+  });
+
+  it('aborts an older page in flight and ends its loading line', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    await chat.loadNewest();
+    control.holding = true;
+    void chat.loadOlder();
+    await settle();
+    expect(chat.getSnapshot().loadingOlder).toBe(true);
+    chat.revealAt('l20');
+    expect(control.held[0]!.aborted).toBe(true);
+    control.release();
+    await chat.idle();
+    expect(chat.getSnapshot().loadingOlder).toBe(false);
+    expect(revealOf(chat)?.outcome).toBe('shown');
+  });
+
+  it('cancels a scheduled retry and schedules none of its own', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, timers } = store(daemon);
+    daemon.override.push(() => apiError(503, 'busy'));
+    await chat.loadNewest();
+    expect(timers.filter((timer) => !timer.cancelled)).toHaveLength(1);
+    daemon.override.push(() => apiError(503, 'busy'));
+    chat.revealAt('l20');
+    expect(timers.every((timer) => timer.cancelled)).toBe(true);
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('busy');
+    expect(timers.every((timer) => timer.cancelled)).toBe(true);
+    // A pending after page is busy too, and asks nothing again.
+    daemon.override.push(() => transcriptPage([], { pending: true }));
+    chat.revealAt('l20');
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('busy');
+    expect(timers.every((timer) => timer.cancelled)).toBe(true);
+  });
+
+  it('does not reload for a hint that came during the restore the reveal aborted', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    void chat.ensureRestored('l30');
+    await settle();
+    void chat.pullNewer();
+    chat.revealAt('l20');
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    // No newest page: the hint became one pull on the revealed window, which is not at the end.
+    expect(daemon.calls.some((call) => Object.keys(call).length === 1)).toBe(false);
+    expect(ids(chat)).toContain('u20');
+  });
+
+  it('is not cancelled by a reset, but is by the owner asking for the newest page', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    await chat.loadNewest();
+    control.holding = true;
+    chat.revealAt('l20');
+    await settle();
+    void chat.reset();
+    expect(control.held.every((entry) => !entry.aborted)).toBe(true);
+    expect(revealOf(chat)?.outcome).toBe('pending');
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    // The reset became a hint on the revealed window, never a newest page.
+    expect(daemon.calls.filter((call) => Object.keys(call).length === 1)).toHaveLength(1);
+
+    control.holding = true;
+    const id = chat.revealAt('l30');
+    await settle();
+    void chat.loadNewest();
+    expect(control.held.at(-1)!.aborted).toBe(true);
+    expect(revealOf(chat)).toEqual({ id, outcome: 'cancelled', entry: null });
+    control.release();
+    await chat.idle();
+    expect(ids(chat).at(-1)).toBe('a49');
+    expect(revealOf(chat)).toEqual({ id, outcome: 'cancelled', entry: null });
+  });
+
+  it('never restores the old cursor after a reveal took a waiting restore', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    daemon.override.push(() => transcriptPage([], { pending: true }));
+    await chat.ensureRestored('l30');
+    expect(chat.getSnapshot().status).toBe('pending');
+    chat.revealAt('l20');
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    // A stale newer page now reloads the newest page, not the cursor the restore waited with.
+    chat.setReading('newest');
+    daemon.override.push(() => apiError(409, 'transcript_cursor_stale'));
+    await chat.showNewer();
+    await chat.idle();
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(ids(chat).at(-1)).toBe('a49');
+  });
+
+  it('keeps the entry when the two pages hold more than the window, dropping the before side first', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon, { maxEntries: 14 });
+    chat.revealAt('l20');
+    await chat.idle();
+    expect(ids(chat)).toEqual(conversation(14, 16).map((entry) => entry.id));
+    expect(revealOf(chat)).toEqual({ id: 1, outcome: 'shown', entry: 'u20' });
+    expect(chat.getSnapshot().older).toBe('l16');
+  });
+
+  it("opens at the replaced reveal's fallback when a later reveal is refused on an empty store", async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    chat.revealAt('l10', { fallback: 'l30' });
+    await settle();
+    chat.revealAt('l20');
+    daemon.override.push(() => apiError(400, 'transcript_cursor_invalid'));
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)).toEqual({ id: 2, outcome: 'changed', entry: null });
+    expect(daemon.calls.slice(-2)).toEqual([
+      { after: 'l30', limit: 10 },
+      { before: 'l30', limit: 10 },
+    ]);
+    expect(ids(chat)).toContain('u30');
+  });
+
+  it('opens at the newest page when a refused reveal on an empty store has no fallback', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    daemon.override.push(() => apiError(404, 'transcript_missing'));
+    chat.revealAt('l20');
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('failed');
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(ids(chat).at(-1)).toBe('a49');
+  });
+
+  it('acts as an ordinary window once shown: a stale newer page and a reset load the newest page', async () => {
+    for (const how of ['stale', 'reset'] as const) {
+      const daemon = fakeDaemon(conversation(50));
+      const { chat } = store(daemon);
+      chat.revealAt('l20');
+      await chat.idle();
+      if (how === 'stale') {
+        daemon.override.push(() => apiError(409, 'transcript_cursor_stale'));
+        await chat.showNewer();
+      } else await chat.reset();
+      await chat.idle();
+      expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+      expect(ids(chat).at(-1)).toBe('a49');
+      // The reveal stays in the snapshot until the next one replaces it.
+      expect(revealOf(chat)?.outcome).toBe('shown');
+    }
+  });
+
+  it('settles each failure with its outcome and keeps a held window exactly', async () => {
+    const cases: Array<[string, () => TranscriptPageResponse | Error, string]> = [
+      ['stale', () => apiError(409, 'transcript_cursor_stale'), 'changed'],
+      ['invalid', () => apiError(400, 'transcript_cursor_invalid'), 'changed'],
+      ['busy', () => apiError(503, 'busy'), 'busy'],
+      ['pending', () => transcriptPage([], { pending: true }), 'busy'],
+      ['rebranch', () => transcriptPage(conversation(2, 20), { rebranch: true }), 'failed'],
+      ['empty', () => transcriptPage([], { newer: 'l20' }), 'failed'],
+      ['missing', () => apiError(404, 'transcript_missing'), 'failed'],
+      ['other', () => apiError(500, 'internal'), 'failed'],
+    ];
+    for (const [, reply, outcome] of cases) {
+      const daemon = fakeDaemon(conversation(50));
+      const { chat, timers } = store(daemon);
+      await chat.loadNewest();
+      const held = chat.getSnapshot();
+      daemon.override.push(reply);
+      chat.revealAt('l20');
+      await chat.idle();
+      const after = chat.getSnapshot();
+      expect(after.reveal?.outcome).toBe(outcome);
+      expect(after.entries).toBe(held.entries);
+      expect({ ...after, reveal: null }).toEqual({ ...held, reveal: null });
+      expect(timers.every((timer) => timer.cancelled)).toBe(true);
+    }
+    // Pages that disagree on the conversation fail too.
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.override.push(
+      () => transcriptPage(conversation(10, 20), { older: 'l20', newer: 'l30' }),
+      () => ({
+        ...transcriptPage(conversation(10, 10), { older: 'l10', newer: 'l20' }),
+        agent_session_ref: 'another-ref',
+      }),
+    );
+    chat.revealAt('l20');
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('failed');
+    expect(ids(chat).at(-1)).toBe('a49');
+  });
+
+  it('shows the reveal with the earlier-messages wording when the before page fails', async () => {
+    for (const failure of [apiError(503, 'busy'), apiError(500, 'internal')]) {
+      const daemon = fakeDaemon(conversation(50));
+      const { chat, timers } = store(daemon);
+      daemon.override.push(
+        () => transcriptPage(conversation(10, 20), { older: 'l20', newer: 'l30' }),
+        () => failure,
+      );
+      chat.revealAt('l20');
+      await chat.idle();
+      expect(revealOf(chat)).toEqual({ id: 1, outcome: 'shown', entry: 'u20' });
+      expect(chat.getSnapshot().error).toBe('Earlier messages could not be loaded.');
+      expect(chat.getSnapshot().older).toBe('l20');
+      expect(timers).toHaveLength(0);
+    }
+  });
+
+  it('does nothing automatic while pending: no restore, load, older page or newer page', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    await chat.loadNewest();
+    control.holding = true;
+    chat.revealAt('l20');
+    await settle();
+    const asked = control.held.length;
+    void chat.ensureRestored('l40');
+    void chat.ensureLoaded();
+    void chat.loadOlder();
+    void chat.showNewer();
+    await settle();
+    expect(control.held).toHaveLength(asked);
+    expect(chat.getSnapshot().reading).toBe('newest');
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    expect(daemon.calls.some((call) => call.after === 'l40')).toBe(false);
+  });
+
+  it('follows hints that came while pending with one pull once it settles', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    chat.revealAt('l20');
+    await settle();
+    daemon.entries.push(...conversation(2, 25));
+    void chat.pullNewer();
+    void chat.pullNewer();
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)?.outcome).toBe('shown');
+    expect(
+      daemon.calls.filter((call) => call.after !== undefined && call.after !== 'l20'),
+    ).toHaveLength(1);
+    expect(ids(chat).slice(-2)).toEqual(['a25', 'u26']);
+  });
+
+  it('replaces a pending reveal with a newer one', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    chat.revealAt('l10');
+    await settle();
+    const second = chat.revealAt('l30');
+    expect(control.held[0]!.aborted).toBe(true);
+    expect(revealOf(chat)).toEqual({ id: second, outcome: 'pending', entry: null });
+    control.release();
+    await chat.idle();
+    expect(revealOf(chat)).toEqual({ id: second, outcome: 'shown', entry: 'u30' });
+  });
+
+  it('aborts a reveal on dispose', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    chat.revealAt('l20');
+    await settle();
+    chat.dispose();
+    expect(control.held[0]!.aborted).toBe(true);
+    await settle();
+    expect(daemon.calls).toHaveLength(0);
+  });
+
+  it('settles idle on dispose while a reveal waits for the request it aborted', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, control } = gatedStore(daemon);
+    control.holding = true;
+    void chat.loadNewest();
+    await settle();
+    chat.revealAt('l20');
+    chat.dispose();
+    await settle();
+    let idle = false;
+    void chat.idle().then(() => (idle = true));
+    await settle();
+    expect(idle).toBe(true);
+  });
+
+  it('carries the reveal over a newest page that rebuilds the snapshot', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    chat.revealAt('l20');
+    await chat.idle();
+    const reveal = revealOf(chat);
+    await chat.loadNewest();
+    expect(revealOf(chat)).toBe(reveal);
   });
 });

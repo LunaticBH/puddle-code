@@ -76,7 +76,11 @@ export function ChatPane({
   // Where this tab last showed the chat, read once when the pane mounts.
   const [saved] = useState(() => readChatView(viewKey));
   const restoring = saved !== null && !saved.atBottom ? saved : null;
-  const { snapshot, store } = useChatTranscript(session, hints, restoring?.cursor ?? null);
+  const { snapshot, store, revealId, revealFloor } = useChatTranscript(
+    session,
+    hints,
+    restoring?.cursor ?? null,
+  );
   // Messages sent from this window never fold into a continue marker (K5, K6).
   const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries, snapshot.events);
   const turns = useMemo(
@@ -224,6 +228,8 @@ export function ChatPane({
         after={<PendingMessages composer={composer} />}
         paneRef={rootRef}
         handle={readerHandle}
+        ownReveal={revealId}
+        revealFloor={revealFloor}
       />
       {showsHeader ? (
         <div

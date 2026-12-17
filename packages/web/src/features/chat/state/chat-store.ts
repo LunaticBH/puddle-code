@@ -38,6 +38,8 @@ import type {
  *   growing delay, a bounded number of times. Then the store waits for the
  *   next hint. Nothing polls forever.
  * - Errors become fixed wording. Server messages are never shown.
+ * - A reveal (memory and history M10a) opens the window at one entry,
+ *   whatever the store holds: see `revealAt`.
  */
 
 export const CHAT_WINDOW_LIMITS = Object.freeze({
@@ -87,6 +89,22 @@ export type ChatStoreStatus = 'idle' | 'loading' | 'ready' | 'pending' | 'unavai
 /** Which side of the window the reader is at, for trimming. */
 export type ChatReading = 'newest' | 'older';
 
+/**
+ * How a reveal (M10a) ended. `pending` until it settles. `shown` with the
+ * window around its entry, `changed` for a stale or refused cursor, `busy`
+ * for a busy host or a pending page, `failed` for anything else, and
+ * `cancelled` when the owner asked for the newest page while it was pending.
+ */
+export type ChatRevealOutcome = 'pending' | 'shown' | 'changed' | 'busy' | 'failed' | 'cancelled';
+
+export interface ChatRevealState {
+  /** Counted per store, from 1. */
+  id: number;
+  outcome: ChatRevealOutcome;
+  /** The id of the first entry of the page after the cursor, once shown. */
+  entry: string | null;
+}
+
 export interface ChatStoreSnapshot {
   status: ChatStoreStatus;
   /** Fixed wording for the last failure, or null. */
@@ -120,9 +138,11 @@ export interface ChatStoreSnapshot {
    * A pull that extends the window keeps it, so a change means "a new window".
    */
   generation: number;
+  /** The last reveal, kept until the next one replaces it (M10a). */
+  reveal: ChatRevealState | null;
 }
 
-type Operation = 'newest' | 'newer' | 'older';
+type Operation = 'reveal' | 'newest' | 'newer' | 'older';
 /** How a restore ended: its window is set, the newest page loads instead, or neither for now. */
 type RestoreOutcome = 'restored' | 'fallback' | 'stopped';
 /** One page's hidden counts and how many shown entries came from it. */
@@ -152,6 +172,7 @@ export const EMPTY_CHAT_SNAPSHOT: ChatStoreSnapshot = Object.freeze({
   loadingOlder: false,
   reading: 'newest',
   generation: 0,
+  reveal: null,
 }) as ChatStoreSnapshot;
 
 /** Classifies a failed request by the daemon's status and code only. */
@@ -182,6 +203,7 @@ export class ChatStore {
   private snapshot: ChatStoreSnapshot = EMPTY_CHAT_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private readonly wants: Record<Operation, boolean> = {
+    reveal: false,
     newest: false,
     newer: false,
     older: false,
@@ -207,6 +229,13 @@ export class ChatStore {
   private restoring = false;
   /** A hint arrived while restoring. It is applied to the restored window. */
   private hintedWhileRestoring = false;
+  /** The cursor of the restore in flight, which `runNewest` took from `restoreAt`. */
+  private restoringAt: string | null = null;
+  /** The reveal that has not settled (M10a). */
+  private revealing: { id: number; cursor: string; fallback: string | null } | null = null;
+  private reveals = 0;
+  /** A hint or a reset arrived while a reveal was pending: one pull follows it. */
+  private hintedWhileRevealing = false;
 
   constructor(options: ChatStoreOptions) {
     this.fetchPage = options.fetchPage;
@@ -224,6 +253,7 @@ export class ChatStore {
 
   /** Loads the newest page unless something was loaded already. */
   ensureLoaded(): Promise<void> {
+    if (this.revealing !== null) return this.idle();
     return this.snapshot.status === 'idle' ? this.loadNewest() : this.idle();
   }
 
@@ -233,7 +263,12 @@ export class ChatStore {
    * it. A cursor that no longer matches the file loads the newest page.
    */
   ensureRestored(cursor: string): Promise<void> {
-    if (this.disposed || this.snapshot.status !== 'idle' || this.running !== null)
+    if (
+      this.disposed ||
+      this.revealing !== null ||
+      this.snapshot.status !== 'idle' ||
+      this.running !== null
+    )
       return this.idle();
     this.restoreAt = cursor;
     this.requestNewest(true);
@@ -241,13 +276,63 @@ export class ChatStore {
   }
 
   /**
-   * Replaces the window with the newest page (also the "Latest" action and a
-   * transcript reset). A saved line still waiting to be restored is dropped.
+   * Replaces the window with the newest page: the owner's own "Latest" and
+   * sending a message. A saved line still waiting to be restored is dropped,
+   * and a pending reveal is cancelled.
    */
   loadNewest(): Promise<void> {
+    if (this.revealing !== null) {
+      const { id } = this.revealing;
+      this.revealing = null;
+      this.wants.reveal = false;
+      this.hintedWhileRevealing = false;
+      if (this.running === 'reveal') this.controller?.abort();
+      this.update({ reveal: { id, outcome: 'cancelled', entry: null } });
+    }
+    return this.newest();
+  }
+
+  /**
+   * A transcript reset: the file was rewritten, so the newest page loads. Not
+   * the owner's, so a pending reveal goes on, and the reset waits for it as a
+   * hint does. A rewritten transcript then settles the reveal on its own pages.
+   */
+  reset(): Promise<void> {
+    if (this.revealing !== null) {
+      this.hintedWhileRevealing = true;
+      return this.idle();
+    }
+    return this.newest();
+  }
+
+  /**
+   * Opens the window at `cursor` whatever the store holds (M10a): the page
+   * after it and the page before it, as a restore does. It publishes
+   * `pending` at once with the old window in place, aborts whatever runs,
+   * and nothing automatic replaces it until it settles. A failure keeps a
+   * held window. A store with no window then opens at `fallback` (or the
+   * cursor of a restore it replaced) through the restore path, else at the
+   * newest page. It never schedules a retry. Returns the reveal's id.
+   */
+  revealAt(cursor: string, options?: { fallback?: string | null }): number {
+    const id = ++this.reveals;
+    if (this.disposed) return id;
+    const fallback =
+      options?.fallback ?? this.revealing?.fallback ?? this.restoringAt ?? this.restoreAt ?? null;
     this.restoreAt = null;
-    this.requestNewest(true);
-    return this.idle();
+    this.revealing = { id, cursor, fallback };
+    this.update({
+      reveal: { id, outcome: 'pending', entry: null },
+      ...(this.snapshot.status === 'idle' ? { status: 'loading' as const } : {}),
+    });
+    this.retries = 0;
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+    this.wants.newest = this.wants.newer = this.wants.older = false;
+    this.wants.reveal = true;
+    this.controller?.abort();
+    this.kick();
+    return id;
   }
 
   /** A hint that the transcript may have grown. */
@@ -256,6 +341,11 @@ export class ChatStore {
     // A refusal of this session's kind does not change with a hint. A missing
     // file (a session before its first message) does, so that is asked again.
     if (this.disposed || (status === 'unavailable' && this.unsupported)) return this.idle();
+    // Nothing replaces a reveal that has started. It pulls once when it settles.
+    if (this.revealing !== null) {
+      this.hintedWhileRevealing = true;
+      return this.idle();
+    }
     // A reload now would throw the restored window away. The hint is applied
     // to that window once it is set (C15 review).
     if (this.restoring) {
@@ -274,7 +364,12 @@ export class ChatStore {
 
   /** Reads the page before the window. */
   loadOlder(): Promise<void> {
-    if (this.disposed || this.snapshot.status !== 'ready' || this.snapshot.older === null)
+    if (
+      this.disposed ||
+      this.revealing !== null ||
+      this.snapshot.status !== 'ready' ||
+      this.snapshot.older === null
+    )
       return this.idle();
     this.update({ reading: 'older' });
     this.wants.older = true;
@@ -287,7 +382,8 @@ export class ChatStore {
    * and reads on towards the end, trimming the oldest side from then on.
    */
   showNewer(): Promise<void> {
-    if (this.disposed || this.snapshot.status !== 'ready') return this.idle();
+    if (this.disposed || this.revealing !== null || this.snapshot.status !== 'ready')
+      return this.idle();
     this.setReading('newest');
     return this.pullNewer();
   }
@@ -304,10 +400,11 @@ export class ChatStore {
 
   dispose(): void {
     this.disposed = true;
+    this.revealing = null;
     this.controller?.abort();
     this.cancelRetry?.();
     this.cancelRetry = null;
-    this.wants.newest = this.wants.newer = this.wants.older = false;
+    this.wants.reveal = this.wants.newest = this.wants.newer = this.wants.older = false;
     this.listeners.clear();
     this.settleIdle();
   }
@@ -315,7 +412,13 @@ export class ChatStore {
   // ---------------------------------------------------------------------------
 
   private anyWanted(): boolean {
-    return this.wants.newest || this.wants.newer || this.wants.older;
+    return this.wants.reveal || this.wants.newest || this.wants.newer || this.wants.older;
+  }
+
+  private newest(): Promise<void> {
+    this.restoreAt = null;
+    this.requestNewest(true);
+    return this.idle();
   }
 
   private requestNewest(resetRetries: boolean): void {
@@ -325,6 +428,9 @@ export class ChatStore {
       this.cancelRetry?.();
       this.cancelRetry = null;
     }
+    // A pending reveal runs first: the newest page waits for it, and a
+    // failed reveal on an empty store asks for this itself.
+    if (this.revealing !== null) return;
     this.wants.newest = true;
     this.wants.newer = this.wants.older = false;
     // A reload supersedes a pull or an older page in flight.
@@ -334,13 +440,15 @@ export class ChatStore {
 
   private kick(): void {
     if (this.running !== null || this.disposed) return;
-    const next: Operation | null = this.wants.newest
-      ? 'newest'
-      : this.wants.newer
-        ? 'newer'
-        : this.wants.older
-          ? 'older'
-          : null;
+    const next: Operation | null = this.wants.reveal
+      ? 'reveal'
+      : this.wants.newest
+        ? 'newest'
+        : this.wants.newer
+          ? 'newer'
+          : this.wants.older
+            ? 'older'
+            : null;
     if (next === null) {
       this.settleIdle();
       return;
@@ -363,6 +471,7 @@ export class ChatStore {
   }
 
   private async run(operation: Operation, signal: AbortSignal): Promise<void> {
+    if (operation === 'reveal') return this.runReveal(signal);
     if (operation === 'newest') return this.runNewest(signal);
     if (operation === 'newer') return this.runNewer(signal);
     return this.runOlder(signal);
@@ -374,12 +483,14 @@ export class ChatStore {
     this.restoreAt = null;
     if (restoreAt !== null) {
       this.restoring = true;
+      this.restoringAt = restoreAt;
       this.hintedWhileRestoring = false;
       let outcome: RestoreOutcome;
       try {
         outcome = await this.runRestore(restoreAt, signal);
       } finally {
         this.restoring = false;
+        this.restoringAt = null;
       }
       const hinted = this.hintedWhileRestoring;
       this.hintedWhileRestoring = false;
@@ -412,6 +523,7 @@ export class ChatStore {
           ...EMPTY_CHAT_SNAPSHOT,
           reading: this.snapshot.reading,
           generation: this.snapshot.generation,
+          reveal: this.snapshot.reveal,
         };
         this.update({
           status: 'unavailable',
@@ -454,6 +566,7 @@ export class ChatStore {
       conflictCopiesTruncated: page.conflict_copies_truncated,
       reading: 'newest',
       generation: this.snapshot.generation + 1,
+      reveal: this.snapshot.reveal,
     };
     this.emit();
   }
@@ -524,10 +637,145 @@ export class ChatStore {
       // wait for "Show newer messages" instead of trimming the reader's part.
       reading: atEnd ? 'newest' : 'older',
       generation: this.snapshot.generation + 1,
+      reveal: this.snapshot.reveal,
     };
     this.snapshot = { ...next, events: eventsInWindow(next), ...this.hiddenTotals() };
     this.emit();
     return 'restored';
+  }
+
+  /**
+   * The pending reveal (M10a): the page after its cursor and the page before
+   * it, as a restore reads them. The window and `shown` go out in one
+   * snapshot. When the two pages hold more than the window, whole lines go
+   * from the before side first, so the entry stays.
+   */
+  private async runReveal(signal: AbortSignal): Promise<void> {
+    const reveal = this.revealing;
+    if (reveal === null) return;
+    const { cursor } = reveal;
+    let after: TranscriptPageResponse;
+    try {
+      after = await this.fetchPage({ after: cursor, limit: this.pageLimit }, signal);
+    } catch (error) {
+      if (signal.aborted || this.disposed) return;
+      const failure = failureOf(error);
+      if (failure === 'aborted') return;
+      this.revealFailed(
+        reveal,
+        failure === 'stale' ? 'changed' : failure === 'busy' ? 'busy' : 'failed',
+      );
+      return;
+    }
+    if (signal.aborted || this.disposed) return;
+    if (after.pending) return this.revealFailed(reveal, 'busy');
+    if (after.rebranch || after.entries.length === 0) return this.revealFailed(reveal, 'failed');
+    let before: TranscriptPageResponse | null = null;
+    try {
+      before = await this.fetchPage({ before: cursor, limit: this.pageLimit }, signal);
+    } catch (error) {
+      if (signal.aborted || this.disposed) return;
+      const failure = failureOf(error);
+      if (failure === 'aborted') return;
+      // Earlier lines that cannot be read for now leave the revealed part
+      // shown, with "Show earlier messages" to try again.
+      if (failure === 'stale') return this.revealFailed(reveal, 'changed');
+      if (failure !== 'other' && failure !== 'busy') return this.revealFailed(reveal, 'failed');
+    }
+    if (signal.aborted || this.disposed) return;
+    if (before && before.agent_session_ref !== after.agent_session_ref)
+      return this.revealFailed(reveal, 'failed');
+    const olderEntries = before ? uniqueEntries(before.entries, new Set()) : [];
+    const newerEntries = uniqueEntries(after.entries, new Set(olderEntries.map((e) => e.id)));
+    const entry = newerEntries[0];
+    if (!entry) return this.revealFailed(reveal, 'failed');
+    this.retries = 0;
+    this.unsupported = false;
+    this.resetCounts([]);
+    if (before) this.countPage(before, olderEntries, undefined);
+    this.countPage(after, newerEntries, olderEntries.at(-1));
+    const atEnd = after.tail !== null;
+    let next: ChatStoreSnapshot = {
+      ...EMPTY_CHAT_SNAPSHOT,
+      status: 'ready',
+      error: before ? null : CHAT_STORE_MESSAGES.olderFailed,
+      ref: after.agent_session_ref,
+      entries: [...olderEntries, ...newerEntries],
+      events: sortEvents([...(before?.events ?? []), ...after.events]),
+      older: before ? before.older : cursor,
+      newer: after.newer,
+      atEnd,
+      tail: after.tail,
+      checkedVersion: after.checked_version ?? before?.checked_version ?? null,
+      newerVersions: [
+        ...new Set([...(before?.newer_versions ?? []), ...after.newer_versions]),
+      ].slice(0, CHAT_WINDOW_LIMITS.newerVersions),
+      reading: atEnd ? 'newest' : 'older',
+      generation: this.snapshot.generation + 1,
+      reveal: { id: reveal.id, outcome: 'shown', entry: entry.id },
+    };
+    next = this.trimAround(next, olderEntries.length);
+    next = { ...next, events: eventsInWindow(next) };
+    this.revealing = null;
+    this.snapshot = { ...next, ...this.releaseCounts(next.entries) };
+    this.emit();
+    this.afterReveal();
+  }
+
+  /**
+   * Settles the pending reveal as failed. A held window stays exactly as it
+   * was. A store with no window opens at the reveal's fallback through the
+   * restore path, else at the newest page, never retrying the reveal.
+   */
+  private revealFailed(
+    { id, fallback }: { id: number; fallback: string | null },
+    outcome: Exclude<ChatRevealOutcome, 'pending' | 'shown'>,
+  ): void {
+    this.revealing = null;
+    if (this.snapshot.entries.length > 0) {
+      this.update({ reveal: { id, outcome, entry: null } });
+      this.afterReveal();
+      return;
+    }
+    this.hintedWhileRevealing = false;
+    this.update({ reveal: { id, outcome, entry: null } });
+    this.restoreAt = fallback;
+    this.requestNewest(true);
+  }
+
+  /** One pull for the hints that waited for a settled reveal. */
+  private afterReveal(): void {
+    const hinted = this.hintedWhileRevealing;
+    this.hintedWhileRevealing = false;
+    if (hinted) void this.pullNewer();
+  }
+
+  /**
+   * Fits a revealed window: whole lines from the before side first, as
+   * `trimOldest` drops them, never past the revealed entry's line. Then, if it
+   * still does not fit, from the newest side.
+   */
+  private trimAround(snapshot: ChatStoreSnapshot, beforeCount: number): ChatStoreSnapshot {
+    const { entries } = snapshot;
+    if (entries.length <= this.maxEntries) return snapshot;
+    const least = Math.min(entries.length - this.maxEntries, beforeCount);
+    let cut = least;
+    while (cut > 0 && cut < beforeCount && entries[cut]!.cursor === entries[cut - 1]!.cursor)
+      cut += 1;
+    if (cut > beforeCount) cut = beforeCount;
+    let next = snapshot;
+    if (cut > 0) {
+      const kept = entries.slice(cut);
+      const first = kept[0]!;
+      next = {
+        ...snapshot,
+        entries: kept,
+        older: first.cursor,
+        events:
+          first.at === null ? snapshot.events : snapshot.events.filter((e) => e.at >= first.at!),
+      };
+    }
+    return this.trimNewest(next);
   }
 
   /**

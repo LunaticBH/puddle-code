@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { reducedMotion } from '../../lib/appearance/motion';
-import type { ChatStore, ChatStoreSnapshot } from './state/chat-store';
+import type { ChatRevealState, ChatStore, ChatStoreSnapshot } from './state/chat-store';
 import type { ChatTurn } from './state/turns';
 import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { MessageList } from './MessageList';
@@ -24,11 +24,25 @@ import { ConversationNotes } from './ConversationNotes';
 import { isAtBottom, type ChatAnchor, type InnerAnchor } from './scroll-anchor';
 import { itemCursors, type ChatViewPosition } from './view-state';
 import { createReadingPlace, ownItem } from './reading-place';
+import { RevealHold, revealIsOwn } from './reveal/hold';
+import { revealedItem, shownPlan } from './reveal/item';
+import { markRevealed } from './reveal/mark';
+import { CHAT_REVEAL_LINES, type ChatRevealLineKey } from './reveal/messages';
 
 /** How long scrolling must pause before the reading position is saved. */
 const SAVE_DELAY_MS = 300;
 /** The fade of an arriving item (roadmap 3.7). */
 const FADE_MS = 120;
+/** Where a revealed message's top goes, as a share of the pane's height (M10a). */
+const REVEAL_TOP_FRACTION = 0.25;
+/** The owner's own input, which lets the next scroll release the save hold. */
+const HOLD_INPUTS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+
+/**
+ * A reveal's words, the band's lines and the announcement: the one lookup, so
+ * a view that words them otherwise changes one place.
+ */
+const revealLine = (key: ChatRevealLineKey | 'shown') => CHAT_REVEAL_LINES[key];
 
 /** What the reading surface offers its parent. */
 export interface ChatReaderHandle {
@@ -47,6 +61,12 @@ export interface ChatReaderHandle {
  * is across older pages, trimmed edges and content that grows
  * (`scroll-anchor.ts`), and offers "Latest". It saves that place in the tab's
  * view state and reopens there through the pages around it (`view-state.ts`).
+ *
+ * A reveal (memory and history M10a) opens the window around one entry and
+ * puts its item a quarter of the way down, highlighted. The owner's saved
+ * place is kept: the pane saves it before the window changes, then holds every
+ * save until the owner scrolls or asks for Latest. A reveal that fails keeps
+ * the window and says so in the Latest band.
  */
 export function ChatReader({
   store,
@@ -59,7 +79,10 @@ export function ChatReader({
   paneId,
   readOnly,
   after,
+  paneRef,
   handle,
+  ownReveal,
+  revealFloor,
 }: {
   store: ChatStore | null;
   snapshot: ChatStoreSnapshot;
@@ -79,6 +102,10 @@ export function ChatReader({
   /** The pane's root element. */
   paneRef: RefObject<HTMLElement | null>;
   handle?: Ref<ChatReaderHandle>;
+  /** The reveal this pane's own transcript hook started, else null. */
+  ownReveal: number | null;
+  /** The id of the reveal the store held when this pane took it. None: only `ownReveal` is own. */
+  revealFloor?: number;
 }) {
   // One polite announcement per completed reply and per usage limit (3.7).
   const announced = useRef<ChatAnnounceState | null>(null);
@@ -110,6 +137,20 @@ export function ChatReader({
   const inner = useRef<InnerAnchor | null>(null);
   const [scrolledAway, setScrolledAway] = useState(false);
   const shownItems = useRef<{ generation: number; items: string[] } | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reveals (M10a). `seen` holds the ids this pane has classified, own or
+  // not, `handled` those whose outcome it has acted on.
+  const seen = useRef(new Set<number>());
+  const handled = useRef(new Set<number>());
+  const [line, setLine] = useState<ChatRevealLineKey | null>(null);
+  const clearMark = useRef<(() => void) | null>(null);
+  const hold = useMemo(() => new RevealHold(), []);
+  const holdInput = useRef<AbortController | null>(null);
+  const ownRevealRef = useRef(ownReveal);
+  ownRevealRef.current = ownReveal;
+  const revealFloorRef = useRef(revealFloor);
+  revealFloorRef.current = revealFloor;
 
   const place = useMemo(
     () =>
@@ -119,6 +160,81 @@ export function ChatReader({
       ),
     [viewKey],
   );
+
+  // The owner's input listeners live exactly as long as the save hold.
+  const syncHold = useCallback(() => {
+    if (!hold.active) {
+      holdInput.current?.abort();
+      holdInput.current = null;
+      return;
+    }
+    if (holdInput.current !== null) return;
+    // The pane's root is attached after this reader's first layout effects.
+    const target = paneRef.current ?? scrollerRef.current;
+    if (!target) return;
+    const controller = new AbortController();
+    const input = () => hold.input();
+    for (const type of HOLD_INPUTS)
+      target.addEventListener(type, input, { signal: controller.signal, passive: true });
+    holdInput.current = controller;
+  }, [hold, paneRef]);
+
+  // The store's reveals, heard as the store emits them, while the DOM still
+  // shows the window before the change: the owner's place is saved then. A
+  // reveal already in the store at install is this pane's own when it is
+  // pending, its own hook started it, or it started after the pane took the
+  // store. Any other counts as handled. Declared before the turns effect.
+  useLayoutEffect(() => {
+    if (store === null) return;
+    let last = store.getSnapshot();
+    let pending: number | null = null;
+    const first = last.reveal;
+    if (first !== null && !seen.current.has(first.id)) {
+      seen.current.add(first.id);
+      if (revealIsOwn(first, ownRevealRef.current, revealFloorRef.current)) {
+        // The owner's place is already saved, from this pane's last unmount.
+        hold.mount(first);
+        syncHold();
+        if (first.outcome === 'pending') pending = first.id;
+      } else handled.current.add(first.id);
+    }
+    const settle = (reveal: ChatRevealState, before: ChatStoreSnapshot) => {
+      pending = null;
+      if (reveal.outcome !== 'shown') {
+        hold.settled(reveal);
+        syncHold();
+        return;
+      }
+      // The window is about to change: save the place shown now, once more.
+      if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      if (hold.maySave()) place.save(before.atEnd);
+      hold.shown();
+      syncHold();
+    };
+    return store.subscribe(() => {
+      const before = last;
+      last = store.getSnapshot();
+      const reveal = last.reveal;
+      if (reveal === null) return;
+      if (!seen.current.has(reveal.id)) {
+        seen.current.add(reveal.id);
+        // The next reveal takes the place of the last one's line and highlight.
+        setLine(null);
+        clearMark.current?.();
+        clearMark.current = null;
+        if (reveal.outcome === 'pending') {
+          pending = reveal.id;
+          if (hold.maySave()) place.save();
+          hold.pending();
+          return;
+        }
+        settle(reveal, before);
+        return;
+      }
+      if (pending === reveal.id && reveal.outcome !== 'pending') settle(reveal, before);
+    });
+  }, [store, place, hold, syncHold]);
 
   // Each change of the shown turns. Opening goes to the saved place or the
   // newest message. Later, following stays at the bottom (a newer page can
@@ -151,18 +267,97 @@ export function ChatReader({
     // same render, and the place is read only on the first turns.
   }, [turns, place]);
 
+  // A settled reveal's outcome, once per pane, after the turns effect has
+  // laid out the window it came with.
+  const reveal = snapshot.reveal;
+  useLayoutEffect(() => {
+    if (reveal === null || reveal.outcome === 'pending') return;
+    if (!seen.current.has(reveal.id) || handled.current.has(reveal.id)) return;
+    handled.current.add(reveal.id);
+    clearMark.current?.();
+    clearMark.current = null;
+    if (reveal.outcome === 'cancelled') {
+      setLine(null);
+      return;
+    }
+    if (reveal.outcome !== 'shown') {
+      setLine(reveal.outcome);
+      return;
+    }
+    const scroller = scrollerRef.current;
+    const item = reveal.entry === null ? null : revealedItem(turns, reveal.entry);
+    const plan = shownPlan(item);
+    following.current = plan.following;
+    const offset = scroller === null ? 0 : Math.round(scroller.clientHeight * REVEAL_TOP_FRACTION);
+    const placed =
+      plan.scroll &&
+      item !== null &&
+      place.restore(item.id, cursorsRef.current.get(item.id) ?? '', offset);
+    setScrolledAway(plan.scrolledAway);
+    place.measure();
+    // The revealed item anchors first, so content that settles above it (a
+    // diagram, the Markdown chunk) keeps it where it was put, not the item at
+    // the top of the pane.
+    if (placed) {
+      anchors.current = [
+        { id: item.id, top: offset },
+        ...anchors.current.filter((anchor) => anchor.id !== item.id),
+      ];
+      inner.current = null;
+    }
+    setLine(plan.line);
+    if (item === null || scroller === null) return;
+    const element = scroller.querySelector(ownItem(item.id));
+    if (plan.highlight && element !== null)
+      clearMark.current = markRevealed(element, paneRef.current ?? scroller, {
+        reduced: reducedMotion(),
+      });
+    if (!plan.announce) return;
+    setAnnouncement((current) => ({ text: revealLine('shown'), count: current.count + 1 }));
+    // Focus follows only from inside the scroller, or from a link that went.
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || scroller.contains(focused))
+      scroller.focus({ preventScroll: true });
+  }, [reveal, turns, place, paneRef]);
+
+  // A line goes on the owner's next key or click in the pane (or scroll, below).
+  useEffect(() => {
+    if (line === null) return;
+    const target = paneRef.current ?? scrollerRef.current;
+    if (!target) return;
+    const controller = new AbortController();
+    const drop = () => setLine(null);
+    for (const type of ['keydown', 'pointerdown'])
+      target.addEventListener(type, drop, { signal: controller.signal, passive: true });
+    return () => controller.abort();
+  }, [line, paneRef]);
+
+  // The highlight and the hold's listeners go with the pane.
+  useEffect(
+    () => () => {
+      clearMark.current?.();
+      clearMark.current = null;
+      holdInput.current?.abort();
+      holdInput.current = null;
+    },
+    [],
+  );
+
   useEffect(() => {
     const scroller = scrollerRef.current;
     const content = contentRef.current;
     if (!scroller || !content) return;
-    let saveTimer: ReturnType<typeof setTimeout> | null = null;
     const onScroll = () => {
       if (scroller.clientHeight === 0) return;
       // A scroll the pane made itself (following, keeping anchors, or the
       // browser clamping it as content shrank under it) changes nothing: by
       // the time its event arrives the content may have grown again, and it
-      // would read as the reader leaving the bottom.
-      if (!place.ownScroll()) {
+      // would read as the reader leaving the bottom. Read once per event:
+      // the save hold and a reveal's line hear the same answer.
+      const own = place.ownScroll();
+      if (hold.scroll(own)) syncHold();
+      if (!own) {
+        setLine(null);
         following.current = isAtBottom(scroller);
         setScrolledAway(!following.current);
         // The reader moved: anchor on what is at the reading line now.
@@ -172,10 +367,10 @@ export function ChatReader({
       // later replies trim the oldest entries, never the newest.
       const held = storeRef.current;
       if (following.current && held?.getSnapshot().atEnd) held.setReading('newest');
-      if (saveTimer !== null) clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        saveTimer = null;
-        place.save();
+      if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => {
+        saveTimer.current = null;
+        if (hold.maySave()) place.save();
       }, SAVE_DELAY_MS);
     };
     // Content that grows or shrinks without a new turn: diagrams, fonts, the
@@ -190,22 +385,27 @@ export function ChatReader({
     return () => {
       scroller.removeEventListener('scroll', onScroll);
       observer.disconnect();
-      if (saveTimer !== null) clearTimeout(saveTimer);
+      if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+      saveTimer.current = null;
       // The last measured place, so a switch to the terminal and back, or a
-      // reload, reopens here.
-      place.save();
+      // reload, reopens here. Never a revealed place the owner has not moved from.
+      if (hold.maySave()) place.save();
     };
-  }, [place]);
+  }, [place, hold, syncHold]);
 
   const showsLatest = notice === null && turns.length > 0 && (scrolledAway || !snapshot.atEnd);
 
   // Back to the newest message: "Latest", and after a message was sent.
+  // A pending reveal is cancelled: the owner asked for the newest message.
   const goLatest = useCallback(() => {
+    hold.latest();
+    syncHold();
     following.current = true;
     setScrolledAway(false);
-    if (storeRef.current?.getSnapshot().atEnd ?? true) place.bottom();
+    const held = storeRef.current?.getSnapshot();
+    if (held?.reveal?.outcome !== 'pending' && (held?.atEnd ?? true)) place.bottom();
     else void storeRef.current?.loadNewest();
-  }, [place]);
+  }, [place, hold, syncHold]);
   useImperativeHandle(handle, () => ({ goLatest }), [goLatest]);
 
   return (
@@ -290,26 +490,39 @@ export function ChatReader({
         </div>
         {after}
         {/* Pinned to the bottom of the view, above the composer, while the
-            reader is away from the newest message. It takes no height, so it
-            never moves the list. */}
-        {showsLatest ? (
-          <div className="pointer-events-none sticky bottom-[calc(var(--chat-composer-height,0px)+1rem)] flex h-0 items-start justify-center">
-            <button
-              type="button"
-              data-chat-latest
-              aria-label={CHAT_PANE_TEXT.latestLabel}
-              title={CHAT_PANE_TEXT.latestLabel}
-              onClick={() => {
-                scrollerRef.current?.focus({ preventScroll: true });
-                goLatest();
-              }}
-              // A small island over the list: translucent backing so it stays
-              // legible, a fill change on hover and no border change.
-              className="island-outline pointer-events-auto inline-flex -translate-y-full cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
-            >
-              <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
-              {CHAT_PANE_TEXT.latest}
-            </button>
+            reader is away from the newest message or a reveal has a line. It
+            takes no height, so it never moves the list. */}
+        {showsLatest || line !== null ? (
+          <div className="pointer-events-none sticky bottom-[calc(var(--chat-composer-height,0px)+1rem)] flex h-0 flex-col items-center">
+            <div className="flex -translate-y-full flex-col items-center gap-2">
+              {line !== null ? (
+                <p
+                  role="status"
+                  data-chat-reveal-line={line}
+                  className="pointer-events-auto max-w-sm rounded-xl bg-elevated/85 px-3 py-1.5 text-center text-xs text-fg-muted backdrop-blur-sm"
+                >
+                  {revealLine(line)}
+                </p>
+              ) : null}
+              {showsLatest ? (
+                <button
+                  type="button"
+                  data-chat-latest
+                  aria-label={CHAT_PANE_TEXT.latestLabel}
+                  title={CHAT_PANE_TEXT.latestLabel}
+                  onClick={() => {
+                    scrollerRef.current?.focus({ preventScroll: true });
+                    goLatest();
+                  }}
+                  // A small island over the list: translucent backing so it stays
+                  // legible, a fill change on hover and no border change.
+                  className="island-outline pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
+                >
+                  <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+                  {CHAT_PANE_TEXT.latest}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

@@ -14,6 +14,7 @@ import {
   type ChatStatusHint,
   type TranscriptHintSource,
 } from './state/live';
+import { takePendingChatReveal } from './reveal/pending';
 
 /**
  * `GET /api/sessions/:id/transcript` (28.45) with only the keys the query
@@ -66,6 +67,11 @@ export function acquireChatStore(
   const store = new ChatStore({ fetchPage });
   stores.set(sessionId, { store, users: 1 });
   return store;
+}
+
+/** The store a pane holds for a session, else null. Never acquires one. */
+export function heldChatStore(sessionId: string): ChatStore | null {
+  return stores.get(sessionId)?.store ?? null;
 }
 
 export function releaseChatStore(sessionId: string): void {
@@ -151,24 +157,45 @@ const emptySnapshot = () => EMPTY_CHAT_SNAPSHOT;
  * With `restoreCursor` (C15) a store that has loaded nothing yet opens at that
  * saved line instead of the newest page. A store another pane already loaded
  * keeps its window. Read once, when the store is acquired.
+ *
+ * A reveal waiting for this session (memory and history M10a) is taken here,
+ * after the saved cursor is read: the store reveals it instead, falling back
+ * to the saved line when the reveal fails. `revealId` is that reveal's id, and
+ * `revealFloor` the id of the reveal the store held when this pane took it, so
+ * the pane can tell its own reveals from older ones. Both are set with the
+ * store, in one render.
  */
 export function useChatTranscript(
   session: Pick<Session, 'id' | 'status' | 'last_activity_at' | 'agent_session_ref'> | null,
   hints: TranscriptHintSource | null = null,
   restoreCursor: string | null = null,
-): { snapshot: ChatStoreSnapshot; store: ChatStore | null } {
+): {
+  snapshot: ChatStoreSnapshot;
+  store: ChatStore | null;
+  revealId: number | null;
+  revealFloor: number;
+} {
   const id = session?.id ?? null;
-  const [store, setStore] = useState<ChatStore | null>(null);
+  const [held, setHeld] = useState<{
+    store: ChatStore;
+    revealId: number | null;
+    revealFloor: number;
+  } | null>(null);
+  const store = held?.store ?? null;
   const restore = useRef(restoreCursor);
   restore.current = restoreCursor;
   useEffect(() => {
     if (id === null) return;
-    const held = acquireChatStore(id);
-    setStore(held);
+    const acquired = acquireChatStore(id);
     const cursor = restore.current;
-    void (cursor !== null ? held.ensureRestored(cursor) : held.ensureLoaded());
+    const revealFloor = acquired.getSnapshot().reveal?.id ?? 0;
+    const reveal = takePendingChatReveal(id);
+    let revealId: number | null = null;
+    if (reveal !== null) revealId = acquired.revealAt(reveal, { fallback: cursor });
+    else void (cursor !== null ? acquired.ensureRestored(cursor) : acquired.ensureLoaded());
+    setHeld({ store: acquired, revealId, revealFloor });
     return () => {
-      setStore(null);
+      setHeld(null);
       releaseChatStore(id);
     };
   }, [id]);
@@ -200,5 +227,10 @@ export function useChatTranscript(
     if (pullsOnStatusChange(previous, next, hints !== null && following)) void store.pullNewer();
   }, [store, status, activity, ref, hints, following]);
 
-  return { snapshot, store };
+  return {
+    snapshot,
+    store,
+    revealId: held?.revealId ?? null,
+    revealFloor: held?.revealFloor ?? 0,
+  };
 }

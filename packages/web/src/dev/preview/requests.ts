@@ -18,6 +18,12 @@ import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
 import { pastChats } from './past-chats';
+import {
+  chatRevealSessions,
+  chatRevealTranscript,
+  keepChatRevealState,
+  restoreChatRevealState,
+} from './chat-reveal';
 
 const json = (value: unknown) => Response.json(value);
 const unavailable = () =>
@@ -93,7 +99,11 @@ export async function previewRequest(
     return json(settings);
   }
   if (route === `/api/profiles/${profile.id}/state` && ['GET', 'PUT'].includes(method)) {
-    if (method === 'PUT') Object.assign(state, patch);
+    restoreChatRevealState(state);
+    if (method === 'PUT') {
+      Object.assign(state, patch);
+      keepChatRevealState(state);
+    }
     return json(state);
   }
   if (route === '/api/config' && ['GET', 'PATCH'].includes(method)) {
@@ -128,6 +138,8 @@ export async function previewRequest(
   if (method !== 'GET') return unavailable();
   const transcript = /^\/api\/sessions\/([^/]+)\/transcript$/.exec(route);
   if (transcript) {
+    const revealed = await chatRevealTranscript(transcript[1]!, url.searchParams);
+    if (revealed) return revealed;
     if (transcript[1] === chatSession.id)
       return previewTranscriptReply(previewConversation, url.searchParams);
     return Response.json(
@@ -163,7 +175,11 @@ export async function previewRequest(
     case `/api/projects/${project.id}`:
       return json({
         project,
-        sessions: [...sessions, ...shutdownSessions().filter((s) => s.project_id === project.id)],
+        sessions: [
+          ...sessions,
+          ...shutdownSessions().filter((s) => s.project_id === project.id),
+          ...chatRevealSessions(),
+        ],
       });
     case '/api/repos':
       return json([repo]);
@@ -179,7 +195,9 @@ export async function previewRequest(
     case '/api/sessions': {
       const scope = url.searchParams.get('project');
       return json(
-        [...sessions, ...shutdownSessions()].filter((s) => !scope || s.project_id === scope),
+        [...sessions, ...shutdownSessions(), ...chatRevealSessions()].filter(
+          (s) => !scope || s.project_id === scope,
+        ),
       );
     }
     case '/api/accounts':

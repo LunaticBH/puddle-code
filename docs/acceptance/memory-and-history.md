@@ -675,8 +675,64 @@ Gates:
 
 Not tested: the review fixes were not run against real transcripts or a real export, through a running `puddled`, or in the browser (no UI calls the route until M11). The windowed probe was measured only on the scale script's synthetic words, whose rows are spread evenly over rowids.
 
+### M10a (2026-12-17)
+
+The chat's reading surface moved out of the pane, and the chat reveal. Web only. No wire change, no migration, no new dependency: application protocol 28.80, runtime protocol 1.3. Nothing in the app starts a reveal yet. M10c's links, M10e's terminal links and M11's search hits will, by navigating with `chatReveal` router state. The browser check starts it through the preview-only hook `__previewChatReveal`.
+
+The move, `d62504d7`, changes no behaviour and no DOM attribute, class or text: `chat/ChatReader.tsx` holds the scroller, the reader's place, Earlier, Show newer, Latest and the announcements, and `chat/reading-place.ts` the place object. The four checks the brief names, headless in WSL against the UI preview, before (`46637de8`) and after (`d62504d7`):
+
+- `chat-scroll.mjs`, `chat-render.mjs` and `chat-live.mjs` passed on both trees.
+- `vitest run test/chat` (web): 35 files, 410 passed on both trees.
+- On `d62504d7` every other kept check that opens a chat passed too: `chat-toggle`, `chat-guard`, `chat-composer`, `chat-window`, `chat-markers`, `chat-activity`, `chat-activity-grow`, `chat-code`, `chat-states`, `chat-subagent`, `chat-frames`, `chat-phone`, `chat-prompt`, `chat-attach`, `chat-settings` and `past-chats-archive`.
+
+What shipped after the move, in `packages/web/src/features/chat/` unless named:
+
+- `ChatStore.revealAt(cursor, { fallback })`, returning the reveal's id, `ChatStore.reset()` (which `state/live.ts` calls for a transcript reset in place of `loadNewest`), and the snapshot field `reveal: { id, outcome, entry } | null` (`ChatRevealOutcome`, `ChatRevealState`).
+- `reveal/state.ts`: `ChatReveal`, `ChatRevealTarget`, `readChatReveal`, `clearChatRevealState`, `chatRevealAction` (`ChatRevealActionInput`, `ChatRevealAction`). `reveal/pending.ts`: `requestChatReveal(session, cursor, key)`, `takePendingChatReveal`, `clearPendingChatReveal`. The key, the history entry's location key, is this package's addition to the contract's name, so a pending reveal goes with its history entry. No later package calls the function. `queries.ts` gains `heldChatStore`, and `useChatTranscript` returns `revealId` and `revealFloor`.
+- `reveal/hold.ts`: `RevealHold` and `revealIsOwn`. `reveal/item.ts`: `revealedItem`, `shownPlan` (`ChatShownPlan`). `reveal/mark.ts`: `markRevealed`, `REVEALED_ATTRIBUTE`, `RevealedElement`. `reveal/messages.ts`: `CHAT_REVEAL_LINES`, `ChatRevealLineKey`.
+- `ChatReader` takes `ownReveal` and the optional `revealFloor`, and its handle offers `goLatest` (`ChatReaderHandle`). The line is `data-chat-reveal-line` in the Latest band, the highlight `data-chat-revealed` (`fade` or `static`) with its rules in `chat.css`.
+- `workspace/tabs/use-workspace-tabs.ts` consumes the router state (`WorkspaceRevealInputs`, passed by `Workspace.tsx`), and `mobile/use-phone-view.ts` gains `setPhoneViewChoice`. `past-chats/archive/ArchivedChat.tsx` highlights the message its `archiveReveal` named.
+- The preview: `dev/preview/chat-reveal.ts` (the scenario `sessionStorage['puddle-preview-chat-reveal']`, `PREVIEW_ARCHIVED_SESSION` with `agent_session_ref` `preview-archived`, `PREVIEW_REVEAL_CURSOR`, the `stale`, `busy`, `pending` and `rebranch` cursors, and the saved UI state kept across a reload under the scenario) and `dev/preview/navigation.tsx` (`PreviewNavigation`, `globalThis.__previewChatReveal`), rendered by `App.tsx` only in the preview's mode.
+
+Unit tests, and how each failed first. The new and extended files were run against the code of `d62504d7`:
+
+- `test/chat/chat-store.test.ts`, 22 new tests under "chat store reveal (M10a)": every rule of the brief's section 4, among them the reveal started on an idle store, a held window and during a newest load, a restore, a newer pull, an older page and a scheduled retry, a reset that waits and a `loadNewest` that cancels, the fallback taken from a replaced reveal, the `before` side trimmed first and one emit for the window with `shown`. 21 failed with `chat.revealAt is not a function` and the first with `expected undefined to be null` (the snapshot had no `reveal`).
+- `test/chat/live.test.ts` "hands a reset to the store as a reset, never as the owner asking for the newest page" failed with `The property "reset" is not defined on the object`.
+- `test/chat/reveal/state.test.ts` (9), `pending.test.ts` (4), `hold.test.ts` (12), `mark.test.ts` (5) and `item.test.ts` (4) failed first because their modules did not exist. `item.test.ts`'s `shownPlan` row for no item is the only proof of a `shown` reveal whose entry has no item (D1): the preview has no entry the chat builds no item from.
+
+Browser check `test/dev/chat-reveal.mjs`, new, in `test:preview` after `chat-settings.mjs`, headless in WSL. Every case passed:
+
+- An open pane at a place in the middle, with the page answered at once and held, the owner scrolling while it is held. The saved place was the owner's one second later, and a reload opened there.
+- A pane that mounts on a reveal, from no tab and from a tab in terminal view, held and at once.
+- The tab switched to its terminal and back after a reveal, Latest after a reveal then the terminal and back, and a taller viewport after a reveal near the end.
+- Two reveals before any owner scroll, the second shown and the second stale.
+- The version read held from an init script: no tab while held, then one tab in chat view. Rejected: the toast reads "This chat could not be opened at that message."
+- The `rebranch`, `busy` and `stale` lines in both themes, each going on a scroll, a key and a click, and none after a remount. A held reveal then Latest.
+- The highlight fading, and under reduced motion staying until a key, a click or a wheel.
+- Focus moving to the scroller from inside it, and staying in the composer with its text.
+- The archived session at the entry with no composer, a terminal session with the terminal toast, and the narrow layout at 390 by 844 in both themes.
+- `/api/sessions` and `/api/projects/<id>` held from an init script. This proves the wait through `restored`. The not-listed row of `chatRevealAction` is proved by the unit test.
+- A host window with the synthetic bridge of `window-archive-reload.mjs`: its push asked the bridge once, its clear asked nothing and no toast showed.
+- The archive viewer highlighting message 4,200, and nothing past the end.
+- The cross-project case was not run: the preview serves one project and lists no second one through its project routes. The unit test covers it.
+
+Long tasks: in the preview, which runs React's development build, the router push alone makes one task of 71 to 98 ms (or none over 50 ms) whether the reveal is the pane's or not. The reveal's own work, publishing `pending` in the same frame, adds to that same task: medians of three in turn were 77 ms for the push alone and 102 ms from the hook call to the highlight. The window the reveal then renders makes no long task. The check asserts the reveal adds under 50 ms (roadmap Deviations, 2026-12-17). The production build was not measured.
+
+Screenshots, light and dark at 1440 px and the narrow layout at 390 px, in `.reconcile/shots/M10a/`, were looked at: the highlight tints the user bubble "Sample question 5" over its own fill and paints a rounded band behind the prose "Sample answer 5." at a quarter of the pane, the three lines read in full above Latest with a translucent backing and no border, and the phone shows the chat with the revealed bubble tinted.
+
+Gates, on the tree of the reveal commit:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The whole web project: 246 files, 245 passed, one failed, with 2,047 tests passed and one failed, the known `ports/forward-link.test.ts` failure. Every importer of a changed module is a web test inside that run.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The whole web project: 246 files, 245 passed, 2,047 tests passed, one failed, the same `ports/forward-link.test.ts`.
+- The production web build, searched on both systems, holds no `__previewChatReveal`, `puddle-preview-chat-reveal` or `PreviewNavigation`.
+- Headless in WSL, every script `test:preview` lists: `chat-reveal.mjs`, every `chat-*.mjs`, `past-chats-archive.mjs`, `inline-math`, `ripple-boundary`, `terminal/divider-resize`, `tex-highlighting`, `host-peek`, `workspace-compilation`, `eager-compilation`, `workspace-transitions`, `native-conversations`, `session-limit`, `migration-preflight`, `profile-usage`, `changes/restore`, `perf-focus`, `perf-dialogs`, `shutdown` and, last, `perf-popups` pass. `browser`, `pane-drag`, `dirty-peek`, `tabs/close/close`, `tabs/close/duplicates`, `editor-save-conflict`, `appearance-motion`, `ui-quality`, `single-pane`, `file-editor-settings`, `rail-focus`, `host-appearance`, `header-menus`, `host-picker`, `workspace-motion`, `workspace-actions` and `explorer-actions` time out waiting for a Close button the preview no longer shows, `ripple`, `ripple-seam`, `ripple-styles`, `ripple-agents` and `ripple-mobile` write to `/private/tmp`, which Linux has not, and `ripple-fit`, `ripple-interactions`, `ripple-input` and `profile-parity` fail an assertion. Each of these was run on `46637de8` too and failed there the same way.
+- `test:windows:headless`, each case alone (the whole command stops at its first case): `archive-reload` and `browser-workspace` pass. The eleven `window-transfer.mjs` cases time out on the release notes' Close button, and `browser-layouts`, `browser-drag` and `browser-components` fail. All fourteen fail the same way on `46637de8`.
+
+Not tested: a reveal into a session another desktop window shows is lost until M10d (it opens there with no reveal and no line). A reveal that settles `shown` while the pane finds no item for its entry is accepted with a defined state: the `failed` line, Latest offered, the store's window around that message and the hold kept. It is rare, because for a session chat the search index holds only entries the chat view builds items from (the text of user and assistant messages and the names of commands, from the same transcript entries), and artifact rows come only from archive chats, which never reach this pane. The saved place stays safe because the hold is kept. No reveal ran against a running daemon or a real transcript, in Electron, or in the production build. The web end-to-end fixtures that import `Workspace.tsx` (`e2e/fixtures/desktop-notifications.tsx`, run by `test:mobile`) were not run.
+
 ## Not tested
 
+- M10a's chat reveal ran only in the UI preview's development build, never against a running `puddled`, a real transcript, Electron or the production build. A reveal into a session another desktop window shows is lost until M10d.
 - M9b's resolve and conversation page have never run on real transcripts, a real export, or through a running `puddled`. No UI calls them (M10, M11).
 - A resolve's 10 s priority bound was tested with a manual clock, not a real wait over a large transcript. Its loop delay was checked with a held catch-up, not on a full-size index.
 - A symbolic link in a conversation page's place was tested on Linux only.

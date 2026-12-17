@@ -195,12 +195,16 @@ export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string) {
       ownTop = null;
       return own;
     },
-    /** Saves the reading position in the tab's view state. */
-    save() {
+    /**
+     * Saves the reading position in the tab's view state. `atEnd` is the
+     * window's when the DOM still shows an earlier snapshot than the store's
+     * (a reveal about to replace it, memory and history M10a).
+     */
+    save(atEnd?: boolean) {
       if (!opened.current) return;
       const held = storeRef.current?.getSnapshot();
       const position = chatPositionOf({
-        atBottom: following.current && (held?.atEnd ?? true),
+        atBottom: following.current && (atEnd ?? held?.atEnd ?? true),
         anchors: anchors.current,
         cursors: cursorsRef.current,
       });
