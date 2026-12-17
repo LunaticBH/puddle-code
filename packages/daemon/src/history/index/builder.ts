@@ -41,6 +41,7 @@ import {
   type indexCatchUpOutputSchema,
 } from '../worker/tasks/index-contracts.js';
 import { chatSourcePage, indexAccounts, type IndexCatalogueDeps } from './catalogue.js';
+import type { IndexAccount } from '../worker/tasks/index-contracts.js';
 
 /** How long a window stays open after the last demand (D5). */
 export const INDEX_WINDOW_MS = 120_000;
@@ -54,6 +55,28 @@ export const INDEX_RECENT_MS = 24 * 60 * 60 * 1000;
  * and a line written a few seconds before a search is still found by it.
  */
 export const INDEX_REPASS_MS = 10_000;
+
+/**
+ * Priorities (M9b) one window holds waiting at once. The resolver's own
+ * admission keeps far fewer: this only bounds a caller that has none.
+ */
+export const INDEX_PRIORITY_WAITING = 8;
+
+/**
+ * What a priority came to. `caught_up`: the source was read to its end.
+ * `not_a_source`: the source rules or the catch-up refused it. `not_done`: no
+ * window, the window ended, a full index or low storage, its time ran out or
+ * its caller went away: it may pass shortly. `unavailable`: the catch-up met
+ * a passing fault, a missing transcript or nothing to do, and trying again at
+ * once will not help.
+ */
+export type PriorityWord = 'caught_up' | 'not_a_source' | 'not_done' | 'unavailable';
+
+interface Priority {
+  chat: number;
+  settled: boolean;
+  settle(word: PriorityWord): void;
+}
 
 /** Why the index is not building. `caught_up` is the good one. */
 export type IndexStopReason =
@@ -129,6 +152,17 @@ export class IndexBuilder {
   private waiting = 0;
   private parked = 0;
   private stopped: IndexStopReason | null = null;
+  /** Priorities waiting to be served, oldest first (M9b). */
+  private readonly priorities: Priority[] = [];
+  /** The priority being served, so a window's end can answer it. */
+  private serving: Priority | null = null;
+  /**
+   * The running pass's sweep and accounts, from the moment it takes them until
+   * the reply of its last chat source page settled. A priority's source page
+   * inside that span uses them: a fresher sweep would get the source marked
+   * gone by that last page, and fresher accounts would flip the recorded ones.
+   */
+  private passScope: { sweep: number; accounts: IndexAccount[] } | null = null;
   /** A demand came while the window was closing: the service opens a new one. */
   reopen = false;
 
@@ -174,11 +208,48 @@ export class IndexBuilder {
     this.deadline = at + INDEX_WINDOW_MS;
     if (this.timer === null) this.arm(INDEX_WINDOW_MS);
     const due = now || at - this.passStarted >= INDEX_REPASS_MS;
-    if (this.loop) {
-      if (due) this.again = true;
-      return;
-    }
-    if (due) this.start();
+    if (due) this.kick(true);
+  }
+
+  /**
+   * Catches the chat source of catalogue conversation `chat` up ahead of the
+   * rest (M9b). Within a pass it is served before the pass's next slice, at
+   * most one before each, so the pass still moves. With no pass running it
+   * runs as a small loop of its own. Resolves within `timeoutMs` or the
+   * signal's abort, leaving no timer, listener or entry. Never throws.
+   */
+  prioritise(chat: number, timeoutMs: number, signal?: AbortSignal): Promise<PriorityWord> {
+    if (
+      this.closing !== null ||
+      signal?.aborted === true ||
+      this.priorities.length >= INDEX_PRIORITY_WAITING
+    )
+      return Promise.resolve('not_done');
+    return new Promise<PriorityWord>((resolve) => {
+      const timer = this.deps.clock.setTimeout(() => entry.settle('not_done'), timeoutMs);
+      const abort = () => entry.settle('not_done');
+      const entry: Priority = {
+        chat,
+        settled: false,
+        settle: (word) => {
+          if (entry.settled) return;
+          entry.settled = true;
+          this.deps.clock.clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
+          const at = this.priorities.indexOf(entry);
+          if (at >= 0) this.priorities.splice(at, 1);
+          resolve(word);
+        },
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      this.priorities.push(entry);
+      this.kick(false);
+    });
+  }
+
+  /** Priorities waiting or being served. Counts only, for tests. */
+  get prioritiesHeld(): number {
+    return this.priorities.length + (this.serving && !this.serving.settled ? 1 : 0);
   }
 
   /**
@@ -194,6 +265,9 @@ export class IndexBuilder {
     }
     this.closing = reason;
     this.clearTimer();
+    // No priority is served while the window closes: every one is answered now.
+    for (const waiting of [...this.priorities]) waiting.settle('not_done');
+    this.serving?.settle('not_done');
     const current = this.current;
     if (current && (reason !== 'window_closed' || !current.started)) current.abort.abort();
     this.ending = this.finish(reason);
@@ -230,22 +304,40 @@ export class IndexBuilder {
     this.timer = null;
   }
 
-  private start(): void {
-    const run = async () => {
-      do {
+  /**
+   * Runs the window's loop, or asks the running one for another pass. The loop
+   * runs passes while one is asked for, then serves the priorities a pass left
+   * waiting, one small loop each. A small loop touches neither `passStarted`
+   * nor `stopped`, and a pass a demand asked for meanwhile runs after it.
+   */
+  private kick(pass: boolean): void {
+    if (pass) this.again = true;
+    if (this.loop || this.closing !== null) return;
+    if (!this.again && this.priorities.length === 0) return;
+    this.loop = this.drive().finally(() => {
+      this.loop = null;
+    });
+  }
+
+  private async drive(): Promise<void> {
+    while (this.closing === null) {
+      if (this.again) {
         this.again = false;
         this.passStarted = this.deps.clock.now();
-        const stopped = await this.pass();
-        if (stopped !== null) this.stopped = stopped;
-      } while (this.again && this.closing === null);
-    };
-    this.loop = run()
-      .catch(() => {
-        if (this.closing === null) this.stopped = 'unavailable';
-      })
-      .finally(() => {
-        this.loop = null;
-      });
+        try {
+          const stopped = await this.pass();
+          if (stopped !== null) this.stopped = stopped;
+        } catch {
+          if (this.closing === null) this.stopped = 'unavailable';
+          // A failed pass is not run again on its own: the next demand starts one.
+          this.again = false;
+        }
+        continue;
+      }
+      const next = this.priorities.shift();
+      if (!next) return;
+      await this.servePriority(next, true);
+    }
   }
 
   private async finish(reason: IndexStopReason): Promise<void> {
@@ -266,11 +358,21 @@ export class IndexBuilder {
     }
   }
 
-  /** One request to the worker. Null when the window is closing or the request failed. */
+  /**
+   * One request to the worker. Null when the window is closing or the request
+   * failed. A pass's slice first serves at most one waiting priority (M9b), so
+   * a priority goes ahead of the pass's next slice and the pass still gets one
+   * between two. A priority's own slices (`own`) never serve another.
+   */
   private async slice<I, O, P>(
     contract: HistoryTaskContract<I, O, P>,
     input: I,
+    own = false,
   ): Promise<O | null> {
+    if (!own && this.closing === null) {
+      const next = this.priorities.shift();
+      if (next) await this.servePriority(next, false);
+    }
     if (this.closing !== null) return null;
     const current = { abort: new AbortController(), started: false };
     this.current = current;
@@ -296,7 +398,7 @@ export class IndexBuilder {
     }
   }
 
-  private async catchUp(request: { chat?: number }): Promise<CatchUpReply | null> {
+  private async catchUp(request: { chat?: number }, own = false): Promise<CatchUpReply | null> {
     const task = this.deps.catchUp;
     const input = {
       profilesDir: this.deps.profilesDir,
@@ -305,7 +407,7 @@ export class IndexBuilder {
       ...request,
       ...(task?.input ?? {}),
     } as CatchUpRequest;
-    const reply = await this.slice(task?.contract ?? indexCatchUpContract, input);
+    const reply = await this.slice(task?.contract ?? indexCatchUpContract, input, own);
     if (reply && reply.state === 'ready') {
       this.known = reply.known;
       this.waiting = reply.waiting;
@@ -319,6 +421,64 @@ export class IndexBuilder {
     return reply;
   }
 
+  /**
+   * Serves one priority to its end, its time or its caller's abort: one chat
+   * source page naming that conversation alone, under the source rules, sent
+   * with `last: false` and no `recheck`, then catch-ups of that chat. `open`
+   * first sends an open slice, for a small loop outside a pass. After the entry
+   * settled (its time, an abort, the window's end) nothing more is sent for it:
+   * the slice in flight finishes. Never throws.
+   */
+  private async servePriority(entry: Priority, open: boolean): Promise<void> {
+    if (entry.settled) return;
+    this.serving = entry;
+    try {
+      entry.settle(await this.runPriority(entry, open));
+    } catch {
+      entry.settle('not_done');
+    } finally {
+      if (this.serving === entry) this.serving = null;
+    }
+  }
+
+  private async runPriority(entry: Priority, open: boolean): Promise<PriorityWord> {
+    const { profilesDir, catalogue } = this.deps;
+    const profile = this.profile;
+    const base = { profilesDir, profile };
+    // On the daemon's thread, from the catalogue alone: the source rules apply.
+    const page = chatSourcePage(catalogue, profile, entry.chat - 1, 1);
+    if (page.sources.length !== 1 || page.sources[0]!.id !== entry.chat) return 'not_a_source';
+    const live = () => !entry.settled && this.closing === null;
+    if (open) {
+      const opened = await this.slice(indexOpenContract, base, true);
+      if (!opened || opened.state !== 'ready') return 'not_done';
+    }
+    if (!live()) return 'not_done';
+    const scope = this.passScope ?? {
+      sweep: this.deps.sweep(),
+      accounts: indexAccounts(catalogue, profile),
+    };
+    const recorded = await this.slice(
+      indexChatSourcesContract,
+      { ...base, sweep: scope.sweep, accounts: scope.accounts, sources: page.sources, last: false },
+      true,
+    );
+    if (!recorded || recorded.state !== 'ready') return 'not_done';
+    for (;;) {
+      if (!live()) return 'not_done';
+      const reply = await this.catchUp({ chat: entry.chat }, true);
+      if (!reply || reply.state !== 'ready') return 'not_done';
+      if (reply.outcome === 'indexed' || reply.outcome === 'reset') {
+        if (!reply.more) return 'caught_up';
+        continue;
+      }
+      if (reply.outcome === 'refused') return 'not_a_source';
+      // Deferred, missing, removed or nothing to do: stop at the first, so a
+      // resolve never drives a source towards being set aside.
+      return 'unavailable';
+    }
+  }
+
   /** One pass. The reason it stopped, or null when the window cut it. */
   private async pass(): Promise<IndexStopReason | null> {
     const { profilesDir, catalogue, clock } = this.deps;
@@ -328,27 +488,33 @@ export class IndexBuilder {
     if (!open) return null;
     if (open.state !== 'ready') return stopFor(open.state);
 
-    // The catalogue's chat sources, read here a page at a time.
+    // The catalogue's chat sources, read here a page at a time. A priority
+    // served meanwhile uses this sweep and these accounts (`passScope`).
     const accounts = indexAccounts(catalogue, profile);
     const sweep = this.deps.sweep();
-    for (let after = 0; ;) {
-      if (this.closing !== null) return null;
-      const page = chatSourcePage(catalogue, profile, after);
-      const last = page.next === null;
-      if (page.sources.length > 0 || last) {
-        const reply = await this.slice(indexChatSourcesContract, {
-          ...base,
-          sweep,
-          accounts,
-          sources: page.sources,
-          last,
-          recheck: this.deps.recheck,
-        });
-        if (!reply) return null;
-        if (reply.state !== 'ready') return stopFor(reply.state);
+    this.passScope = { sweep, accounts };
+    try {
+      for (let after = 0; ;) {
+        if (this.closing !== null) return null;
+        const page = chatSourcePage(catalogue, profile, after);
+        const last = page.next === null;
+        if (page.sources.length > 0 || last) {
+          const reply = await this.slice(indexChatSourcesContract, {
+            ...base,
+            sweep,
+            accounts,
+            sources: page.sources,
+            last,
+            recheck: this.deps.recheck,
+          });
+          if (!reply) return null;
+          if (reply.state !== 'ready') return stopFor(reply.state);
+        }
+        if (last) break;
+        after = page.next!;
       }
-      if (last) break;
-      after = page.next!;
+    } finally {
+      this.passScope = null;
     }
 
     // The recent placements' transcripts first: the catalogue may lag behind them.

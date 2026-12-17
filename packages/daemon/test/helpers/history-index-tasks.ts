@@ -217,6 +217,7 @@ export const testIndexQueryContract = defineContract({
             state: z.string(),
             dirty: z.number(),
             position: z.number(),
+            tries: z.number(),
           })
           .strict(),
       ),
@@ -337,7 +338,7 @@ const testIndexQueryTask = defineTask({
       : null;
     const sources = db
       .prepare(
-        `SELECT id, kind, key, title, updated, state, dirty, position FROM sources ORDER BY id`,
+        `SELECT id, kind, key, title, updated, state, dirty, position, tries FROM sources ORDER BY id`,
       )
       .all() as z.infer<typeof testIndexQueryContract.output>['sources'];
     const fts = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'message_text'`).get() as {

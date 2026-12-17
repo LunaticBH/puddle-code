@@ -6,16 +6,19 @@
  * Every transcript here is synthetic.
  */
 import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { getEventListeners } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHAT_TRANSCRIPT_AGENTS } from '../../../src/agents/chat-transcripts.js';
 import type { ConversationIndexRow } from '../../../src/db/stores/conversations.js';
 import { profileDeletionHistory } from '../../../src/history/deletion.js';
 import {
+  INDEX_PRIORITY_WAITING,
   INDEX_RECENT_PLACEMENTS,
   INDEX_WINDOW_MS,
   type IndexClock,
 } from '../../../src/history/index/builder.js';
+import { INDEX_SOURCE_PAGE } from '../../../src/history/worker/tasks/index-contracts.js';
 import { HistoryIndexService } from '../../../src/history/index/service.js';
 import { HistorySearch } from '../../../src/history/search-service.js';
 import type { HistoryTaskContract } from '../../../src/history/worker/contract.js';
@@ -87,6 +90,8 @@ interface Setup {
    * does: never the folder, so a test sees what the row guard alone protects.
    */
   profileRows: Set<string>;
+  /** The profile's accounts the catalogue lists. A test may add one mid-pass. */
+  accounts: Array<{ id: number; agent_type: string; config_dir: string }>;
   /** Writes a transcript and its catalogue row. Returns the transcript's path. */
   add(n: number, builder?: ClaudeTranscriptBuilder, title?: string): Promise<string>;
   ref(n: number): string;
@@ -115,6 +120,7 @@ function setup(
   const rows: ConversationIndexRow[] = [];
   const recent: number[] = [];
   const profileRows = new Set([w.profile]);
+  const accounts = [{ id: 1, agent_type: AGENT, config_dir: w.configDir }];
   const base: Workers = {
     run: <I, O, P>(
       profile: string,
@@ -141,8 +147,7 @@ function setup(
             profile === w.profile ? rows.filter((row) => row.id > after).slice(0, limit) : [],
         },
         accounts: {
-          list: (profile) =>
-            profile === w.profile ? [{ id: 1, agent_type: AGENT, config_dir: w.configDir }] : [],
+          list: (profile) => (profile === w.profile ? [...accounts] : []),
         },
         hasTranscript: (agent) => CHAT_TRANSCRIPT_AGENTS.includes(agent),
         home: join(w.top, 'home'),
@@ -175,6 +180,7 @@ function setup(
     rows,
     recent,
     profileRows,
+    accounts,
     ref: refFor,
     async add(n, builder, title) {
       const ref = refFor(n);
@@ -692,6 +698,410 @@ describe('coverage and demand (M9a)', () => {
     expect(s.listeners.size).toBe(0);
     expect(s.events.length).toBeGreaterThanOrEqual(1_000);
     expect(s.service.inspect()).toEqual({ windows: 0, last: 1, ending: 0, sent: 1 });
+  });
+});
+
+/**
+ * A service on a stand-in worker for priorities (M9b): every request is
+ * recorded with its input, a test scripts the replies of the catch-ups that
+ * name a `chat`, the pass has `passLeft` indexed slices before it is caught up,
+ * and `hold(name)` makes the next request of that name wait until released.
+ */
+function priorityStandIn(ids: number[] = [1, 2, 3]) {
+  const clock = indexClock();
+  const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const holds = new Map<string, { promise: Promise<void>; reached: boolean }>();
+  const script = {
+    chat: [] as Array<Record<string, unknown>>,
+    passLeft: 0,
+    sources: null as Record<string, unknown> | null,
+  };
+  const rows: ConversationIndexRow[] = ids.map((id) => ({
+    id,
+    agent_type: AGENT,
+    agent_session_ref: refFor(id),
+    native_cwd: join(process.platform === 'win32' ? 'C:\\work' : '/work', 'project'),
+    native_title: null,
+    preferred_account_id: 1,
+    native_updated_at: '2026-01-01T00:00:00.000Z',
+  }));
+  const accounts = [{ id: 1, agent_type: AGENT, config_dir: '/unused/one' }];
+  const service = new HistoryIndexService({
+    profilesDir: '/unused',
+    workers: {
+      run: async (_profile, contract, input, options) => {
+        sent.push({ name: contract.name, input: input as Record<string, unknown> });
+        options?.onStart?.();
+        const held = holds.get(contract.name);
+        if (held && !held.reached) {
+          held.reached = true;
+          await held.promise;
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+        const request = input as { chat?: number };
+        switch (contract.name) {
+          case 'history-index-open':
+            return { state: 'ready', rebuilt: null } as never;
+          case 'history-index-chat-sources':
+            return (script.sources ?? {
+              state: 'ready',
+              added: 0,
+              changed: 0,
+              removed: 0,
+            }) as never;
+          case 'history-index-archive-sources':
+            return {
+              state: 'ready',
+              added: 0,
+              changed: 0,
+              reindex: 0,
+              removed: 0,
+              next: null,
+            } as never;
+          case 'history-index-catch-up':
+            if (request.chat !== undefined)
+              return catchUpReply({ outcome: 'indexed', ...(script.chat.shift() ?? {}) }) as never;
+            if (script.passLeft > 0) {
+              script.passLeft -= 1;
+              return catchUpReply({ outcome: 'indexed', waiting: 1, known: 3 }) as never;
+            }
+            return catchUpReply({ known: 3 }) as never;
+          default:
+            return { closed: true } as never;
+        }
+      },
+      idle: () => true,
+      release: async () => {},
+      releaseWhenIdle: async () => {},
+      drainProfile: async () => {},
+    },
+    catalogue: {
+      conversations: {
+        indexPage: (_profile, after, limit) => rows.filter((row) => row.id > after).slice(0, limit),
+      },
+      accounts: { list: () => [...accounts] },
+      hasTranscript: (agent) => agent === AGENT,
+      home: '/home',
+      daemonCwd: '/cwd',
+      profilesDir: '/unused',
+    },
+    recent: () => [],
+    profileExists: (id) => id === '0123456789',
+    clock,
+  });
+  cleanups.push(() => service.close());
+  return {
+    clock,
+    service,
+    sent,
+    script,
+    rows,
+    accounts,
+    /** Holds the next request named `name` until the returned release. */
+    hold(name: string): () => void {
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => (release = resolve));
+      holds.set(name, { promise, reached: false });
+      return release;
+    },
+    reached: (name: string) => holds.get(name)?.reached === true,
+    /** What was sent from `from` on, as names with the chat or source ids they named. */
+    names(from = 0): string[] {
+      return sent.slice(from).map(({ name, input }) => {
+        const short = name.replace('history-index-', '');
+        if (name === 'history-index-catch-up')
+          return input.chat === undefined ? short : `${short}:${String(input.chat)}`;
+        if (name === 'history-index-chat-sources') {
+          const sources = (input.sources as Array<{ id: number }>).map((s) => s.id).join(',');
+          return input.last === true ? `${short}:last` : `${short}:[${sources}]`;
+        }
+        return short;
+      });
+    },
+  };
+}
+
+describe('one source first (M9b)', () => {
+  const P = '0123456789';
+
+  it('serves a priority ahead of the pass next slice, and the pass gets a slice between two', async () => {
+    const s = priorityStandIn();
+    s.script.passLeft = 2;
+    const release = s.hold('history-index-open');
+    s.service.demand(P);
+    await vi.waitFor(() => expect(s.reached('history-index-open')).toBe(true));
+    const first = s.service.prioritise(P, 2, 10_000);
+    const second = s.service.prioritise(P, 3, 10_000);
+    release();
+    expect(await first).toBe('caught_up');
+    expect(await second).toBe('caught_up');
+    await s.service.settled();
+    expect(s.names()).toEqual([
+      'open',
+      // The first priority before the pass's next slice, its own slices never through the hook.
+      'chat-sources:[2]',
+      'catch-up:2',
+      'chat-sources:last',
+      // The pass got one slice before the second.
+      'chat-sources:[3]',
+      'catch-up:3',
+      'archive-sources',
+      'catch-up',
+      'catch-up',
+      'catch-up',
+    ]);
+    // Inside the pass's span the first used its sweep and accounts, with no recheck.
+    // The second came after the last page had settled: a fresh, larger sweep.
+    const pages = s.sent.filter((entry) => entry.name === 'history-index-chat-sources');
+    expect(pages[0]!.input.sweep).toBe(pages[1]!.input.sweep);
+    expect(pages[0]!.input.accounts).toEqual(pages[1]!.input.accounts);
+    expect(pages[2]!.input.sweep as number).toBeGreaterThan(pages[1]!.input.sweep as number);
+    for (const page of [pages[0]!, pages[2]!]) {
+      expect(page.input.last).toBe(false);
+      expect(page.input).not.toHaveProperty('recheck');
+    }
+  });
+
+  it('runs a small loop with no pass running, and a demand during it still gets its full pass', async () => {
+    const s = priorityStandIn();
+    s.service.demand(P);
+    await s.service.settled();
+    let from = s.sent.length;
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('caught_up');
+    await s.service.settled();
+    expect(s.names(from)).toEqual(['open', 'chat-sources:[2]', 'catch-up:2']);
+    // Outside a pass a priority takes a fresh sweep.
+    const sweeps = s.sent
+      .filter((entry) => entry.name === 'history-index-chat-sources')
+      .map((entry) => entry.input.sweep as number);
+    expect(sweeps[1]).toBeGreaterThan(sweeps[0]!);
+
+    from = s.sent.length;
+    const release = s.hold('history-index-catch-up');
+    const word = s.service.prioritise(P, 3, 60_000);
+    await vi.waitFor(() => expect(s.reached('history-index-catch-up')).toBe(true));
+    // Past the repass time, so the demand asks for a pass.
+    s.clock.advance(10_000);
+    s.service.demand(P);
+    release();
+    expect(await word).toBe('caught_up');
+    await s.service.settled();
+    expect(s.names(from)).toEqual([
+      'open',
+      'chat-sources:[3]',
+      'catch-up:3',
+      // The demand that came meanwhile gets its full pass.
+      'open',
+      'chat-sources:last',
+      'archive-sources',
+      'catch-up',
+    ]);
+  });
+
+  it('maps each catch-up outcome to its word, and calls a deferred source once', async () => {
+    const cases: Array<[Array<Record<string, unknown>>, string, number]> = [
+      [[{ more: true }, {}], 'caught_up', 2],
+      [[{ outcome: 'reset', more: true }, { outcome: 'reset' }], 'caught_up', 2],
+      [[{ outcome: 'refused' }], 'not_a_source', 1],
+      [[{ outcome: 'deferred', more: true }], 'unavailable', 1],
+      [[{ outcome: 'missing' }], 'unavailable', 1],
+      [[{ outcome: 'removed', more: true }], 'unavailable', 1],
+      [[{ outcome: 'none' }], 'unavailable', 1],
+      [[{ state: 'index_full' }], 'not_done', 1],
+      [[{ state: 'storage_low' }], 'not_done', 1],
+      [[{ more: true }, { state: 'unavailable' }], 'not_done', 2],
+    ];
+    for (const [replies, word, calls] of cases) {
+      const s = priorityStandIn();
+      s.service.demand(P);
+      await s.service.settled();
+      s.script.chat = [...replies];
+      expect(await s.service.prioritise(P, 2, 10_000), JSON.stringify(replies)).toBe(word);
+      await s.service.settled();
+      expect(s.names().filter((name) => name === 'catch-up:2').length).toBe(calls);
+    }
+  });
+
+  it('is not a source when the page does not hold exactly that conversation, and sends no page', async () => {
+    const s = priorityStandIn([1, 3]);
+    s.service.demand(P);
+    await s.service.settled();
+    const from = s.sent.length;
+    // No row 2: the page after 1 holds row 3, another conversation.
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('not_a_source');
+    // A row the source rules refuse.
+    s.rows[1]!.native_cwd = '/home';
+    expect(await s.service.prioritise(P, 3, 10_000)).toBe('not_a_source');
+    await s.service.settled();
+    expect(s.names(from).filter((name) => name.startsWith('chat-sources'))).toEqual([]);
+    expect(s.names(from).filter((name) => name.startsWith('catch-up'))).toEqual([]);
+  });
+
+  it('answers not_done when the source page fails, and sends no catch-up', async () => {
+    const s = priorityStandIn();
+    s.service.demand(P);
+    await s.service.settled();
+    const from = s.sent.length;
+    s.script.sources = { state: 'index_full', added: 0, changed: 0, removed: 0 };
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('not_done');
+    await s.service.settled();
+    expect(s.names(from)).toEqual(['open', 'chat-sources:[2]']);
+  });
+
+  it('resolves not_done on its timeout and on an abort, lets the slice in flight finish and sends nothing more', async () => {
+    for (const how of ['timeout', 'abort'] as const) {
+      const s = priorityStandIn();
+      s.service.demand(P);
+      await s.service.settled();
+      const from = s.sent.length;
+      s.script.chat = [{ more: true }, { more: true }];
+      const release = s.hold('history-index-catch-up');
+      const abort = new AbortController();
+      const word = s.service.prioritise(P, 2, 100, abort.signal);
+      await vi.waitFor(() => expect(s.reached('history-index-catch-up')).toBe(true));
+      if (how === 'timeout') s.clock.advance(100);
+      else abort.abort();
+      expect(await word, how).toBe('not_done');
+      release();
+      await s.service.settled();
+      expect(s.names(from), how).toEqual(['open', 'chat-sources:[2]', 'catch-up:2']);
+      // Only the window's own timer is left.
+      expect(s.clock.pending(), how).toBe(1);
+      expect(s.service.prioritiesHeld(), how).toBe(0);
+    }
+  });
+
+  it('answers at once for an aborted signal, a refused window and a full line, sending nothing', async () => {
+    const s = priorityStandIn();
+    const aborted = new AbortController();
+    aborted.abort();
+    s.service.demand(P);
+    await s.service.settled();
+    const from = s.sent.length;
+    expect(await s.service.prioritise(P, 2, 10_000, aborted.signal)).toBe('not_done');
+    const hold = s.service.pause();
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('not_done');
+    await hold.drain(30_000);
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('not_done');
+    hold.release();
+    expect(await s.service.prioritise('fedcba9876', 2, 10_000)).toBe('not_done');
+    expect(s.names(from)).toEqual([]);
+    // The line is bounded: past it a priority is not done at once.
+    const release = s.hold('history-index-open');
+    s.service.demand(P);
+    await vi.waitFor(() => expect(s.reached('history-index-open')).toBe(true));
+    const waiting = Array.from({ length: INDEX_PRIORITY_WAITING }, () =>
+      s.service.prioritise(P, 2, 10_000),
+    );
+    expect(await s.service.prioritise(P, 2, 10_000)).toBe('not_done');
+    release();
+    expect(await Promise.all(waiting)).toEqual(Array(INDEX_PRIORITY_WAITING).fill('caught_up'));
+  });
+
+  it('resolves the waiting priorities not_done when the window ends, and sends nothing for them', async () => {
+    const s = priorityStandIn();
+    const release = s.hold('history-index-open');
+    s.service.demand(P);
+    await vi.waitFor(() => expect(s.reached('history-index-open')).toBe(true));
+    const words = [2, 3, 1].map((id) => s.service.prioritise(P, id, 10_000));
+    const ended = s.service.end(P);
+    expect(await Promise.all(words)).toEqual(['not_done', 'not_done', 'not_done']);
+    release();
+    (await ended)();
+    expect(s.names()).toEqual(['open']);
+    expect(s.service.prioritiesHeld()).toBe(0);
+  });
+
+  it('leaves no timer, listener or entry after 1,000 priorities', async () => {
+    const s = priorityStandIn();
+    s.service.demand(P);
+    await s.service.settled();
+    const signals: AbortSignal[] = [];
+    for (let i = 0; i < 1_000; i++) {
+      const abort = new AbortController();
+      signals.push(abort.signal);
+      const word = s.service.prioritise(P, 2, 10_000, abort.signal);
+      if (i % 3 === 0) abort.abort();
+      if (i % 3 === 1) s.clock.advance(10_000);
+      await word;
+      await s.service.settled();
+    }
+    s.clock.advance(INDEX_WINDOW_MS);
+    await s.service.settled();
+    expect(s.clock.pending()).toBe(0);
+    expect(s.service.prioritiesHeld()).toBe(0);
+    expect(signals.every((signal) => getEventListeners(signal, 'abort').length === 0)).toBe(true);
+  });
+
+  it('keeps a source a priority sends during a pass, and the recorded accounts do not flip', async () => {
+    // Two catalogue pages: the priority arrives between them, just before the last.
+    const count = INDEX_SOURCE_PAGE + 1;
+    const priorities: Array<Promise<string>> = [];
+    const pages: Array<Record<string, unknown>> = [];
+    const s: Setup = setup({
+      wrap: (workers) => ({
+        ...workers,
+        run: async (profile, contract, input, runOptions) => {
+          if (contract.name === 'history-index-chat-sources')
+            pages.push(input as Record<string, unknown>);
+          const reply = await workers.run(profile, contract, input, runOptions);
+          const page = input as { last?: boolean; sources?: unknown[] };
+          if (
+            contract.name === 'history-index-open' ||
+            (contract.name === 'history-index-chat-sources' &&
+              page.last === false &&
+              (page.sources?.length ?? 0) > 1)
+          ) {
+            // An account added after the pass read its accounts: a fresh read would differ.
+            if (contract.name !== 'history-index-open')
+              s.accounts.push({ id: 2, agent_type: AGENT, config_dir: s.w.configDir });
+            priorities.push(s.service.prioritise(s.w.profile, count, 10_000));
+          }
+          return reply;
+        },
+      }),
+    });
+    for (let n = 1; n <= count; n++) {
+      if (n === count) await s.add(n);
+      else
+        s.rows.push({
+          id: n,
+          agent_type: AGENT,
+          agent_session_ref: refFor(n),
+          native_cwd: join(s.w.top, 'work', 'project'),
+          native_title: null,
+          preferred_account_id: 1,
+          native_updated_at: '2026-01-01T00:00:00.000Z',
+        });
+    }
+    s.rows.sort((a, b) => a.id - b.id);
+    s.service.demand(s.w.profile);
+    await s.service.settled();
+    expect(await Promise.all(priorities)).toEqual(['caught_up', 'caught_up']);
+    const sources = (await s.w.query(null)).sources;
+    // Without the pass's sweep the last page would have marked it gone.
+    expect(sources.find((source) => source.key === String(count))).toMatchObject({
+      state: 'live',
+    });
+    expect((await s.w.query('question')).rows).toHaveLength(1);
+    // Every page, the priorities' included, named the pass's sweep and accounts.
+    expect(pages.map((page) => page.last)).toEqual([false, false, false, true]);
+    for (const page of pages) {
+      expect(page.sweep).toBe(pages[3]!.sweep);
+      expect(page.accounts).toEqual(pages[0]!.accounts);
+    }
+  });
+
+  it('calls a deferred source once, so its tries rise by one', async () => {
+    const faults: Record<string, unknown> = {};
+    const s = setup({ catchUpInput: faults });
+    await s.add(1);
+    s.service.demand(s.w.profile);
+    await s.service.settled();
+    faults.faults = [{ call: 'locate', suffix: s.w.configDir, code: 'EMFILE' }];
+    expect(await s.service.prioritise(s.w.profile, 1, 10_000)).toBe('unavailable');
+    expect((await s.w.query(null)).sources[0]).toMatchObject({ key: '1', tries: 1, dirty: 1 });
+    delete faults.faults;
   });
 });
 

@@ -37,6 +37,7 @@ import {
   type IndexCoverage,
   type IndexSlices,
   type IndexStopReason,
+  type PriorityWord,
 } from './builder.js';
 import type { IndexCatalogueDeps } from './catalogue.js';
 
@@ -131,6 +132,34 @@ export class HistoryIndexService {
     this.windows.set(profile, builder);
     builder.demand(options.now === true);
     return !builder.isEnding;
+  }
+
+  /**
+   * Catches up the chat source of catalogue conversation `conversationId`
+   * ahead of the rest (M9b), within `timeoutMs` or until `signal` aborts. It
+   * demands first, so a priority opens or extends the window: with no window
+   * it is `not_done` and sends nothing. See `IndexBuilder.prioritise`. Never
+   * throws for any of its words.
+   */
+  async prioritise(
+    profile: string,
+    conversationId: number,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<PriorityWord> {
+    if (signal?.aborted === true || !Number.isSafeInteger(conversationId) || conversationId < 1)
+      return 'not_done';
+    if (!this.demand(profile)) return 'not_done';
+    const window = this.windows.get(profile);
+    if (!window || window.isEnding) return 'not_done';
+    return window.prioritise(conversationId, timeoutMs, signal);
+  }
+
+  /** Priorities waiting or being served in every window. Counts only, for tests. */
+  prioritiesHeld(): number {
+    let held = 0;
+    for (const window of this.windows.values()) held += window.prioritiesHeld;
+    return held;
   }
 
   /** What the index of `profile` covers: counts and fixed words only. */
