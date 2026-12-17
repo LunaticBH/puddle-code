@@ -9,11 +9,13 @@ import { listCache } from '../../src/history/archive/list-cache.js';
 import { beforeHistoryTask, HISTORY_TASKS } from '../../src/history/worker/tasks/index.js';
 import {
   indexCatchUpContract,
+  indexLookupContract,
   indexSearchContract,
 } from '../../src/history/worker/tasks/index-contracts.js';
 import {
   INDEX_TEST_TASKS,
   testIndexCatchUpContract,
+  testIndexLookupContract,
   testIndexSearchContract,
 } from './history-index-tasks.js';
 
@@ -21,6 +23,7 @@ import {
 const STANDS_IN: Readonly<Record<string, string>> = {
   [testIndexCatchUpContract.name]: indexCatchUpContract.name,
   [testIndexSearchContract.name]: indexSearchContract.name,
+  [testIndexLookupContract.name]: indexLookupContract.name,
 };
 import { listCacheLog, TEST_TASKS } from './history-worker-tasks.js';
 

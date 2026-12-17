@@ -1,5 +1,5 @@
 /**
- * Every task the history worker runs (memory and history M3, M4, M6, M8a and M9a). A new task is
+ * Every task the history worker runs (memory and history M3, M4, M6, M8a, M9a and M9b). A new task is
  * added here and its contract to `contracts.ts`; the host never changes.
  */
 import { dropListCache } from '../../archive/list-cache.js';
@@ -11,6 +11,7 @@ import {
   indexCatchUpTask,
   indexChatSourcesTask,
   indexCloseTask,
+  indexLookupTask,
   indexOpenTask,
   indexSearchTask,
 } from './history-index.js';
@@ -29,6 +30,7 @@ export const HISTORY_TASKS: readonly HistoryTask[] = [
   indexArchiveSourcesTask as HistoryTask,
   indexCatchUpTask as HistoryTask,
   indexSearchTask as HistoryTask,
+  indexLookupTask as HistoryTask,
   indexCloseTask as HistoryTask,
 ];
 
@@ -39,6 +41,7 @@ const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
   indexArchiveSourcesTask.contract.name,
   indexCatchUpTask.contract.name,
   indexSearchTask.contract.name,
+  indexLookupTask.contract.name,
   indexCloseTask.contract.name,
 ]);
 
@@ -54,7 +57,8 @@ const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
  * catch-up of 16,000 transcript lines, the worker's heap peaked at 67.8 MiB
  * with the cache kept and 80.4 MiB with it dropped: no cost above the noise
  * (roadmap Deviations, 2026-12-16, M8a). A search (M9a) holds at most its
- * bounded read-back beside it.
+ * bounded read-back beside it, and a link lookup (M9b) at most eight lines
+ * within the same byte bound.
  */
 export function beforeHistoryTask(name: string): void {
   if (!KEEPS_LIST_CACHE.has(name)) dropListCache();

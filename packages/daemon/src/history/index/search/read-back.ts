@@ -102,12 +102,13 @@ export interface ReadBackResult {
 
 type Drop = 'reset' | 'missing' | 'gone' | 'partial';
 
-type Located =
+/** Where a source was found: shared with the link lookup (M9b). */
+export type Located =
   | { kind: 'chat'; path: string; identity: LineFileIdentity; hooks: ChatTranscriptHooks }
   | { kind: 'archive'; reader: ArchiveReadDeps }
   | { kind: Drop };
 
-type LineRead = { kind: 'ok'; texts: IndexText[]; hash: string } | { kind: Drop };
+export type LineRead = { kind: 'ok'; texts: IndexText[]; hash: string } | { kind: Drop };
 
 type ArchiveRead = { kind: 'ok'; texts: IndexText[] } | { kind: Drop };
 
@@ -378,7 +379,7 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
   return { conversations: found, partial, cut, reset: reset.size > 0 };
 }
 
-async function locateChatSource(
+export async function locateChatSource(
   index: HistoryIndex,
   info: SourceInfo,
   deps: SearchDeps,
@@ -425,8 +426,11 @@ async function locateArchive(
   };
 }
 
-/** The line at `offset`, projected, with the hash its cursor needs. */
-async function readChatLine(
+/**
+ * The line at `offset`, projected, with the hash its cursor needs. Shared with
+ * the link lookup (M9b), which keeps the same byte bound.
+ */
+export async function readChatLine(
   place: Extract<Located, { kind: 'chat' }>,
   ref: string,
   offset: number,

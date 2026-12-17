@@ -9,6 +9,7 @@ import { defineContract, defineTask, type HistoryTask } from '../../src/history/
 import {
   indexCatchUpInputSchema,
   indexCatchUpOutputSchema,
+  indexLookupContract,
   indexSearchContract,
 } from '../../src/history/worker/tasks/index-contracts.js';
 import type { ArchiveFs } from '../../src/history/files.js';
@@ -578,7 +579,66 @@ const testIndexFillTask = defineTask({
   },
 });
 
+/**
+ * The product's link lookup (M9b) with injected faults: the file layers' and
+ * every transcript open failing with `failOpens`. The reply adds the
+ * transcripts it opened.
+ */
+export const testIndexLookupContract = defineContract({
+  name: 'test-index-lookup',
+  input: indexLookupContract.input.extend({
+    faults: z.array(faultSchema).max(8).optional(),
+    failOpens: z
+      .string()
+      .regex(/^E[A-Z]+$/)
+      .optional(),
+  }),
+  output: z
+    .object({
+      result: z.enum(['hit', 'absent', 'unavailable']),
+      cursor: z.string().nullable(),
+      opened: z.number().int().nonnegative(),
+    })
+    .strict(),
+  progress: z.never(),
+});
+
+const testIndexLookupTask = defineTask({
+  contract: testIndexLookupContract,
+  run: async (input) => {
+    const { lookupRecord } = await import('../../src/history/index/lookup.js');
+    const count = { bytes: 0, opened: 0 };
+    const counting = await countingFiles(count);
+    const files = input.failOpens
+      ? {
+          open: async (): Promise<never> => {
+            count.opened += 1;
+            throw fault(input.failOpens!);
+          },
+        }
+      : counting;
+    const reply = await lookupRecord(
+      {
+        profilesDir: input.profilesDir,
+        profile: input.profile,
+        conversation: input.conversation,
+        agent: input.agent,
+        ref: input.ref,
+        record: input.record,
+      },
+      { cancelled: false, throwIfCancelled: () => {} },
+      { files, ...(await faultDeps(input.faults ?? [])) },
+    );
+    return {
+      result: reply.result,
+      cursor: reply.result === 'hit' ? reply.cursor : null,
+      opened: count.opened,
+    };
+  },
+});
+
 export const INDEX_TEST_TASKS: readonly HistoryTask[] = [
+  testIndexLookupTask as HistoryTask,
   testIndexLayoutTask as HistoryTask,
   testIndexOpenTask as HistoryTask,
   testIndexCatchUpTask as HistoryTask,

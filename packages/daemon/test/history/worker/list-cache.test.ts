@@ -10,6 +10,7 @@ import {
   indexArchiveSourcesContract,
   indexCatchUpContract,
   indexCloseContract,
+  indexLookupContract,
   indexOpenContract,
   indexSearchContract,
 } from '../../../src/history/worker/tasks/index-contracts.js';
@@ -58,7 +59,7 @@ describe('the list cache in the worker', () => {
     ]);
   });
 
-  it('is kept by the index tasks, which read the same view (M8a, M9a)', async () => {
+  it('is kept by the index tasks, which read the same view (M8a, M9a, M9b)', async () => {
     world = archiveWorld();
     await world.importExport({ conversations: [chat(1), chat(2)] });
     const pool = harness.pool();
@@ -81,6 +82,13 @@ describe('the list cache in the worker', () => {
       limit: 20,
       hits: 3,
     });
+    await pool.run(PROFILE, indexLookupContract, {
+      ...profile,
+      conversation: '1',
+      agent: 'claude-code',
+      ref: 'synthetic-ref',
+      record: '00000000-0000-4000-8000-000000000001',
+    });
     await pool.run(PROFILE, indexCloseContract, {});
     await pool.run(PROFILE, echoContract, { text: 'another task' });
     const log = await pool.run(PROFILE, listCacheLogContract, {});
@@ -90,6 +98,7 @@ describe('the list cache in the worker', () => {
       { name: 'history-index-archive-sources', held: true, after: true },
       { name: 'history-index-catch-up', held: true, after: true },
       { name: 'history-index-search', held: true, after: true },
+      { name: 'history-index-lookup', held: true, after: true },
       { name: 'history-index-close', held: true, after: true },
       { name: 'test-echo', held: true, after: false },
       { name: 'test-list-cache-log', held: false, after: false },

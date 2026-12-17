@@ -306,6 +306,35 @@ export const indexSearchContract = defineContract({
   progress: z.never(),
 });
 
+/** Lines of one record read back by a link lookup, at most (M9b). */
+export const INDEX_LOOKUP_LINES = 8;
+
+/**
+ * One link lookup (M9b): the line of one conversation's chat source that holds
+ * a record uuid. The reply is a cursor or a fixed word: it is read only by the
+ * resolver, which never logs it. `unavailable` is "could not look", never
+ * "not there".
+ */
+export const indexLookupContract = defineContract({
+  name: 'history-index-lookup',
+  input: z
+    .object({
+      ...profileInput,
+      /** The catalogue conversation id, as a decimal string: `sources.key` is TEXT. */
+      conversation: z.string().regex(/^[1-9][0-9]{0,15}$/),
+      agent: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+      ref: z.string().min(1).max(128),
+      record: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+    })
+    .strict(),
+  output: z.discriminatedUnion('result', [
+    z.object({ result: z.literal('hit'), cursor: z.string().max(1024) }).strict(),
+    z.object({ result: z.literal('absent') }).strict(),
+    z.object({ result: z.literal('unavailable') }).strict(),
+  ]),
+  progress: z.never(),
+});
+
 export const indexCloseContract = defineContract({
   name: 'history-index-close',
   input: z.object({}).strict(),

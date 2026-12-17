@@ -1,5 +1,5 @@
 /**
- * The history index's worker tasks (memory and history M8a). Each loads its
+ * The history index's worker tasks (memory and history M8a, M9a and M9b). Each loads its
  * module when it first runs, as the import and the list do, so a thread that
  * serves other tasks never loads the index's code, an adapter's projection or
  * the protocol package's schemas. The index stays open between calls and is
@@ -11,6 +11,7 @@ import {
   indexCatchUpContract,
   indexChatSourcesContract,
   indexCloseContract,
+  indexLookupContract,
   indexOpenContract,
   indexSearchContract,
 } from './index-contracts.js';
@@ -76,6 +77,14 @@ export const indexSearchTask = defineTask({
       partial: found.partial,
       reset: found.reset,
     };
+  },
+});
+
+export const indexLookupTask = defineTask({
+  contract: indexLookupContract,
+  run: async (input, context) => {
+    const { lookupRecord } = await import('../../index/lookup.js');
+    return lookupRecord(input, context);
   },
 });
 
