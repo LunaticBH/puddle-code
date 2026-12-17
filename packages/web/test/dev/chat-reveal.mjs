@@ -1,7 +1,8 @@
-/* global window, document, history, sessionStorage, requestAnimationFrame, PerformanceObserver, PopStateEvent, performance */
+/* global window, document, history, sessionStorage, requestAnimationFrame, PopStateEvent */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { revealTasks } from './chat-reveal-tasks.mjs';
 
 // The chat reveal (memory and history M10a): router state that opens a session's chat at one
 // transcript entry, highlights it and keeps the owner's reading place. Driven through the UI
@@ -315,8 +316,19 @@ if (wanted('taller')) {
   const owner = await middle(page);
   await reveal(page, CHAT, 'l88');
   await revealed(page).waitFor({ state: 'attached' });
-  await page.setViewportSize({ width: 1440, height: 1000 });
+  await frames(page);
+  // Taller than everything from the scroll position down, so the browser must clamp the scroll.
+  const before = await pane(page).evaluate((element) => ({
+    scrollTop: element.scrollTop,
+    grow: element.scrollHeight - element.scrollTop - element.clientHeight + 200,
+  }));
+  await page.setViewportSize({ width: 1440, height: 600 + Math.max(400, before.grow) });
   await page.waitForTimeout(1000);
+  const after = await pane(page).evaluate((element) => element.scrollTop);
+  assert.ok(
+    after < before.scrollTop - 1,
+    `the scroll was clamped (${before.scrollTop} to ${after})`,
+  );
   assert.deepEqual(await saved(page), owner, 'a clamp is not the owner moving');
   await closeAll(context, errors, 'taller viewport after a reveal');
 }
@@ -641,54 +653,34 @@ if (wanted('host-window')) {
   await closeAll(context, errors, 'host window');
 }
 
-// Long tasks from the hook call to the highlight, on a warm pane. In the preview's development
-// build the router push itself makes one long task, with or without a reveal: the same push
-// whose reveal names another session (so this workspace does nothing with it) is measured in
-// the same page as the baseline. The reveal's own work on top of that push stays under 50 ms.
+// Long tasks from the hook call to the highlight, on a warm pane, in the preview's development
+// build. There the router push itself makes one long task, with or without a reveal: the same push
+// whose reveal names another session (so this workspace does nothing with it) is measured in the
+// same page as the baseline, and the reveal's own work on top of it stays under 50 ms. The brief's
+// absolute rule, no task over 50 ms, is asserted on a production build by
+// `chat-reveal-production.mjs`.
 if (wanted('long-tasks')) {
   const { context, page, errors } = await open();
   await middle(page);
   await reveal(page, CHAT, 'l40');
   await revealed(page).waitFor({ state: 'attached' });
+  // The fill fades while it is on screen: a turn Latest scrolls away skips its rendering, so its
+  // fade would wait there for the owner to scroll back.
+  await revealed(page).waitFor({ state: 'detached', timeout: 4000 });
   await page.locator('[data-chat-latest]').click();
   await page.waitForTimeout(500);
-  const longest = (session, cursor, until) =>
-    page.evaluate(
-      ([path, s, c, mark]) =>
-        new Promise((resolve) => {
-          const tasks = [];
-          const observer = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) tasks.push(entry.duration);
-          });
-          observer.observe({ type: 'longtask' });
-          window.__previewChatReveal(path, s, c);
-          const started = performance.now();
-          const check = () => {
-            if ((mark && document.querySelector(mark)) || performance.now() - started > 600) {
-              setTimeout(() => {
-                observer.disconnect();
-                resolve(Math.round(Math.max(0, ...tasks)));
-              }, 100);
-            } else requestAnimationFrame(check);
-          };
-          check();
-        }),
-      [sessionPath(CHAT), session, cursor, until],
-    );
   // Medians of three of each, taken in turn: a single push sometimes makes no long task at all,
   // so one run is no baseline.
-  const pushes = [];
-  const reveals = [];
-  for (let run = 0; run < 3; run += 1) {
-    pushes.push(await longest('another-session', NEAR_START, null));
-    await page.waitForTimeout(300);
-    reveals.push(await longest(CHAT, run % 2 === 0 ? NEAR_START : 'l40', '[data-chat-revealed]'));
-    // The fade ends and clears its mark before the next run looks for one.
-    await page.waitForTimeout(1800);
-  }
-  const median = (values) => [...values].sort((a, b) => a - b)[1];
-  const push = median(pushes);
-  const revealTask = median(reveals);
+  const {
+    pushes,
+    reveals,
+    push,
+    reveal: revealTask,
+  } = await revealTasks(page, {
+    path: sessionPath(CHAT),
+    session: CHAT,
+    cursors: [NEAR_START, 'l40'],
+  });
   console.log(
     `chat-reveal: longest task, the router push alone ${pushes.join('/')} ms (median ${push}), ` +
       `the reveal from the hook call to the highlight ${reveals.join('/')} ms (median ${revealTask})`,
