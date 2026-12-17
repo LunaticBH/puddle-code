@@ -92,4 +92,12 @@ describe('shown plan', () => {
     // A key, never text.
     expect(plan.line).not.toMatch(/\s/);
   });
+
+  it('claims nothing for an item the pane could not scroll to (a pane with no height)', () => {
+    const item = revealedItem(turns, 'u1');
+    expect(item).not.toBeNull();
+    // The message is not on screen, so "Showing the requested message." is never said.
+    expect(shownPlan(item, false)).toEqual(shownPlan(null));
+    expect(shownPlan(item, true)).toEqual(shownPlan(item));
+  });
 });

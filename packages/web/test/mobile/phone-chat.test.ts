@@ -9,6 +9,7 @@ import {
   phoneViewKey,
   phoneViewTarget,
   phoneWarmSessions,
+  storedPhoneView,
   storePhoneView,
 } from '../../src/features/mobile/phone-chat';
 import {
@@ -76,6 +77,24 @@ describe('the phone view of a session', () => {
         defaultView: 'terminal',
       }),
     ).toBe('terminal');
+  });
+
+  it('stores no choice for the view the session would show anyway', () => {
+    // The default on Chat: a chosen chat (a reveal's or the switch's) is no choice, so a later
+    // change of the default to Terminal still applies to this session.
+    expect(storedPhoneView({ view: 'chat', tabView: undefined, defaultView: 'chat' })).toBe(
+      undefined,
+    );
+    expect(storedPhoneView({ view: 'terminal', tabView: undefined, defaultView: 'chat' })).toBe(
+      'terminal',
+    );
+    // A desktop tab that stores its own view decides what "anyway" is, not the default.
+    expect(storedPhoneView({ view: 'chat', tabView: 'terminal', defaultView: 'chat' })).toBe(
+      'chat',
+    );
+    expect(storedPhoneView({ view: 'chat', tabView: 'chat', defaultView: 'terminal' })).toBe(
+      undefined,
+    );
   });
 
   it("reads the desktop tab's stored view, the focused pane first", () => {

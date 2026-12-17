@@ -69,6 +69,7 @@ import {
   phoneTerminalView,
   phoneViewTarget,
   phoneWarmSessions,
+  storedPhoneView,
 } from '../mobile/phone-chat';
 import { usePhoneView } from '../mobile/use-phone-view';
 import { KeepAliveHost } from './keep-alive';
@@ -600,7 +601,9 @@ function WorkspaceInner() {
   });
   const setPhoneView = (view: TerminalTabView) =>
     // The view the session shows without a choice is stored as no choice.
-    phoneViewChoice.store(view === (phoneTab ?? terminalViews.defaultView) ? undefined : view);
+    phoneViewChoice.store(
+      storedPhoneView({ view, tabView: phoneTab, defaultView: terminalViews.defaultView }),
+    );
 
   // What the chat and terminal switch acts on (chat-mode C7): the focused pane's
   // agent tab, or in the narrow layout the phone's own session, never the hidden

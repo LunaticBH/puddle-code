@@ -43,8 +43,13 @@ export interface ChatShownPlan {
   hold: true;
 }
 
-export function shownPlan(item: ChatItem | null): ChatShownPlan {
-  const found = item !== null;
+/**
+ * `placed` is whether the pane put the item on screen. An item it could not
+ * scroll to (a pane with no height at that moment) is planned as no item: the
+ * pane never says the message is shown while it is not.
+ */
+export function shownPlan(item: ChatItem | null, placed = true): ChatShownPlan {
+  const found = item !== null && placed;
   return {
     line: found ? null : 'failed',
     scroll: found,

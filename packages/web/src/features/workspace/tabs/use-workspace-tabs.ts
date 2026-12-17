@@ -28,6 +28,7 @@ import { CHAT_REVEAL_LINES } from '../../chat/reveal/messages';
 import { clearPendingChatReveal, requestChatReveal } from '../../chat/reveal/pending';
 import { chatRevealAction, clearChatRevealState, readChatReveal } from '../../chat/reveal/state';
 import { setPhoneViewChoice } from '../../mobile/use-phone-view';
+import { phoneTabView, storedPhoneView } from '../../mobile/phone-chat';
 
 /** What a chat reveal needs to know about the host before it opens a session (M10a). */
 export interface WorkspaceRevealInputs {
@@ -240,7 +241,18 @@ export function useWorkspaceTabs({
       if (activeSessionId) {
         setPhoneSelection(activeSessionId);
         setPhoneVisited((ids) => (ids.includes(activeSessionId) ? ids : [...ids, activeSessionId]));
-        if (revealing === 'reveal') setPhoneViewChoice(activeSessionId, 'chat');
+        // Stored by the phone's own rule, so a later change of the default still applies.
+        if (revealing === 'reveal') {
+          const { tree, focusedLeaf } = layoutRef.current;
+          setPhoneViewChoice(
+            activeSessionId,
+            storedPhoneView({
+              view: 'chat',
+              tabView: phoneTabView(tree, activeSessionId, focusedLeaf.id),
+              defaultView: inputs.defaultView,
+            }),
+          );
+        }
       }
       finishReveal();
       onNavigateRef.current();

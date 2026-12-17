@@ -286,19 +286,21 @@ export function ChatReader({
     }
     const scroller = scrollerRef.current;
     const item = reveal.entry === null ? null : revealedItem(turns, reveal.entry);
-    const plan = shownPlan(item);
-    following.current = plan.following;
     const offset = scroller === null ? 0 : Math.round(scroller.clientHeight * REVEAL_TOP_FRACTION);
     const placed =
-      plan.scroll &&
+      shownPlan(item).scroll &&
       item !== null &&
       place.restore(item.id, cursorsRef.current.get(item.id) ?? '', offset);
+    // An item the pane could not put on screen is planned as no item: the
+    // failed line, no highlight, no announcement and no focus move.
+    const plan = shownPlan(item, placed);
+    following.current = plan.following;
     setScrolledAway(plan.scrolledAway);
     place.measure();
     // The revealed item anchors first, so content that settles above it (a
     // diagram, the Markdown chunk) keeps it where it was put, not the item at
     // the top of the pane.
-    if (placed) {
+    if (placed && item !== null) {
       anchors.current = [
         { id: item.id, top: offset },
         ...anchors.current.filter((anchor) => anchor.id !== item.id),

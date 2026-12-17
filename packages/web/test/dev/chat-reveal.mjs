@@ -27,6 +27,11 @@ const LINES = {
   terminal: 'This chat can only be shown as a terminal here, so it did not open at that message.',
 };
 
+// CHAT_REVEAL_CASES (comma-separated case names) runs only those cases, for a red run against
+// code with a part of the reveal switched off. Unset, every case runs.
+const only = process.env.CHAT_REVEAL_CASES?.split(',').filter(Boolean) ?? null;
+const wanted = (name) => only === null || only.includes(name);
+
 const browser = await chromium.launch({ headless: true });
 
 async function open({
@@ -170,10 +175,19 @@ async function closeAll(context, errors, name) {
 
 // An open pane at a place in the middle, the page answered at once and held: the entry shows at a
 // quarter of the height, highlighted, and the owner's saved place is unchanged. A reload opens there.
-for (const held of [false, true]) {
+// In "just scrolled" the owner scrolls and the reveal comes before the scroll's 300 ms save timer
+// fires: only the pane's own save as the reveal starts and settles keeps that last place.
+for (const mode of ['at once', 'held', 'just scrolled']) {
+  if (!wanted('open-pane')) break;
+  const held = mode === 'held';
   const { context, page, errors } = await open();
   let owner = await middle(page);
-  if (held) {
+  if (mode === 'just scrolled') {
+    await pane(page).hover();
+    await page.mouse.wheel(0, -400);
+    await frames(page);
+    await reveal(page, CHAT, NEAR_START);
+  } else if (held) {
     await hold(page, TRANSCRIPT);
     await reveal(page, CHAT, NEAR_START);
     // The owner scrolls while the reveal waits: that is the place kept.
@@ -189,6 +203,12 @@ for (const held of [false, true]) {
   assert.equal(await revealedItem(page), 'q4');
   await atQuarter(page, 'q4');
   await page.waitForTimeout(1000);
+  if (mode === 'just scrolled') {
+    const kept = await saved(page);
+    assert.notDeepEqual(kept, owner, 'the place the owner scrolled to was saved');
+    assert.notEqual(kept?.item, 'q4', 'not the revealed message');
+    owner = kept;
+  }
   assert.deepEqual(await saved(page), owner, 'the saved place is the owner’s');
   assert.equal(await historyReveal(page), null, 'the history entry holds no reveal');
   await page.reload();
@@ -197,12 +217,13 @@ for (const held of [false, true]) {
   const top = await topOf(page, owner.item);
   assert.ok(top !== null && Math.abs(top - owner.offset) <= 3, `reload at ${top}, not the owner’s`);
   assert.equal(await revealed(page).count(), 0);
-  await closeAll(context, errors, `open pane, ${held ? 'held' : 'at once'}`);
+  await closeAll(context, errors, `open pane, ${mode}`);
 }
 
 // A pane that mounts on a reveal: from no tab and from a tab in terminal view, the page held and
 // answered at once. It opens at the entry and the saved place is not overwritten.
 for (const held of [false, true]) {
+  if (!wanted('mount')) break;
   for (const from of ['no tab', 'terminal']) {
     const { context, page, errors } = await open({
       at: from === 'no tab' ? `/project/${PROJECT}` : sessionPath(CHAT),
@@ -247,6 +268,7 @@ for (const held of [false, true]) {
 // Two reveals before any owner scroll, the second shown and the second stale: a reload opens at
 // the owner's first place, not near either revealed message.
 for (const second of ['l60', 'stale']) {
+  if (!wanted('two-reveals')) break;
   const { context, page, errors } = await open();
   const owner = await middle(page);
   await reveal(page, CHAT, NEAR_START);
@@ -265,7 +287,7 @@ for (const second of ['l60', 'stale']) {
 }
 
 // After a shown reveal, Latest, then the tab to its terminal and back: the newest message, saved.
-{
+if (wanted('latest')) {
   const { context, page, errors } = await open();
   await middle(page);
   await reveal(page, CHAT, NEAR_START);
@@ -288,7 +310,7 @@ for (const second of ['l60', 'stale']) {
 }
 
 // After a shown reveal near the end, a taller viewport and no input: the saved place holds.
-{
+if (wanted('taller')) {
   const { context, page, errors } = await open({ viewport: { width: 1440, height: 600 } });
   const owner = await middle(page);
   await reveal(page, CHAT, 'l88');
@@ -302,6 +324,7 @@ for (const second of ['l60', 'stale']) {
 // The version read held from before the page loads: the push waits with no tab, then opens once,
 // in chat view, and reveals. Rejected, the session opens as without a reveal, with the toast.
 for (const outcome of ['released', 'rejected']) {
+  if (!wanted('version')) break;
   const { context, page, errors } = await open({
     at: `/project/${PROJECT}`,
     wait: false,
@@ -343,6 +366,7 @@ for (const [cursor, key] of [
   ['busy', 'busy'],
   ['stale', 'changed'],
 ]) {
+  if (!wanted('lines')) break;
   for (const scheme of ['light', 'dark']) {
     const { context, page, errors } = await open({ scheme });
     await middle(page);
@@ -380,8 +404,36 @@ for (const [cursor, key] of [
   }
 }
 
+// A reveal shown while the pane has no height (hidden at that moment): the message cannot be put
+// on screen, so the pane claims nothing. The failed line, no highlight, no announcement, no focus
+// move, and the owner's saved place kept.
+if (wanted('no-height')) {
+  const { context, page, errors } = await open();
+  const owner = await middle(page);
+  await pane(page).evaluate((element) => (element.style.display = 'none'));
+  await reveal(page, CHAT, NEAR_START);
+  const line = lineOf(page);
+  await line.waitFor({ state: 'attached' });
+  assert.equal(await line.getAttribute('data-chat-reveal-line'), 'failed');
+  assert.equal(await revealed(page).count(), 0, 'nothing is highlighted');
+  assert.equal(
+    await page.locator('[data-chat-announcement]').getByText(LINES.shown).count(),
+    0,
+    'nothing says the message is shown',
+  );
+  assert.notEqual(
+    await page.evaluate(() => document.activeElement?.getAttribute('data-chat-pane') ?? null),
+    CHAT,
+    'focus did not move to the pane',
+  );
+  await pane(page).evaluate((element) => (element.style.display = ''));
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await saved(page), owner, 'the saved place is the owner’s');
+  await closeAll(context, errors, 'reveal into a pane with no height');
+}
+
 // A held reveal, then Latest: no highlight, no line, the newest message.
-{
+if (wanted('held-latest')) {
   const { context, page, errors } = await open();
   await middle(page);
   await hold(page, TRANSCRIPT);
@@ -401,7 +453,7 @@ for (const [cursor, key] of [
 }
 
 // The highlight fades and clears. Under reduced motion it stays until a key, a click or a wheel.
-{
+if (wanted('highlight')) {
   const { context, page, errors } = await open();
   await reveal(page, CHAT, NEAR_START);
   await page.locator('[data-chat-revealed="fade"]').waitFor({ state: 'attached' });
@@ -409,6 +461,7 @@ for (const [cursor, key] of [
   await closeAll(context, errors, 'highlight fades');
 }
 for (const scheme of ['light', 'dark']) {
+  if (!wanted('reduced')) break;
   const { context, page, errors } = await open({ reduced: true, scheme });
   for (const [end, cursor] of [
     ['key', NEAR_START],
@@ -441,7 +494,7 @@ for (const scheme of ['light', 'dark']) {
 
 // Focus inside the scroller moves to the scroller, and the polite region says it. Focus in the
 // composer stays there, with its text.
-{
+if (wanted('focus')) {
   const { context, page, errors } = await open();
   await middle(page);
   const inside = pane(page).locator('button').first();
@@ -471,7 +524,7 @@ for (const scheme of ['light', 'dark']) {
 }
 
 // The archived session opens at the entry, read-only, with no composer.
-{
+if (wanted('archived')) {
   const { context, page, errors } = await open();
   await reveal(page, ARCHIVED, NEAR_START);
   await page
@@ -482,7 +535,7 @@ for (const scheme of ['light', 'dark']) {
 }
 
 // A terminal session: no reveal, it opens as without one, with the toast.
-{
+if (wanted('terminal')) {
   const { context, page, errors } = await open();
   await reveal(page, TERMINAL, NEAR_START);
   await page.getByText(LINES.terminal, { exact: true }).waitFor();
@@ -493,6 +546,7 @@ for (const scheme of ['light', 'dark']) {
 
 // The narrow layout: the phone shows the chat at the entry.
 for (const scheme of ['light', 'dark']) {
+  if (!wanted('narrow')) break;
   const { context, page, errors } = await open({
     viewport: { width: 390, height: 844 },
     at: `/project/${PROJECT}`,
@@ -503,13 +557,22 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForTimeout(500);
   await reveal(page, CHAT, NEAR_START);
   await page.locator('[data-chat-revealed][data-chat-item="q4"]').waitFor({ state: 'attached' });
+  // The default is Chat, so the reveal stores no phone choice and a later default still applies.
+  assert.deepEqual(
+    await page.evaluate(
+      (s) => Object.keys(sessionStorage).filter((key) => key.endsWith(`phone.view:${s}`)),
+      CHAT,
+    ),
+    [],
+    'no phone choice is stored for the view the session shows anyway',
+  );
   await shot(page, `chat-reveal-narrow-${scheme}`);
   await closeAll(context, errors, `narrow (${scheme})`);
 }
 
 // The session list and the project detail held from before the page loads: the reveal waits
 // through `restored`, then reveals once, with one tab.
-{
+if (wanted('lists')) {
   const lists = ['/api/sessions', `/api/projects/${PROJECT}`];
   const { context, page, errors } = await open({
     at: `/project/${PROJECT}`,
@@ -533,7 +596,7 @@ for (const scheme of ['light', 'dark']) {
 
 // A host window with a synthetic desktop bridge: the reveal's push asks the bridge once, the
 // clear asks nothing, and no toast shows.
-{
+if (wanted('host-window')) {
   const { context, page, errors } = await open({
     at: `/project/${PROJECT}`,
     wait: false,
@@ -582,7 +645,7 @@ for (const scheme of ['light', 'dark']) {
 // build the router push itself makes one long task, with or without a reveal: the same push
 // whose reveal names another session (so this workspace does nothing with it) is measured in
 // the same page as the baseline. The reveal's own work on top of that push stays under 50 ms.
-{
+if (wanted('long-tasks')) {
   const { context, page, errors } = await open();
   await middle(page);
   await reveal(page, CHAT, 'l40');
@@ -635,7 +698,7 @@ for (const scheme of ['light', 'dark']) {
 }
 
 // The archive viewer opened with `{ archiveReveal: n }` highlights message n; past the end, none.
-{
+if (wanted('archive-viewer')) {
   const { context, page, errors } = await open({ at: `/archive/${LONG_ARCHIVE}`, wait: false });
   await page.locator('[data-archive-message="1"]').waitFor();
   const archiveReveal = (number, key) =>

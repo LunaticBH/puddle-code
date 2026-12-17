@@ -63,6 +63,24 @@ export function phoneTabView(
   return undefined;
 }
 
+/**
+ * The phone choice to store for a chosen view: none when the session would
+ * show that view anyway (its desktop tab's view, else the default), so a later
+ * change of the default or the tab still applies. The switch and a chat reveal
+ * (memory and history M10a) both store through it.
+ */
+export function storedPhoneView({
+  view,
+  tabView,
+  defaultView,
+}: {
+  view: TerminalTabView;
+  tabView: TerminalTabView | undefined;
+  defaultView: TerminalTabView;
+}): TerminalTabView | undefined {
+  return view === (tabView ?? defaultView) ? undefined : view;
+}
+
 /** What the phone shows for a session: only the terminal where the chat is not offered. */
 export function phoneTerminalView({
   availability,
