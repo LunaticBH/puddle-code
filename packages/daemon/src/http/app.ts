@@ -73,6 +73,7 @@ import type { HistoryArchive } from '../history/archive/service.js';
 import type { HistoryIndexService } from '../history/index/service.js';
 import type { HistorySearch } from '../history/search-service.js';
 import { historySearchRoutes } from './routes/history/search.js';
+import { historyLinkRoutes } from './routes/history/links.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -190,7 +191,11 @@ export function buildApp(deps: AppDeps): Hono {
     if (historyArchive)
       app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
     const historySearch = api.historySearch;
-    if (historySearch) app.route('/api/profiles', historySearchRoutes({ ...api, historySearch }));
+    if (historySearch) {
+      app.route('/api/profiles', historySearchRoutes({ ...api, historySearch }));
+      // Past-chat links (28.80): resolves and conversation pages, owned by the search service.
+      app.route('/api/profiles', historyLinkRoutes({ ...api, historySearch }));
+    }
     app.route('/api/profiles', parityRoutes(api));
     const gateway = deps.ws?.gateway;
     app.route(

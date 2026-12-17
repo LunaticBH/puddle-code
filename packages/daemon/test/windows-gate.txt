@@ -128,6 +128,7 @@ packages/daemon/test/history/import/storage.test.ts
 packages/daemon/test/history/index/builder.test.ts
 packages/daemon/test/history/index/catch-up.test.ts
 packages/daemon/test/history/index/db.test.ts
+packages/daemon/test/history/index/lookup.test.ts
 packages/daemon/test/history/index/search.test.ts
 packages/daemon/test/history/read-slots.test.ts
 packages/daemon/test/history/search-service.test.ts
@@ -173,8 +174,10 @@ packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/history-archive-routes.test.ts
+packages/daemon/test/http/history-conversation-sync.test.ts
 packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
+packages/daemon/test/http/history-link-routes.test.ts
 packages/daemon/test/http/history-search-routes.test.ts
 packages/daemon/test/http/history-upload-ends.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
@@ -190,6 +193,7 @@ packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts
+packages/daemon/test/http/session-transcript-bytes.test.ts
 packages/daemon/test/http/tree-removal.test.ts
 packages/daemon/test/http/windows-file-listing.test.ts
 packages/daemon/test/http/windows-fs-ops.test.ts

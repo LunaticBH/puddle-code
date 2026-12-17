@@ -494,19 +494,34 @@ export type TranscriptPageResponse = z.infer<typeof transcriptPageSchema>;
  * other key is refused, so a client never believes a parameter a daemon
  * ignored took effect. A daemon before 28.49 refuses `agent` the same way.
  */
-export const transcriptPageQuerySchema = z
-  .strictObject({
-    agent: transcriptAgentIdSchema.optional(),
-    before: transcriptCursorSchema.optional(),
-    after: transcriptCursorSchema.optional(),
-    limit: z
-      .string()
-      .regex(/^[1-9][0-9]{0,2}$/)
-      .transform(Number)
-      .pipe(z.number().max(P.entries))
-      .optional(),
-  })
-  .refine((query) => query.before === undefined || query.after === undefined, {
-    message: 'Use one of before and after',
-  });
+export const transcriptPageQueryBaseSchema = z.strictObject({
+  agent: transcriptAgentIdSchema.optional(),
+  before: transcriptCursorSchema.optional(),
+  after: transcriptCursorSchema.optional(),
+  limit: z
+    .string()
+    .regex(/^[1-9][0-9]{0,2}$/)
+    .transform(Number)
+    .pipe(z.number().max(P.entries))
+    .optional(),
+});
+
+/** The page query's one rule across keys. Shared with the conversation page (28.80). */
+const oneCursor = [
+  (query: { before?: string; after?: string }) =>
+    query.before === undefined || query.after === undefined,
+  { message: 'Use one of before and after' },
+] as const;
+
+export const transcriptPageQuerySchema = transcriptPageQueryBaseSchema.refine(...oneCursor);
 export type TranscriptPageQuery = z.infer<typeof transcriptPageQuerySchema>;
+
+/**
+ * The conversation page's query (28.80): the page query without `agent`, so a
+ * request carrying the subagent field is refused, as any unknown key is.
+ * `.omit()` is taken before the refinement: zod refuses it on a refined object.
+ */
+export const historyConversationPageQuerySchema = transcriptPageQueryBaseSchema
+  .omit({ agent: true })
+  .refine(...oneCursor);
+export type HistoryConversationPageQuery = z.infer<typeof historyConversationPageQuerySchema>;

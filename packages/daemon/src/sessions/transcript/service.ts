@@ -11,6 +11,12 @@ import {
 import type { AgentAdapter, ChatTranscriptHooks } from '../../agents/adapter.js';
 import { isPathWithin } from '../../agents/accounts/owned-dir.js';
 import type { EventRow, EventStore } from '../../db/stores/events.js';
+import {
+  locateTranscript,
+  nodeSourceFs,
+  type SourceFs,
+  type TranscriptAccount,
+} from '../../history/index/sources.js';
 import { TranscriptPageError } from './cursor.js';
 import { TranscriptLinesError, type LineFileIdentity } from './lines.js';
 import { buildTranscriptPage, type TranscriptPage, type TranscriptProjector } from './pages.js';
@@ -95,6 +101,36 @@ export class TranscriptServiceError extends Error {
 }
 
 /**
+ * Why a conversation page (memory and history M9b) was refused: the
+ * conversation is not one Puddle may show (`missing`), its transcript could
+ * not be located now (`busy`), or it could not be read now (`unavailable`).
+ * Fixed words only: the route gives each its fixed body.
+ */
+export type ConversationPageErrorCode =
+  'conversation_missing' | 'conversation_busy' | 'conversation_unavailable';
+
+export class ConversationPageError extends Error {
+  constructor(readonly code: ConversationPageErrorCode) {
+    super(code);
+    this.name = 'ConversationPageError';
+  }
+}
+
+/**
+ * A conversation no placement may hold (M9b), already found in the catalogue
+ * and passed through the index's source rules by the caller.
+ */
+export interface TranscriptConversation {
+  profile: string;
+  agent: string;
+  ref: string;
+  /** `preferred_account_id`, looked in first. */
+  account: number | null;
+  /** The profile's accounts with a transcript hook (`indexAccounts`). */
+  accounts: readonly TranscriptAccount[];
+}
+
+/**
  * A page as the service returns it: the page plus events (`transcriptEventSchema`
  * in `@puddle/shared`) and conflict copies. The route returns it as
  * `TranscriptPageResponse`, so the compiler holds the two shapes together.
@@ -153,6 +189,8 @@ export interface TranscriptServiceDeps {
   build?: typeof buildTranscriptPage;
   /** For tests: the platform `isPathWithin` compares for. */
   platform?: NodeJS.Platform;
+  /** For tests: the calls the conversation page's strict locate makes (M9b). */
+  sourceFs?: SourceFs;
 }
 
 /** A queue of at most `running` tasks at once and `waiting` more behind them. */
@@ -219,6 +257,42 @@ export class TranscriptService {
   }
 
   /**
+   * One page of a conversation no placement need hold (memory and history
+   * M9b), for the read-only conversation view. It takes one of the same
+   * slots as `page`. Its file comes from the index's strict locate
+   * (`locateTranscript`: the account folder inside the profile, no link in
+   * the file's own place, no conflict copy, the real path inside the
+   * profiles folder), on this thread with asynchronous calls only, never
+   * `guard`, the index or the worker. A file replaced between the check and
+   * the read is located and checked once more the same way. It has no
+   * events, and lists conflict copies on the newest page as `page` does.
+   *
+   * Refusals are `ConversationPageError`: an agent with no transcript hook, or
+   * a transcript missing or refused, is `conversation_missing`, a passing
+   * fault while locating `conversation_busy`, and one while reading
+   * `conversation_unavailable`. Cursor and range errors keep `page`'s codes.
+   */
+  pageForConversation(
+    conversation: TranscriptConversation,
+    query: Omit<TranscriptPageQuery, 'agent'>,
+  ): Promise<TranscriptServicePage> {
+    let hooks: ChatTranscriptHooks;
+    try {
+      const adapter = this.deps.adapters.has(conversation.agent)
+        ? this.deps.adapters.get(conversation.agent)
+        : null;
+      if (!adapter?.chatTranscript) throw new ConversationPageError('conversation_missing');
+      hooks = adapter.chatTranscript;
+      if ((query as TranscriptPageQuery).agent !== undefined)
+        throw new TranscriptServiceError('transcript_invalid_request');
+      checkQuery(query);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.slots.run(() => this.buildConversation(conversation, hooks, query));
+  }
+
+  /**
    * The session's transcript as the live follower needs it: the checked real
    * path, its device and inode, the conversation ref and the adapter's
    * projector. The same guard as a page applies, so the follower never opens
@@ -257,7 +331,6 @@ export class TranscriptService {
     // The follower's ring holds the session's own conversation only.
     const ring = agent === null ? await this.fromRing(session, ref, query) : null;
     if (ring) return ring;
-    const build = this.deps.build ?? buildTranscriptPage;
     // A file swapped between the check and a read is checked again once.
     for (let attempt = 0; ; attempt += 1) {
       const located = await hooks.locate(ref, account).catch(() => null);
@@ -268,15 +341,7 @@ export class TranscriptService {
       let page: TranscriptPage;
       let events: TranscriptEvent[];
       try {
-        page = await build(hooks, {
-          path: target.path,
-          ref,
-          agent,
-          before: query.before,
-          after: query.after,
-          limit: query.limit,
-          identity: target.identity,
-        });
+        page = await this.readFile(hooks, target, ref, agent, query);
         // Placement events and conflict copies belong to the session's own conversation.
         events = agent === null ? this.events(session.id, page, newest(query)) : [];
       } catch (error) {
@@ -284,16 +349,88 @@ export class TranscriptService {
           continue;
         throw mapError(error);
       }
-      const copies =
-        agent === null && newest(query) && !page.pending
-          ? await conflictCopies(hooks, target.path, ref)
-          : { labels: [], truncated: false };
-      return checkReply({
-        ...page,
-        events,
-        conflict_copies: copies.labels,
-        conflict_copies_truncated: copies.truncated,
-      });
+      return this.withCopies(hooks, page, events, agent === null ? target.path : null, ref, query);
+    }
+  }
+
+  /** The file part of a page: the checked target read from the query's place. */
+  private readFile(
+    hooks: ChatTranscriptHooks,
+    target: { path: string; identity: LineFileIdentity },
+    ref: string,
+    agent: string | null,
+    query: TranscriptPageQuery,
+  ): Promise<TranscriptPage> {
+    const build = this.deps.build ?? buildTranscriptPage;
+    return build(hooks, {
+      path: target.path,
+      ref,
+      agent,
+      before: query.before,
+      after: query.after,
+      limit: query.limit,
+      identity: target.identity,
+    });
+  }
+
+  /**
+   * The reply: the page, its events, and the conflict copies beside `path`
+   * on the newest page, when `path` is given.
+   */
+  private async withCopies(
+    hooks: ChatTranscriptHooks,
+    page: TranscriptPage,
+    events: TranscriptEvent[],
+    path: string | null,
+    ref: string,
+    query: TranscriptPageQuery,
+  ): Promise<TranscriptServicePage> {
+    const copies =
+      path !== null && newest(query) && !page.pending
+        ? await conflictCopies(hooks, path, ref)
+        : { labels: [], truncated: false };
+    return checkReply({
+      ...page,
+      events,
+      conflict_copies: copies.labels,
+      conflict_copies_truncated: copies.truncated,
+    });
+  }
+
+  private async buildConversation(
+    conversation: TranscriptConversation,
+    hooks: ChatTranscriptHooks,
+    query: TranscriptPageQuery,
+  ): Promise<TranscriptServicePage> {
+    const { ref } = conversation;
+    try {
+      // A file swapped between the check and a read is checked again once, strictly.
+      for (let attempt = 0; ; attempt += 1) {
+        const located = await locateTranscript(
+          conversation.accounts,
+          { agent: conversation.agent, ref, account: conversation.account },
+          hooks,
+          { profilesDir: this.deps.profilesDir, profile: conversation.profile },
+          this.deps.platform ?? process.platform,
+          this.deps.sourceFs ?? nodeSourceFs,
+        );
+        if (located.state === 'deferred') throw new ConversationPageError('conversation_busy');
+        if (located.state !== 'ok') throw new ConversationPageError('conversation_missing');
+        let page: TranscriptPage;
+        try {
+          page = await this.readFile(hooks, located, ref, null, query);
+        } catch (error) {
+          if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
+            continue;
+          throw mapError(error);
+        }
+        return await this.withCopies(hooks, page, [], located.path, ref, query);
+      }
+    } catch (error) {
+      // A passing fault is never a refusal: whatever page() calls unavailable is 503 here.
+      if (error instanceof TranscriptServiceError && error.code === 'transcript_unavailable')
+        throw new ConversationPageError('conversation_unavailable');
+      throw error;
     }
   }
 

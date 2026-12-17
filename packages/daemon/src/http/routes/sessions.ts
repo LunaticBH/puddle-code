@@ -43,7 +43,7 @@ const TRANSCRIPT_STATUS: Record<TranscriptServiceErrorCode, number> = {
 };
 
 /** The service's fixed wording under the status its code maps to. */
-function transcriptApiError(error: TranscriptServiceError): ApiError {
+export function transcriptApiError(error: TranscriptServiceError): ApiError {
   return new ApiError(TRANSCRIPT_STATUS[error.code], error.code, error.message);
 }
 

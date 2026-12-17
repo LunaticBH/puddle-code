@@ -74,6 +74,27 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.80** (memory and history M9b) adds past-chat links. Purely additive.
+Local/SSH only: the profile access middleware refuses both paths for a remote lease and the
+connector has no row for them. Schemas are in `api/history/resolve.ts` and
+`api/agents/transcript.ts`. Feature constant `HISTORY_LINKS_FEATURE` (28.80).
+
+- `GET /api/profiles/:id/history/resolve?link=<link>` answers `{result:'target', target}`, with
+  the same target as a search hit, or `{result:'moved'}` (SPEC §6). The one `link` key is parsed
+  by `api/history/links.ts`: anything it refuses, a repeated or unknown key is 400
+  `invalid_query`. A link naming another profile is 404 as an unknown profile is. 503
+  `history_busy` when there is no index window, four already wait, a slot or lookup waits two
+  seconds, or the source cannot be caught up in time. 503 `history_unavailable` when the
+  transcript cannot be read now. 503 `host_maintenance` while the profile is being deleted.
+  `moved` only when no indexed message with that record uuid is in the conversation.
+- `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript?before=&after=&limit=`
+  answers `TranscriptPageResponse`, the session transcript route's page shape, with no events.
+  Its query is `historyConversationPageQuerySchema`, the session route's query without `agent`:
+  a request with `agent` is 400 `transcript_invalid_request`. `transcriptPageQuerySchema` parses
+  exactly as before. Every refusal is 404 `{code:'not_found', message:'No such conversation'}`.
+  A passing fault is 503 `history_busy` or `history_unavailable`. File read errors keep the
+  session route's `transcript_*` codes.
+
 Application **28.79** (memory and history M9a) adds past-chat search. Purely additive.
 Local/SSH only: the profile access middleware refuses the path for a remote lease, the
 connector has no row for it, and both drop the new event for a remote lease. Schemas are in
@@ -97,7 +118,7 @@ connector has no row for it, and both drop the new event for a remote lease. Sch
   index builds and always when a window ends.
 - `api/history/links.ts` is a data-only parser and formatter for
   `puddle://chat/<profile>/<agent>/<ref>?m=<record uuid>` and
-  `puddle://archive/<profile>/<uuid>[?m=<n>]`. No route uses it yet.
+  `puddle://archive/<profile>/<uuid>[?m=<n>]`. 28.80's resolve route uses it.
 
 Application **28.78** (memory and history M6) adds reads of the Claude app archive. Purely
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote

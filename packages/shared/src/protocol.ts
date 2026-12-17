@@ -460,7 +460,9 @@
 // `.../archive/:uuid`, `.../archive/:uuid/block` and `.../archive/:uuid/artifacts/:n`.
 // 28.79: local/SSH past-chat search, `GET /api/profiles/:id/history/search`, the WS
 // `history-index` coverage message and the data-only history link grammar.
-export const PROTOCOL_VERSION = { major: 28, minor: 79 } as const;
+// 28.80: local/SSH past-chat links, `GET /api/profiles/:id/history/resolve` and
+// `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript`.
+export const PROTOCOL_VERSION = { major: 28, minor: 80 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

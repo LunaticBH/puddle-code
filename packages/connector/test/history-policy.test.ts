@@ -96,3 +96,22 @@ it('refuses the search route in every method and drops the coverage event (M9a)'
     }),
   ).toBeNull();
 });
+
+it('refuses the link resolve and conversation page routes in every method (M9b)', () => {
+  // Past-chat links (application 28.80) have no row: they read the local index and transcripts.
+  const link = encodeURIComponent(
+    'puddle://chat/a1b2c3d4e5/claude-code/a-ref?m=00000000-0000-4000-8000-000000000001',
+  );
+  const page = '/api/profiles/a1b2c3d4e5/history/conversations/claude-code/a-ref/transcript';
+  for (const path of [
+    '/api/profiles/a1b2c3d4e5/history/resolve',
+    `/api/profiles/a1b2c3d4e5/history/resolve?link=${link}`,
+    page,
+    `${page}?before=eyJ2IjoxfQ&limit=5`,
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+});

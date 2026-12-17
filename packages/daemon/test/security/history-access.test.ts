@@ -141,3 +141,26 @@ it('denies the search route in every method and drops the coverage event for a r
     access.event(f.profile.id, { t: 'history-index', profile_id: f.profile.id, coverage }),
   ).toBeNull();
 });
+
+it('denies the link resolve and conversation page routes in every method for a remote lease (M9b)', async () => {
+  // Past-chat links (application 28.80) stay local/SSH like the search they open.
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const link = encodeURIComponent(
+    `puddle://chat/${f.profile.id}/claude-code/a-ref?m=00000000-0000-4000-8000-000000000001`,
+  );
+  const page = `/api/profiles/${f.profile.id}/history/conversations/claude-code/a-ref/transcript`;
+  const paths = [
+    `/api/profiles/${f.profile.id}/history/resolve`,
+    `/api/profiles/${f.profile.id}/history/resolve?link=${link}`,
+    page,
+    `${page}?limit=5`,
+  ];
+  for (const path of paths)
+    for (const method of METHODS)
+      expect((await f.request(method, path, remote)).status, `${method} ${path}`).toBe(403);
+  expect(f.reached).toEqual([]);
+  const local = f.authority.create().token;
+  expect((await f.request('GET', paths[1]!, local)).status).toBe(200);
+  expect((await f.request('GET', paths[2]!, local)).status).toBe(200);
+});

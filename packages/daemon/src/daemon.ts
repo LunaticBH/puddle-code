@@ -100,6 +100,7 @@ import { HistoryWorkers } from './history/worker/pool.js';
 import { HistoryArchive } from './history/archive/service.js';
 import { HistoryImports } from './history/import/coordinator.js';
 import { HistoryIndexService } from './history/index/service.js';
+import { HistoryResolver } from './history/resolve.js';
 import { HistorySearch, eventCoverage } from './history/search-service.js';
 import { CHAT_TRANSCRIPT_AGENTS } from './agents/chat-transcripts.js';
 import { CRITICAL_BYTES } from './storage/inspect.js';
@@ -856,18 +857,20 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
     // The search index (M8b). Nothing starts here either: a demand opens a
     // window, and its work, thread and timer end two minutes after the last.
+    // The index's source rules and catalogue, shared with link resolves and conversation pages (M9b).
+    const historyCatalogue = {
+      conversations,
+      accounts,
+      hasTranscript: (agent: string) => CHAT_TRANSCRIPT_AGENTS.includes(agent),
+      home: paths.home,
+      daemonCwd: process.cwd(),
+      profilesDir: paths.profilesDir,
+      platform,
+    };
     const historyIndex = new HistoryIndexService({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
-      catalogue: {
-        conversations,
-        accounts,
-        hasTranscript: (agent) => CHAT_TRANSCRIPT_AGENTS.includes(agent),
-        home: paths.home,
-        daemonCwd: process.cwd(),
-        profilesDir: paths.profilesDir,
-        platform,
-      },
+      catalogue: historyCatalogue,
       recent: (profile, since, limit) => sessions.recentConversations(profile, since, limit),
       profileExists: (id) => {
         try {
@@ -888,11 +891,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
     failedStartup.push(() => historyIndex.close());
     // Past-chat search (28.79): admission here, every index read in the worker.
+    // Link resolves and conversation pages (28.80) share its lifecycle.
     const historySearch = new HistorySearch({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
       index: historyIndex,
       sessions,
+      links: {
+        resolver: new HistoryResolver({
+          profilesDir: paths.profilesDir,
+          workers: historyWorkers,
+          index: historyIndex,
+          conversations,
+          rules: historyCatalogue,
+          sessions,
+          archive: historyArchive,
+        }),
+        conversations,
+        catalogue: historyCatalogue,
+        transcripts,
+      },
     });
     failedStartup.push(() => historySearch.close());
     const app = buildApp({

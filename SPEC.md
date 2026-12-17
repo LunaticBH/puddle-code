@@ -3231,6 +3231,31 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # another, 409 history_superseded for an older search of the same client, 503 history_slow past
                                              # its two seconds in the worker, 503 history_unavailable when the index cannot be opened, and
                                              # host_maintenance while the profile is being deleted. The query is never logged.
+           GET  /api/profiles/:id/history/resolve?link=<link> # 28.80, local/SSH: where a past-chat link opens,
+                                             # {result:'target', target} with a search hit's target, or {result:'moved'}. One `link` key, a
+                                             # puddle://chat or puddle://archive link of at most 512 characters, anything else 400 invalid_query.
+                                             # A link naming another profile is 404 as an unknown profile is. A chat link opens the
+                                             # conversation's placement (chosen as search chooses it) or the conversation itself, with the
+                                             # cursor of the record's line, found by the worker in the index. A record not indexed yet has its
+                                             # one source caught up by the index builder, for at most 10 s, then is looked up once more.
+                                             # `moved` only when Puddle knows: no conversation, a missing one, one the index's source rules
+                                             # refuse, or no indexed message with that record uuid after its source was caught up. A record
+                                             # holding only thinking or a tool call has no row, so a hand-typed link to it is moved too. An
+                                             # archive link reads one message: a chat not in the archive or a number past its count is moved.
+                                             # One resolve of a profile runs, four wait, the next is 503 history_busy, as is one waiting two
+                                             # seconds for its slot or its lookup, one with no index window, or a source not caught up in
+                                             # time. 503 history_unavailable when the transcript cannot be read now (a passing fault, a
+                                             # missing file, a deferred catch-up). Never moved for a passing fault. The link is never logged.
+           GET  /api/profiles/:id/history/conversations/:agent/:ref/transcript?before=&after=&limit= # 28.80,
+                                             # local/SSH: a page of a conversation in the session transcript route's page shape, with no
+                                             # events. The query is that route's, without the subagent `agent` field (400
+                                             # transcript_invalid_request with it). A bad :agent or a :ref over 128 characters is 400
+                                             # transcript_invalid_request before any lookup. It serves only a conversation that may be an index
+                                             # source, of an agent with a transcript hook, and checks its file as the index does (no link, no
+                                             # conflict copy, inside the profile's folder). Every refusal is the same 404 {code:'not_found',
+                                             # message:'No such conversation'}. A passing fault is 503 history_busy (deferred locate) or
+                                             # history_unavailable, never 404. File read errors keep the session route's transcript_* codes.
+                                             # Needs no index window and no worker.
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
 Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.60: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
@@ -4536,6 +4561,19 @@ at any level is refused.
   and always when a window ends. A host update pause refuses new searches, answers waiting ones
   503 and drains running ones before the index's own pause. Shutdown closes searches beside the
   index's windows.
+- **Past-chat links (M9b, application 28.80).** `GET /api/profiles/:id/history/resolve` and
+  `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript` (§6) are local/SSH only, like
+  search. A resolve reads its own database on the daemon's thread and reads the index only through
+  the worker's `history-index-lookup`, inside a demand window. It never sends index slices of its
+  own: `HistoryIndexService.prioritise` asks the window's builder to catch that one source up
+  before the pass's next slice, with the pass's sweep and accounts, so a resolve never marks a
+  source gone or overwrites the recorded accounts. A lookup that finds every line of the record
+  positively changed marks the source reset, and the priority rebuilds it, so a rewritten
+  transcript resolves on the first click. Resolves take their own slots (one running, four
+  waiting), never a search's. The conversation page locates its file with the index's strict
+  checks, on the daemon's thread with asynchronous calls only, and needs no worker. Both join the
+  search service's pause, close and profile deletion: a deleted profile's resolves end with
+  `host_maintenance`, a pause's with `history_busy`.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

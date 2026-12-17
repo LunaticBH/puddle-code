@@ -23,17 +23,41 @@
  * - `end(profile)` is profile deletion's step, `pause()` the host update's
  *   and `close()` shutdown's, as the archive reads have them.
  *
- * Nothing here logs: the query is what the owner typed, and a reply holds
- * titles and snippets. The only timer is each search's wait, cleared when the
- * worker starts it or it ends.
+ * It owns link resolves and conversation pages too (M9b):
+ *
+ * - A resolve has its own admission per profile, `RESOLVE_RUNNING` running
+ *   and `RESOLVE_WAITING` waiting, so it never takes a search's slot. One that
+ *   waits longer than `HISTORY_READ_WAIT_MS` for its slot answers
+ *   `history_busy`. `end(profile)`, `pause()` and `close()` abort the
+ *   profile's resolves (or all of them) through their signal, which reaches
+ *   the index builder's `prioritise`, so nothing waits out its bound.
+ * - A conversation page is refused for a profile being deleted, and
+ *   `end(profile)` waits for the pages in flight, so no transcript handle is
+ *   open inside the profile's folder when it is removed.
+ *
+ * Nothing here logs: the query is what the owner typed, a link holds a ref
+ * and a record uuid, and a reply holds titles and snippets. The only timers
+ * are each search's and resolve's wait, cleared when it starts or ends.
  */
 import {
   HISTORY_SEARCH_LIMITS,
   historySearchResponseSchema,
+  type HistoryConversationPageQuery,
   type HistoryIndexCoverage,
+  type HistoryLink,
+  type HistoryResolveResponse,
   type HistorySearchQuery,
   type HistorySearchResponse,
 } from '@puddle/shared';
+import type { AgentConversation } from '../db/stores/conversations.js';
+import {
+  ConversationPageError,
+  type TranscriptService,
+  type TranscriptServicePage,
+} from '../sessions/transcript/service.js';
+import { indexAccounts, type IndexCatalogueDeps } from './index/catalogue.js';
+import { chatSourceRefusal } from './index/sources.js';
+import type { HistoryResolver } from './resolve.js';
 import type { z } from 'zod';
 import { HISTORY_READ_WAIT_MS } from './archive/service.js';
 import { HistoryError } from './errors.js';
@@ -50,6 +74,10 @@ import {
 export const SEARCH_RUNNING = 2;
 /** Searches of one profile waiting on the daemon's thread beyond those. */
 export const SEARCH_WAITING = 8;
+/** Link resolves of one profile running at once (M9b). */
+export const RESOLVE_RUNNING = 1;
+/** Link resolves of one profile waiting beyond that one. */
+export const RESOLVE_WAITING = 4;
 
 export interface HistorySearchOptions {
   profilesDir: string;
@@ -66,8 +94,27 @@ export interface HistorySearchOptions {
     ): Map<number, { project: string; session: string }>;
     projectConversations(profileId: string, projectId: string, limit: number): number[];
   };
+  /** Link resolves and conversation pages (M9b). Absent, both answer `history_unavailable`. */
+  links?: {
+    resolver: Pick<HistoryResolver, 'resolve'>;
+    conversations: {
+      getByRef(profileId: string, agentType: string, ref: string): AgentConversation | undefined;
+    };
+    catalogue: IndexCatalogueDeps;
+    transcripts: Pick<TranscriptService, 'pageForConversation'>;
+  };
   clock?: HistoryClock;
   waitMs?: number;
+}
+
+/** A resolve or a conversation page in flight. */
+interface LinkWork {
+  profile: string;
+  /** Aborts a resolve. A page has none: it is waited for. */
+  controller: AbortController | null;
+  /** Why it was stopped, answered instead of whatever it then throws. */
+  reason: Error | null;
+  done: Promise<void>;
 }
 
 export interface SearchPauseHold {
@@ -121,6 +168,8 @@ export class HistorySearch {
   private readonly slots = new ReadSlots(SEARCH_RUNNING, SEARCH_WAITING);
   private readonly searches = new Set<Search>();
   private readonly byKey = new Map<string, Search>();
+  private readonly resolveSlots = new ReadSlots(RESOLVE_RUNNING, RESOLVE_WAITING);
+  private readonly links = new Set<LinkWork>();
   private readonly ending = new Map<string, number>();
   private paused = false;
   private closed = false;
@@ -166,6 +215,133 @@ export class HistorySearch {
     // A source the read-back reset waits for no later demand: a pass now.
     if (reply.reset) this.options.index.demand(profile, { now: true });
     return response;
+  }
+
+  /**
+   * Where `link` opens (M9b). The route has checked `profile`'s row and that
+   * the link names it. `signal` is the request's own.
+   */
+  async resolve(
+    profile: string,
+    link: HistoryLink,
+    signal?: AbortSignal,
+  ): Promise<HistoryResolveResponse> {
+    if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
+    if (this.paused || this.closed) throw busy();
+    const links = this.options.links;
+    if (!links) throw new HistoryError('history_unavailable');
+    const slot = this.resolveSlots.take(profile);
+    if (!slot) throw busy();
+    const controller = new AbortController();
+    const { work, settle } = this.track(profile, controller);
+    const gone = () => this.stop(work, new HistoryError('history_worker_cancelled'));
+    if (signal?.aborted) gone();
+    else signal?.addEventListener('abort', gone, { once: true });
+    try {
+      await this.slotReady(slot, controller.signal);
+      return await links.resolver.resolve(profile, link, controller.signal);
+    } catch (error) {
+      throw work.reason ?? error;
+    } finally {
+      signal?.removeEventListener('abort', gone);
+      slot.release();
+      this.links.delete(work);
+      settle();
+    }
+  }
+
+  /**
+   * One page of a conversation no placement need hold (M9b). A conversation
+   * the catalogue does not hold, a missing one, or one the index's source
+   * rules refuse is `ConversationPageError('conversation_missing')`.
+   */
+  async conversationPage(
+    profile: string,
+    agent: string,
+    ref: string,
+    query: HistoryConversationPageQuery,
+  ): Promise<TranscriptServicePage> {
+    if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
+    const links = this.options.links;
+    if (!links) throw new HistoryError('history_unavailable');
+    const conversation = links.conversations.getByRef(profile, agent, ref);
+    if (!conversation || conversation.missing)
+      throw new ConversationPageError('conversation_missing');
+    const refused = chatSourceRefusal(
+      { agent: conversation.agent_type, cwd: conversation.native_cwd },
+      profile,
+      links.catalogue,
+    );
+    if (refused !== null) throw new ConversationPageError('conversation_missing');
+    const accounts = indexAccounts(links.catalogue, profile).filter(
+      (account) => account.agent === conversation.agent_type,
+    );
+    const { work, settle } = this.track(profile, null);
+    try {
+      return await links.transcripts.pageForConversation(
+        {
+          profile,
+          agent: conversation.agent_type,
+          ref: conversation.agent_session_ref,
+          account: conversation.preferred_account_id,
+          accounts,
+        },
+        query,
+      );
+    } finally {
+      this.links.delete(work);
+      settle();
+    }
+  }
+
+  private track(
+    profile: string,
+    controller: AbortController | null,
+  ): { work: LinkWork; settle: () => void } {
+    let settle!: () => void;
+    const work: LinkWork = {
+      profile,
+      controller,
+      reason: null,
+      done: new Promise<void>((resolve) => (settle = resolve)),
+    };
+    this.links.add(work);
+    return { work, settle };
+  }
+
+  /** Stops a resolve: it answers `error`, and its signal ends whatever it waits on. */
+  private stop(work: LinkWork, error: Error): void {
+    if (!work.controller) return;
+    work.reason ??= error;
+    work.controller.abort();
+  }
+
+  /**
+   * Waits for a resolve's slot: `history_busy` past the wait bound, the
+   * stop's reason when its signal ends. Clears its timer either way.
+   */
+  private slotReady(slot: ReadSlot, signal: AbortSignal): Promise<void> {
+    if (slot.running) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      let timer: unknown = null;
+      const done = (error: Error | null) => {
+        if (timer !== null) this.clock.clearTimeout(timer);
+        timer = null;
+        signal.removeEventListener('abort', onAbort);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onAbort = () => done(new HistoryError('history_worker_cancelled'));
+      timer = this.clock.setTimeout(() => {
+        timer = null;
+        done(busy());
+      }, this.options.waitMs ?? HISTORY_READ_WAIT_MS);
+      signal.addEventListener('abort', onAbort, { once: true });
+      slot.ready.then(
+        () => done(null),
+        (error: unknown) => done(error instanceof Error ? error : busy()),
+      );
+    });
   }
 
   private response(
@@ -348,9 +524,12 @@ export class HistorySearch {
       (search) => search.profile === profile,
       () => new HistoryError('history_worker_draining'),
     );
-    await Promise.all(
-      [...this.searches].filter((search) => search.profile === profile).map((s) => s.done),
-    );
+    const links = [...this.links].filter((work) => work.profile === profile);
+    for (const work of links) this.stop(work, new HistoryError('history_worker_draining'));
+    await Promise.all([
+      ...[...this.searches].filter((search) => search.profile === profile).map((s) => s.done),
+      ...links.map((work) => work.done),
+    ]);
     let released = false;
     return () => {
       if (released) return;
@@ -370,6 +549,7 @@ export class HistorySearch {
   pause(): SearchPauseHold {
     this.paused = true;
     this.stopWaiting(() => true, busy);
+    for (const work of this.links) this.stop(work, busy());
     let released = false;
     return {
       drain: (timeoutMs = 30_000) => this.drain(timeoutMs),
@@ -386,7 +566,11 @@ export class HistorySearch {
     this.closed = true;
     this.paused = true;
     for (const search of [...this.searches]) this.cancel(search, busy());
-    await Promise.all([...this.searches].map((search) => search.done));
+    for (const work of this.links) this.stop(work, busy());
+    await Promise.all([
+      ...[...this.searches].map((search) => search.done),
+      ...[...this.links].map((work) => work.done),
+    ]);
   }
 
   /** Counts only, for tests. */
@@ -394,8 +578,16 @@ export class HistorySearch {
     return { searches: this.searches.size, keys: this.byKey.size, slots: this.slots.size };
   }
 
+  /** Resolves and conversation pages in flight, and resolve slot keys held. For tests (M9b). */
+  inspectLinks(): { links: number; slots: number } {
+    return { links: this.links.size, slots: this.resolveSlots.size };
+  }
+
   private drain(timeoutMs: number): Promise<void> {
-    const running = Promise.all([...this.searches].map((search) => search.done)).then(() => {});
+    const running = Promise.all([
+      ...[...this.searches].map((search) => search.done),
+      ...[...this.links].filter((work) => work.controller !== null).map((work) => work.done),
+    ]).then(() => {});
     return new Promise<void>((resolve, reject) => {
       const timer = this.clock.setTimeout(
         () => reject(new Error('History searches did not stop before the deadline')),
