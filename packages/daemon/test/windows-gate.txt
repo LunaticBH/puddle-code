@@ -97,6 +97,7 @@ packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
+packages/daemon/test/db/sessions-search-links.test.ts
 packages/daemon/test/db/window-arrangements-migration.test.ts
 packages/daemon/test/helpers/links.test.ts
 packages/daemon/test/helpers/process-guard-load.test.ts
@@ -127,6 +128,9 @@ packages/daemon/test/history/import/storage.test.ts
 packages/daemon/test/history/index/builder.test.ts
 packages/daemon/test/history/index/catch-up.test.ts
 packages/daemon/test/history/index/db.test.ts
+packages/daemon/test/history/index/search.test.ts
+packages/daemon/test/history/read-slots.test.ts
+packages/daemon/test/history/search-service.test.ts
 packages/daemon/test/history/special-files.test.ts
 packages/daemon/test/history/worker/list-cache.test.ts
 packages/daemon/test/history/worker/worker.test.ts
@@ -171,6 +175,7 @@ packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/history-archive-routes.test.ts
 packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
+packages/daemon/test/http/history-search-routes.test.ts
 packages/daemon/test/http/history-upload-ends.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts

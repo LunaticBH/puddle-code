@@ -100,6 +100,7 @@ import { HistoryWorkers } from './history/worker/pool.js';
 import { HistoryArchive } from './history/archive/service.js';
 import { HistoryImports } from './history/import/coordinator.js';
 import { HistoryIndexService } from './history/index/service.js';
+import { HistorySearch, eventCoverage } from './history/search-service.js';
 import { CHAT_TRANSCRIPT_AGENTS } from './agents/chat-transcripts.js';
 import { CRITICAL_BYTES } from './storage/inspect.js';
 import { HostBackgroundTasks } from './host/lifecycle/background.js';
@@ -877,8 +878,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         }
       },
       draining: () => admission.draining(),
+      // Coverage to every local and SSH status subscriber (M9a), throttled by the service.
+      onCoverage: (profile, coverage) =>
+        gateway.historyEvent({
+          t: 'history-index',
+          profile_id: profile,
+          coverage: eventCoverage(coverage),
+        }),
     });
     failedStartup.push(() => historyIndex.close());
+    // Past-chat search (28.79): admission here, every index read in the worker.
+    const historySearch = new HistorySearch({
+      profilesDir: paths.profilesDir,
+      workers: historyWorkers,
+      index: historyIndex,
+      sessions,
+    });
+    failedStartup.push(() => historySearch.close());
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
@@ -887,6 +903,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         historyImports,
         historyArchive,
         historyIndex,
+        historySearch,
         storage,
         paths,
         profiles,
@@ -1184,6 +1201,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     failedStartup.push(() => releaseChecks.close());
     const pauseParticipants = {
       history: historyImports,
+      historySearch,
       historyIndex,
       upkeep,
       retention,
@@ -1328,6 +1346,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         // close below, or a launch in flight slips past its fence.
         // The index's windows end first, in the same step: their running
         // slices are cancelled before the imports' close drains the threads.
+        // Searches close beside them: those not started answer at once, and
+        // the running ones are cancelled at their next check.
+        const searchClosed = historySearch.close().catch(() => undefined);
         const indexClosed = historyIndex.close().catch(() => undefined);
         const historyClosed = historyImports.close().catch(() => undefined);
         upkeep.beginShutdown();
@@ -1386,6 +1407,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           // closing a socket alone does not cancel its asynchronous handler.
           // An upload holds admission, so history has ended before it drains.
           await historyClosed;
+          await searchClosed;
           await indexClosed;
           await Promise.all([admission.drain(), terminalIO.drain()]);
           await service.drainObservations();

@@ -290,6 +290,83 @@ export class SessionStore {
     ).map((row) => row.id);
   }
 
+  /**
+   * The placement a past-chat search links for each of these catalogue
+   * conversations of the profile (memory and history M9a; M9b's resolver uses
+   * it too): the newest one that is not archived, else the newest archived
+   * one, else none. With `project`, a placement in that project comes first.
+   * Newest is the later of `updated_at` and `last_activity_at`, then the id.
+   * Only agent placements count: a terminal or huddle placement holds no
+   * conversation of its own.
+   *
+   * One statement for the whole reply. There is no index on
+   * `placement_alias_of`, so the alias branch scans `sessions` once: bounded by
+   * the placements table, for at most the reply's 20 conversations, as
+   * `recentConversations` already reads it.
+   */
+  linkedPlacements(
+    profileId: string,
+    conversationIds: readonly number[],
+    project: string | null = null,
+  ): Map<number, { project: string; session: string }> {
+    const ids = conversationIds.filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 20);
+    const out = new Map<number, { project: string; session: string }>();
+    if (ids.length === 0) return out;
+    const rows = this.db
+      .prepare(
+        `SELECT conversation, project, session FROM (
+           SELECT c.id AS conversation, s.project_id AS project, s.id AS session,
+                  row_number() OVER (
+                    PARTITION BY c.id
+                    ORDER BY (s.project_id = ?) DESC,
+                             (s.status = 'archived') ASC,
+                             max(coalesce(s.last_activity_at, ''), coalesce(s.updated_at, '')) DESC,
+                             s.id DESC
+                  ) AS n
+             FROM sessions s
+             JOIN projects p ON p.id = s.project_id
+             LEFT JOIN sessions canonical ON canonical.id = s.placement_alias_of
+             JOIN agent_conversations c
+               ON c.id = COALESCE(s.conversation_id, canonical.conversation_id)
+            WHERE s.kind = 'agent' AND p.profile_id = ? AND c.profile_id = ?
+              AND c.id IN (SELECT value FROM json_each(?))
+         ) WHERE n = 1`,
+      )
+      .all(project ?? '', profileId, profileId, JSON.stringify(ids)) as Array<{
+      conversation: number;
+      project: string;
+      session: string;
+    }>;
+    for (const row of rows)
+      out.set(row.conversation, { project: row.project, session: row.session });
+    return out;
+  }
+
+  /**
+   * The catalogue ids of the conversations a project's placements hold,
+   * archived placements included, newest first by the same rule as
+   * `linkedPlacements`, at most `limit` (memory and history M9a). Only
+   * conversations of the profile that are not missing count.
+   */
+  projectConversations(profileId: string, projectId: string, limit: number): number[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.id AS id,
+                  max(max(coalesce(s.last_activity_at, ''), coalesce(s.updated_at, ''))) AS at
+             FROM sessions s
+             LEFT JOIN sessions canonical ON canonical.id = s.placement_alias_of
+             JOIN agent_conversations c
+               ON c.id = COALESCE(s.conversation_id, canonical.conversation_id)
+            WHERE s.project_id = ? AND c.profile_id = ? AND c.missing = 0
+            GROUP BY c.id
+            ORDER BY at DESC, c.id DESC
+            LIMIT ?`,
+        )
+        .all(projectId, profileId, Math.max(0, Math.floor(limit))) as { id: number }[]
+    ).map((row) => row.id);
+  }
+
   /** Session counts and last activity for an account (SPEC §6 usage). */
   usageForAccount(accountId: number): {
     session_count: number;

@@ -3,6 +3,7 @@ import { agentNotificationSchema } from '../notifications.js';
 import { sessionPromptSchema, sessionStatusSchema } from '../api/agents/sessions.js';
 import { loginStateSchema } from '../api/agents/accounts.js';
 import { historyImportSchema } from '../api/history/imports.js';
+import { historyIndexCoverageSchema } from '../api/history/search.js';
 
 /** Terminal ids within a stream: the agent PTY or numbered shells. */
 export const termId = z.string().regex(/^(agent|shell-[0-9]+)$/);
@@ -220,6 +221,15 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   }),
   /** Once when an import that changed the profile's archive ends (28.77). Local/SSH only. */
   z.object({ t: z.literal('history-changed'), profile_id: z.string() }),
+  /**
+   * The profile's history index coverage (28.79). Local/SSH only. At most once a
+   * second while the index builds, and once when its window ends.
+   */
+  z.object({
+    t: z.literal('history-index'),
+    profile_id: z.string(),
+    coverage: historyIndexCoverageSchema,
+  }),
   /**
    * A followed transcript grew (28.47): pull `after=<newer>`. At most one per
    * session per 100 ms per connection.

@@ -74,6 +74,31 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.79** (memory and history M9a) adds past-chat search. Purely additive.
+Local/SSH only: the profile access middleware refuses the path for a remote lease, the
+connector has no row for it, and both drop the new event for a remote lease. Schemas are in
+`api/history/search.ts`. Feature constant `HISTORY_SEARCH_FEATURE` (28.79).
+
+- `GET /api/profiles/:id/history/search?q=&scope=&project=&limit=&client=` answers
+  `{conversations, coverage, cut, partial, project_cut}` (SPEC §6). Every control character of
+  `q` becomes a space and the ends are trimmed: fewer than 2 or more than 200 characters left,
+  a repeated or unknown key, or a value out of shape is 400 `invalid_query`. 400
+  `history_query_empty` when no word has a token, 404 for an unknown profile or a project of
+  another profile, 409 `history_superseded` for an older search with the same `client`, 503
+  `history_busy` when there is no index window, eight already wait, or the worker has not
+  started it two seconds after admission, 503 `history_slow` past its two seconds in the
+  worker, 503 `history_unavailable` when the index cannot be opened, and 503
+  `host_maintenance` while the profile is being deleted.
+- A hit's `target` is `session` (project, session, cursor), `conversation` (agent provider,
+  ref, cursor) or `archive` (uuid, message or null). The cursor is an entry cursor of
+  `GET /api/sessions/:id/transcript`.
+- WS `{t:'history-index', profile_id, coverage}` with coverage
+  `{known, caught_up, parked, building, stopped}`, at most once a second per profile while the
+  index builds and always when a window ends.
+- `api/history/links.ts` is a data-only parser and formatter for
+  `puddle://chat/<profile>/<agent>/<ref>?m=<record uuid>` and
+  `puddle://archive/<profile>/<uuid>[?m=<n>]`. No route uses it yet.
+
 Application **28.78** (memory and history M6) adds reads of the Claude app archive. Purely
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote
 lease and the connector has no row for them. Schemas are in `api/history/archive.ts`. A chat

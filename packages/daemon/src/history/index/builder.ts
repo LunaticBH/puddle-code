@@ -65,6 +65,8 @@ export interface IndexCoverage {
   known: number;
   /** Of those, the ones with nothing left to read. */
   caughtUp: number;
+  /** Of those, the ones set aside after repeated passing faults (`INDEX_DEFER_TRIES`). */
+  parked: number;
   building: boolean;
   /** Null while building or before the first window. */
   stopped: IndexStopReason | null;
@@ -101,6 +103,8 @@ export interface IndexBuilderDeps {
   catchUp?: IndexSlices;
   /** Sees every slice's reply. For tests. */
   onSlice?(reply: unknown): void;
+  /** Told after a catch-up reply set the counts (M9a): the service throttles its event. */
+  onProgress?(builder: IndexBuilder): void;
 }
 
 type IndexState = (typeof INDEX_STATES)[number];
@@ -136,7 +140,8 @@ export class IndexBuilder {
   ) {
     if (last) {
       this.known = last.known;
-      this.waiting = Math.max(0, last.known - last.caughtUp);
+      this.parked = last.parked;
+      this.waiting = Math.max(0, last.known - last.caughtUp - last.parked);
       this.stopped = last.stopped;
     }
   }
@@ -149,21 +154,26 @@ export class IndexBuilder {
     return {
       known: this.known,
       caughtUp: Math.max(0, this.known - this.waiting - this.parked),
+      parked: this.parked,
       building: this.loop !== null && this.closing === null,
       stopped: this.loop !== null && this.closing === null ? null : this.stopped,
     };
   }
 
-  /** Opens the window or moves its end, and starts a pass when none ran lately. */
-  demand(): void {
+  /**
+   * Opens the window or moves its end, and starts a pass when none ran lately.
+   * With `now` (a search that reset a source, M9a) a pass starts whatever
+   * `INDEX_REPASS_MS` says, or runs again after the one running.
+   */
+  demand(now = false): void {
     if (this.closing !== null) {
       this.reopen = true;
       return;
     }
-    const now = this.deps.clock.now();
-    this.deadline = now + INDEX_WINDOW_MS;
+    const at = this.deps.clock.now();
+    this.deadline = at + INDEX_WINDOW_MS;
     if (this.timer === null) this.arm(INDEX_WINDOW_MS);
-    const due = now - this.passStarted >= INDEX_REPASS_MS;
+    const due = now || at - this.passStarted >= INDEX_REPASS_MS;
     if (this.loop) {
       if (due) this.again = true;
       return;
@@ -300,6 +310,11 @@ export class IndexBuilder {
       this.known = reply.known;
       this.waiting = reply.waiting;
       this.parked = reply.parked;
+      try {
+        this.deps.onProgress?.(this);
+      } catch {
+        // A listener's failure is its own.
+      }
     }
     return reply;
   }

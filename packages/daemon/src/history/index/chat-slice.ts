@@ -35,11 +35,15 @@ const pause = (context: CatchUpContext) => async () => {
   context.throwIfCancelled();
 };
 
-async function locateChat(
+/**
+ * Finds a chat source's transcript in the profile's recorded accounts, the
+ * preferred one first, and checks it. Shared by catch-up and search (M9a).
+ */
+export async function locateChat(
   index: HistoryIndex,
   source: SourceRow,
   hooks: ChatTranscriptHooks,
-  deps: CatchUpDeps,
+  deps: Pick<CatchUpDeps, 'platform' | 'sourceFs'>,
 ): Promise<
   | { state: 'ok'; path: string; identity: LineFileIdentity }
   | { state: 'missing' | 'refused' | 'deferred' }

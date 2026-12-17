@@ -17,6 +17,7 @@ import {
   type IndexClock,
 } from '../../../src/history/index/builder.js';
 import { HistoryIndexService } from '../../../src/history/index/service.js';
+import { HistorySearch } from '../../../src/history/search-service.js';
 import type { HistoryTaskContract } from '../../../src/history/worker/contract.js';
 import type { HistoryRunOptions } from '../../../src/history/worker/host.js';
 import type { HistoryWorkers } from '../../../src/history/worker/pool.js';
@@ -218,10 +219,11 @@ describe('the demand window', () => {
     expect(s.runs).toEqual([]);
     expect(s.clock.pending()).toBe(0);
     expect(existsSync(historyDir(s.w))).toBe(false);
-    expect(s.service.inspect()).toEqual({ windows: 0, last: 0, ending: 0 });
+    expect(s.service.inspect()).toEqual({ windows: 0, last: 0, ending: 0, sent: 0 });
     expect(s.service.coverage(s.w.profile)).toEqual({
       known: 0,
       caughtUp: 0,
+      parked: 0,
       building: false,
       stopped: null,
     });
@@ -239,6 +241,7 @@ describe('the demand window', () => {
     expect(s.service.coverage(s.w.profile)).toEqual({
       known: 2,
       caughtUp: 2,
+      parked: 0,
       building: false,
       stopped: 'caught_up',
     });
@@ -263,7 +266,7 @@ describe('the demand window', () => {
     expect(s.runs.at(-1)).toBe('history-index-close');
     expect(s.pool.threads()).toBe(0);
     expect(s.clock.pending()).toBe(0);
-    expect(s.service.inspect()).toEqual({ windows: 0, last: 1, ending: 0 });
+    expect(s.service.inspect()).toEqual({ windows: 0, last: 1, ending: 0, sent: 0 });
     expect(s.service.coverage(s.w.profile)).toMatchObject({
       building: false,
       stopped: 'caught_up',
@@ -506,9 +509,189 @@ describe('the demand window', () => {
     }
     expect(clock.pending()).toBe(0);
     expect(listeners.size).toBe(0);
-    expect(service.inspect()).toEqual({ windows: 0, last: 1, ending: 0 });
+    expect(service.inspect()).toEqual({ windows: 0, last: 1, ending: 0, sent: 0 });
     expect(process.listenerCount('exit')).toBe(before);
     await service.close();
+  });
+});
+
+/**
+ * A service on a stand-in worker: every catch-up reply comes from `reply`, and
+ * each slice moves the clock by `stepMs`. Coverage events are recorded.
+ */
+function standIn(reply: () => Record<string, unknown>, stepMs = 0) {
+  const clock = indexClock();
+  const listeners = new Set<AbortSignal>();
+  const events: Array<{ at: number; coverage: Record<string, unknown> }> = [];
+  const replies: Record<string, unknown> = {
+    'history-index-open': { state: 'ready', rebuilt: null },
+    'history-index-chat-sources': { state: 'ready', added: 0, changed: 0, removed: 0 },
+    'history-index-archive-sources': {
+      state: 'ready',
+      added: 0,
+      changed: 0,
+      reindex: 0,
+      removed: 0,
+      next: null,
+    },
+    'history-index-close': { closed: true },
+  };
+  let catchUps = 0;
+  const service = new HistoryIndexService({
+    profilesDir: '/unused',
+    workers: {
+      run: async (_profile, contract, _input, options) => {
+        const signal = options?.signal;
+        if (signal) listeners.add(signal);
+        await new Promise((resolve) => setImmediate(resolve));
+        if (signal) listeners.delete(signal);
+        if (contract.name === 'history-index-catch-up') {
+          catchUps += 1;
+          // Moves the clock without firing the window's timer mid-slice.
+          if (stepMs > 0) clock.advance(stepMs);
+          return reply() as never;
+        }
+        return replies[contract.name] as never;
+      },
+      idle: () => true,
+      release: async () => {},
+      releaseWhenIdle: async () => {},
+      drainProfile: async () => {},
+    },
+    catalogue: {
+      conversations: { indexPage: () => [] },
+      accounts: { list: () => [] },
+      hasTranscript: () => true,
+      home: '/home',
+      daemonCwd: '/cwd',
+      profilesDir: '/unused',
+    },
+    recent: () => [],
+    profileExists: (id) => id === '0123456789',
+    clock,
+    onCoverage: (_profile, coverage) => events.push({ at: clock.now(), coverage: { ...coverage } }),
+  });
+  cleanups.push(() => service.close());
+  return { clock, service, events, listeners, catchUps: () => catchUps };
+}
+
+const catchUpReply = (fields: Record<string, unknown>) => ({
+  state: 'ready',
+  source: null,
+  outcome: 'none',
+  rows: 0,
+  more: false,
+  waiting: 0,
+  parked: 0,
+  known: 0,
+  ...fields,
+});
+
+describe('coverage and demand (M9a)', () => {
+  const P = '0123456789';
+
+  it('answers whether a window is open after the demand', async () => {
+    const s = standIn(() => catchUpReply({}));
+    expect(s.service.demand('fedcba9876')).toBe(false);
+    expect(s.service.demand('../x')).toBe(false);
+    expect(s.service.demand(P)).toBe(true);
+    expect(s.service.demand(P)).toBe(true);
+    await s.service.settled();
+    const hold = s.service.pause();
+    expect(s.service.demand(P)).toBe(false);
+    await hold.drain(30_000);
+    hold.release();
+    expect(s.service.demand(P)).toBe(true);
+    await s.service.settled();
+    const release = await s.service.end(P);
+    expect(s.service.demand(P)).toBe(false);
+    release();
+    expect(s.service.demand(P)).toBe(true);
+    await s.service.settled();
+    await s.service.close();
+    expect(s.service.demand(P)).toBe(false);
+  });
+
+  it('starts a pass at once on demand now, whatever the repass time says', async () => {
+    const s = standIn(() => catchUpReply({}));
+    s.service.demand(P);
+    await s.service.settled();
+    const passes = s.catchUps();
+    s.service.demand(P);
+    await s.service.settled();
+    expect(s.catchUps()).toBe(passes);
+    s.service.demand(P, { now: true });
+    await s.service.settled();
+    expect(s.catchUps()).toBe(passes + 1);
+  });
+
+  it('keeps parked sources through the end of a window', async () => {
+    const s = standIn(() => catchUpReply({ known: 5, waiting: 0, parked: 2 }));
+    s.service.demand(P);
+    await s.service.settled();
+    expect(s.service.coverage(P)).toMatchObject({ known: 5, caughtUp: 3, parked: 2 });
+    s.clock.advance(INDEX_WINDOW_MS);
+    await s.service.settled();
+    expect(s.service.coverage(P)).toMatchObject({ known: 5, caughtUp: 3, parked: 2 });
+    // The next window starts from the last coverage, parked included.
+    s.service.demand(P);
+    expect(s.service.coverage(P)).toMatchObject({ known: 5, caughtUp: 3, parked: 2 });
+    await s.service.settled();
+  });
+
+  it('tells coverage at most once a second while building, always at the end, never after it', async () => {
+    let left = 12;
+    const s = standIn(
+      () =>
+        left-- > 0
+          ? catchUpReply({ outcome: 'indexed', known: 20, waiting: left + 1 })
+          : catchUpReply({ known: 20 }),
+      300,
+    );
+    s.service.demand(P);
+    await s.service.settled();
+    const building = s.events.filter((event) => event.coverage.building === true);
+    expect(building.length).toBeGreaterThan(1);
+    for (let i = 1; i < building.length; i++)
+      expect(building[i]!.at - building[i - 1]!.at).toBeGreaterThanOrEqual(1_000);
+    const before = s.events.length;
+    s.clock.advance(INDEX_WINDOW_MS);
+    await s.service.settled();
+    // The window's end is always told.
+    expect(s.events.length).toBe(before + 1);
+    expect(s.events.at(-1)!.coverage).toMatchObject({ building: false, known: 20, caughtUp: 20 });
+    const end = s.events.at(-1)!.at;
+    // The next window starts at once: its first progress is within the second.
+    left = 2;
+    s.service.demand(P);
+    await s.service.settled();
+    const next = s.events.filter((event) => event.at > end && event.coverage.building === true);
+    for (const event of next) expect(event.at - end).toBeGreaterThanOrEqual(1_000);
+    s.clock.advance(INDEX_WINDOW_MS);
+    await s.service.settled();
+    const after = s.events.length;
+    s.clock.advance(INDEX_WINDOW_MS * 3);
+    await s.service.settled();
+    expect(s.events.length).toBe(after);
+    expect(s.clock.pending()).toBe(0);
+    // Deleting the profile drops its throttle time.
+    expect(s.service.inspect().sent).toBe(1);
+    (await s.service.end(P))();
+    expect(s.service.inspect().sent).toBe(0);
+  });
+
+  it('leaves no timer after 1,000 cycles with a coverage listener', async () => {
+    const s = standIn(() => catchUpReply({}));
+    for (let i = 0; i < 1_000; i++) {
+      s.service.demand(P);
+      await s.service.settled();
+      s.clock.advance(INDEX_WINDOW_MS);
+      await s.service.settled();
+    }
+    expect(s.clock.pending()).toBe(0);
+    expect(s.listeners.size).toBe(0);
+    expect(s.events.length).toBeGreaterThanOrEqual(1_000);
+    expect(s.service.inspect()).toEqual({ windows: 0, last: 1, ending: 0, sent: 1 });
   });
 });
 
@@ -754,7 +937,7 @@ const GATE_CORPUS_BYTES = 200 * 1024 * 1024;
 
 describe('the event loop', () => {
   it(
-    'keeps the daemon thread within the loop-delay gate while a synthetic corpus is built',
+    'keeps the daemon thread within the loop-delay gate while a synthetic corpus is built and searched',
     { timeout: 420_000 },
     async (context) => {
       const s = setup();
@@ -782,6 +965,23 @@ describe('the event loop', () => {
         `index build loop delay (${files} transcripts, ${Math.round((files * Buffer.byteLength(text)) / 1024 / 1024)} MiB): ${verdict.summary}`,
       );
       expectLoopDelayGate(verdict, (note) => context.skip(note));
+      // Searches over the built corpus (M9a): the roadmap's "th", and a word in every message.
+      const search = new HistorySearch({
+        profilesDir: s.w.profilesDir,
+        workers: s.pool,
+        index: s.service,
+        sessions: { linkedPlacements: () => new Map(), projectConversations: () => [] },
+      });
+      const answers: string[] = [];
+      const searched = await gateLoopDelay(async () => {
+        for (const q of ['th', 'lorem', 'th', 'lorem']) {
+          const reply = await search.search(s.w.profile, { q, scope: 'all', limit: 20 });
+          answers.push(`${q}: ${reply.conversations.length}${reply.cut ? ' cut' : ''}`);
+        }
+      });
+      await search.close();
+      console.log(`index search loop delay (${answers.join(', ')}): ${searched.verdict.summary}`);
+      expectLoopDelayGate(searched.verdict, (note) => context.skip(note));
     },
   );
 });

@@ -41,6 +41,13 @@ export const HISTORY_ERROR_CODES = [
   'history_artifact_too_large',
   // The artifacts folder holds another version's files (X1).
   'history_artifacts_held',
+  // Search (M9a): the index could not be opened, the search passed its time,
+  // a newer search with the same client key replaced it, or no word of the
+  // query has a token.
+  'history_unavailable',
+  'history_slow',
+  'history_superseded',
+  'history_query_empty',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];

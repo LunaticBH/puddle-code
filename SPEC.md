@@ -3202,6 +3202,32 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
                                              # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
                                              # 409 artifacts_held when the folder belongs to another version of the chat.
+           GET  /api/profiles/:id/history/search?q=&scope=&project=&limit=&client= # 28.79, local/SSH: past-chat search,
+                                             # {conversations, coverage, cut, partial, project_cut}. q is 2 to 200 characters after every
+                                             # control character becomes a space and the ends are trimmed. scope all|chats|archive (default
+                                             # all), project a project id of this profile, limit 1 to 20 (default 20), client a key of at
+                                             # most 32 [A-Za-z0-9_-]. A repeated or unknown key is 400 invalid_query. At most 20
+                                             # conversations, best first, each with its title (title_cut), updated time, kind chat|archive and
+                                             # 1 to 3 hits {role, at, snippet (at most 300 characters), marks [[start, length]] in UTF-16
+                                             # units, target}. A target is {kind:'session', project, session, cursor} for a chat a placement
+                                             # holds (the newest not archived, else the newest archived, one in `project` first),
+                                             # {kind:'conversation', agent, ref, cursor} for one none holds, or {kind:'archive', uuid,
+                                             # message} (null for an artifact no message names). The cursor is an entry cursor of the
+                                             # transcript route. Runs in the history worker, only inside an index window: the index's own
+                                             # tokenizer builds the expression, each word a quoted phrase, the last token whole (1
+                                             # character), a prefix (2 or 3) or the whole word and then the words it starts (4 or more).
+                                             # The probe streams the newest rows first, keeps at most 20,000 in 500 ms, and ranks with
+                                             # bm25 only when it saw every match and they were at most 20,000. Otherwise by time. Every hit
+                                             # is read back from its transcript or archive chat and checked again before it is returned.
+                                             # cut: not every match was looked at. partial: a match could not be checked this time, or the
+                                             # read-back bounds (120 reads, 60 sources, 16 MiB) ran out. project_cut: the project holds more
+                                             # than 2,000 conversations. coverage {known, caught_up, parked, building, stopped}. Two
+                                             # searches of a profile run, eight wait, the next is 503 history_busy, as is one the worker has
+                                             # not started two seconds after admission, or one with no index window. 400
+                                             # history_query_empty when no word has a token, 404 for an unknown profile or a project of
+                                             # another, 409 history_superseded for an older search of the same client, 503 history_slow past
+                                             # its two seconds in the worker, 503 history_unavailable when the index cannot be opened, and
+                                             # host_maintenance while the profile is being deleted. The query is never logged.
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
 Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.60: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
@@ -3476,7 +3502,9 @@ server → client:
   {t:'transcript-unavailable', session, reason} # 28.47: the one reply to a refused subscription, busy or refused
   {t:'history-import', profile_id, import}    # 28.77: an import's state, at most four a second per import, the final state always sent
   {t:'history-changed', profile_id}            # 28.77: an import that ended changed the profile's archive, once at its end
-                                               # (both to every local/SSH status subscriber, dropped for remote leases and by the connector)
+  {t:'history-index', profile_id, coverage}    # 28.79: the search index's coverage {known, caught_up, parked, building,
+                                               # stopped}, at most once a second while it builds, always when a window ends
+                                               # (all three to every local/SSH status subscriber, dropped for remote leases and by the connector)
   {t:'exit',    session, term, code}
   {t:'error',   message}
 ```
@@ -4481,12 +4509,32 @@ at any level is refused.
   read the pause awaits) and end, which closes the file, so no index file is open through the
   pause. The drain's deadline bounds that wait, and the release starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
   window beside the imports' close, and waits for it just before admission drains.
+- **Past-chat search (M9a, application 28.79).** `GET /api/profiles/:id/history/search` (§6) is
+  local/SSH only, like the archive. A search first asks for a window. With none open and none
+  possible (paused, closing, the profile being deleted) it answers 503 `history_busy` and the
+  worker is never asked, so the index is never opened outside a window. Every index statement and
+  every file read runs in the worker: the expression comes from the index's own tokenizer (a TEMP
+  FTS5 table read back through `fts5vocab`), so no fold of Puddle's own ever disagrees with what
+  was indexed, and every word typed is a quoted phrase, never query syntax. A last token of four
+  characters or more is probed twice, as the whole word and then by its first three characters,
+  which the prefix index serves, and each kept row is then checked against the strict prefix. No
+  vocabulary of the index is read: that reads every document of each word it lists. `bm25` runs
+  only on a match set the probe saw end at 20,000 rows or fewer. Every hit is read back from its
+  place and checked again on a TEMP table before it is shown. A line that no longer holds the text
+  marks its source for a fresh read, and the search asks for a pass at once. The daemon's thread
+  only admits (two handed to the worker per profile, eight waiting), reads the project's
+  conversation ids and chooses each chat's placement in one statement. The `history-index` event
+  carries the same coverage to local and SSH subscribers, at most once a second while a pass runs
+  and always when a window ends. A host update pause refuses new searches, answers waiting ones
+  503 and drains running ones before the index's own pause. Shutdown closes searches beside the
+  index's windows.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same
   dialog. With the confirmation the daemon ends the profile's archive reads (new ones answer 503
   `host_maintenance`, a read waiting for the worker is withdrawn, artifact downloads are ended
-  and their files closed, and reads in flight are awaited), ends the search index's window
+  and their files closed, and reads in flight are awaited), ends its searches the same way,
+  ends the search index's window
   (its running slice is cancelled and no demand opens another until the deletion ends), cancels
   the profile's import and waits for it, drains the profile's history worker, which closes the
   index file, then deletes the rows and the folder. A

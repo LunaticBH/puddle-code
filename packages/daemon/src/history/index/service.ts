@@ -20,6 +20,12 @@
  *
  * It holds a map entry per open window and one coverage record per profile
  * that had one, dropped when the profile is deleted.
+ *
+ * Coverage changes (M9a) reach `onCoverage`: after a catch-up reply at most
+ * once every `INDEX_EVENT_MS` per profile, and always when a window ends.
+ * The throttle is a time per profile from the injected clock, kept here
+ * because a new builder serves each window, so nothing is ever scheduled and
+ * nothing is sent after a window ends. It is dropped with the profile.
  */
 import { randomBytes } from 'node:crypto';
 import type { HistoryWorkers } from '../worker/pool.js';
@@ -36,6 +42,9 @@ import type { IndexCatalogueDeps } from './catalogue.js';
 
 const PROFILE = /^[0-9a-f]{10}$/;
 
+/** At most one coverage event per profile this often while a window builds (M9a). */
+export const INDEX_EVENT_MS = 1_000;
+
 export interface HistoryIndexServiceOptions {
   profilesDir: string;
   workers: Pick<HistoryWorkers, 'run' | 'idle' | 'release' | 'releaseWhenIdle' | 'drainProfile'>;
@@ -50,6 +59,8 @@ export interface HistoryIndexServiceOptions {
   /** Test seams: the catch-up task to run, and an observer of every reply. */
   catchUp?: IndexSlices;
   onSlice?(reply: unknown): void;
+  /** Told the profile's coverage when it changed: throttled, see the module comment. */
+  onCoverage?(profile: string, coverage: IndexCoverage): void;
 }
 
 export interface IndexPauseHold {
@@ -60,6 +71,7 @@ export interface IndexPauseHold {
 const EMPTY: IndexCoverage = Object.freeze({
   known: 0,
   caughtUp: 0,
+  parked: 0,
   building: false,
   stopped: null,
 });
@@ -68,6 +80,8 @@ export class HistoryIndexService {
   private readonly windows = new Map<string, IndexBuilder>();
   private readonly last = new Map<string, IndexCoverage>();
   private readonly ending = new Map<string, number>();
+  /** When each profile's last coverage event was sent, by the injected clock. */
+  private readonly sent = new Map<string, number>();
   private paused = false;
   private closed = false;
   private stopping: Promise<void> = Promise.resolve();
@@ -88,19 +102,26 @@ export class HistoryIndexService {
       sweep: () => (this.sweeps = Math.max(this.sweeps + 1, Math.floor(this.clock.now()))),
       ...(options.catchUp ? { catchUp: options.catchUp } : {}),
       ...(options.onSlice ? { onSlice: options.onSlice } : {}),
+      onProgress: (builder) => this.progress(builder),
     };
   }
 
-  /** Opens `profile`'s window for `INDEX_WINDOW_MS`, or extends the open one. */
-  demand(profile: string): void {
-    if (!PROFILE.test(profile) || this.paused || this.closed || this.ending.has(profile)) return;
-    if (this.options.draining?.().aborted) return;
+  /**
+   * Opens `profile`'s window for `INDEX_WINDOW_MS`, or extends the open one.
+   * True when the profile has a window that is open and not closing after the
+   * call: only then may a search open its index (M9a). `now` starts a pass
+   * whatever `INDEX_REPASS_MS` says, or runs one more after the running one.
+   */
+  demand(profile: string, options: { now?: boolean } = {}): boolean {
+    if (!PROFILE.test(profile) || this.paused || this.closed || this.ending.has(profile))
+      return false;
+    if (this.options.draining?.().aborted) return false;
     const open = this.windows.get(profile);
     if (open) {
-      open.demand();
-      return;
+      open.demand(options.now === true);
+      return !open.isEnding;
     }
-    if (!this.options.profileExists(profile)) return;
+    if (!this.options.profileExists(profile)) return false;
     const builder = new IndexBuilder(
       profile,
       this.deps,
@@ -108,7 +129,8 @@ export class HistoryIndexService {
       this.last.get(profile),
     );
     this.windows.set(profile, builder);
-    builder.demand();
+    builder.demand(options.now === true);
+    return !builder.isEnding;
   }
 
   /** What the index of `profile` covers: counts and fixed words only. */
@@ -158,6 +180,7 @@ export class HistoryIndexService {
     try {
       await this.windows.get(profile)?.end('unavailable');
       this.last.delete(profile);
+      this.sent.delete(profile);
       if (options.worker) await this.options.workers.drainProfile(profile);
       return release;
     } catch (error) {
@@ -186,8 +209,13 @@ export class HistoryIndexService {
   }
 
   /** Sizes of what the service holds. Counts only, for tests. */
-  inspect(): { windows: number; last: number; ending: number } {
-    return { windows: this.windows.size, last: this.last.size, ending: this.ending.size };
+  inspect(): { windows: number; last: number; ending: number; sent: number } {
+    return {
+      windows: this.windows.size,
+      last: this.last.size,
+      ending: this.ending.size,
+      sent: this.sent.size,
+    };
   }
 
   private async stopAll(reason: IndexStopReason): Promise<void> {
@@ -209,10 +237,30 @@ export class HistoryIndexService {
     );
   }
 
+  /** A catch-up reply set the counts: told at most once every `INDEX_EVENT_MS`. */
+  private progress(builder: IndexBuilder): void {
+    if (this.windows.get(builder.profile) !== builder || builder.isEnding) return;
+    const last = this.sent.get(builder.profile);
+    if (last !== undefined && this.clock.now() - last < INDEX_EVENT_MS) return;
+    this.tell(builder.profile, builder.coverage());
+  }
+
+  private tell(profile: string, coverage: IndexCoverage): void {
+    if (!this.options.onCoverage || this.ending.has(profile)) return;
+    this.sent.set(profile, this.clock.now());
+    try {
+      this.options.onCoverage(profile, coverage);
+    } catch {
+      // A listener's failure is its own.
+    }
+  }
+
   private ended(builder: IndexBuilder): void {
     if (this.windows.get(builder.profile) !== builder) return;
     this.windows.delete(builder.profile);
     this.last.set(builder.profile, builder.coverage());
+    // The end of a window is always told, whatever the throttle says.
+    this.tell(builder.profile, builder.coverage());
     // A demand that came while the window closed opens the next one.
     if (builder.reopen) this.demand(builder.profile);
   }

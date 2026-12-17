@@ -78,3 +78,21 @@ it('drops both history events', () => {
     }),
   ).toBeNull();
 });
+
+it('refuses the search route in every method and drops the coverage event (M9a)', () => {
+  // Past-chat search (application 28.79) has no row: it reads the local archive and index.
+  const base = '/api/profiles/a1b2c3d4e5/history/search';
+  for (const path of [base, `${base}?q=plan`, `${base}?q=plan&scope=archive&project=0123456789`])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+  expect(
+    permittedEvent({
+      t: 'history-index',
+      profile_id: 'a1b2c3d4e5',
+      coverage: { known: 2, caught_up: 1, parked: 0, building: true, stopped: null },
+    }),
+  ).toBeNull();
+});

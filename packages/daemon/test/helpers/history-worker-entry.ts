@@ -7,8 +7,21 @@ import { closeOpenIndex } from '../../src/history/index/handle.js';
 import { runHistoryWorker } from '../../src/history/worker/runner.js';
 import { listCache } from '../../src/history/archive/list-cache.js';
 import { beforeHistoryTask, HISTORY_TASKS } from '../../src/history/worker/tasks/index.js';
-import { indexCatchUpContract } from '../../src/history/worker/tasks/index-contracts.js';
-import { INDEX_TEST_TASKS, testIndexCatchUpContract } from './history-index-tasks.js';
+import {
+  indexCatchUpContract,
+  indexSearchContract,
+} from '../../src/history/worker/tasks/index-contracts.js';
+import {
+  INDEX_TEST_TASKS,
+  testIndexCatchUpContract,
+  testIndexSearchContract,
+} from './history-index-tasks.js';
+
+// The index's test tasks stand in for the product's, cache rule included.
+const STANDS_IN: Readonly<Record<string, string>> = {
+  [testIndexCatchUpContract.name]: indexCatchUpContract.name,
+  [testIndexSearchContract.name]: indexSearchContract.name,
+};
 import { listCacheLog, TEST_TASKS } from './history-worker-tasks.js';
 
 // The product's hook, with whether the list cache was held before and after it.
@@ -17,8 +30,7 @@ if (!isMainThread) {
     [...HISTORY_TASKS, ...TEST_TASKS, ...INDEX_TEST_TASKS],
     (name) => {
       const held = listCache() !== null;
-      // The index's test catch-up stands in for the product's, cache rule included.
-      beforeHistoryTask(name === testIndexCatchUpContract.name ? indexCatchUpContract.name : name);
+      beforeHistoryTask(STANDS_IN[name] ?? name);
       listCacheLog.push({ name, held, after: listCache() !== null });
     },
     closeOpenIndex,

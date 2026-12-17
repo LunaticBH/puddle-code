@@ -31,8 +31,8 @@ import { archiveText, artifactTexts } from './text.js';
  * positive link or special file refuses the source (and so marks it gone).
  * Anything else leaves it for a later slice (M8a review).
  */
-async function refusedOrDeferred(
-  deps: CatchUpDeps,
+export async function refusedOrDeferred(
+  deps: Pick<CatchUpDeps, 'fs'>,
   paths: HistoryPaths,
   uuid: string,
 ): Promise<Read> {

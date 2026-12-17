@@ -60,11 +60,12 @@ class Coverage extends Error {
   }
 }
 
-interface Queue {
+export interface IndexQueue {
   waiting: number;
   parked: number;
   known: number;
 }
+type Queue = IndexQueue;
 
 function reply(
   state: CatchUpOutput['state'],
@@ -119,9 +120,10 @@ export async function catchUp(
 
 /**
  * Sources waiting for work, those set aside after repeated passing faults, and
- * those the index holds that are not gone, counted in one scan.
+ * those the index holds that are not gone, counted in one scan. Search (M9a)
+ * reports the same counts.
  */
-function waiting(db: IndexDatabase): Queue {
+export function waiting(db: IndexDatabase): Queue {
   const row = db
     .prepare(
       `SELECT coalesce(sum(dirty = 1), 0) AS waiting,

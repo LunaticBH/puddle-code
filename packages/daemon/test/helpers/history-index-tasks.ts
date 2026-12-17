@@ -9,6 +9,7 @@ import { defineContract, defineTask, type HistoryTask } from '../../src/history/
 import {
   indexCatchUpInputSchema,
   indexCatchUpOutputSchema,
+  indexSearchContract,
 } from '../../src/history/worker/tasks/index-contracts.js';
 import type { ArchiveFs } from '../../src/history/files.js';
 import type { LineFiles } from '../../src/sessions/transcript/lines.js';
@@ -387,10 +388,185 @@ const testIndexLayoutTask = defineTask({
   },
 });
 
+/**
+ * The product's search (M9a) with injected faults: the file layers' faults,
+ * every transcript open failing with `failOpens`, a clock that jumps
+ * `stepMs` at each look, or a wait before the search starts. The reply adds
+ * every statement the search ran, by name, and the transcripts it opened.
+ */
+export const testIndexSearchContract = defineContract({
+  name: 'test-index-search',
+  input: indexSearchContract.input.extend({
+    faults: z.array(faultSchema).max(8).optional(),
+    failOpens: z
+      .string()
+      .regex(/^E[A-Z]+$/)
+      .optional(),
+    stepMs: z.number().int().positive().optional(),
+    /** Reports progress, then waits for the cancel before searching. */
+    hold: z.boolean().optional(),
+  }),
+  output: indexSearchContract.output.extend({
+    statements: z.array(z.object({ name: z.string(), ms: z.number() }).strict()),
+    opened: z.number().int().nonnegative(),
+  }),
+  progress: z.object({ at: z.number().int().nonnegative() }).strict(),
+});
+
+/**
+ * Writes `rows` synthetic rows straight into the index, spread over `sources`
+ * chat sources whose transcripts do not exist: each row's text is `common`,
+ * then a word of its own (`w<n>`). For the probe's bounds only.
+ */
+export const testIndexFillContract = defineContract({
+  name: 'test-index-fill',
+  input: z
+    .object({
+      ...profileInput,
+      rows: z.number().int().positive().max(1_000_000),
+      sources: z.number().int().positive().max(10_000),
+      common: z.string().regex(/^[a-z]{2,32}$/),
+    })
+    .strict(),
+  output: z.object({ rows: z.number().int() }).strict(),
+  progress: z.never(),
+});
+
+/** Runs one SQL statement on the held index: a test changes a row the way a fault would. */
+export const testIndexExecContract = defineContract({
+  name: 'test-index-exec',
+  input: z.object({ ...profileInput, sql: z.string().max(1000) }).strict(),
+  output: z.object({ changes: z.number().int() }).strict(),
+  progress: z.never(),
+});
+
+const testIndexExecTask = defineTask({
+  contract: testIndexExecContract,
+  run: async (input) => {
+    const { holdIndex } = await import('../../src/history/index/hold.js');
+    const opened = await holdIndex({ profilesDir: input.profilesDir, profile: input.profile });
+    if (opened.state !== 'ready') throw new Error(`index ${opened.state}`);
+    return { changes: opened.index.db.prepare(input.sql).run().changes };
+  },
+});
+
+const testIndexSearchTask = defineTask({
+  contract: testIndexSearchContract,
+  run: async (input, context) => {
+    const { searchIndex } = await import('../../src/history/index/search.js');
+    const count = { bytes: 0, opened: 0 };
+    const statements: Array<{ name: string; ms: number }> = [];
+    const counting = await countingFiles(count);
+    const files = input.failOpens
+      ? {
+          open: async (): Promise<never> => {
+            count.opened += 1;
+            throw fault(input.failOpens!);
+          },
+        }
+      : counting;
+    if (input.hold) {
+      context.progress({ at: 0 });
+      while (!context.cancelled) await new Promise((resolve) => setTimeout(resolve, 5));
+      context.throwIfCancelled();
+    }
+    let jumps = 0;
+    const base = performance.now();
+    const found = await searchIndex(
+      {
+        profilesDir: input.profilesDir,
+        profile: input.profile,
+        q: input.q,
+        scope: input.scope,
+        conversations: input.conversations,
+        limit: input.limit,
+        hits: input.hits,
+      },
+      context,
+      {
+        files,
+        ...(await faultDeps(input.faults ?? [])),
+        observe: (name, ms) => statements.push({ name, ms }),
+        ...(input.stepMs ? { now: () => base + ++jumps * input.stepMs! } : {}),
+      },
+    );
+    return {
+      conversations: found.conversations.map(({ source, hits }) => ({
+        source: {
+          kind: source.kind,
+          key: source.key,
+          agent: source.agent,
+          ref: source.ref,
+          title: source.title,
+          updated: source.updated,
+        },
+        hits: hits.map((hit) => ({
+          role: hit.role,
+          at: hit.at,
+          snippet: hit.text,
+          marks: hit.marks,
+          target: hit.target,
+        })),
+      })),
+      counts: found.counts,
+      cut: found.cut,
+      partial: found.partial,
+      reset: found.reset,
+      statements,
+      opened: count.opened,
+    };
+  },
+});
+
+const testIndexFillTask = defineTask({
+  contract: testIndexFillContract,
+  run: async (input) => {
+    const { holdIndex } = await import('../../src/history/index/hold.js');
+    const opened = await holdIndex({ profilesDir: input.profilesDir, profile: input.profile });
+    if (opened.state !== 'ready') throw new Error(`index ${opened.state}`);
+    const db = opened.index.db;
+    const source = db.prepare(
+      `INSERT INTO sources (kind, key, agent, ref, title, updated, state, dirty)
+       VALUES ('chat', ?, 'claude-code', ?, NULL, ?, 'live', 0) RETURNING id`,
+    );
+    const message = db.prepare(
+      `INSERT INTO messages (source, offset, length, number, record_uuid, role, at)
+       VALUES (?, 0, 10, NULL, NULL, 'user', ?) RETURNING id`,
+    );
+    const text = db.prepare(`INSERT INTO message_text (rowid, text) VALUES (?, ?)`);
+    db.transaction(() => {
+      const ids: number[] = [];
+      for (let i = 0; i < input.sources; i++) {
+        const ref = `00000000-0000-4000-8000-${String(900_000_000_000 + i).padStart(12, '0')}`;
+        ids.push(
+          (
+            source.get(
+              String(1_000_000 + i),
+              ref,
+              new Date(Date.UTC(2026, 0, 1) + i).toISOString(),
+            ) as {
+              id: number;
+            }
+          ).id,
+        );
+      }
+      for (let i = 0; i < input.rows; i++) {
+        const at = new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+        const made = message.get(ids[i % ids.length], at) as { id: number };
+        text.run(made.id, `${input.common} w${i.toString(36)}`);
+      }
+    })();
+    return { rows: input.rows };
+  },
+});
+
 export const INDEX_TEST_TASKS: readonly HistoryTask[] = [
   testIndexLayoutTask as HistoryTask,
   testIndexOpenTask as HistoryTask,
   testIndexCatchUpTask as HistoryTask,
   testIndexQueryTask as HistoryTask,
   testIndexHoldWriteTask as HistoryTask,
+  testIndexSearchTask as HistoryTask,
+  testIndexFillTask as HistoryTask,
+  testIndexExecTask as HistoryTask,
 ];

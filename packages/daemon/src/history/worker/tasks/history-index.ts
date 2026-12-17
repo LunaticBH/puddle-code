@@ -12,6 +12,7 @@ import {
   indexChatSourcesContract,
   indexCloseContract,
   indexOpenContract,
+  indexSearchContract,
 } from './index-contracts.js';
 
 export const indexOpenTask = defineTask({
@@ -44,6 +45,37 @@ export const indexCatchUpTask = defineTask({
   run: async (input, context) => {
     const { catchUp } = await import('../../index/catch-up.js');
     return catchUp(input, context);
+  },
+});
+
+export const indexSearchTask = defineTask({
+  contract: indexSearchContract,
+  run: async (input, context) => {
+    const { searchIndex } = await import('../../index/search.js');
+    const found = await searchIndex(input, context);
+    return {
+      conversations: found.conversations.map(({ source, hits }) => ({
+        source: {
+          kind: source.kind,
+          key: source.key,
+          agent: source.agent,
+          ref: source.ref,
+          title: source.title,
+          updated: source.updated,
+        },
+        hits: hits.map((hit) => ({
+          role: hit.role,
+          at: hit.at,
+          snippet: hit.text,
+          marks: hit.marks,
+          target: hit.target,
+        })),
+      })),
+      counts: found.counts,
+      cut: found.cut,
+      partial: found.partial,
+      reset: found.reset,
+    };
   },
 });
 

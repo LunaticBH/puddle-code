@@ -55,6 +55,12 @@ export const INDEX_APPLICATION_ID = 0x50644978;
 export const INDEX_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /** SQLite's page cache for the index, outside the worker's V8 limit. */
 export const INDEX_CACHE_KIB = 4 * 1024;
+/**
+ * The index's tokenizer and prefix settings. Search (M9a) builds its TEMP
+ * tables with the same ones, so a word is always what the index calls a word.
+ */
+export const INDEX_TOKENIZE = 'unicode61 remove_diacritics 2';
+export const INDEX_PREFIX = '2 3';
 
 /**
  * The tables of section 4.3. An archive chat's message is addressed by its
@@ -101,8 +107,8 @@ const SCHEMA = [
     text,
     content = '',
     contentless_delete = 1,
-    prefix = '2 3',
-    tokenize = 'unicode61 remove_diacritics 2'
+    prefix = '${INDEX_PREFIX}',
+    tokenize = '${INDEX_TOKENIZE}'
   )`,
 ];
 

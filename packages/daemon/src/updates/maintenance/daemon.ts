@@ -15,6 +15,12 @@ export function daemonUpdatePause(deps: {
    */
   history?: Participant;
   /**
+   * Past-chat searches (M9a). Before the index in the same group, so no
+   * search opens the index after the index's pause gave its threads up.
+   * Release collection leaves it out with the index.
+   */
+  historySearch?: Participant;
+  /**
    * The history index's demand windows (M8b). After the imports in the same
    * group, so an import ends through its own cancel first. Release collection
    * leaves it out too: a window ends on its own within two minutes.
@@ -47,6 +53,7 @@ export function daemonUpdatePause(deps: {
     [
       ...deps.clients,
       ...(deps.history ? [deps.history] : []),
+      ...(deps.historySearch ? [deps.historySearch] : []),
       ...(deps.historyIndex ? [deps.historyIndex] : []),
       deps.upkeep,
       deps.retention,
@@ -108,12 +115,17 @@ export function stoppingLongWork(admission: Pick<HostAdmission, 'pause'>): Parti
 }
 
 /**
- * Release collection's pause: the update pause without history imports or the
- * history index. Neither creates a release reference, and collection runs
+ * Release collection's pause: the update pause without history imports, searches or
+ * the history index. None creates a release reference, and collection runs
  * every 30 minutes off Windows, so it must not end a running upload, import
  * or index build. An upload holds client admission, so a pass during one waits
  * out its deadline and skips, as it does for any long request.
  */
 export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause>[0]) {
-  return daemonUpdatePause({ ...deps, history: undefined, historyIndex: undefined });
+  return daemonUpdatePause({
+    ...deps,
+    history: undefined,
+    historySearch: undefined,
+    historyIndex: undefined,
+  });
 }

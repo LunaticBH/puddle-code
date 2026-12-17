@@ -71,6 +71,8 @@ import { historyImportRoutes } from './routes/history/imports.js';
 import { historyArchiveRoutes } from './routes/history/archive.js';
 import type { HistoryArchive } from '../history/archive/service.js';
 import type { HistoryIndexService } from '../history/index/service.js';
+import type { HistorySearch } from '../history/search-service.js';
+import { historySearchRoutes } from './routes/history/search.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -115,6 +117,8 @@ export interface AppDeps {
     historyArchive?: HistoryArchive;
     /** The search index's demand windows (M8b): deletion ends a profile's window. */
     historyIndex?: HistoryIndexService;
+    /** Past-chat search (28.79): deletion ends a profile's searches first. */
+    historySearch?: HistorySearch;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -177,6 +181,7 @@ export function buildApp(deps: AppDeps): Hono {
           ...(historyImports ? { historyImports } : {}),
           ...(api.historyArchive ? { historyArchive: api.historyArchive } : {}),
           ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
+          ...(api.historySearch ? { historySearch: api.historySearch } : {}),
         }),
       }),
     );
@@ -184,6 +189,8 @@ export function buildApp(deps: AppDeps): Hono {
     const historyArchive = api.historyArchive;
     if (historyArchive)
       app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
+    const historySearch = api.historySearch;
+    if (historySearch) app.route('/api/profiles', historySearchRoutes({ ...api, historySearch }));
     app.route('/api/profiles', parityRoutes(api));
     const gateway = deps.ws?.gateway;
     app.route(

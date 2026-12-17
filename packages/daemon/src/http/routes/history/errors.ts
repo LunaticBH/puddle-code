@@ -69,6 +69,10 @@ const MAPPED: Partial<Record<HistoryErrorCode, [number, string, string]>> = {
     'artifacts_held',
     "This chat's artifacts are held from another version of it. Import again to write them.",
   ],
+  history_unavailable: [503, 'history_unavailable', 'History work is not available right now'],
+  history_slow: [503, 'history_slow', 'The search took too long. Try more words.'],
+  history_superseded: [409, 'history_superseded', 'A newer search replaced this one'],
+  history_query_empty: [400, 'history_query_empty', 'The search has no word to look for'],
 };
 
 /** An `ApiError` for a history error. Anything else passes unchanged. */

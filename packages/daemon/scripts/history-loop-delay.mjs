@@ -8,8 +8,8 @@
 //
 // It writes the synthetic transcripts and a synthetic Claude app export into a
 // temporary folder it names, runs an import of the export and then an index
-// build of both in the real history worker, and prints the event-loop delay of
-// this thread, the daemon side, during each. A search joins in M9. A demand
+// build of both in the real history worker, then searches (M9a), and prints the
+// event-loop delay of this thread, the daemon side, during each. A demand
 // window lasts 120 s, so a build longer than that demands again each time a
 // window closes until the index is caught up, and prints how many windows it took.
 //
@@ -71,12 +71,15 @@ const DRIVER = [
   "import { HistoryWorkers } from './src/history/worker/pool.ts';",
   "import { HistoryImportService } from './src/history/import/service.ts';",
   "import { HistoryIndexService } from './src/history/index/service.ts';",
+  "import { HistorySearch } from './src/history/search-service.ts';",
   "import { chat } from './test/helpers/history-archive.ts';",
   "import { ClaudeTranscriptBuilder, textBlock } from './test/helpers/claude-transcript.ts';",
   '',
   'const RESOLUTION_MS = 5;',
   '/** Demand windows the build may take before the run gives up: two hours of 120 s windows. */',
   'const MAX_WINDOWS = 60;',
+  '/** What the search phase types: the roadmap names "th", the others are a common word and a phrase. */',
+  'const SEARCHES = ["th", "lorem", "question 5"];',
   'async function phase(work) {',
   '  const histogram = monitorEventLoopDelay({ resolution: RESOLUTION_MS });',
   '  histogram.enable();',
@@ -179,7 +182,22 @@ const DRIVER = [
   '        await index.settled();',
   '      } while (index.coverage(o.profile).stopped === "window_closed" && windows < MAX_WINDOWS);',
   '    });',
-  '    return { idle, imported, built, windows, coverage: index.coverage(o.profile) };',
+  '    // Searches over the built corpus (M9a), one after the other, as typing would send them.',
+  '    const search = new HistorySearch({',
+  '      profilesDir: o.profilesDir, workers, index,',
+  '      sessions: { linkedPlacements: () => new Map(), projectConversations: () => [] },',
+  '    });',
+  '    const answers = {};',
+  '    const searched = await phase(async () => {',
+  '      for (const q of SEARCHES) {',
+  '        for (let i = 0; i < 5; i++) {',
+  '          const reply = await search.search(o.profile, { q, scope: "all", limit: 20 });',
+  '          answers[q] = { conversations: reply.conversations.length, cut: reply.cut, partial: reply.partial };',
+  '        }',
+  '      }',
+  '    });',
+  '    await search.close();',
+  '    return { idle, imported, built, windows, searched, answers, coverage: index.coverage(o.profile) };',
   '  } finally {',
   '    await index.close();',
   '    await imports.drain();',
@@ -265,7 +283,14 @@ try {
   console.log(
     `${show('index build', result.built)}, ${result.windows} demand window(s), ${result.coverage.caughtUp} of ${result.coverage.known} sources caught up, ${result.coverage.stopped}`,
   );
-  console.log('search: measured from M9');
+  console.log(
+    `${show('search', result.searched)}, ${Object.entries(result.answers)
+      .map(
+        ([q, a]) =>
+          `${JSON.stringify(q)} ${a.conversations} chats${a.cut ? ' cut' : ''}${a.partial ? ' partial' : ''}`,
+      )
+      .join(', ')}`,
+  );
   console.log('gate: p99 under 16 ms and max under 50 ms, less the idle p50 of timer granularity');
 } finally {
   rmSync(top, { recursive: true, force: true });

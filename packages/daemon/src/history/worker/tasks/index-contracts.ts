@@ -206,6 +206,106 @@ export const indexCatchUpContract = defineContract({
   progress: z.never(),
 });
 
+/** Conversations a project narrows a search to, at most (M9a). More sets `project_cut`. */
+export const INDEX_SEARCH_PROJECT_CONVERSATIONS = 2_000;
+
+/**
+ * The protocol package's search limits, roles and scopes, written out so a
+ * thread that never searches never loads that package. A test holds them equal.
+ */
+export const INDEX_SEARCH_WIRE = {
+  limits: {
+    queryMinChars: 2,
+    queryChars: 200,
+    conversations: 20,
+    hits: 3,
+    snippetChars: 300,
+    marks: 64,
+  },
+  roles: ['user', 'assistant', 'command', 'artifact'],
+  scopes: ['all', 'chats', 'archive'],
+} as const;
+const HISTORY_SEARCH_LIMITS = INDEX_SEARCH_WIRE.limits;
+const HISTORY_SEARCH_SCOPES = INDEX_SEARCH_WIRE.scopes;
+const role = z.enum(INDEX_SEARCH_WIRE.roles);
+
+/**
+ * One search (M9a). `q` is already free of control characters and trimmed on
+ * the daemon's thread. `conversations` are catalogue ids as decimal strings,
+ * because `sources.key` is TEXT. The reply holds what a target needs, the
+ * coverage counts `catchUp` reports, and the snippets: it is read only by the
+ * search service, which never logs it.
+ */
+export const indexSearchContract = defineContract({
+  name: 'history-index-search',
+  input: z
+    .object({
+      ...profileInput,
+      q: z.string().min(HISTORY_SEARCH_LIMITS.queryMinChars).max(HISTORY_SEARCH_LIMITS.queryChars),
+      scope: z.enum(HISTORY_SEARCH_SCOPES),
+      conversations: z
+        .array(z.string().regex(/^[1-9][0-9]{0,15}$/))
+        .max(INDEX_SEARCH_PROJECT_CONVERSATIONS)
+        .nullable(),
+      limit: z.number().int().min(1).max(HISTORY_SEARCH_LIMITS.conversations),
+      hits: z.number().int().min(1).max(HISTORY_SEARCH_LIMITS.hits),
+    })
+    .strict(),
+  output: z
+    .object({
+      conversations: z
+        .array(
+          z
+            .object({
+              source: z
+                .object({
+                  kind: z.enum(['chat', 'archive']),
+                  key: z.string().max(64),
+                  agent: z.string().max(64).nullable(),
+                  ref: z.string().max(128).nullable(),
+                  title: z.string().max(INDEX_TITLE_CHARS).nullable(),
+                  updated: z.string().max(64).nullable(),
+                })
+                .strict(),
+              hits: z
+                .array(
+                  z
+                    .object({
+                      role,
+                      at: z.string().max(64).nullable(),
+                      snippet: z.string().max(HISTORY_SEARCH_LIMITS.snippetChars),
+                      marks: z
+                        .array(z.tuple([count, z.number().int().positive()]))
+                        .max(HISTORY_SEARCH_LIMITS.marks),
+                      target: z.discriminatedUnion('kind', [
+                        z
+                          .object({ kind: z.literal('chat'), cursor: z.string().max(1024) })
+                          .strict(),
+                        z
+                          .object({
+                            kind: z.literal('archive'),
+                            message: z.number().int().positive().nullable(),
+                          })
+                          .strict(),
+                      ]),
+                    })
+                    .strict(),
+                )
+                .min(1)
+                .max(HISTORY_SEARCH_LIMITS.hits),
+            })
+            .strict(),
+        )
+        .max(HISTORY_SEARCH_LIMITS.conversations),
+      counts: z.object({ waiting: count, parked: count, known: count }).strict(),
+      cut: z.boolean(),
+      partial: z.boolean(),
+      reset: z.boolean(),
+    })
+    .strict(),
+  progress: z.never(),
+});
+
 export const indexCloseContract = defineContract({
   name: 'history-index-close',
   input: z.object({}).strict(),

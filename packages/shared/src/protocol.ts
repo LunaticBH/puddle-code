@@ -458,7 +458,9 @@
 // messages, and `history=delete` on profile deletion with 409 `profile_has_history`.
 // 28.78: local/SSH reads of the Claude app archive, `GET /api/profiles/:id/history/archive`,
 // `.../archive/:uuid`, `.../archive/:uuid/block` and `.../archive/:uuid/artifacts/:n`.
-export const PROTOCOL_VERSION = { major: 28, minor: 78 } as const;
+// 28.79: local/SSH past-chat search, `GET /api/profiles/:id/history/search`, the WS
+// `history-index` coverage message and the data-only history link grammar.
+export const PROTOCOL_VERSION = { major: 28, minor: 79 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

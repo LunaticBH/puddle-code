@@ -259,6 +259,50 @@ it('leaves the history index building through a release collection pause, and pa
   ]);
 });
 
+it('pauses searches between imports and the index for updates, never for release collection (M9a)', async () => {
+  // A search must not open the index after the index's own pause gave its threads up.
+  const order: string[] = [];
+  const recorded = (name: string) => ({
+    pause: () => {
+      order.push(`pause:${name}`);
+      return { drain: async () => {}, release: () => order.push(`release:${name}`) };
+    },
+  });
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    history: recorded('history'),
+    historySearch: recorded('search'),
+    historyIndex: recorded('index'),
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  };
+  const collection = await releaseCollectionPause({ ...participants, clients: [inert] })();
+  collection.release();
+  expect(order).toEqual([]);
+  const update = await daemonUpdatePause({ ...participants, clients: [inert] })();
+  update.release();
+  expect(order).toEqual([
+    'pause:history',
+    'pause:search',
+    'pause:index',
+    'release:index',
+    'release:search',
+    'release:history',
+  ]);
+});
+
 it('tells long admitted work to stop for an update pause, never for release collection (X3 review)', async () => {
   // A deleted profile's folder removal listens to this signal.
   const admission = new HostAdmission();

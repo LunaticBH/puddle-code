@@ -1,5 +1,5 @@
 /**
- * Every task the history worker runs (memory and history M3, M4, M6 and M8a). A new task is
+ * Every task the history worker runs (memory and history M3, M4, M6, M8a and M9a). A new task is
  * added here and its contract to `contracts.ts`; the host never changes.
  */
 import { dropListCache } from '../../archive/list-cache.js';
@@ -12,6 +12,7 @@ import {
   indexChatSourcesTask,
   indexCloseTask,
   indexOpenTask,
+  indexSearchTask,
 } from './history-index.js';
 import { importReadTask } from './import-read.js';
 import { importTask } from './import.js';
@@ -27,6 +28,7 @@ export const HISTORY_TASKS: readonly HistoryTask[] = [
   indexChatSourcesTask as HistoryTask,
   indexArchiveSourcesTask as HistoryTask,
   indexCatchUpTask as HistoryTask,
+  indexSearchTask as HistoryTask,
   indexCloseTask as HistoryTask,
 ];
 
@@ -36,6 +38,7 @@ const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
   indexChatSourcesTask.contract.name,
   indexArchiveSourcesTask.contract.name,
   indexCatchUpTask.contract.name,
+  indexSearchTask.contract.name,
   indexCloseTask.contract.name,
 ]);
 
@@ -50,7 +53,8 @@ const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
  * one slice beside it, bounded by D5. Measured on a 3,000-chat archive and a
  * catch-up of 16,000 transcript lines, the worker's heap peaked at 67.8 MiB
  * with the cache kept and 80.4 MiB with it dropped: no cost above the noise
- * (roadmap Deviations, 2026-12-16, M8a).
+ * (roadmap Deviations, 2026-12-16, M8a). A search (M9a) holds at most its
+ * bounded read-back beside it.
  */
 export function beforeHistoryTask(name: string): void {
   if (!KEEPS_LIST_CACHE.has(name)) dropListCache();

@@ -122,3 +122,22 @@ it('sends a remote lease neither history event, even for its own profile', () =>
   expect(access.event(f.profile.id, running)).toBeNull();
   expect(access.event(f.profile.id, { t: 'history-changed', profile_id: f.profile.id })).toBeNull();
 });
+
+it('denies the search route in every method and drops the coverage event for a remote lease (M9a)', async () => {
+  // Past-chat search (application 28.79) stays local/SSH like the archive it reads.
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const base = `/api/profiles/${f.profile.id}/history/search`;
+  const paths = [base, `${base}?q=plan`, `${base}?q=plan&scope=chats&limit=5&client=tab`];
+  for (const path of paths)
+    for (const method of METHODS)
+      expect((await f.request(method, path, remote)).status, `${method} ${path}`).toBe(403);
+  expect(f.reached).toEqual([]);
+  const local = f.authority.create().token;
+  expect((await f.request('GET', paths[1]!, local)).status).toBe(200);
+  const access = new ProfileAccess(f.stores);
+  const coverage = { known: 1, caught_up: 1, parked: 0, building: false, stopped: null };
+  expect(
+    access.event(f.profile.id, { t: 'history-index', profile_id: f.profile.id, coverage }),
+  ).toBeNull();
+});
