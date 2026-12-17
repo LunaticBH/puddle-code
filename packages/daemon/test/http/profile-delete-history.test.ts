@@ -137,6 +137,14 @@ beforeEach(() => {
               return () => steps.push('archive-released');
             },
           },
+          // The index's window ends before the import, and leaves the worker's
+          // drain to the import's end, after the import's own cancel (M8b).
+          historyIndex: {
+            end: async (_profile, options) => {
+              steps.push(`index-ended:${options?.worker ? 'drains' : 'leaves-worker'}`);
+              return () => steps.push('index-released');
+            },
+          },
           // Small walk bounds, so a test can reach them with a few files.
           limits: { store: 12, archive: 12 },
         }),
@@ -304,9 +312,13 @@ describe('deleting a profile that holds conversations', () => {
     // The worker's drain starts with the cancel, so its terminate deadline
     // bounds an import that does not stop (X2, F18): the two end in either
     // order, both before the rows go.
-    expect(steps[0]).toBe('archive-ended');
-    expect([...steps.slice(1, 3)].sort()).toEqual(['import-cancelled', 'worker-drained']);
-    expect(steps.slice(3)).toEqual(['rows-deleted:folder-aside', 'archive-released']);
+    expect(steps.slice(0, 2)).toEqual(['archive-ended', 'index-ended:leaves-worker']);
+    expect([...steps.slice(2, 4)].sort()).toEqual(['import-cancelled', 'worker-drained']);
+    expect(steps.slice(4)).toEqual([
+      'rows-deleted:folder-aside',
+      'index-released',
+      'archive-released',
+    ]);
     expect(existsSync(profileDir())).toBe(false);
     expect(() => fx.stores.profiles.get(fx.ids.profile)).toThrow();
     expect(imports.busy(fx.ids.profile)).toBe(false);
@@ -324,7 +336,13 @@ describe('the refusals that came before', () => {
     const reply = await remove();
     expect(reply.status).toBe(204);
     expect(existsSync(profileDir())).toBe(false);
-    expect(steps).toEqual(['archive-ended', 'worker-drained', 'archive-released']);
+    expect(steps).toEqual([
+      'archive-ended',
+      'index-ended:leaves-worker',
+      'worker-drained',
+      'index-released',
+      'archive-released',
+    ]);
   });
 
   it('answers 404 for an unknown profile and 409 profile_in_use before the history check', async () => {

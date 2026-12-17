@@ -34,6 +34,8 @@ export interface CatchUpInput {
   profilesDir: string;
   profile: string;
   source: number | null;
+  /** The catalogue id of a chat source to check, when `source` is null. */
+  chat?: number;
 }
 
 export interface CatchUpContext {

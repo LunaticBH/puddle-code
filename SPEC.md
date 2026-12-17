@@ -4456,13 +4456,38 @@ at any level is refused.
   until the next import writes it again. Nothing in it is removed: it keeps its name, a superseded name, or an aside name that
   the end of the import or the next import's start puts back. The next import writes the chat's
   artifacts again even when the chat is unchanged.
+- **Search index (M8b).** A cache of the transcripts' and the archive's text in
+  `profiles/<id>/history/index/index.sqlite`, kept by the profile's history worker. It is built only
+  inside a demand window: a demand (the search of M9) opens one for 120 seconds, or moves the end
+  of the open one, and nothing else starts index work. The daemon builds the index service at
+  startup and starts nothing then: no thread, timer or folder until the first demand, and none for
+  a profile that does not exist or is being deleted. A window's pass opens the index, hands it the
+  catalogue's chat sources in pages read on the daemon's thread, checks the transcripts of the 64
+  placements most recently active in the last 24 hours, hands it the archive's chats, then catches
+  up whatever still waits, newest first. Every file check runs in the worker. The first window
+  after the daemon starts checks every source once; later ones check only conversations whose
+  catalogue updated time moved and those recent placements, so a line written a few seconds before
+  a search is found by it although the catalogue lags behind. A demand in an open window starts
+  another pass when the last one began at least 10 seconds before. The work goes one slice at a
+  time (at most 4,096 lines or 8 MiB), the next sent only after the last settled, so a read queued
+  for the same worker waits for at most the slice already running, and another profile's read
+  finds a thread within one slice. A slice queued behind a running import waits without failing.
+  When the window closes, the running slice finishes, the index is closed and the thread given
+  up, so nothing is left: a later window resumes each source where it stopped. Its coverage is
+  counts and fixed words only (sources known and caught up, whether it is building, and why it
+  stopped: caught up, window closed, index full at 2 GiB, storage floor, paused). A host update
+  pause cancels the running slice, after the imports in the same pause phase, and its release
+  starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
+  window beside the imports' close, and waits for it just before admission drains.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same
   dialog. With the confirmation the daemon ends the profile's archive reads (new ones answer 503
   `host_maintenance`, a read waiting for the worker is withdrawn, artifact downloads are ended
-  and their files closed, and reads in flight are awaited), cancels the profile's import and
-  waits for it, drains the profile's history worker, then deletes the rows and the folder. A
+  and their files closed, and reads in flight are awaited), ends the search index's window
+  (its running slice is cancelled and no demand opens another until the deletion ends), cancels
+  the profile's import and waits for it, drains the profile's history worker, which closes the
+  index file, then deletes the rows and the folder. A
   history import that is staged, uploading or running counts as history too (`importing`), and
   no upload can start while the counts are read. The folder is first renamed to its sibling
   `profiles/.deleting-<16 hex>-<id>`, one atomic step that makes no new folder, so a full disk does

@@ -264,6 +264,32 @@ export class SessionStore {
     ).map((row) => row.project_id);
   }
 
+  /**
+   * Catalogue ids of the conversations of the profile's placements most
+   * recently active since `since`, newest first (memory and history M8b, D5).
+   * A runtime placement records its activity in `updated_at`, a legacy one in
+   * `last_activity_at`: the later of the two counts. Ids only.
+   */
+  recentConversations(profileId: string, since: string, limit: number): number[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.id AS id,
+                  max(max(coalesce(s.last_activity_at, ''), coalesce(s.updated_at, ''))) AS at
+             FROM sessions s
+             LEFT JOIN sessions canonical ON canonical.id = s.placement_alias_of
+             JOIN agent_conversations c
+               ON c.id = COALESCE(s.conversation_id, canonical.conversation_id)
+            WHERE c.profile_id = ? AND c.missing = 0
+            GROUP BY c.id
+           HAVING at >= ?
+            ORDER BY at DESC, c.id DESC
+            LIMIT ?`,
+        )
+        .all(profileId, since, Math.max(0, Math.floor(limit))) as { id: number }[]
+    ).map((row) => row.id);
+  }
+
   /** Session counts and last activity for an account (SPEC §6 usage). */
   usageForAccount(accountId: number): {
     session_count: number;

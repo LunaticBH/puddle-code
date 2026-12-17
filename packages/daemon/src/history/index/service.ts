@@ -1,0 +1,222 @@
+/**
+ * The history index service (memory and history M8b), on the daemon's
+ * thread: a thin owner of each profile's demand window (`builder.ts`).
+ *
+ * - Constructing it starts nothing and makes no folder. Only `demand` opens a
+ *   window, and only for a profile that exists, is not being deleted, and
+ *   while the host is neither paused, draining nor shutting down
+ *   (`HostAdmission.draining`). A malformed id, a `.deleting-*` leftover or an
+ *   id with no profile row does nothing.
+ * - `pause` is a host update participant: it cancels every running slice,
+ *   ends every window and refuses demands until released. Release starts
+ *   nothing: the next demand does. Release collection does not pause it.
+ * - `end(profile)` is profile deletion's step: it refuses the profile's
+ *   demands until released, cancels and ends its window, and drains its
+ *   worker when the caller asks (the import's end drains it otherwise, after
+ *   the import's own cancel).
+ * - `close` is shutdown: every window ends for good.
+ *
+ * It holds a map entry per open window and one coverage record per profile
+ * that had one, dropped when the profile is deleted.
+ */
+import { randomBytes } from 'node:crypto';
+import type { HistoryWorkers } from '../worker/pool.js';
+import {
+  IndexBuilder,
+  realIndexClock,
+  type IndexBuilderDeps,
+  type IndexClock,
+  type IndexCoverage,
+  type IndexSlices,
+  type IndexStopReason,
+} from './builder.js';
+import type { IndexCatalogueDeps } from './catalogue.js';
+
+const PROFILE = /^[0-9a-f]{10}$/;
+
+export interface HistoryIndexServiceOptions {
+  profilesDir: string;
+  workers: Pick<HistoryWorkers, 'run' | 'idle' | 'release' | 'drainProfile'>;
+  catalogue: IndexCatalogueDeps;
+  /** Catalogue ids of the conversations of the most recently active placements. */
+  recent(profile: string, since: string, limit: number): readonly number[];
+  /** Whether the profile's row exists. */
+  profileExists(profile: string): boolean;
+  /** The host's long-work signal: aborted while an update pause or shutdown holds. */
+  draining?(): AbortSignal;
+  clock?: IndexClock;
+  /** Test seams: the catch-up task to run, and an observer of every reply. */
+  catchUp?: IndexSlices;
+  onSlice?(reply: unknown): void;
+}
+
+export interface IndexPauseHold {
+  drain(timeoutMs?: number): Promise<void>;
+  release(): void;
+}
+
+const EMPTY: IndexCoverage = Object.freeze({
+  known: 0,
+  caughtUp: 0,
+  building: false,
+  stopped: null,
+});
+
+export class HistoryIndexService {
+  private readonly windows = new Map<string, IndexBuilder>();
+  private readonly last = new Map<string, IndexCoverage>();
+  private readonly ending = new Map<string, number>();
+  private paused = false;
+  private closed = false;
+  private stopping: Promise<void> = Promise.resolve();
+  private readonly clock: IndexClock;
+  private readonly deps: IndexBuilderDeps;
+  private sweeps = 0;
+
+  constructor(private readonly options: HistoryIndexServiceOptions) {
+    this.clock = options.clock ?? realIndexClock;
+    this.deps = {
+      profilesDir: options.profilesDir,
+      workers: options.workers,
+      catalogue: options.catalogue,
+      recent: options.recent,
+      clock: this.clock,
+      // A fresh token per daemon run: its first pass checks every source once.
+      recheck: randomBytes(8).toString('hex'),
+      sweep: () => (this.sweeps = Math.max(this.sweeps + 1, Math.floor(this.clock.now()))),
+      ...(options.catchUp ? { catchUp: options.catchUp } : {}),
+      ...(options.onSlice ? { onSlice: options.onSlice } : {}),
+    };
+  }
+
+  /** Opens `profile`'s window for `INDEX_WINDOW_MS`, or extends the open one. */
+  demand(profile: string): void {
+    if (!PROFILE.test(profile) || this.paused || this.closed || this.ending.has(profile)) return;
+    if (this.options.draining?.().aborted) return;
+    const open = this.windows.get(profile);
+    if (open) {
+      open.demand();
+      return;
+    }
+    if (!this.options.profileExists(profile)) return;
+    const builder = new IndexBuilder(
+      profile,
+      this.deps,
+      (ended) => this.ended(ended),
+      this.last.get(profile),
+    );
+    this.windows.set(profile, builder);
+    builder.demand();
+  }
+
+  /** What the index of `profile` covers: counts and fixed words only. */
+  coverage(profile: string): IndexCoverage {
+    return this.windows.get(profile)?.coverage() ?? this.last.get(profile) ?? { ...EMPTY };
+  }
+
+  /** A host update participant. See the module comment. */
+  pause(): IndexPauseHold {
+    this.paused = true;
+    this.stopping = this.stopAll('paused');
+    let released = false;
+    return {
+      drain: (timeoutMs) => this.drain(timeoutMs),
+      release: () => {
+        if (released) return;
+        released = true;
+        this.resume();
+      },
+    };
+  }
+
+  /** Accepts demands again after a pause. Starts nothing. */
+  resume(): void {
+    if (!this.closed) this.paused = false;
+  }
+
+  /** Resolves once every window a pause or shutdown ended has stopped. */
+  drain(timeoutMs = 30_000): Promise<void> {
+    return within(this.stopping, timeoutMs, this.clock);
+  }
+
+  /**
+   * Profile deletion: refuses `profile`'s demands until the returned release,
+   * ends its window, and with `worker` drains its worker too.
+   */
+  async end(profile: string, options: { worker?: boolean } = {}): Promise<() => void> {
+    this.ending.set(profile, (this.ending.get(profile) ?? 0) + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const held = (this.ending.get(profile) ?? 1) - 1;
+      if (held > 0) this.ending.set(profile, held);
+      else this.ending.delete(profile);
+    };
+    try {
+      await this.windows.get(profile)?.end('unavailable');
+      this.last.delete(profile);
+      if (options.worker) await this.options.workers.drainProfile(profile);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  /** Shutdown: ends every window for good. */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.paused = true;
+    this.stopping = this.stopAll('paused');
+    await this.stopping;
+  }
+
+  /** Resolves when no window builds or closes. For tests and the measurement script. */
+  async settled(): Promise<void> {
+    for (;;) {
+      const busy = [...this.windows.values()];
+      if (busy.length === 0) return;
+      await Promise.all(busy.map((window) => window.settled()));
+      // A window that only waits for its deadline is settled.
+      if ([...this.windows.values()].every((window) => !window.busy)) return;
+    }
+  }
+
+  /** Sizes of what the service holds. Counts only, for tests. */
+  inspect(): { windows: number; last: number; ending: number } {
+    return { windows: this.windows.size, last: this.last.size, ending: this.ending.size };
+  }
+
+  private async stopAll(reason: IndexStopReason): Promise<void> {
+    await Promise.all([...this.windows.values()].map((window) => window.end(reason)));
+  }
+
+  private ended(builder: IndexBuilder): void {
+    if (this.windows.get(builder.profile) !== builder) return;
+    this.windows.delete(builder.profile);
+    this.last.set(builder.profile, builder.coverage());
+    // A demand that came while the window closed opens the next one.
+    if (builder.reopen) this.demand(builder.profile);
+  }
+}
+
+/** `promise`, or a rejection after `timeoutMs`. The timer never keeps the daemon alive. */
+function within(promise: Promise<void>, timeoutMs: number, clock: IndexClock): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = clock.setTimeout(
+      () => reject(new Error('The history index did not stop before the deadline')),
+      timeoutMs,
+    );
+    promise.then(
+      () => {
+        clock.clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clock.clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('The history index did not stop'));
+      },
+    );
+  });
+}

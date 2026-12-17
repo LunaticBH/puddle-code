@@ -48,7 +48,7 @@ import { errorCode, nodeArchiveFs, type ArchiveFs } from '../files.js';
 import { ensureHistoryDir, historyPaths, probeHistoryDir } from '../paths.js';
 
 export const INDEX_FILE = 'index.sqlite';
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 2;
 /** 'PdIx': marks the file as Puddle's history index. */
 export const INDEX_APPLICATION_ID = 0x50644978;
 /** The index stops growing here and says so in its coverage. */
@@ -96,7 +96,7 @@ const SCHEMA = [
   )`,
   `CREATE INDEX messages_record ON messages (source, record_uuid)`,
   `CREATE INDEX messages_source ON messages (source, id)`,
-  `CREATE INDEX sources_dirty ON sources (dirty, tries, id)`,
+  `CREATE INDEX sources_dirty ON sources (dirty, tries, updated DESC, id)`,
   `CREATE VIRTUAL TABLE message_text USING fts5(
     text,
     content = '',

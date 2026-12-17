@@ -60,6 +60,19 @@ export class HistoryWorkers {
     return worker.run(contract, input, options);
   }
 
+  /** Whether `profile`'s worker has a thread with no work running or queued. */
+  idle(profile: string): boolean {
+    return this.workers.get(profile)?.idle ?? false;
+  }
+
+  /**
+   * Gives up `profile`'s thread now when it has no work, resolving after its
+   * exit (M8b: a closed index window leaves no thread behind).
+   */
+  async release(profile: string): Promise<void> {
+    await this.workers.get(profile)?.release();
+  }
+
   /** Live threads, for tests and diagnostics. */
   threads(): number {
     let count = 0;

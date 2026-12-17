@@ -216,6 +216,49 @@ it('leaves history imports running through a release collection pause, and pause
   history.assertOpen();
 });
 
+it('leaves the history index building through a release collection pause, and pauses it after imports for updates (M8b)', async () => {
+  const order: string[] = [];
+  const recorded = (name: string) => ({
+    pause: () => {
+      order.push(`pause:${name}`);
+      return { drain: async () => {}, release: () => order.push(`release:${name}`) };
+    },
+  });
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    history: recorded('history'),
+    historyIndex: recorded('index'),
+    upkeep: inert,
+    retention: inert,
+    programmes: recorded('programmes'),
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  };
+  const collection = await releaseCollectionPause({ ...participants, clients: [inert] })();
+  collection.release();
+  expect(order).toEqual(['pause:programmes', 'release:programmes']);
+  order.length = 0;
+  const update = await daemonUpdatePause({ ...participants, clients: [inert] })();
+  update.release();
+  expect(order).toEqual([
+    'pause:history',
+    'pause:index',
+    'pause:programmes',
+    'release:programmes',
+    'release:index',
+    'release:history',
+  ]);
+});
+
 it('tells long admitted work to stop for an update pause, never for release collection (X3 review)', async () => {
   // A deleted profile's folder removal listens to this signal.
   const admission = new HostAdmission();

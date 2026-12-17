@@ -120,12 +120,13 @@ async function faultDeps(faults: readonly Fault[]): Promise<Record<string, unkno
   return deps;
 }
 
-/** Transcript reads that count the bytes they return. */
-async function countingFiles(count: { bytes: number }): Promise<LineFiles> {
+/** Transcript reads that count the bytes they return and the files they open. */
+async function countingFiles(count: { bytes: number; opened: number }): Promise<LineFiles> {
   const { open } = await import('node:fs/promises');
   const { constants } = await import('node:fs');
   return {
     open: async (target) => {
+      count.opened += 1;
       const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       return {
         read: async (buffer, offset, length, position) => {
@@ -169,6 +170,8 @@ export const testIndexCatchUpContract = defineContract({
   }),
   output: indexCatchUpOutputSchema.extend({
     readBytes: z.number().int().nonnegative(),
+    /** Transcript files opened: one or more for each source checked. */
+    opened: z.number().int().nonnegative(),
     heapUsed: z.number().int().nonnegative(),
     rss: z.number().int().nonnegative(),
   }),
@@ -259,12 +262,17 @@ const testIndexCatchUpTask = defineTask({
   contract: testIndexCatchUpContract,
   run: async (input, context) => {
     const { catchUp } = await import('../../src/history/index/catch-up.js');
-    const count = { bytes: 0 };
+    const count = { bytes: 0, opened: 0 };
     const fs = input.emfile
       ? await faultyFs((p) => /[0-9a-f-]{36}\.md$/.test(p), 'EMFILE')
       : undefined;
     const reply = await catchUp(
-      { profilesDir: input.profilesDir, profile: input.profile, source: input.source },
+      {
+        profilesDir: input.profilesDir,
+        profile: input.profile,
+        source: input.source,
+        ...(input.chat === undefined ? {} : { chat: input.chat }),
+      },
       context,
       {
         files: await countingFiles(count),
@@ -290,7 +298,13 @@ const testIndexCatchUpTask = defineTask({
       },
     );
     const memory = process.memoryUsage();
-    return { ...reply, readBytes: count.bytes, heapUsed: memory.heapUsed, rss: memory.rss };
+    return {
+      ...reply,
+      readBytes: count.bytes,
+      opened: count.opened,
+      heapUsed: memory.heapUsed,
+      rss: memory.rss,
+    };
   },
 });
 

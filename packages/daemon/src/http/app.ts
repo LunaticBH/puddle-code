@@ -70,6 +70,7 @@ import { profileDeletionHistory } from '../history/deletion.js';
 import { historyImportRoutes } from './routes/history/imports.js';
 import { historyArchiveRoutes } from './routes/history/archive.js';
 import type { HistoryArchive } from '../history/archive/service.js';
+import type { HistoryIndexService } from '../history/index/service.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -112,6 +113,8 @@ export interface AppDeps {
     historyImports?: HistoryImports;
     /** Reads of the Claude app archive (28.78). */
     historyArchive?: HistoryArchive;
+    /** The search index's demand windows (M8b): deletion ends a profile's window. */
+    historyIndex?: HistoryIndexService;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -173,6 +176,7 @@ export function buildApp(deps: AppDeps): Hono {
           removals: api.removals,
           ...(historyImports ? { historyImports } : {}),
           ...(api.historyArchive ? { historyArchive: api.historyArchive } : {}),
+          ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
         }),
       }),
     );

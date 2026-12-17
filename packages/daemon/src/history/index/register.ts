@@ -57,7 +57,11 @@ export interface ChatSourcesPage {
   accounts: IndexAccount[];
   sources: IndexChatSource[];
   last: boolean;
+  /** The daemon run's token: see `indexChatSourcesContract`. */
+  recheck?: string;
 }
+
+const CHECKED_KEY = 'checked';
 
 export function recordChatSources(
   db: IndexDatabase,
@@ -77,10 +81,16 @@ export function recordChatSources(
      WHERE id = ?`,
   );
   return db.transaction(() => {
-    db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).run(
-      ACCOUNTS_KEY,
-      JSON.stringify(page.accounts),
-    );
+    const setMeta = db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`);
+    setMeta.run(ACCOUNTS_KEY, JSON.stringify(page.accounts));
+    // The first pass of a daemon run checks every source it names once (D5):
+    // a transcript may have grown while no daemon watched it. The token is
+    // kept on the pass's last page, so later passes of the run check only
+    // what moved, and a pass cut short by its window checks again next time.
+    const checked = db.prepare(`SELECT value FROM meta WHERE key = ?`).get(CHECKED_KEY) as
+      { value: string } | undefined;
+    const recheck = page.recheck !== undefined && checked?.value !== page.recheck;
+    if (recheck && page.last) setMeta.run(CHECKED_KEY, page.recheck!);
     let added = 0;
     let changed = 0;
     for (const source of page.sources) {
@@ -111,7 +121,7 @@ export function recordChatSources(
         title,
         source.updated,
         page.sweep,
-        restart || moved ? 1 : 0,
+        restart || moved || recheck ? 1 : 0,
         restart ? 1 : 0,
         row.id,
       );

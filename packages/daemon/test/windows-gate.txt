@@ -96,6 +96,7 @@ packages/daemon/test/db/compilation-defaults-migration.test.ts
 packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
+packages/daemon/test/db/sessions-recent.test.ts
 packages/daemon/test/db/window-arrangements-migration.test.ts
 packages/daemon/test/helpers/links.test.ts
 packages/daemon/test/helpers/process-guard-load.test.ts
@@ -123,6 +124,7 @@ packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
 packages/daemon/test/history/import/stale-sweep.test.ts
 packages/daemon/test/history/import/storage.test.ts
+packages/daemon/test/history/index/builder.test.ts
 packages/daemon/test/history/index/catch-up.test.ts
 packages/daemon/test/history/index/db.test.ts
 packages/daemon/test/history/special-files.test.ts

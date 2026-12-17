@@ -9,6 +9,7 @@ import type { RemovalStore } from '../db/stores/removals.js';
 import { profileHistoryCounts, type HistoryCountLimits } from './counts.js';
 import type { HistoryArchive } from './archive/service.js';
 import type { HistoryImports } from './import/coordinator.js';
+import type { HistoryIndexService } from './index/service.js';
 
 export interface ProfileDeletionHistory {
   /**
@@ -19,8 +20,9 @@ export interface ProfileDeletionHistory {
   /** The counts, with `importing` when an import is staged, uploading or running (X3). */
   counts(profile: string): Promise<ProfileHistoryCounts>;
   /**
-   * Ends archive reads, then the import, then the worker. Resolves with the
-   * release of the refusal of new reads and uploads.
+   * Ends archive reads, then the index's window, then the import, then the
+   * worker. Resolves with the release of the refusal of new reads, demands
+   * and uploads.
    */
   end(profile: string): Promise<() => void>;
 }
@@ -32,6 +34,8 @@ export function profileDeletionHistory(options: {
   historyImports?: Pick<HistoryImports, 'endProfile' | 'holdUploads' | 'busy'>;
   /** Absent when archive reads are not wired. */
   historyArchive?: Pick<HistoryArchive, 'end'>;
+  /** Absent when the search index is not wired (M8b). */
+  historyIndex?: Pick<HistoryIndexService, 'end'>;
   /** The counts' walk bounds. Tests shrink them. */
   limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
@@ -50,15 +54,24 @@ export function profileDeletionHistory(options: {
     end: async (profile) => {
       // Reads first: a rebuild they start needs the worker the import ending then drains.
       const archive = options.historyArchive ? await options.historyArchive.end(profile) : () => {};
+      let index = () => {};
       try {
+        // Then the index's window (M8b): its slice is cancelled and no demand
+        // opens another. The import's end drains the worker after the import's
+        // own cancel, which closes the index file before the folder is moved.
+        // Without imports wired, the index's end drains the worker itself.
+        if (options.historyIndex)
+          index = await options.historyIndex.end(profile, { worker: !options.historyImports });
         const imports = options.historyImports
           ? await options.historyImports.endProfile(profile)
           : () => {};
         return () => {
           imports();
+          index();
           archive();
         };
       } catch (error) {
+        index();
         archive();
         throw error;
       }

@@ -150,6 +150,22 @@ export class HistoryWorker {
     return true;
   }
 
+  /** Whether a thread exists with no request running or queued. */
+  get idle(): boolean {
+    return this.thread !== null && !this.running && this.queue.length === 0;
+  }
+
+  /**
+   * Gives up an idle thread now rather than after `idleMs` (the index's
+   * window, M8b), resolving after its `exit` event. A thread with work is left
+   * to that work and its own idle rule.
+   */
+  async release(): Promise<void> {
+    const thread = this.thread;
+    if (!thread) return;
+    if (thread.expectingExit || this.closeIfIdle()) await thread.ended;
+  }
+
   run<I, O, P>(
     contract: HistoryTaskContract<I, O, P>,
     input: I,

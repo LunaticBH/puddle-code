@@ -95,6 +95,15 @@ export const indexChatSourcesContract = defineContract({
       accounts: z.array(indexAccountSchema).max(INDEX_ACCOUNTS),
       sources: z.array(indexChatSourceSchema).max(INDEX_SOURCE_PAGE),
       last: z.boolean(),
+      /**
+       * The daemon run's token (M8b, D5). Until a pass with this token reaches
+       * its last page, every source a page names is checked once more, so the
+       * first window after a daemon start looks at every transcript once.
+       */
+      recheck: z
+        .string()
+        .regex(/^[0-9a-f]{16}$/)
+        .optional(),
     })
     .strict(),
   output: z.object({ state, added: count, changed: count, removed: count }).strict(),
@@ -159,8 +168,13 @@ export const INDEX_OUTCOMES = [
 export const indexCatchUpInputSchema = z
   .object({
     ...profileInput,
-    /** The source's id in the index, or null for the next one with work. */
+    /** The source's id in the index, or null for the next one with work, newest first. */
     source: z.number().int().positive().nullable(),
+    /**
+     * Instead of `source`: the chat source of this catalogue conversation,
+     * checked whether or not it waits for work (M8b's recent placements).
+     */
+    chat: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -180,6 +194,8 @@ export const indexCatchUpOutputSchema = z
      * again for one more try. A caller stops when `waiting` is 0.
      */
     parked: count,
+    /** Sources the index holds that are not gone: what coverage counts against (M8b). */
+    known: count,
   })
   .strict();
 

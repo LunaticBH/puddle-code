@@ -63,6 +63,7 @@ class Coverage extends Error {
 interface Queue {
   waiting: number;
   parked: number;
+  known: number;
 }
 
 function reply(
@@ -71,7 +72,7 @@ function reply(
   outcome: CatchUpOutput['outcome'],
   rows = 0,
   more = false,
-  queue: Queue = { waiting: 0, parked: 0 },
+  queue: Queue = { waiting: 0, parked: 0, known: 0 },
 ): CatchUpOutput {
   return { state, source, outcome, rows, more, ...queue };
 }
@@ -116,25 +117,41 @@ export async function catchUp(
   }
 }
 
-/** Sources waiting for work, and those set aside after repeated passing faults. */
+/**
+ * Sources waiting for work, those set aside after repeated passing faults, and
+ * those the index holds that are not gone, counted in one scan.
+ */
 function waiting(db: IndexDatabase): Queue {
-  const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
-  return {
-    waiting: count(`SELECT count(*) AS n FROM sources WHERE dirty = 1`),
-    parked: count(
-      `SELECT count(*) AS n FROM sources WHERE dirty = 0 AND tries >= ${INDEX_DEFER_TRIES}`,
-    ),
-  };
+  const row = db
+    .prepare(
+      `SELECT coalesce(sum(dirty = 1), 0) AS waiting,
+              coalesce(sum(dirty = 0 AND tries >= ${INDEX_DEFER_TRIES}), 0) AS parked,
+              coalesce(sum(state != 'gone'), 0) AS known
+         FROM sources`,
+    )
+    .get() as Queue;
+  return { waiting: row.waiting, parked: row.parked, known: row.known };
 }
 
-function pick(db: IndexDatabase, id: number | null): SourceRow | undefined {
+/**
+ * The source to work on: the one asked for, the chat of catalogue id `chat`,
+ * or the next waiting one, newest first (M8b): a conversation used today is
+ * caught up before one from last year.
+ */
+function pick(db: IndexDatabase, id: number | null, chat?: number): SourceRow | undefined {
   const columns = `id, kind, key, agent, ref, account, digest, indexed_digest, position, inside,
     prefix_hash, state`;
   if (id !== null)
     return db.prepare(`SELECT ${columns} FROM sources WHERE id = ?`).get(id) as
       SourceRow | undefined;
+  if (chat !== undefined)
+    return db
+      .prepare(`SELECT ${columns} FROM sources WHERE kind = 'chat' AND key = ?`)
+      .get(String(chat)) as SourceRow | undefined;
   return db
-    .prepare(`SELECT ${columns} FROM sources WHERE dirty = 1 ORDER BY tries, id LIMIT 1`)
+    .prepare(
+      `SELECT ${columns} FROM sources WHERE dirty = 1 ORDER BY tries, updated DESC, id LIMIT 1`,
+    )
     .get() as SourceRow | undefined;
 }
 
@@ -175,7 +192,7 @@ async function work(
   deps: CatchUpDeps,
 ): Promise<CatchUpOutput> {
   const db = index.db;
-  let source = pick(db, input.source);
+  let source = pick(db, input.source, input.chat);
   if (!source) return reply('ready', input.source, 'none', 0, false, waiting(db));
   const id = source.id;
   const mark = (fields: string) => db.prepare(`UPDATE sources SET ${fields} WHERE id = ?`).run(id);

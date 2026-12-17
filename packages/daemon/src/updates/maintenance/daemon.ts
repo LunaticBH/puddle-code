@@ -14,6 +14,12 @@ export function daemonUpdatePause(deps: {
    * Release collection leaves them out (`releaseCollectionPause`).
    */
   history?: Participant;
+  /**
+   * The history index's demand windows (M8b). After the imports in the same
+   * group, so an import ends through its own cancel first. Release collection
+   * leaves it out too: a window ends on its own within two minutes.
+   */
+  historyIndex?: Participant;
   upkeep: Participant;
   retention: Participant;
   programmes: Participant;
@@ -38,7 +44,13 @@ export function daemonUpdatePause(deps: {
   refreshAccounts(): void;
 }) {
   const pause = new HostUpdatePause([
-    [...deps.clients, ...(deps.history ? [deps.history] : []), deps.upkeep, deps.retention],
+    [
+      ...deps.clients,
+      ...(deps.history ? [deps.history] : []),
+      ...(deps.historyIndex ? [deps.historyIndex] : []),
+      deps.upkeep,
+      deps.retention,
+    ],
     [
       deps.programmes,
       ...(deps.autoContinue ? [deps.autoContinue] : []),
@@ -96,12 +108,12 @@ export function stoppingLongWork(admission: Pick<HostAdmission, 'pause'>): Parti
 }
 
 /**
- * Release collection's pause: the update pause without history imports. An
- * import creates no release reference, and collection runs every 30 minutes
- * off Windows, so it must not end a running upload or import. An upload holds
- * client admission, so a pass during one waits out its deadline and skips, as
- * it does for any long request.
+ * Release collection's pause: the update pause without history imports or the
+ * history index. Neither creates a release reference, and collection runs
+ * every 30 minutes off Windows, so it must not end a running upload, import
+ * or index build. An upload holds client admission, so a pass during one waits
+ * out its deadline and skips, as it does for any long request.
  */
 export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause>[0]) {
-  return daemonUpdatePause({ ...deps, history: undefined });
+  return daemonUpdatePause({ ...deps, history: undefined, historyIndex: undefined });
 }
