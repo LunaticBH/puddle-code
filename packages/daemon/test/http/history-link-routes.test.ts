@@ -811,20 +811,31 @@ describe('the conversation page route (M9b)', () => {
     };
     const pending = l.page(AGENT, refFor(1));
     await at;
+    let searchEnding!: () => void;
+    const searchEnded = new Promise<void>((resolve) => (searchEnding = resolve));
     const deletion = profileDeletionHistory({
       profilesDir: l.w.profilesDir,
       removals: { countConversations: () => 0 },
       historyArchive: l.archive,
       historyIndex: l.index,
-      historySearch: l.search,
+      historySearch: {
+        end: (profile) => {
+          const ended = l.search.end(profile);
+          searchEnding();
+          return ended;
+        },
+      },
     });
     let ended = false;
     const ending = deletion.end(l.w.profile).then((done) => {
       ended = true;
       return done;
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    // It waits for the page in flight.
+    // The deletion reached the search's end, which has stopped the page but
+    // must wait for it: the page is still in flight, held at its file read.
+    await searchEnded;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(l.search.inspectLinks().links).toBe(1);
     expect(ended).toBe(false);
     release();
     expect((await pending).status).toBe(200);

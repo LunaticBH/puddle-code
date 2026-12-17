@@ -628,6 +628,21 @@ Gates:
 - Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. `test/history`, the history and link routes, `session-transcript-bytes`, `test/security` and `updates/maintenance`: 60 files, 516 passed, 5 skipped. `sessions/transcript` whole, `http/session-transcript-route`, `session-transcript-subagent`, `chat-archive`, `runtime/lifecycle/default-launch`, `integration/e2e` and `sessions/migration/last-turn-transcript`: 12 files, 202 passed. The importers of `daemon.ts` and `app.ts` (`agents/agent-not-installed`, `host/lifecycle/shutdown`, `host/releases/notes`, `host/removal/startup`, `host/shutdown/daemon`, `http/accounts-routes`, `agent-signal`, `app`, `compression`, `continue-capacity-route`, `refused-bodies`, `revalidation`, `network/runtime-port`, `storage/storage`, `updates/catalogue/control`, `updates/checkpoints/store`, `updates/worker/daemon/stop`) with the other route importers: 25 files, 228 passed, 7 skipped. `@puddle/shared`: 84 files, 661 passed, 65 skipped. The connector's history and transcript policies with web `chat/queries` and `chat/subagent`: 4 files, 21 passed.
 - The host archive was rebuilt on Windows with `--development-node`. Its history worker smoke test passed, and its daemon reports protocol 28.80 with runtime protocol 1.3.
 
+### M9b review fixes (2026-12-17)
+
+An independent review of M9b reported three findings. All three held and were fixed. No wire shape changed: application protocol 28.80, `INDEX_VERSION` 2, runtime protocol 1.3, no migration and no new dependency.
+
+- A priority's small loop, run with no pass, held the builder's loop, and coverage read that as a build. So while a link was resolved the `history-index` event said building with no stop reason, hiding `index_full` or `storage_low`, and a window that ended during the small loop recorded `window_closed` over the last pass's reason. `IndexBuilder` now tracks whether a pass runs (`passing`) and bases `building`, `stopped` and the window end's stop reason on it. Failing first: `history/index/builder.test.ts` "leaves coverage as the last pass reported it while a small loop runs, and through a window end", with `building: true, stopped: null` where `building: false, stopped: 'index_full'` was expected.
+- The route case for a profile deleted during a conversation page waited 20 ms of real time to see the deletion still waiting. It now waits until the deletion has reached the search service's end, then checks that the page is still in flight (`inspectLinks().links` 1) and the deletion has not ended. This is a test change with no failing-first record: the behaviour already held.
+- `http/history-link-cursor.test.ts` had no Windows result recorded. It passes on Windows (1 test). It stays out of the Windows gate list, as the brief says, because the session transcript route it goes through still fails 29 known tests on Windows.
+
+Gates:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (daemon gate list 517, unchanged: no new test file) and `pnpm build` pass. `history/index/builder`, `http/history-link-routes`, `search-service`, `http/history-search-routes`, `http/history-link-cursor` and `http/history-search-cursor`, the importers of the changed modules: 6 files, 84 passed.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same 6 files: 84 passed.
+
+Not tested: the fixes were not run through a running `puddled` or in the browser (no UI shows coverage until M11). The host archive was not rebuilt, because no Windows end-to-end file was run.
+
 ### M9a review fixes (2026-12-17)
 
 An independent review of M9a reported five findings. All five held and were fixed. No wire shape changed: application protocol 28.79, `INDEX_VERSION` 2, runtime protocol 1.3, no migration and no new dependency.
