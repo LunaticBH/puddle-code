@@ -8,7 +8,9 @@
  *   (`HostAdmission.draining`). A malformed id, a `.deleting-*` leftover or an
  *   id with no profile row does nothing.
  * - `pause` is a host update participant: it cancels every running slice,
- *   ends every window and refuses demands until released. Release starts
+ *   ends every window and refuses demands until released. Its drain resolves
+ *   only once every thread that may hold an index file has ended, after any
+ *   other work on it, so no file stays open through the pause. Release starts
  *   nothing: the next demand does. Release collection does not pause it.
  * - `end(profile)` is profile deletion's step: it refuses the profile's
  *   demands until released, cancels and ends its window, and drains its
@@ -36,7 +38,7 @@ const PROFILE = /^[0-9a-f]{10}$/;
 
 export interface HistoryIndexServiceOptions {
   profilesDir: string;
-  workers: Pick<HistoryWorkers, 'run' | 'idle' | 'release' | 'drainProfile'>;
+  workers: Pick<HistoryWorkers, 'run' | 'idle' | 'release' | 'releaseWhenIdle' | 'drainProfile'>;
   catalogue: IndexCatalogueDeps;
   /** Catalogue ids of the conversations of the most recently active placements. */
   recent(profile: string, since: string, limit: number): readonly number[];
@@ -117,7 +119,7 @@ export class HistoryIndexService {
   /** A host update participant. See the module comment. */
   pause(): IndexPauseHold {
     this.paused = true;
-    this.stopping = this.stopAll('paused');
+    this.stopping = this.stopAll('paused').then(() => this.releaseThreads());
     let released = false;
     return {
       drain: (timeoutMs) => this.drain(timeoutMs),
@@ -190,6 +192,21 @@ export class HistoryIndexService {
 
   private async stopAll(reason: IndexStopReason): Promise<void> {
     await Promise.all([...this.windows.values()].map((window) => window.end(reason)));
+  }
+
+  /**
+   * The update pause's last step: the thread of every profile that had a
+   * window in this daemon run, the only ones that can hold an index file, is
+   * given up once its other work (an import the imports' pause cancels, a read
+   * the clients' pause awaits) has finished. The thread's end closes the file.
+   * `drain`'s deadline bounds the wait.
+   */
+  private async releaseThreads(): Promise<void> {
+    await Promise.all(
+      [...this.last.keys()].map((profile) =>
+        this.options.workers.releaseWhenIdle(profile).catch(() => undefined),
+      ),
+    );
   }
 
   private ended(builder: IndexBuilder): void {

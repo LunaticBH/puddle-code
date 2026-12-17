@@ -9,7 +9,9 @@
 // It writes the synthetic transcripts and a synthetic Claude app export into a
 // temporary folder it names, runs an import of the export and then an index
 // build of both in the real history worker, and prints the event-loop delay of
-// this thread, the daemon side, during each. A search joins in M9.
+// this thread, the daemon side, during each. A search joins in M9. A demand
+// window lasts 120 s, so a build longer than that demands again each time a
+// window closes until the index is caught up, and prints how many windows it took.
 //
 // Everything it writes is synthetic and lies in its own temporary folder, which
 // it removes at the end, and in a bundle folder under the daemon's
@@ -73,6 +75,8 @@ const DRIVER = [
   "import { ClaudeTranscriptBuilder, textBlock } from './test/helpers/claude-transcript.ts';",
   '',
   'const RESOLUTION_MS = 5;',
+  '/** Demand windows the build may take before the run gives up: two hours of 120 s windows. */',
+  'const MAX_WINDOWS = 60;',
   'async function phase(work) {',
   '  const histogram = monitorEventLoopDelay({ resolution: RESOLUTION_MS });',
   '  histogram.enable();',
@@ -165,8 +169,17 @@ const DRIVER = [
   '    const part = join(staged.dir, "export.zip");',
   '    await rename(o.zip, part);',
   '    const imported = await phase(() => imports.run(o.profile, staged.id, { parts: [part], account: null }));',
-  '    const built = await phase(async () => { index.demand(o.profile); await index.settled(); });',
-  '    return { idle, imported, built, coverage: index.coverage(o.profile) };',
+  '    // A window closes 120 s after its demand, cut or not: a full build takes several,',
+  '    // each opened by a new demand once the last has closed, as a search typed again would.',
+  '    let windows = 0;',
+  '    const built = await phase(async () => {',
+  '      do {',
+  '        windows += 1;',
+  '        index.demand(o.profile);',
+  '        await index.settled();',
+  '      } while (index.coverage(o.profile).stopped === "window_closed" && windows < MAX_WINDOWS);',
+  '    });',
+  '    return { idle, imported, built, windows, coverage: index.coverage(o.profile) };',
   '  } finally {',
   '    await index.close();',
   '    await imports.drain();',
@@ -250,7 +263,7 @@ try {
   console.log(show('idle', result.idle));
   console.log(`${show('import', result.imported)}, ended ${result.imported.result.status}`);
   console.log(
-    `${show('index build', result.built)}, ${result.coverage.caughtUp} of ${result.coverage.known} sources caught up, ${result.coverage.stopped}`,
+    `${show('index build', result.built)}, ${result.windows} demand window(s), ${result.coverage.caughtUp} of ${result.coverage.known} sources caught up, ${result.coverage.stopped}`,
   );
   console.log('search: measured from M9');
   console.log('gate: p99 under 16 ms and max under 50 ms, less the idle p50 of timer granularity');

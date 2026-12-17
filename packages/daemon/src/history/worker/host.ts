@@ -125,6 +125,8 @@ export class HistoryWorker {
   private idleTimer: unknown = null;
   private deadline: unknown = null;
   private draining = false;
+  /** The thread closes when its work runs out rather than after `idleMs` (`releaseWhenIdle`). */
+  private closeOnIdle = false;
   /** 'held' from the thread's start to its exit, 'waiting' until the pool grants one. */
   private permit: 'none' | 'waiting' | 'held' = 'none';
   private nextId = 1;
@@ -164,6 +166,18 @@ export class HistoryWorker {
     const thread = this.thread;
     if (!thread) return;
     if (thread.expectingExit || this.closeIfIdle()) await thread.ended;
+  }
+
+  /**
+   * Gives up the thread as soon as it has no work, resolving after its `exit`
+   * event (an update pause, M8b review): the running and queued requests
+   * finish first, and nothing is cancelled. The caller bounds the wait.
+   */
+  async releaseWhenIdle(): Promise<void> {
+    const thread = this.thread;
+    if (!thread) return;
+    if (!thread.expectingExit && !this.closeIfIdle()) this.closeOnIdle = true;
+    await thread.ended;
   }
 
   run<I, O, P>(
@@ -248,8 +262,9 @@ export class HistoryWorker {
     if (this.queue.length === 0) {
       this.withdrawPermit();
       if (this.thread && !this.thread.expectingExit && !this.draining) {
-        // Another profile waits for a permit: this idle thread makes room now.
-        if (this.options.permits?.wanted()) this.closeThread(this.thread);
+        // Another profile waits for a permit, or a pause asked for the thread:
+        // this idle thread ends now.
+        if (this.closeOnIdle || this.options.permits?.wanted()) this.closeThread(this.thread);
         else this.armIdle();
       }
       return;
@@ -374,6 +389,7 @@ export class HistoryWorker {
     this.deadline = null;
     if (thread === this.thread) {
       this.thread = null;
+      this.closeOnIdle = false;
       this.clearIdle();
       this.releasePermit();
       const failed = end !== 'closed' || this.running !== null;

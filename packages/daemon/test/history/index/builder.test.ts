@@ -5,7 +5,7 @@
  * closes. A fake clock moves the window and the real worker does the work.
  * Every transcript here is synthetic.
  */
-import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHAT_TRANSCRIPT_AGENTS } from '../../../src/agents/chat-transcripts.js';
@@ -65,7 +65,10 @@ function indexClock(): IndexClock & { advance(ms: number): void; pending(): numb
   };
 }
 
-type Workers = Pick<HistoryWorkers, 'run' | 'idle' | 'release' | 'drainProfile'>;
+type Workers = Pick<
+  HistoryWorkers,
+  'run' | 'idle' | 'release' | 'releaseWhenIdle' | 'drainProfile'
+>;
 
 interface Setup {
   pool: HistoryWorkers;
@@ -78,6 +81,11 @@ interface Setup {
   catchUps: Array<{ readBytes: number; opened: number; outcome: string; source: number | null }>;
   rows: ConversationIndexRow[];
   recent: number[];
+  /**
+   * The profile rows `profileExists` looks up, as the daemon's `profiles.get`
+   * does: never the folder, so a test sees what the row guard alone protects.
+   */
+  profileRows: Set<string>;
   /** Writes a transcript and its catalogue row. Returns the transcript's path. */
   add(n: number, builder?: ClaudeTranscriptBuilder, title?: string): Promise<string>;
   ref(n: number): string;
@@ -105,6 +113,7 @@ function setup(
   const catchUps: Setup['catchUps'] = [];
   const rows: ConversationIndexRow[] = [];
   const recent: number[] = [];
+  const profileRows = new Set([w.profile]);
   const base: Workers = {
     run: <I, O, P>(
       profile: string,
@@ -117,6 +126,7 @@ function setup(
     },
     idle: (profile) => pool.idle(profile),
     release: (profile) => pool.release(profile),
+    releaseWhenIdle: (profile) => pool.releaseWhenIdle(profile),
     drainProfile: (profile) => pool.drainProfile(profile),
   };
   const workers = options.wrap ? options.wrap(base) : base;
@@ -139,7 +149,7 @@ function setup(
         profilesDir: w.profilesDir,
       },
       recent: (profile, _since, limit) => (profile === w.profile ? recent.slice(0, limit) : []),
-      profileExists: (id) => id === w.profile && existsSync(join(w.profilesDir, id)),
+      profileExists: (id) => profileRows.has(id),
       clock,
       catchUp: {
         contract: testIndexCatchUpContract,
@@ -163,6 +173,7 @@ function setup(
     catchUps,
     rows,
     recent,
+    profileRows,
     ref: refFor,
     async add(n, builder, title) {
       const ref = refFor(n);
@@ -471,6 +482,7 @@ describe('the demand window', () => {
         },
         idle: () => true,
         release: async () => {},
+        releaseWhenIdle: async () => {},
         drainProfile: async () => {},
       },
       catalogue: {
@@ -501,14 +513,29 @@ describe('the demand window', () => {
 });
 
 describe('stopping a build', () => {
-  /** A setup whose catch-up holds at its first line until cancelled. */
+  /**
+   * A setup whose catch-up holds at its first line until cancelled. It returns
+   * once the worker has reported that line, so the slice is running, not queued.
+   */
   async function held(): Promise<Setup & { slicesAtStop(): number }> {
-    const s = setup({ catchUpInput: { holdAt: 0 } });
+    let reached = false;
+    const s = setup({
+      catchUpInput: { holdAt: 0 },
+      wrap: (workers) => ({
+        ...workers,
+        run: (profile, contract, input, runOptions) =>
+          workers.run(profile, contract, input, {
+            ...runOptions,
+            onProgress: (progress) => {
+              if (contract.name === testIndexCatchUpContract.name) reached = true;
+              runOptions?.onProgress?.(progress);
+            },
+          }),
+      }),
+    });
     await s.add(1);
     s.service.demand(s.w.profile);
-    await vi.waitFor(() => expect(s.runs).toContain(testIndexCatchUpContract.name));
-    // Give the held slice time to reach its first line.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
     const count = s.runs.length;
     return { ...s, slicesAtStop: () => count };
   }
@@ -533,6 +560,44 @@ describe('stopping a build', () => {
     hold.release();
     await s.service.settled();
     expect(s.runs.length).toBe(s.slicesAtStop());
+    expect(s.clock.pending()).toBe(0);
+  });
+
+  it('closes the file and ends a thread busy with other work before an update pause reports drained', async () => {
+    const s = setup();
+    await s.add(1);
+    s.service.demand(s.w.profile);
+    await s.service.settled();
+    // The window built and left the index open. Other work (an import or an
+    // archive read) now holds the profile's thread when the pause begins.
+    const other = new AbortController();
+    let started = false;
+    const running = s.pool
+      .run(
+        s.w.profile,
+        untilCancelledContract,
+        {},
+        { signal: other.signal, onProgress: () => (started = true) },
+      )
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 20_000 });
+    const hold = s.service.pause();
+    let drained = false;
+    const draining = hold.drain(30_000).then(() => (drained = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    // The other work's own pause ends it, as the imports' pause does beside the index.
+    other.abort();
+    await running;
+    await draining;
+    expect(drained).toBe(true);
+    // The pool's own idle timer never fires here: the pause gave the thread up.
+    expect(s.pool.threads()).toBe(0);
+    expect(s.runs).not.toContain('history-index-close');
+    // Nothing holds the index: its folder moves, on Windows too.
+    const index = join(historyDir(s.w), 'index');
+    renameSync(index, `${index}-moved`);
+    renameSync(`${index}-moved`, index);
+    hold.release();
     expect(s.clock.pending()).toBe(0);
   });
 
@@ -565,10 +630,7 @@ describe('stopping a build', () => {
   });
 
   it('closes the file and ends the worker before a deleted profile folder is moved, on Windows too', async () => {
-    const s = setup({ catchUpInput: { holdAt: 0 } });
-    await s.add(1);
-    s.service.demand(s.w.profile);
-    await vi.waitFor(() => expect(s.runs).toContain(testIndexCatchUpContract.name));
+    const s = await held();
     const history = profileDeletionHistory({
       profilesDir: s.w.profilesDir,
       removals: { countConversations: () => 0 },
@@ -576,17 +638,43 @@ describe('stopping a build', () => {
     });
     const release = await history.end(s.w.profile);
     expect(s.pool.threads()).toBe(0);
-    // A demand while the deletion holds the profile does nothing.
+    // A demand while the deletion holds the profile does nothing, though its row is still there.
     s.service.demand(s.w.profile);
+    expect(s.service.inspect().windows).toBe(0);
     const dir = join(s.w.profilesDir, s.w.profile);
     const aside = join(s.w.profilesDir, `.deleting-0000000000000000-${s.w.profile}`);
     renameSync(dir, aside);
+    // The route deletes the row and only then releases (routes/profiles.ts).
+    s.profileRows.delete(s.w.profile);
     release();
-    // Nor does one racing the deletion after its rename: no folder comes back.
+    // A demand racing the deletion after that finds no row: no folder comes back.
     s.service.demand(s.w.profile);
     await s.service.settled();
     expect(existsSync(dir)).toBe(false);
     expect(s.service.inspect().windows).toBe(0);
+    renameSync(aside, dir);
+  });
+
+  it('guards a deletion by the row and the hold, not by the folder', async () => {
+    const s = await held();
+    const history = profileDeletionHistory({
+      profilesDir: s.w.profilesDir,
+      removals: { countConversations: () => 0 },
+      historyIndex: s.service,
+    });
+    const release = await history.end(s.w.profile);
+    const dir = join(s.w.profilesDir, s.w.profile);
+    const aside = join(s.w.profilesDir, `.deleting-0000000000000000-${s.w.profile}`);
+    renameSync(dir, aside);
+    // Released with the row still there (a deletion that failed after its rename):
+    // the missing folder alone does not refuse the demand, so the route must
+    // delete the row before it releases.
+    release();
+    s.service.demand(s.w.profile);
+    expect(s.service.inspect().windows).toBe(1);
+    await s.service.close();
+    await s.pool.drainProfile(s.w.profile);
+    rmSync(dir, { recursive: true, force: true });
     renameSync(aside, dir);
   });
 

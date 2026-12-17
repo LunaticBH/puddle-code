@@ -4476,8 +4476,10 @@ at any level is refused.
   up, so nothing is left: a later window resumes each source where it stopped. Its coverage is
   counts and fixed words only (sources known and caught up, whether it is building, and why it
   stopped: caught up, window closed, index full at 2 GiB, storage floor, paused). A host update
-  pause cancels the running slice, after the imports in the same pause phase, and its release
-  starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
+  pause cancels the running slice, after the imports in the same pause phase. Its drain then waits
+  for each thread that may hold the index to finish its other work (an import the pause cancels, a
+  read the pause awaits) and end, which closes the file, so no index file is open through the
+  pause. The drain's deadline bounds that wait, and the release starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
   window beside the imports' close, and waits for it just before admission drains.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until

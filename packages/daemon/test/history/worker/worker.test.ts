@@ -450,6 +450,38 @@ describe('history worker', () => {
     expect(pool.threads()).toBe(2);
   });
 
+  it('gives a thread up once its running and queued work has finished, cancelling none of it (M8b review)', async () => {
+    // The idle timer never fires: only the release ends the thread.
+    const pool = harness.pool({ clock: manualClock() });
+    const first = await pool.run('aaaaaaaaaa', threadIdContract, {});
+    const controller = new AbortController();
+    let started = false;
+    const running = pool
+      .run(
+        'aaaaaaaaaa',
+        untilCancelledContract,
+        {},
+        { signal: controller.signal, onProgress: () => (started = true) },
+      )
+      .catch((error: unknown) => error);
+    const queued = pool.run('aaaaaaaaaa', echoContract, { text: 'queued' });
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 20_000 });
+    let released = false;
+    const releasing = pool.releaseWhenIdle('aaaaaaaaaa').then(() => (released = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(released).toBe(false);
+    expect(pool.threads()).toBe(1);
+    // The running task ends by its own caller, and the queued one still runs on the same thread.
+    controller.abort();
+    expect(((await running) as HistoryError).code).toBe('history_worker_cancelled');
+    expect(await queued).toBe('queued');
+    await releasing;
+    expect(pool.threads()).toBe(0);
+    expect(await pool.run('aaaaaaaaaa', threadIdContract, {})).not.toBe(first);
+    // A profile with no thread has nothing to give up.
+    await pool.releaseWhenIdle('bbbbbbbbbb');
+  });
+
   it('cancels a running task at its next boundary, and a queued or already aborted request at once', async () => {
     const pool = harness.pool();
     const controller = new AbortController();

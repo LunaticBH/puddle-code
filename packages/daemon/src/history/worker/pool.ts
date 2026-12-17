@@ -73,6 +73,15 @@ export class HistoryWorkers {
     await this.workers.get(profile)?.release();
   }
 
+  /**
+   * Gives up `profile`'s thread once its running and queued work has
+   * finished, resolving after its exit. The host update pause uses it so no
+   * index file stays open through the pause (M8b review). Nothing is cancelled.
+   */
+  async releaseWhenIdle(profile: string): Promise<void> {
+    await this.workers.get(profile)?.releaseWhenIdle();
+  }
+
   /** Live threads, for tests and diagnostics. */
   threads(): number {
     let count = 0;
