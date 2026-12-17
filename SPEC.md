@@ -4567,7 +4567,9 @@ at any level is refused.
   the worker's `history-index-lookup`, inside a demand window. It never sends index slices of its
   own: `HistoryIndexService.prioritise` asks the window's builder to catch that one source up
   before the pass's next slice, with the pass's sweep and accounts, so a resolve never marks a
-  source gone or overwrites the recorded accounts. A lookup that finds every line of the record
+  source gone or overwrites the recorded accounts. A priority served with no pass running is not a
+  build: the coverage keeps the building flag and stop reason the last pass left, through a
+  window end too. A lookup that finds every line of the record
   positively changed marks the source reset, and the priority rebuilds it, so a rewritten
   transcript resolves on the first click. Resolves take their own slots (one running, four
   waiting), never a search's. The conversation page locates its file with the index's strict

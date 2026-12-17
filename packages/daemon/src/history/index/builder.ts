@@ -141,6 +141,11 @@ export class IndexBuilder {
   private deadline = 0;
   private timer: unknown = null;
   private loop: Promise<void> | null = null;
+  /**
+   * Whether a pass runs. A priority's small loop (M9b) holds `loop` but is not
+   * a build: coverage stays as the last pass reported it.
+   */
+  private passing = false;
   private current: { abort: AbortController; started: boolean } | null = null;
   private closing: IndexStopReason | null = null;
   private ending: Promise<void> | null = null;
@@ -189,8 +194,8 @@ export class IndexBuilder {
       known: this.known,
       caughtUp: Math.max(0, this.known - this.waiting - this.parked),
       parked: this.parked,
-      building: this.loop !== null && this.closing === null,
-      stopped: this.loop !== null && this.closing === null ? null : this.stopped,
+      building: this.passing && this.closing === null,
+      stopped: this.passing && this.closing === null ? null : this.stopped,
     };
   }
 
@@ -324,6 +329,7 @@ export class IndexBuilder {
       if (this.again) {
         this.again = false;
         this.passStarted = this.deps.clock.now();
+        this.passing = true;
         try {
           const stopped = await this.pass();
           if (stopped !== null) this.stopped = stopped;
@@ -331,6 +337,8 @@ export class IndexBuilder {
           if (this.closing === null) this.stopped = 'unavailable';
           // A failed pass is not run again on its own: the next demand starts one.
           this.again = false;
+        } finally {
+          this.passing = false;
         }
         continue;
       }
@@ -341,7 +349,8 @@ export class IndexBuilder {
   }
 
   private async finish(reason: IndexStopReason): Promise<void> {
-    const cut = this.loop !== null;
+    // Only a pass is cut: a priority's small loop leaves the last stop reason.
+    const cut = this.passing;
     try {
       await this.loop;
       if (cut && !(reason === 'window_closed' && this.stopped === 'caught_up')) {

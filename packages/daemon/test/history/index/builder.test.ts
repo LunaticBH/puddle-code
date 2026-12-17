@@ -922,6 +922,29 @@ describe('one source first (M9b)', () => {
     }
   });
 
+  it('leaves coverage as the last pass reported it while a small loop runs, and through a window end', async () => {
+    const s = priorityStandIn();
+    // The pass stops at a full index.
+    s.script.sources = { state: 'index_full', added: 0, changed: 0, removed: 0 };
+    s.service.demand(P);
+    await s.service.settled();
+    expect(s.service.coverage(P)).toMatchObject({ building: false, stopped: 'index_full' });
+    s.script.sources = null;
+    const release = s.hold('history-index-catch-up');
+    // Released before the service closes, should an assertion below fail.
+    cleanups.push(release);
+    const word = s.service.prioritise(P, 2, 10_000);
+    await vi.waitFor(() => expect(s.reached('history-index-catch-up')).toBe(true));
+    // A priority's small loop is not a build, and does not hide why the index stopped.
+    expect(s.service.coverage(P)).toMatchObject({ building: false, stopped: 'index_full' });
+    // The window ends while the small loop runs: the stop reason stays.
+    s.clock.advance(INDEX_WINDOW_MS);
+    release();
+    expect(await word).toBe('not_done');
+    await s.service.settled();
+    expect(s.service.coverage(P)).toMatchObject({ building: false, stopped: 'index_full' });
+  });
+
   it('is not a source when the page does not hold exactly that conversation, and sends no page', async () => {
     const s = priorityStandIn([1, 3]);
     s.service.demand(P);
