@@ -57,12 +57,20 @@ interface Route {
   search: HistorySearch;
   demanded: Array<{ now: boolean }>;
   window: { open: boolean };
+  /** The name of each task handed to the worker, in order. */
+  calls: string[];
   get(query: string, profile?: string): Promise<{ status: number; body: unknown }>;
 }
 
 /** Conversation n holds one user message `texts[n - 1]`, titled `title n TITLEMARK`. */
 async function route(texts: string[], projectIds: number[] = []): Promise<Route> {
   const pool = harness.pool();
+  const calls: string[] = [];
+  const run = pool.run.bind(pool);
+  pool.run = ((profile, contract, input, options) => {
+    calls.push(contract.name);
+    return run(profile, contract, input, options);
+  }) as HistoryWorkers['run'];
   const w = indexWorld(pool);
   worlds.push(w);
   const sources = [];
@@ -144,10 +152,25 @@ async function route(texts: string[], projectIds: number[] = []): Promise<Route>
     replies.push(text);
     return { status: response.status, body: JSON.parse(text) as unknown };
   };
-  return { w, pool, search, demanded, window, get };
+  return { w, pool, search, demanded, window, calls, get };
 }
 
 const ok = (body: unknown): HistorySearchResponse => historySearchResponseSchema.parse(body);
+
+/**
+ * Resolves once the search service has handed a search to the worker, where
+ * it waits behind the held thread: the worker's queue took it synchronously
+ * in `run` (M9a review, in place of a fixed sleep).
+ */
+async function handedIn(r: Route): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (!r.calls.some((name) => name === 'history-index-search'))
+        throw new Error('the search is not handed in yet');
+    },
+    { timeout: 10_000, interval: 5 },
+  );
+}
 const code = (body: unknown) => (body as { error: { code: string } }).error.code;
 
 describe('the search route (M9a)', () => {
@@ -263,7 +286,7 @@ describe('the search route (M9a)', () => {
     // The thread is held, so this search waits in the worker's queue.
     const held = r.pool.run(r.w.profile, untilCancelledContract, {}).catch(() => 'cancelled');
     const pending = r.get('q=hello');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await handedIn(r);
     const release = await r.search.end(r.w.profile);
     const answered = await pending;
     expect(answered.status).toBe(503);
@@ -283,7 +306,7 @@ describe('the search route (M9a)', () => {
     const r = await route(['hello world']);
     const held = r.pool.run(r.w.profile, untilCancelledContract, {}).catch(() => 'cancelled');
     const pending = r.get('q=hello');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await handedIn(r);
     const hold = r.search.pause();
     const answered = await pending;
     expect(answered.status).toBe(503);
