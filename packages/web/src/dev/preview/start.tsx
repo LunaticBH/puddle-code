@@ -39,14 +39,32 @@ class PreviewSocket implements FrontendSocket {
   close() {
     this.stopEvents?.();
     this.readyState = WebSocket.CLOSED;
+    live.delete(this);
+  }
+  /** The host went away: the socket closes as a real one does, and the manager reconnects. */
+  drop() {
+    if (this.readyState !== WebSocket.OPEN) return;
+    this.close();
+    this.events.dispatchEvent(new CloseEvent('close', { code: 1006 }));
   }
 }
+
+const live = new Set<PreviewSocket>();
+
+// A check drops the connection (memory and history M11a), as a lost network does.
+(globalThis as { __previewSocketDrop?: () => void }).__previewSocketDrop = () => {
+  for (const socket of [...live]) socket.drop();
+};
 
 export async function startPreview() {
   installBrowserTransport({
     scope: 'ui-preview',
     request: previewRequest,
-    socket: () => new PreviewSocket(),
+    socket: () => {
+      const socket = new PreviewSocket();
+      live.add(socket);
+      return socket;
+    },
     input: async () => {
       throw new Error('Terminals need a daemon.');
     },

@@ -4678,6 +4678,29 @@ at any level is refused.
   no toast, and a project or pane window returns to its project (§8, "Renderer-only routes").
   An app restart opens the dashboard, because the desktop's persisted route format knows
   only `/`, projects and settings.
+- **Search (M11).** Code in `web/features/past-chats/search/`. On a local or SSH host with
+  application 28.79 the archive page's field gains a Titles and Messages choice (M11a). It is
+  hidden on a remote transport and on an older host, where the page is M7's. Titles is M7's title
+  filter, unchanged. Messages searches the archive's messages (`scope=archive`) and asks the
+  list nothing: the header counts the archive's chats only, a `history-changed` is kept for the
+  return to Titles, and Titles returns to its scroll place. One framework-free controller per
+  view (`HistorySearch`) sends nothing under 2 or over 200 characters, waits 250 ms after
+  typing, aborts the request it replaces and sends one random 22-character `client` key with
+  each of its requests. It searches at once when Messages is chosen, on Retry, once per typed
+  query when an index finish (`history-index`, `building` false, `stopped` `caught_up`) arrives
+  after a reply that was incomplete by its own counts (a source waiting, `partial`, or nothing
+  known before the index finished looking), and on `history-changed` for scope `all` or
+  `archive` only. Nothing polls. The reply is parsed strictly. One live line says
+  "Searching…", the result or the failure with Retry where it helps, then notes and a coverage
+  line in the profile's words ("Still reading past chats: 1,000 of 1,240 searchable."), and
+  "No messages match." only when the search looked at everything it could. After the socket
+  drops, the coverage line adds that it may be out of date until the owner types or clicks
+  Retry. Snippets are text and `<mark>` only. Arrow keys move an active hit, Enter opens it,
+  Escape clears it. A session hit opens its chat at the entry (M10a), an archive hit opens the
+  archived chat at its message, and a conversation hit needs 28.80 (M10b), else it says the
+  host needs a newer Puddle. Opening a hit keeps the search text on the archive page's own
+  history entry, so Back returns to the same search (never a title filter, as in M7). M11b adds
+  the chat project home's "In messages" and the palette's "Search past chats".
 
 ### Workspace and inline motion
 

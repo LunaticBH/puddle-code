@@ -55,6 +55,11 @@
 .control-tray > button:is([aria-current='page'], [aria-pressed='true'], [data-state='open']):hover {
   background: var(--action-hover);
 }
+/* The actions variant's plain hover is more specific than the rule above: a pressed
+   choice would take the elevated fill under its light label. */
+.control-tray[data-variant='actions'] > button[aria-pressed='true']:not(:disabled):hover {
+  background: var(--action-hover);
+}
 .control-tray-vertical {
   flex-direction: column;
   padding: 0.375rem 0.1875rem;

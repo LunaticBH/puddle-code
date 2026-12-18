@@ -2,6 +2,7 @@ import {
   HISTORY_ARCHIVE_FEATURE,
   HISTORY_IMPORT_FEATURE,
   HISTORY_LINKS_FEATURE,
+  HISTORY_SEARCH_FEATURE,
   supportsApplicationFeature,
 } from '@puddle/shared';
 
@@ -28,6 +29,14 @@ export function importOffered(protocol: Protocol, remote: boolean): boolean {
  */
 export function linksOffered(protocol: Protocol, remote: boolean): boolean {
   return !remote && supportsApplicationFeature(protocol, HISTORY_LINKS_FEATURE);
+}
+
+/**
+ * Whether this window searches past chats (application 28.79, memory and
+ * history M11a). Local and SSH only: a remote lease is refused the route.
+ */
+export function searchOffered(protocol: Protocol, remote: boolean): boolean {
+  return !remote && supportsApplicationFeature(protocol, HISTORY_SEARCH_FEATURE);
 }
 
 /**

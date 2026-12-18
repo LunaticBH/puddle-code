@@ -6,6 +6,7 @@ import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { wsManager } from '../../../lib/transport/ws';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { useArchiveSearch } from './ArchiveMessages';
 import { ImportDialog } from './ImportDialog';
 import { ImportProgress } from './ImportProgress';
 import { archiveErrorSentence, formatDate } from './archive-text';
@@ -33,10 +34,28 @@ export function ArchivePage() {
       </p>
     );
   }
-  return <ArchiveView key={profileId} profileId={profileId} canImport={offered.import} />;
+  return (
+    <ArchiveView
+      key={profileId}
+      profileId={profileId}
+      canImport={offered.import}
+      canSearch={offered.search}
+      links={offered.links}
+    />
+  );
 }
 
-function ArchiveView({ profileId, canImport }: { profileId: string; canImport: boolean }) {
+function ArchiveView({
+  profileId,
+  canImport,
+  canSearch,
+  links,
+}: {
+  profileId: string;
+  canImport: boolean;
+  canSearch: boolean;
+  links: boolean;
+}) {
   const [list] = useState(
     () =>
       new ArchiveList(profileId, {
@@ -50,14 +69,28 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
   const view = useSyncExternalStore(list.subscribe, list.getSnapshot, list.getSnapshot);
   const { store, snapshot: importing } = useImport(profileId);
   const [importOpen, setImportOpen] = useState(false);
-  const [filter, setFilter] = useState('');
   const scroller = useRef<HTMLDivElement | null>(null);
+  const empty = view.status === 'ready' && view.total === 0;
+  // Declared above `check`: its layout effect restores the list's place first.
+  const search = useArchiveSearch({
+    profileId,
+    list,
+    scroller,
+    offered: canSearch,
+    empty,
+    links,
+  });
+  const { messagesRef, changedRef } = search;
 
   useEffect(() => {
     list.start();
-    // Only while this page is mounted: no listener outlives it.
+    // Only while this page is mounted: no listener outlives it. In Messages the
+    // list asks nothing: the event is noted for the return to Titles. The mode
+    // is read through a ref, never a key: this effect's cleanup disposes the list.
     const stop = wsManager.onHistory((event) => {
-      if (event.t === 'history-changed') list.historyChanged(event.profile_id);
+      if (event.t !== 'history-changed') return;
+      if (!messagesRef.current) list.historyChanged(event.profile_id);
+      else if (event.profile_id === profileId) changedRef.current = true;
     });
     return () => {
       stop();
@@ -68,7 +101,7 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
   // Ask for the next or previous page as the scroll nears the held rows' ends.
   const check = () => {
     const element = scroller.current;
-    if (!element || view.status !== 'ready') return;
+    if (search.messages || !element || view.status !== 'ready') return;
     const top = element.scrollTop;
     const bottom = top + element.clientHeight;
     const start = view.offset * ROW_PX;
@@ -84,8 +117,8 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
   const matched = view.matched ?? 0;
   const after = view.hasNext ? Math.max(0, matched - view.offset - view.rows.length) : 0;
   const notice = view.rebuilt ? rebuiltNotice(view.rebuilt) : null;
-  const filtered = view.query !== '';
-  const empty = view.status === 'ready' && view.total === 0;
+  // Messages counts the archive's chats only, never "N of M".
+  const filtered = view.query !== '' && !search.messages;
 
   return (
     <div data-archive-page="" className="flex h-full flex-col">
@@ -116,19 +149,18 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
         )}
         {!empty && (
           <div className="flex items-center gap-2">
-            <Label htmlFor="archive-filter" className="shrink-0 text-xs text-fg-secondary">
-              Title
-            </Label>
+            {search.tray ?? (
+              <Label htmlFor="archive-filter" className="shrink-0 text-xs text-fg-secondary">
+                Title
+              </Label>
+            )}
             <Input
               id="archive-filter"
               data-archive-filter=""
-              value={filter}
+              value={search.text}
               maxLength={200}
               spellCheck={false}
-              onChange={(event) => {
-                setFilter(event.target.value);
-                list.setFilter(event.target.value);
-              }}
+              {...search.field}
             />
           </div>
         )}
@@ -140,7 +172,8 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
         className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="mx-auto w-full max-w-4xl px-6 py-3">
-          {view.status === 'error' && (
+          {search.results}
+          {!search.messages && view.status === 'error' && (
             <p data-archive-error="" className="text-sm text-fg-secondary">
               {archiveErrorSentence(view.error)}{' '}
               <button type="button" className="text-fg underline" onClick={() => list.retry()}>
@@ -162,10 +195,10 @@ function ArchiveView({ profileId, canImport }: { profileId: string; canImport: b
               )}
             </p>
           )}
-          {view.status === 'ready' && filtered && matched === 0 && (
+          {!search.messages && view.status === 'ready' && filtered && matched === 0 && (
             <p className="text-sm text-fg-muted">No chat titles match.</p>
           )}
-          {view.status !== 'error' && view.rows.length > 0 && (
+          {!search.messages && view.status !== 'error' && view.rows.length > 0 && (
             <div
               data-archive-rows=""
               style={{ paddingTop: view.offset * ROW_PX, paddingBottom: after * ROW_PX }}

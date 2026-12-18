@@ -3,6 +3,7 @@ import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
   type HistoryImport,
+  type HistoryIndexCoverage,
   type LoginState,
   type SessionPrompt,
   type SessionStatus,
@@ -70,12 +71,14 @@ export interface SessionsChangedEvent {
 }
 
 /**
- * A Claude app export import moved (`history-import`, 28.77), or an import
- * that ended changed a profile's archive (`history-changed`). Local/SSH only.
+ * A Claude app export import moved (`history-import`, 28.77), an import that
+ * ended changed a profile's archive (`history-changed`), or the profile's
+ * search index coverage moved (`history-index`, 28.79). Local/SSH only.
  */
 export type HistoryEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
-  | { t: 'history-changed'; profile_id: string };
+  | { t: 'history-changed'; profile_id: string }
+  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage };
 
 /** A Shut down announced its services step (`stopping`), or withdrew it. */
 export interface HostStoppingEvent {
@@ -763,6 +766,10 @@ export class WsManager {
       case 'history-changed':
         for (const listener of this.historyListeners)
           listener({ t: msg.t, profile_id: msg.profile_id });
+        break;
+      case 'history-index':
+        for (const listener of this.historyListeners)
+          listener({ t: msg.t, profile_id: msg.profile_id, coverage: msg.coverage });
         break;
       case 'transcript-changed':
         for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])

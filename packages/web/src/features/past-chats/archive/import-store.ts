@@ -3,13 +3,15 @@ import type {
   HistoryImportReport,
   HistoryImportResponse,
   HistoryImportsResponse,
+  HistoryIndexCoverage,
 } from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
 
-/** The history events an import follows. */
+/** The history events an import hears. It follows only `history-import`. */
 export type ImportEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
-  | { t: 'history-changed'; profile_id: string };
+  | { t: 'history-changed'; profile_id: string }
+  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage };
 
 export interface ImportDeps {
   /** The one multipart POST. Resolves with the 202 reply. */

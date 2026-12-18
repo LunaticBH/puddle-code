@@ -6,9 +6,11 @@ import {
   type HistoryArchiveMessage,
   type HistoryImport,
   type HistoryImportReport,
+  type HistoryIndexCoverage,
 } from '@puddle/shared';
 import { chatProjectAccounts } from './chat-projects';
 import { profile } from './data';
+import { answerHistorySearch } from './history-search';
 
 /**
  * The Claude app archive in the UI preview (memory and history M7). Every
@@ -99,6 +101,9 @@ function encodeCursor(offset: number): string {
 }
 
 function list(url: URL): Response {
+  // A browser check's empty archive, read on each request until the page reloads (M11a).
+  if ((globalThis as { __previewArchiveEmpty?: boolean }).__previewArchiveEmpty === true)
+    return json({ chats: [], total: 0, matched: 0, next: null, rebuilt: null });
   const q = url.searchParams.get('q')?.toLowerCase() ?? null;
   const cursor = url.searchParams.get('cursor');
   const start = cursor ? Number(cursor.slice(1)) : 0;
@@ -503,6 +508,8 @@ type Listener = (event: unknown) => void;
 export class PastChatsFixture {
   private readonly listeners = new Set<Listener>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** The coverage a check last sent, which every later search reply carries (M11a). */
+  private indexCoverage: HistoryIndexCoverage | null = null;
 
   constructor(private readonly clock: ImportClock = defaultClock) {}
 
@@ -512,6 +519,16 @@ export class PastChatsFixture {
    */
   emitChanged(): void {
     this.emit({ t: 'history-changed', profile_id: profile.id });
+  }
+
+  /**
+   * Says the search index's coverage moved, as a host does while its index
+   * builds, and makes every later search reply carry it (M11a). Nothing else
+   * calls it.
+   */
+  emitIndex(coverage: HistoryIndexCoverage): void {
+    this.indexCoverage = coverage;
+    this.emit({ t: 'history-index', profile_id: profile.id, coverage });
   }
 
   /** History events for the preview socket. */
@@ -620,6 +637,7 @@ export class PastChatsFixture {
       return json({ import: state, report: state.state === 'running' ? null : report(state) });
     }
     if (method !== 'GET') return null;
+    if (rest === 'search') return answerHistorySearch(url, this.indexCoverage);
     if (rest === 'archive') return list(url);
     const chat = /^archive\/([0-9a-f-]{36})(?:\/(block|artifacts\/(\d+)))?$/.exec(rest);
     if (!chat) return null;
@@ -635,3 +653,7 @@ export const pastChats = new PastChatsFixture();
 // A browser check's way to send that event, only in the preview.
 (globalThis as { __previewHistoryChanged?: () => void }).__previewHistoryChanged = () =>
   pastChats.emitChanged();
+// And its way to send the search index's coverage (M11a).
+(
+  globalThis as { __previewHistoryIndex?: (coverage: HistoryIndexCoverage) => void }
+).__previewHistoryIndex = (coverage) => pastChats.emitIndex(coverage);

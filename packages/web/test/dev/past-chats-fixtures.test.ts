@@ -8,6 +8,8 @@ import {
   historyImportResponseSchema,
   historyImportSchema,
   historyImportsResponseSchema,
+  historySearchResponseSchema,
+  wsServerMessageSchema,
 } from '@puddle/shared';
 import {
   IMPORT_TIMELINE,
@@ -26,6 +28,8 @@ import {
   TOOL_PART_SPLIT,
 } from '../../src/dev/preview/past-chats';
 import { profile } from '../../src/dev/preview/data';
+import { SEARCH_FIXTURES, SEARCH_LONG_CHAT } from '../../src/dev/preview/history-search';
+import { chatProject } from '../../src/dev/preview/chat-projects';
 
 const base = `http://preview/api/profiles/${profile.id}/history`;
 
@@ -189,5 +193,92 @@ describe('the preview archive fixtures', () => {
     const refused = await ask('POST', '/imports', form);
     expect(refused.status).toBe(400);
     errorResponseSchema.parse(await refused.json());
+  });
+
+  it('answers every search fixture with a reply or an error the shared schemas read (M11a)', async () => {
+    const { ask } = fixture();
+    expect(Object.keys(SEARCH_FIXTURES).length).toBeGreaterThan(20);
+    // The archive check opens the search's first hit in the archive's long chat.
+    expect(SEARCH_LONG_CHAT).toBe(LONG_CHAT);
+    for (const [word, entry] of Object.entries(SEARCH_FIXTURES)) {
+      const params = new URLSearchParams({ q: word, scope: entry.scope ?? 'archive' });
+      if (entry.project) params.set('project', entry.project);
+      if ('throws' in entry) {
+        await expect(ask('GET', `/search?${params}`), word).rejects.toBeInstanceOf(TypeError);
+        continue;
+      }
+      const reply = await ask('GET', `/search?${params}`);
+      const body: unknown = await reply.json();
+      if ('reply' in entry) {
+        expect(reply.status, word).toBe(200);
+        expect(historySearchResponseSchema.safeParse(body).success, word).toBe(true);
+        expect(body).toEqual(entry.reply);
+      } else if (word === 'extra') {
+        expect(reply.status).toBe(200);
+        expect(historySearchResponseSchema.safeParse(body).success).toBe(false);
+      } else {
+        expect(reply.status, word).toBe(entry.status);
+        expect(errorResponseSchema.safeParse(body).success, word).toBe(true);
+      }
+    }
+  });
+
+  it('honours scope and project, and answers any other query with a complete no-match', async () => {
+    const { ask } = fixture();
+    const other = historySearchResponseSchema.parse(
+      await (await ask('GET', '/search?q=something%20else&scope=all')).json(),
+    );
+    expect(other.conversations).toEqual([]);
+    expect(other).toMatchObject({ cut: false, partial: false, project_cut: false });
+    expect(other.coverage).toMatchObject({ building: false, stopped: 'caught_up' });
+    expect(other.coverage.known).toBe(other.coverage.caught_up + other.coverage.parked);
+    // The archive's hits are not answered for another scope.
+    const wrong = historySearchResponseSchema.parse(
+      await (await ask('GET', '/search?q=answer&scope=chats')).json(),
+    );
+    expect(wrong.conversations).toEqual([]);
+    const projectCut = historySearchResponseSchema.parse(
+      await (await ask('GET', `/search?q=projectcut&scope=chats&project=${chatProject.id}`)).json(),
+    );
+    expect(projectCut.project_cut).toBe(true);
+    const noProject = historySearchResponseSchema.parse(
+      await (await ask('GET', '/search?q=projectcut&scope=chats')).json(),
+    );
+    expect(noProject.project_cut).toBe(false);
+    const refused = await ask('GET', '/search?q=a&scope=archive');
+    expect(refused.status).toBe(400);
+  });
+
+  it('sends the index coverage as an event, and later replies carry it (M11a)', async () => {
+    const { archive, ask } = fixture();
+    const events: unknown[] = [];
+    archive.onEvent((event) => events.push(event));
+    const caughtUp = { known: 10, caught_up: 10, parked: 0, building: false, stopped: 'caught_up' };
+    archive.emitIndex(caughtUp);
+    expect(events).toHaveLength(1);
+    expect(wsServerMessageSchema.safeParse(events[0]).success).toBe(true);
+    expect(events[0]).toEqual({ t: 'history-index', profile_id: profile.id, coverage: caughtUp });
+    const reply = historySearchResponseSchema.parse(
+      await (await ask('GET', '/search?q=waiting&scope=archive')).json(),
+    );
+    expect(reply.coverage).toEqual(caughtUp);
+  });
+
+  it('answers an empty archive while the check asks for one (M11a)', async () => {
+    const { ask } = fixture();
+    const flag = globalThis as { __previewArchiveEmpty?: boolean };
+    flag.__previewArchiveEmpty = true;
+    try {
+      const empty = historyArchiveListResponseSchema.parse(
+        await (await ask('GET', '/archive')).json(),
+      );
+      expect(empty).toEqual({ chats: [], total: 0, matched: 0, next: null, rebuilt: null });
+    } finally {
+      delete flag.__previewArchiveEmpty;
+    }
+    const full = historyArchiveListResponseSchema.parse(
+      await (await ask('GET', '/archive')).json(),
+    );
+    expect(full.total).toBe(PAST_CHAT_COUNT);
   });
 });

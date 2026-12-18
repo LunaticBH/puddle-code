@@ -432,6 +432,22 @@ describe('WsManager', () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
+  it('hands the index coverage to history listeners (memory and history M11a)', async () => {
+    const ws = await manager();
+    const heard = vi.fn();
+    ws.onHistory(heard);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    const coverage = { known: 5, caught_up: 2, parked: 1, building: true, stopped: null };
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'history-index', profile_id: 'a1b2c3d4e5', coverage }),
+    });
+    expect(heard.mock.calls).toEqual([
+      [{ t: 'history-index', profile_id: 'a1b2c3d4e5', coverage }],
+    ]);
+  });
+
   it('keeps a suspended socket closed when it drops, and resumes with the first backoff', async () => {
     const ws = await manager();
     ws.onStatus(() => {});

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LINKS_FEATURE } from '@puddle/shared';
-import { linksOffered, linksState } from '../../src/features/past-chats/archive/availability';
+import { HISTORY_LINKS_FEATURE, HISTORY_SEARCH_FEATURE } from '@puddle/shared';
+import {
+  linksOffered,
+  linksState,
+  searchOffered,
+} from '../../src/features/past-chats/archive/availability';
 
 const at = (minor: number) => ({ major: HISTORY_LINKS_FEATURE.major, minor });
 const below = at(HISTORY_LINKS_FEATURE.minor - 1);
@@ -44,5 +48,22 @@ describe('past-chat links and the conversation view (memory and history M10b)', 
     for (const protocol of [below, feature, later, null, undefined])
       for (const remote of [false, true])
         expect(linksOffered(protocol, remote)).toBe(linksState(protocol, remote, false) === 'yes');
+  });
+});
+
+describe('past-chat search (memory and history M11a)', () => {
+  const searchAt = (minor: number) => ({ major: HISTORY_SEARCH_FEATURE.major, minor });
+
+  it('is offered on a local or SSH host with the search feature', () => {
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor), false)).toBe(true);
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor + 1), false)).toBe(true);
+  });
+
+  it('is not offered below 28.79, before the version or on a remote transport', () => {
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor - 1), false)).toBe(false);
+    expect(searchOffered(null, false)).toBe(false);
+    expect(searchOffered(undefined, false)).toBe(false);
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor), true)).toBe(false);
+    expect(searchOffered({ major: HISTORY_SEARCH_FEATURE.major + 1, minor: 0 }, false)).toBe(false);
   });
 });

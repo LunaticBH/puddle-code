@@ -12,6 +12,7 @@ import { api, ApiError, apiFetchRaw } from '../../../lib/transport/api';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { sendUpload } from '../../../lib/transport/upload';
 import { filenameFromDisposition } from '../../../lib/queries/worktree-queries';
+import { search } from '../query-string';
 import type { ListQuery } from './list-controller';
 import type { Range, RangeReply } from './ranges';
 
@@ -23,15 +24,6 @@ import type { Range, RangeReply } from './ranges';
  */
 
 const history = (profile: string) => `/api/profiles/${profile}/history`;
-
-function search(values: Record<string, string | number | undefined>): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(values)) {
-    if (value !== undefined) params.set(key, String(value));
-  }
-  const text = params.toString();
-  return text ? `?${text}` : '';
-}
 
 export function listChats(
   profile: string,

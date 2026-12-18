@@ -1,6 +1,12 @@
 import { useDaemonVersion } from '../../../lib/queries/queries';
 import { browserTransport } from '../../../lib/transport/browser-transport';
-import { archiveOffered, importOffered, linksState, type LinksState } from './availability';
+import {
+  archiveOffered,
+  importOffered,
+  linksState,
+  searchOffered,
+  type LinksState,
+} from './availability';
 
 /**
  * What this window offers of the archive, as `useChatProjectsOffered` decides
@@ -12,6 +18,7 @@ export function usePastChatsOffered(): {
   import: boolean;
   links: boolean;
   linksState: LinksState;
+  search: boolean;
 } {
   const version = useDaemonVersion();
   const protocol = version.data?.protocol;
@@ -22,5 +29,6 @@ export function usePastChatsOffered(): {
     import: importOffered(protocol, remote),
     links: links === 'yes',
     linksState: links,
+    search: searchOffered(protocol, remote),
   };
 }

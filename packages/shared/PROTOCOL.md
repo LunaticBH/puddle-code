@@ -109,7 +109,9 @@ connector has no row for it, and both drop the new event for a remote lease. Sch
   `history_busy` when there is no index window, eight already wait, or the worker has not
   started it two seconds after admission, 503 `history_slow` past its two seconds in the
   worker, 503 `history_unavailable` when the index cannot be opened, and 503
-  `host_maintenance` while the profile is being deleted.
+  `host_maintenance` while the profile is being deleted. The web (M11a, no bump) parses this
+  reply strictly, so a field added to it later must be asked for by the caller and an older
+  page never meets a field it refuses.
 - A hit's `target` is `session` (project, session, cursor), `conversation` (agent provider,
   ref, cursor) or `archive` (uuid, message or null). The cursor is an entry cursor of
   `GET /api/sessions/:id/transcript`.
