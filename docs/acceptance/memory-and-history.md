@@ -1061,6 +1061,8 @@ Failing first, light theme: "light, the active hit: role is 3.19 to 1, under 4.5
 
 The marks are told apart by the underline. The selection fill stays, as decoration only. Screenshots in `.reconcile/shots/M11c/`, looked at: `palette-search-active-*`, `palette-search-hover-*` and `palette-search-pointer-*` in light and dark. The active row reads white on navy in light and navy on pale mist in dark, with each matched word underlined.
 
+One left edge. In the `menu` look the title row and a closed hit took `px-3` while an open hit took `menuRow`'s `px-2`. Each look now has one inset (`page` `px-3`, `menu` `px-2`) for the title row, an open hit and a closed hit. New test helper `test/dev/history-edges.mjs` (`historyTextEdges`, `assertOneEdge`) reads the left of each text's own box (the title's and a snippet's `<bdi>`, a role line's first span). Failing first in `palette-search.mjs`: "palette, light: a open text starts at 480, the title at 484" (the message now says "the open text"), with the closed hit's text at 484. After: every title, open hit, role line and closed hit at 480 in light and dark. The same comparison in `past-chats-archive-search.mjs` passed before and after at 308 px (1440) and 36 px (390) in both themes, so the `page` look did not move. The archive scope has no hit that cannot open, so the `page` look's closed hit is held by a unit test in `search-results.test.ts`, which failed first with "expected [ 'flex', 'min-w-0', …(3) ] to include 'px-2'" and checks that the page look keeps `px-3` for all three.
+
 ## Not tested
 
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.

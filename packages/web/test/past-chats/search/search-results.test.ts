@@ -169,6 +169,23 @@ describe('search results (memory and history M11a)', () => {
     expect(page).toContain('outline-focus');
   });
 
+  it('insets titles and closed hits as its open hits, in each look (M11c)', () => {
+    const insets = (markup: string) => ({
+      title: /<div class="([^"]*)"><span id="p-title-1"/.exec(markup)?.[1].split(' '),
+      closed: /data-history-hit-closed="" class="([^"]*)"/.exec(markup)?.[1].split(' '),
+      open: /data-history-hit="" class="([^"]*)"/.exec(markup)?.[1].split(' '),
+    });
+    // The page look keeps its positions: all three at px-3.
+    const page = insets(render({ look: 'page', links: true }));
+    for (const classes of Object.values(page)) expect(classes).toContain('px-3');
+    // The menu look's open hit takes menuRow's px-2, and so do the others.
+    const menu = insets(render({ look: 'menu', links: true }));
+    for (const classes of Object.values(menu)) {
+      expect(classes).toContain('px-2');
+      expect(classes).not.toContain('px-3');
+    }
+  });
+
   it('keeps one live region for the state and coverage lines, with Retry', () => {
     const failed = render(
       {},

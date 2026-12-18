@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
+import { assertOneEdge, historyTextEdges } from './history-edges.mjs';
 
 // The Claude app archive's message search in the UI preview (memory and history M11a,
 // protocol 28.79), against the synthetic replies of src/dev/preview/history-search.ts. In
@@ -463,6 +464,9 @@ async function keysAndTyping(page, go, shot, tag) {
   await chooseMessages(page);
   await field(page).fill('many');
   await hits(page).first().waitFor();
+  // One left edge (M11c): titles and hits start at the same x. The archive scope has no hit
+  // that cannot open, so only the title and open hits are on this page.
+  assertOneEdge(await historyTextEdges(page), `archive page, ${tag}`);
   const first = hits(page).first();
   const plain = await first.evaluate((node) => getComputedStyle(node).backgroundColor);
   await first.hover();

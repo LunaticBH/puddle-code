@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
 import { contrast, flatten, over, parseColour } from './computed-contrast.mjs';
+import { assertOneEdge, historyTextEdges } from './history-edges.mjs';
 import { screenshotPath } from './screenshot-path.mjs';
 
 // The palette's "Search past chats" (memory and history M11b), in the UI preview with the chat
@@ -383,6 +384,10 @@ try {
     const ids = await hits(page).evaluateAll((elements) => elements.map((e) => e.id));
     assert.ok(!ids.includes(descendant), 'the input names no hit of ours');
     assert.equal(await page.getByText('Nothing matches.').count(), 0);
+    // One left edge (M11c): titles, open hits and the closed hit start at the same x.
+    const edges = await historyTextEdges(page);
+    assert.ok(edges.closed.length > 0, 'a closed hit shows');
+    assertOneEdge(edges, `palette, ${scheme}`);
     await shot(page, `palette-search-results-${scheme}`);
 
     // The list scrolls, and ten ArrowDowns keep the active hit inside its visible box.

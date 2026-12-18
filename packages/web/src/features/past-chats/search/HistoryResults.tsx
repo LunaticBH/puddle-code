@@ -35,6 +35,9 @@ const LOOK = {
   page: {
     hit: 'block cursor-pointer rounded-[var(--ui-radius)] px-3 py-2 transition-colors hover:bg-elevated',
     active: 'bg-elevated outline-2 outline-focus outline-offset-1',
+    // The title row's and a closed hit's inset match an open hit's, so all three
+    // texts start at one left edge (M11c).
+    inset: 'px-3',
     meta: 'text-fg-muted',
     activeMeta: 'text-fg-muted',
     mark: MARK,
@@ -43,6 +46,8 @@ const LOOK = {
   menu: {
     hit: cn(menuRow, 'block'),
     active: 'bg-action text-action-ink',
+    // `menuRow`'s own inset.
+    inset: 'px-2',
     // On the action fill the role and date take its ink, as a palette row's icon does
     // (`CommandItem`). The selection fill barely shows on that fill or on the menu's own,
     // so a mark is also underlined in the text's colour (M11c).
@@ -140,7 +145,7 @@ export function HistoryResults({
                 : { role: 'group', 'aria-labelledby': titleId })}
               className="flex flex-col gap-0.5"
             >
-              <div className="flex min-w-0 items-baseline gap-2 px-3">
+              <div className={cn('flex min-w-0 items-baseline gap-2', style.inset)}>
                 <span id={titleId} className="min-w-0 truncate text-sm text-fg">
                   <bdi>{conversation.title || SEARCH_LINES.untitled}</bdi>
                   {conversation.title_cut && (
@@ -156,7 +161,7 @@ export function HistoryResults({
                 const opens = entry !== undefined && entry.conversation === c && entry.hit === h;
                 if (!opens) {
                   return (
-                    <div key={h} data-history-hit-closed="" className="px-3 py-2">
+                    <div key={h} data-history-hit-closed="" className={cn('py-2', style.inset)}>
                       <HitText hit={hit} meta={style.meta} mark={style.mark} />
                       <p className="text-2xs text-fg-muted">
                         {links ? SEARCH_LINES.cannotOpen : SEARCH_LINES.needsNewerHost}
