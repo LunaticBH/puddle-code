@@ -17,7 +17,9 @@ import { checkHuddleTransfer } from './windows/huddle/transfer.mjs';
 import { huddleTransferReplies } from './windows/huddle/replies.mjs';
 import {
   checkConversationActivate,
+  checkConversationClose,
   checkConversationNotification,
+  checkConversationRefuseProject,
   checkConversationTransfer,
 } from './windows/conversation/checks.mjs';
 
@@ -53,10 +55,16 @@ const dragBack = process.env.WINDOW_DOCK_BACK === 'drag';
 const dockBack = process.env.WINDOW_DOCK_BACK === '1' || dragBack;
 const addTab = process.env.WINDOW_ADD_TAB;
 // WINDOW_CONVERSATION (memory and history M10b): `1` for the refusals of a pane window on a
-// conversation, `activate` (project kind) and `notification` (session kind) for the commands
-// that return such a window to its project.
+// conversation (`refuse-project` for a project window's), `activate` (project kind) and
+// `notification` (session kind) for the commands that return such a window to its project, and
+// `close` (pane kind with a draft, session kind clean) for closing a pane window on a conversation.
 const conversationCheck = process.env.WINDOW_CONVERSATION;
-assert.ok([undefined, '1', 'activate', 'notification'].includes(conversationCheck));
+assert.ok(
+  [undefined, '1', 'refuse-project', 'activate', 'notification', 'close'].includes(
+    conversationCheck,
+  ),
+);
+const reviewedPanes = new Set();
 assert.ok(['pane', 'file', 'session', 'project'].includes(mode));
 let focused = 0;
 const state = new DesktopWindowState(join(directory, 'windows.json'));
@@ -256,6 +264,11 @@ async function openPage(record) {
       void closePage(id).catch((error) => errors.push(error.message));
       return;
     }
+    if (method === 'closeReviewedPane') {
+      // Main would checkpoint and close the window. The conversation case only records it.
+      reviewedPanes.add(id);
+      return;
+    }
     if (method.startsWith('project-'))
       return projects[method.slice('project-'.length)](id, request);
     if (method === 'reply') {
@@ -361,6 +374,7 @@ async function openPage(record) {
               return () => {};
             },
             reply: (request) => window.windowRequest('reply', request),
+            closeReviewedPane: () => window.windowRequest('closeReviewedPane'),
           },
           context: async () => {
             if (huddles) (await import('/test/huddle/windows/install.ts')).installHuddleWindows();
@@ -598,6 +612,16 @@ try {
     if (conversationCheck === '1') {
       assert.equal(mode, 'pane');
       await checkConversationTransfer(options);
+    } else if (conversationCheck === 'refuse-project') {
+      assert.equal(mode, 'project');
+      await checkConversationRefuseProject(options);
+    } else if (conversationCheck === 'close') {
+      assert.ok(mode === 'pane' || mode === 'session');
+      await checkConversationClose({
+        ...options,
+        draft: mode === 'pane',
+        reviewed: (id) => reviewedPanes.has(id),
+      });
     } else if (conversationCheck === 'activate') {
       assert.equal(mode, 'project');
       await checkConversationActivate(options);

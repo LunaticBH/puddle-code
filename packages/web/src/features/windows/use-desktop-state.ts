@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { uiStateSnapshotSchema, desktopTabKey } from '@puddle/shared';
+import { uiStateSnapshotSchema } from '@puddle/shared';
 import { desktopBridge } from '../../lib/desktop';
 import { fetchAllSessions, fetchProfileState, putProfileState } from '../../lib/queries/queries';
 import { queryClient } from '../../lib/queries/client';
@@ -15,7 +15,9 @@ import { DesktopWorkingSet } from './state/working-set';
 import { desktopProfileSeed } from './state/profile-seed';
 import { registerRendererLifecycle } from './lifecycle/renderer-lifecycle';
 import { fenceWindowInteraction } from './lifecycle/interaction-fence';
-import { allLeaves, focusTab, tabRefKey } from '../workspace/layout/layout-tree';
+import { activateWindowTab } from './lifecycle/activate-tab';
+import { closeCleanPane } from './lifecycle/clean-pane-close';
+import { registerPaneCloseAway } from './lifecycle/pane-close';
 import { currentProfileId } from '../profile/profile-store';
 import { DestinationTransfer } from './transfers/destination-transfer';
 import { projectReturnRoute } from './navigation/renderer-routes';
@@ -70,7 +72,6 @@ export const destinationTransfer = new DestinationTransfer({
   navigate: (route) => window.history.replaceState(null, '', route),
 });
 
-/** Installed once before workspace children mount, including on the dashboard. */
 /**
  * A project or pane window showing a renderer-only route (the archive or a
  * past conversation, memory and history M10b) refuses a command that would
@@ -81,9 +82,30 @@ function refuseOnRendererRoute(): void {
     throw new Error('This window is showing past chats. Go back to its project first.');
 }
 
+/** Installed once before workspace children mount, including on the dashboard. */
 export async function registerDesktopWindowLifecycle(): Promise<void> {
   const bridge = desktopBridge()?.windows?.lifecycle;
   if (!bridge) return;
+  // A pane window on a renderer-only route has no Workspace to review its
+  // close (M10b review): it closes at once, or returns to its project first.
+  registerPaneCloseAway({
+    route: () => {
+      const identity = desktopWindowContext()?.identity;
+      return identity?.kind === 'pane'
+        ? projectReturnRoute(identity, window.location.pathname)
+        : null;
+    },
+    closeClean: () => {
+      const profileId = currentProfileId();
+      return closeCleanPane(
+        profileId ? desktopWorkingSet(profileId) : null,
+        (snapshot) => desktopContentState(profileId!).capture(snapshot),
+        bridge.closeReviewedPane,
+      );
+    },
+    navigate: async (route) =>
+      (await import('./navigation/project-actions')).navigateProjectRoute(route),
+  });
   await registerRendererLifecycle(
     bridge,
     () =>
@@ -102,18 +124,14 @@ export async function registerDesktopWindowLifecycle(): Promise<void> {
       await owner.load(async () => {
         throw new Error('Window working set is unavailable');
       });
-      const tree = owner.get().layout_tree;
-      const key = desktopTabKey(ref);
-      const leaf =
-        tree && allLeaves(tree).find((leaf) => leaf.tabs.some((tab) => desktopTabKey(tab) === key));
-      const tab = leaf?.tabs.find((tab) => desktopTabKey(tab) === key);
-      if (!tree || !leaf || !tab) throw new Error('The tab is no longer in this window');
       // A project or pane window on a renderer-only route returns to its project
-      // first (M10b). The route renders after this synchronous run, so the
-      // Workspace mounts with the tab already active.
-      const route = projectReturnRoute(desktopWindowContext()?.identity, window.location.pathname);
-      if (route !== null) navigateProjectRoute(route);
-      owner.update({ layout_tree: focusTab(tree, leaf.id, tabRefKey(tab)) });
+      // (M10b), read now, after the awaits.
+      activateWindowTab(
+        owner,
+        ref,
+        projectReturnRoute(desktopWindowContext()?.identity, window.location.pathname),
+        navigateProjectRoute,
+      );
     },
     (command) => {
       if (

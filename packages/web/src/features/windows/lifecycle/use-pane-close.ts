@@ -9,13 +9,16 @@ import { tabCloseKey, useRequestEditorClose } from '../../workspace/tabs/close/T
 import { tabRefKey } from '../../workspace/layout/layout-tree';
 import { recoveryCloseKey } from '../recovery/recovery-close';
 
-/** Review one current tab at a time, then let main checkpoint and recheck all drafts. */
-export function usePaneClose(profileId: string | null) {
+/**
+ * Review one current tab at a time, then let main checkpoint and recheck all drafts.
+ * `ready` is true once the Workspace renders its panes, so their close requests exist.
+ */
+export function usePaneClose(profileId: string | null, ready: boolean) {
   const request = useRequestEditorClose();
   const requestRef = useRef(request);
   requestRef.current = request;
   useEffect(() => {
-    if (!profileId || desktopWindowContext()?.identity.kind !== 'pane') return;
+    if (!ready || !profileId || desktopWindowContext()?.identity.kind !== 'pane') return;
     const owner = desktopWorkingSet(profileId);
     const offLock = owner?.subscribe(() => {
       if (owner.locked()) cancelPaneClose();
@@ -49,5 +52,5 @@ export function usePaneClose(profileId: string | null) {
       offLock?.();
       unregister();
     };
-  }, [profileId]);
+  }, [profileId, ready]);
 }

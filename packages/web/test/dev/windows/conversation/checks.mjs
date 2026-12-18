@@ -136,6 +136,104 @@ export async function checkConversationTransfer({ state, commands, target, targe
 }
 
 /**
+ * `conversation-refuse-project` (M10b review): a project window on a pushed conversation refuses
+ * every content move and every transfer or layout start the guard covers, before any change.
+ */
+export async function checkConversationRefuseProject({
+  state,
+  commands,
+  target,
+  targetId,
+  profileId,
+}) {
+  const savedTarget = () => JSON.stringify(state.read(targetId, profileId));
+  const savedHost = () => JSON.stringify(state.read('host', profileId));
+  const session = await firstSession(target);
+  const content = state.read(targetId, profileId).content;
+  const incoming = { ...content, buffers: [], views: {} };
+  const placement = { paneId: 'host-pane', edge: 'left' };
+  const moves = {
+    'move-project': { kind: 'move-project', profileId, projectId: PROJECT, destinationId: 'host' },
+    'move-tab': {
+      kind: 'move-tab',
+      profileId,
+      projectId: PROJECT,
+      ref: { type: 'terminal', session },
+      destinationId: 'host',
+      destinationProjectId: PROJECT,
+      placement: { paneId: 'host-pane', edge: 'center' },
+    },
+    'move-pane': {
+      kind: 'move-pane',
+      profileId,
+      projectId: PROJECT,
+      paneId: 'project-pane',
+      destinationId: 'host',
+      destinationProjectId: PROJECT,
+      placement,
+    },
+  };
+  const transfers = {
+    'plan-project': { kind: 'plan-project', transferId: 'conversation-project', profileId },
+    'plan-pane': { kind: 'plan-pane', transferId: 'conversation-pane', profileId, placement },
+    'plan-tab': {
+      kind: 'plan-tab',
+      transferId: 'conversation-tab',
+      profileId,
+      placement: { paneId: 'host-pane', edge: 'center' },
+    },
+  };
+
+  await showConversation(target);
+  const before = [savedTarget(), savedHost()];
+  for (const [what, command] of Object.entries(moves))
+    await refused(commands.moveContent(targetId, command), what);
+  for (const [what, command] of Object.entries(transfers))
+    await refused(
+      commands.transfer(targetId, { ...command, projectId: PROJECT, content: incoming }),
+      what,
+    );
+  await refused(
+    commands.arrangement(targetId, {
+      kind: 'seal-layout',
+      arrangementId: 'conversation-seal',
+      profileId,
+    }),
+    'seal-layout',
+  );
+  assert.deepEqual([savedTarget(), savedHost()], before, 'both working sets are unchanged');
+  await target.locator('[data-conversation-view]').waitFor();
+  assert.equal(path(target), CONVERSATION, 'the project window still shows the conversation');
+  await noToast(target, 'project refusals');
+  console.log('Conversation refusals in a project window pass.');
+}
+
+/**
+ * `conversation-close-review` and `conversation-close` (M10b review): main's `review-close` to a
+ * pane window on a conversation. With a draft the window returns to its project and shows the
+ * Workspace's review. With nothing to review it completes the close where it is.
+ */
+export async function checkConversationClose({ commands, target, targetId, draft, reviewed }) {
+  await showConversation(target);
+  await commands.request(targetId, 'review-close');
+  if (draft) {
+    await expect.poll(() => path(target).startsWith(`/project/${PROJECT}`)).toBe(true);
+    await target.locator('[data-conversation-view]').waitFor({ state: 'detached' });
+    const dialog = target.getByRole('dialog').filter({ hasText: 'Discard changes to' });
+    await dialog.waitFor();
+    assert.equal(reviewed(targetId), false, 'the draft is reviewed before the pane closes');
+    await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(reviewed(targetId), false, 'Keep editing keeps the pane');
+  } else {
+    await expect.poll(() => reviewed(targetId)).toBe(true);
+    assert.equal(path(target), CONVERSATION, 'a clean pane closes where it is');
+  }
+  await noToast(target, 'close');
+  console.log(`Closing a pane window on a conversation (${draft ? 'draft' : 'clean'}) passes.`);
+}
+
+/**
  * `conversation-activate`: `activate-tab` delivered to a project window on a conversation returns
  * it to its project with that tab active; `navigate-project` replaces the conversation too.
  */

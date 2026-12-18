@@ -203,7 +203,6 @@ function WorkspaceInner() {
         ? (selectedProfileId ?? undefined)
         : detail.data?.project.profile_id);
   const profileProjects = useProjects(profileId);
-  usePaneClose(profileId ?? null);
   const profileSettings = useProfileSettings(profileId);
   const patchProfileSettings = usePatchProfileSettings(profileId ?? '');
   // THIS project's row: from its own detail once that lands, else from the
@@ -238,10 +237,12 @@ function WorkspaceInner() {
     orderedProjects,
   });
   useAcceptWindowTransfer(profileId, chunksReady && uiState.loaded);
-  useArrangementReady(
-    profileId,
-    chunksReady && uiState.loaded && (!!project || (!!windowIdentity && !!detail.error)),
-  );
+  const contentReady =
+    chunksReady && uiState.loaded && (!!project || (!!windowIdentity && !!detail.error));
+  useArrangementReady(profileId, contentReady);
+  // Registered once the panes can answer a close review (M10b review): a pane
+  // window returning from past chats to close waits for this.
+  usePaneClose(profileId ?? null, contentReady);
   const sessionGroups = useMemo<SessionGroup[]>(() => {
     const active = (s: Session) => s.status !== 'archived';
     const all = allSessions.data ?? sessions;
