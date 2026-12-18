@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   ExplorerProvider,
@@ -86,7 +87,10 @@ export function mountExplorerFixture() {
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <Fixture />
+        {/* Tree rows open tab windows through the router since 8ec9871d. */}
+        <MemoryRouter>
+          <Fixture />
+        </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
   );
