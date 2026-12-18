@@ -55,13 +55,14 @@ it.skipIf(process.platform === 'win32')(
       // Dispatch nothing: no owner starts, and the launch is refused.
       return { exitCode: 1, stdout: '', stderr: '' };
     });
-    let grants: HistoryGrants | undefined;
+    // The reconciler needs the sink before the store, which needs the fixture's stores.
+    const late: { grants?: HistoryGrants } = {};
     const sink = {
-      attached: (id: string) => grants?.attached(id),
-      retired: (id: string) => grants?.retired(id),
+      attached: (id: string) => late.grants?.attached(id),
+      retired: (id: string) => late.grants?.retired(id),
     };
     const f = runtimeDatabase('interactive', 'runtime-test', { historyGrants: sink });
-    grants = new HistoryGrants({
+    const grants = new HistoryGrants({
       home: f.home,
       runtimes: f.runtimes,
       declaresHistorySkill: (id) =>
@@ -69,6 +70,7 @@ it.skipIf(process.platform === 'win32')(
         runtimeHistoryTestAdapter.declaresHistorySkill === true,
       enabled: (id) => historySkillEnabled(f.profiles, id),
     });
+    late.grants = grants;
     grants.listening(40_123);
     f.runtimes.finish(f.binding.runtime_id, 'exited', () => {});
     f.controller.release();

@@ -350,7 +350,7 @@ export class HistoryGrants implements HistoryGrantSink {
         runtimeId,
         `History search grant not made for runtime ${runtimeId}: its launch record could not be read.`,
       );
-    let eligible = false;
+    let eligible: boolean;
     try {
       eligible =
         binding !== null &&
