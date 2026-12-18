@@ -49,6 +49,7 @@ import { SEARCH_LINES } from '../past-chats/search/search-text';
 import { useHistorySearch } from '../past-chats/search/use-history-search';
 import { PaletteSearch } from './PaletteSearch';
 import { openPalettePath } from './path-submit';
+import { useActiveDescendant } from './use-active-descendant';
 
 type PaletteMode = 'commands' | 'path' | 'search';
 
@@ -313,6 +314,13 @@ export function CommandPalette({
   };
 
   const hits = mode === 'search' ? openableHits(snapshot.reply, pastChats.links) : [];
+  // The input names the active hit in search mode (M11c). cmdk owns it otherwise.
+  const inputElement = useRef<HTMLInputElement | null>(null);
+  useActiveDescendant(
+    inputElement,
+    mode === 'search',
+    snapshot.active ? `${searchIdPrefix}-hit-${snapshot.active.index}` : null,
+  );
   const openHit = (destination: HitDestination) => {
     // Focus leaves the input at once, so the chat's reveal can take it while the
     // palette fades out.
@@ -336,6 +344,7 @@ export function CommandPalette({
       }}
     >
       <CommandInput
+        ref={inputElement}
         value={input}
         onValueChange={(value) => {
           setInput(value);

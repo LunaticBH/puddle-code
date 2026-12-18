@@ -454,6 +454,125 @@ try {
     await context.close();
   }
 
+  // The active hit is announced (M11c): in search mode the input's aria-activedescendant names
+  // the hit with aria-selected, or is absent with none. In the command list it is cmdk's.
+  {
+    const { context, page, errors } = await open();
+    const named = () =>
+      page.evaluate(() => {
+        const field = document.querySelector('[cmdk-input]');
+        const id = field.getAttribute('aria-activedescendant');
+        const target = id === null ? null : document.getElementById(id);
+        return {
+          id,
+          exists: target !== null,
+          role: target?.getAttribute('role') ?? null,
+          hit: document.querySelector('[data-history-hit][aria-selected="true"]')?.id ?? null,
+          row: document.querySelector('[cmdk-item][aria-selected="true"]')?.id ?? null,
+        };
+      });
+    const names = async (label) => {
+      const now = await named();
+      assert.ok(now.hit, `${label}: a hit is selected`);
+      assert.equal(now.id, now.hit, `${label}: the input names the selected hit`);
+      assert.equal(now.exists, true, `${label}: the named element exists`);
+      assert.equal(now.role, 'option', `${label}: the named element is an option`);
+    };
+    // What cmdk alone writes: two ArrowDowns in a fresh command list, by the named row's text
+    // (cmdk's row ids are new on every mount).
+    const cmdkNames = async () => {
+      await input(page).press('ArrowDown');
+      await input(page).press('ArrowDown');
+      const now = await named();
+      const text = await page.evaluate(
+        (id) => (id === null ? null : (document.getElementById(id)?.textContent ?? '(none)')),
+        now.id,
+      );
+      const selected = await page.evaluate(
+        () => document.querySelector('[cmdk-item][aria-selected="true"]')?.textContent ?? null,
+      );
+      return { named: text, selected };
+    };
+    await openPalette(page);
+    const opened = await named();
+    const cmdkAlone = await cmdkNames();
+    console.log(
+      `cmdk alone: on opening ${JSON.stringify(opened)}, after two ArrowDowns ${JSON.stringify(cmdkAlone)}`,
+    );
+    await page.keyboard.press('Escape');
+    await closed(page);
+    // Into search mode by a click, and by the keys, which leave cmdk's value on the row.
+    for (const how of ['click', 'keys']) {
+      await openPalette(page);
+      if (how === 'click') await chooseSearch(page);
+      else {
+        // Down the command list to the command, so cmdk has written a row's id.
+        const selected = () =>
+          page.evaluate(() =>
+            document.querySelector('[cmdk-item][data-selected="true"]')?.textContent.trim(),
+          );
+        for (let i = 0; i < 40 && (await selected()) !== 'Search past chats'; i++)
+          await input(page).press('ArrowDown');
+        assert.equal(await selected(), 'Search past chats');
+        // cmdk names its row now, and search mode renders no row to change that value.
+        const row = await named();
+        assert.ok(row.id, 'keys: cmdk names a row before Enter');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-palette-search]').waitFor();
+      }
+      const entered = await named();
+      console.log(`Search mode by ${how}, empty: ${JSON.stringify(entered)}`);
+      assert.equal(entered.id, null, `${how}: no hit, no aria-activedescendant`);
+      await input(page).fill('sample');
+      await hits(page).first().waitFor();
+      const idle = await named();
+      assert.equal(idle.hit, null);
+      assert.equal(idle.id, null, `${how}: no active hit, no aria-activedescendant`);
+      for (const [step, key] of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp'].entries()) {
+        await input(page).press(key);
+        await names(`${how}, ${key} ${step + 1}`);
+      }
+      await hits(page).nth(3).hover();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-history-hit][data-active]')?.id.endsWith('-hit-3'),
+      );
+      await names(`${how}, the pointer`);
+      // Nothing of cmdk's rewrites it later.
+      await page.waitForTimeout(500);
+      await names(`${how}, half a second later`);
+      // A query with no match leaves no hit and no active descendant.
+      await input(page).press('Backspace');
+      await hits(page).first().waitFor({ state: 'detached' });
+      const gone = await named();
+      assert.equal(gone.id, null, `${how}: no hit, no aria-activedescendant`);
+      if (how === 'click') {
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await closed(page);
+      }
+    }
+    // Back in the command list, the attribute is cmdk's: the same keys name the same row as in
+    // a palette that never searched.
+    await page.keyboard.press('Escape');
+    await option(page, 'Search past chats').waitFor();
+    const back = await named();
+    assert.ok(!back.id?.includes('-hit-'), 'the command list names no hit');
+    const cmdkAgain = await cmdkNames();
+    console.log(`Back in the command list, after two ArrowDowns ${JSON.stringify(cmdkAgain)}`);
+    assert.deepEqual(cmdkAgain, cmdkAlone, 'the command list is cmdk alone again');
+    // Path mode is cmdk's too: the input names no hit of ours there.
+    await option(page, 'Open path').click();
+    await page.locator('[cmdk-input][placeholder="Enter a path…"]').waitFor();
+    const path = await named();
+    console.log(`Active descendant in path mode: ${JSON.stringify(path)}`);
+    assert.ok(!path.id?.includes('-hit-'), 'path mode names no hit');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await closed(page);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
   // Each kind opens where it says, with the palette closed first.
   {
     const { context, page, errors } = await open();
