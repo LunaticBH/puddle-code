@@ -18,16 +18,28 @@ const MARGIN = 9;
 const never = () => false;
 
 /**
- * Whether `link` ends at its row's last non-space character near the margin
- * while the next row is a hard line that starts with a grammar character: a
- * TUI such as Claude Code wraps its output with hard breaks and some right
- * padding, so the link may go on there.
+ * Whether `link`'s run of grammar characters reaches its row's last non-space
+ * character near the margin while the next row is a hard line that starts with
+ * a grammar character: a TUI such as Claude Code wraps its output with hard
+ * breaks and some right padding, so the link may go on there. The run, not the
+ * link: the finder leaves a trailing `.`, `:`, `?`, `=` or `-` out of a link,
+ * and `…?` cut before `m=12` must not offer the link without its message (M10e
+ * review).
  */
 function mayGoOn(buffer: IBuffer, link: BufferLinkCandidate<PuddleLinkMatch>, cols: number) {
   const row = readRow(buffer, link.end.row, cols);
   if (!row) return false;
-  const last = row.cells[row.text.trimEnd().length - 1];
-  if (!last || last.col !== link.end.col || last.col < cols - MARGIN) return false;
+  const length = row.text.trimEnd().length;
+  const last = row.cells[length - 1];
+  if (!last || last.col < cols - MARGIN) return false;
+  let end = -1;
+  for (let i = length - 1; i >= 0; i--)
+    if (row.cells[i]!.col === link.end.col) {
+      end = i;
+      break;
+    }
+  if (end < 0) return false;
+  for (let i = end + 1; i < length; i++) if (!GRAMMAR_CHAR.test(row.text[i]!)) return false;
   const next = readRow(buffer, link.end.row + 1, cols);
   if (!next || next.isWrapped) return false;
   return GRAMMAR_CHAR.test(next.text.trimStart()[0] ?? '');

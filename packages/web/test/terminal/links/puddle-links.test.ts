@@ -59,6 +59,42 @@ describe('puddle links in the terminal buffer (memory and history M10e)', () => 
     },
   );
 
+  // M10e review: the finder leaves a trailing `?` or `=` out of a link, so the
+  // row's last non-space character can be one the link does not hold.
+  it.each([
+    [`${ARCHIVE}?`, 'm=12', 0],
+    [`${ARCHIVE}?`, 'm=12', 3],
+    [`${ARCHIVE}?m=`, '12', 0],
+    [`${ARCHIVE}?m=`, '12', 3],
+    [`${ARCHIVE}?`, '  m=12', 0],
+  ])(
+    'offers nothing for %s cut at the margin before %j (%i columns before)',
+    (cut, next, before) => {
+      const cols = 120;
+      const buffer = bufferWithLines([{ text: endingAt(cut, cols, before) }, { text: next }], cols);
+      expect(texts(buffer, 0, cols)).toEqual([]);
+      expect(texts(buffer, 1, cols)).toEqual([]);
+    },
+  );
+
+  it('offers a link followed by a dropped character when the next row is prose', () => {
+    const cols = 120;
+    const buffer = bufferWithLines(
+      [{ text: endingAt(`${ARCHIVE}?`, cols, 0) }, { text: '  (see above)' }],
+      cols,
+    );
+    expect(texts(buffer, 0, cols)).toEqual([ARCHIVE]);
+  });
+
+  it('offers a link at the margin whose row ends in a character the grammar never holds', () => {
+    const cols = 120;
+    const buffer = bufferWithLines(
+      [{ text: endingAt(`${ARCHIVE}?m=12)`, cols, 0) }, { text: '34' }],
+      cols,
+    );
+    expect(texts(buffer, 0, cols)).toEqual([`${ARCHIVE}?m=12`]);
+  });
+
   it.each(['?m=3', '  34', 'and more prose'])(
     'offers a link that ends 20 columns before the margin whatever the next row holds: %j',
     (next) => {

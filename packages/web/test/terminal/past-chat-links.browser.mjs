@@ -129,6 +129,16 @@ try {
   rows.hard = await write(
     `${' '.repeat(cols - wrapAt)}${links.wrapped.slice(0, wrapAt)}\r\n${links.wrapped.slice(wrapAt)}\r\n`,
   );
+  // An archive link the agent's screen hard-wrapped where the first row alone
+  // would still parse (M10e review): after `?m=12`, before `34`, and after its
+  // `?`, which the finder leaves out of a link. Neither row may be offered.
+  const archive = `puddle://archive/${await page.evaluate(() => window.profile)}/00000000-0000-4000-8000-0000000c0ffe?m=1234`;
+  const hardCuts = [archive.length - 2, archive.length - 6];
+  rows.hardArchive = [];
+  for (const cut of hardCuts)
+    rows.hardArchive.push(
+      await write(`${' '.repeat(cols - cut)}${archive.slice(0, cut)}\r\n${archive.slice(cut)}\r\n`),
+    );
   rows.refused = await write(`Open ${links.session}%20 now\r\n`);
   const LINK_COL = 5 + 20;
 
@@ -229,6 +239,16 @@ try {
   assert.equal((await requests()).at(-1), links.wrapped, 'the click passes the whole link');
   assert.equal(await hover(wrappedStart + 5, rows.hard), false, 'no pointer on a hard-wrapped row');
   assert.equal(await hover(5, rows.hard + 1), false, 'nor on its next row');
+  for (const [i, cut] of hardCuts.entries()) {
+    const at = rows.hardArchive[i];
+    const tail = archive.slice(cut);
+    assert.equal(
+      await hover(cols - cut + 5, at),
+      false,
+      `no pointer on an archive link hard-wrapped before ${tail}`,
+    );
+    assert.equal(await hover(1, at + 1), false, `nor on its next row, ${tail}`);
+  }
   assert.equal(await hover(LINK_COL, rows.refused), false, 'no pointer on a refused form');
 
   // Held, then the entry navigates elsewhere: nothing navigates on release.

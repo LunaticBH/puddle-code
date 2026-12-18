@@ -186,6 +186,7 @@ Object.assign(window, {
     await warmTerminalChunk();
   },
   link,
+  profile: PROFILE,
   conversationPath,
   session: { project: PROJECT, session: SESSION },
   mount() {
