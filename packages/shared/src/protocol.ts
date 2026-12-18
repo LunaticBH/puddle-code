@@ -462,7 +462,9 @@
 // `history-index` coverage message and the data-only history link grammar.
 // 28.80: local/SSH past-chat links, `GET /api/profiles/:id/history/resolve` and
 // `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript`.
-export const PROTOCOL_VERSION = { major: 28, minor: 80 } as const;
+// 28.81: an optional one-shot `reveal` {cursor} on the private desktop project route request and
+// its `navigate-project` command, and the preload capability `windows.chatReveal`.
+export const PROTOCOL_VERSION = { major: 28, minor: 81 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

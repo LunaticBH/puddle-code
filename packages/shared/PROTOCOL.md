@@ -74,6 +74,15 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.81** (memory and history M10d) adds an optional one-shot `reveal: {cursor}`
+to the private desktop project route request and its `navigate-project` command
+(`desktopProjectRevealSchema`, a cursor of 1 to 1,024 characters), and the preload
+capability `windows.chatReveal`. The renderer sends a reveal only with that capability.
+Older shells and renderers parse the route with their own schema and strip it, so the
+session opens there as a plain navigation. It is never persisted: not in the window route,
+the window state, the reopen record, an arrangement or a transfer record. No daemon,
+runtime, database or remote-framing version changes.
+
 Application **28.80** (memory and history M9b) adds past-chat links. Purely additive.
 Local/SSH only: the profile access middleware refuses both paths for a remote lease and the
 connector has no row for them. Schemas are in `api/history/resolve.ts` and

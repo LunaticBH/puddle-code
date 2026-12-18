@@ -97,6 +97,9 @@ export class ProjectWindows {
       return true;
     }
     if (!found?.returned) return false;
+    // A chat reveal travels only in `navigate-project` above. The restore gets
+    // the route alone: its destination is the calling window, which keeps its
+    // own reveal for the staged navigation (memory and history M10d).
     await this.environment.transfers.restoreProject(
       reopenWindowId(found.record),
       sourceId,

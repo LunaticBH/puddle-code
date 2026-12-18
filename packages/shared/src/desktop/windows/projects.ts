@@ -5,7 +5,19 @@ import type { DesktopPaneDetach } from './transfers.js';
 
 export const desktopProjectFocusSchema = z.object({ profileId, projectId });
 export type DesktopProjectFocus = z.infer<typeof desktopProjectFocusSchema>;
-export const desktopProjectRouteSchema = z.object({ profileId, route: desktopWindowRouteSchema });
+/**
+ * A chat reveal's cursor carried to the window that handles a project route
+ * (memory and history M10d). Its bound is the web's `readChatReveal` bound, so
+ * any reveal the renderer accepts is one main accepts.
+ */
+export const desktopProjectRevealSchema = z.object({ cursor: z.string().min(1).max(1024) });
+export type DesktopProjectReveal = z.infer<typeof desktopProjectRevealSchema>;
+export const desktopProjectRouteSchema = z.object({
+  profileId,
+  route: desktopWindowRouteSchema,
+  /** A one-shot chat reveal, never persisted. `navigate-project` carries it too. */
+  reveal: desktopProjectRevealSchema.optional(),
+});
 export type DesktopProjectRoute = z.infer<typeof desktopProjectRouteSchema>;
 export const desktopProjectCommandSchema = z.discriminatedUnion('kind', [
   desktopProjectFocusSchema.extend({ kind: z.literal('open-project') }),

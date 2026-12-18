@@ -15,6 +15,8 @@ export interface DesktopWindowsBridge {
   version: 1;
   /** Huddle tab identity and version-4 recovery persistence. */
   huddles?: true;
+  /** The shell forwards a project route's `reveal` to the window that handles it. */
+  chatReveal?: true;
   context(): Promise<DesktopWindowContext>;
   /** Checkpoint this window before a renderer-requested reload. */
   reload?(): Promise<void>;

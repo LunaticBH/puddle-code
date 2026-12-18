@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { uiStateSnapshotSchema, type DesktopProjectCommand } from '@puddle/shared';
-import { ProjectWindows } from '../../src/windows/projects.js';
+import { ProjectWindows, registerProjectWindowIpc } from '../../src/windows/projects.js';
 import { DesktopWindowState } from '../../src/windows/persistence/state.js';
 import { reopenWindowId, type ReopenWindow } from '../../src/reopen.js';
 
@@ -147,4 +147,74 @@ it('leaves new host project opens to the renderer and does not borrow another pr
     await f.projects.route('host', { profileId: '0000000000', route: `/project/${projectId}` }),
   ).toBe(false);
   expect(f.open).not.toHaveBeenCalled();
+});
+
+describe('a chat reveal on a project route (memory and history M10d)', () => {
+  const session = `/project/${projectId}/session/00000000-0000-4000-8000-000000000001`;
+  const reveal = { cursor: 'l20' };
+
+  it('forwards the reveal in navigate-project to a project window and to the host', async () => {
+    const f = setup();
+    expect(await f.projects.route('host', { profileId, route: session, reveal })).toBe(true);
+    expect(f.command).toHaveBeenLastCalledWith('project', {
+      kind: 'navigate-project',
+      profileId,
+      route: session,
+      reveal,
+    });
+    const route = '/project/0000000002/session/00000000-0000-4000-8000-000000000002';
+    expect(await f.projects.route('project', { profileId, route, reveal })).toBe(true);
+    expect(f.command).toHaveBeenLastCalledWith('host', {
+      kind: 'navigate-project',
+      profileId,
+      route,
+      reveal,
+    });
+  });
+
+  it('sends no reveal key for a request without one', async () => {
+    const f = setup();
+    expect(await f.projects.route('host', { profileId, route: session })).toBe(true);
+    const [, command] = f.command.mock.lastCall!;
+    expect('reveal' in command).toBe(false);
+  });
+
+  it('restores a returned project with the route alone', async () => {
+    const f = setup();
+    f.close('project');
+    expect(await f.projects.route('host', { profileId, route: session, reveal })).toBe(true);
+    expect(f.transfers.restoreProject).toHaveBeenCalledOnce();
+    const call = f.transfers.restoreProject.mock.lastCall as unknown[];
+    expect(call).toEqual(['project', 'host', profileId, session]);
+    expect(f.command).not.toHaveBeenCalled();
+  });
+
+  it("parses the route IPC's reveal and refuses one main cannot carry", async () => {
+    const f = setup();
+    const handlers = new Map<string, (event: unknown, value: unknown) => unknown>();
+    const ipc = {
+      handle: (channel: string, handler: (event: unknown, value: unknown) => unknown) => {
+        handlers.set(channel, handler);
+      },
+    };
+    const route = vi.spyOn(f.projects, 'route');
+    registerProjectWindowIpc(
+      ipc as unknown as Parameters<typeof registerProjectWindowIpc>[0],
+      () => ({ identity: { id: 'host', kind: 'host' }, hostId: 'host' }),
+      f.projects,
+    );
+    const handler = handlers.get('puddle:window-route-project')!;
+    expect(await handler({}, { profileId, route: session, reveal })).toBe(true);
+    expect(route).toHaveBeenLastCalledWith('host', { profileId, route: session, reveal });
+    expect(f.command).toHaveBeenLastCalledWith('project', {
+      kind: 'navigate-project',
+      profileId,
+      route: session,
+      reveal,
+    });
+    expect(() =>
+      handler({}, { profileId, route: session, reveal: { cursor: 'x'.repeat(1025) } }),
+    ).toThrow();
+    expect(route).toHaveBeenCalledOnce();
+  });
 });

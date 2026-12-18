@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('puddleDesktop', {
   windows: {
     version: 1,
     huddles: true,
+    chatReveal: true,
     effects: {
       setNotificationProfile: (profileId: string | null) =>
         ipcRenderer.invoke('puddle:window-notification-profile', profileId),

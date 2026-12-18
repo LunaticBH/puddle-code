@@ -4217,6 +4217,15 @@ keeps the return record available. Profile-layout extraction removes moved views
 from historical slices; returning lets the next mode transition derive the
 project's latest slice.
 
+Application 28.81 (memory and history M10d) adds an optional one-shot chat reveal,
+`reveal: {cursor}` with a cursor of 1 to 1,024 characters, to the project route request
+and its `navigate-project` command, and the preload capability `windows.chatReveal`.
+Main forwards the reveal unchanged in the `navigate-project` it sends to a project window
+or to the host. A returned project restored into the calling window gets the route alone,
+because that window keeps its own reveal. Older shells and renderers strip the field. The
+reveal is never persisted: not in the window route, the window state, the reopen record,
+an arrangement or a transfer record.
+
 Application 26.16 adds project drag-back from its existing sidebar label, in both
 expanded and collapsed presentations, onto a host window. The host highlights
 the drop surface; a cancelled drag clears that highlight. Main validates a
