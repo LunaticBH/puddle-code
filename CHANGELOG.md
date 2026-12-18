@@ -104,6 +104,7 @@ Past releases: see docs/changelogs/.
 - Start a chat's title and a hit that cannot open at the same left edge as the other hits in the palette's "Search past chats", instead of four pixels to their right.
 - Let a screen reader hear the active hit move in the palette's "Search past chats": the field now names that hit as its active descendant, where it named none.
 - Say "Showing the requested message." for a chat hit opened from the palette's "Search past chats" only once the closing palette no longer hides the page, so a screen reader hears it. The message is still scrolled to and highlighted at once.
+- Keep the label of an open control readable while the pointer rests on it in an actions tray, such as a notebook's Outline, which showed a light label on a light fill.
 - Show a command that an account switch, a Resume or any later record cut short as "Stopped" in the chat, and keep its stale call out of the "Running" line and the permission banner.
 - Group identical WebSocket errors into a single notification.
 - Keep an SSH frontend running when its tunnel reconnects and its SSH-attached daemon fails to restart. The reconnect now tries again instead of ending the frontend.

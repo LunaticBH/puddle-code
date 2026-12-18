@@ -56,8 +56,10 @@
   background: var(--action-hover);
 }
 /* The actions variant's plain hover is more specific than the rule above: a pressed
-   choice would take the elevated fill under its light label. */
-.control-tray[data-variant='actions'] > button[aria-pressed='true']:not(:disabled):hover {
+   choice, or a trigger whose popover is open, would take the elevated fill under its
+   light label. */
+.control-tray[data-variant='actions']
+  > button:is([aria-pressed='true'], [data-state='open']):not(:disabled):hover {
   background: var(--action-hover);
 }
 .control-tray-vertical {
