@@ -82,6 +82,8 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'captureSessionEnv', store: 'profileSettings' },
       { key: 'transcriptRetentionDays', store: 'profileSettings' },
       { key: 'sharedAgentConfig', store: 'profileSettings' },
+      // Synced: the choice belongs to the profile, and each host applies it to its own accounts (roadmap D6).
+      { key: 'historySkill', store: 'profileSettings' },
       // `autoContinue` stays host-local: it acts on this host's accounts.
       // `chatProjectsRoot` stays host-local too: it names a folder on this host.
       { key: 'autoContinueTemplate', store: 'profileSettings' },

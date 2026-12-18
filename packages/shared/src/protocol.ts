@@ -464,7 +464,8 @@
 // `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript`.
 // 28.81: an optional one-shot `reveal` {cursor} on the private desktop project route request and
 // its `navigate-project` command, and the preload capability `windows.chatReveal`.
-export const PROTOCOL_VERSION = { major: 28, minor: 81 } as const;
+// 28.82: the profile setting `historySkill`, a boolean that defaults to `true` (2026-12-18).
+export const PROTOCOL_VERSION = { major: 28, minor: 82 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

@@ -92,6 +92,21 @@ describe('collectExport', () => {
     expect(doc.sessions).toMatchObject({ sharedAgentConfig: true });
   });
 
+  it('carries the past-chat search skill toggle right after shared agent config (M12a)', () => {
+    const sessions = SYNC_GROUPS.find((group) => group.id === 'sessions')!;
+    const keys = sessions.fields.map((field) => field.key);
+    expect(keys.indexOf('historySkill')).toBe(keys.indexOf('sharedAgentConfig') + 1);
+    expect(sessions.fields[keys.indexOf('historySkill')]).toEqual({
+      key: 'historySkill',
+      store: 'profileSettings',
+    });
+    const doc = collectExport(
+      ['sessions'],
+      sources({ profileSettings: { sharedAgentConfig: true, historySkill: false } }),
+    );
+    expect(doc.sessions).toMatchObject({ sharedAgentConfig: true, historySkill: false });
+  });
+
   it('exports only profile-scoped scratchpad entries, content only', () => {
     const doc = collectExport(
       ['scratchpad'],
@@ -138,6 +153,18 @@ describe('applyImport', () => {
     );
     expect(applied).toEqual(['Sessions']);
     expect(s.calls.settings).toEqual([{ captureSessionEnv: true }]);
+  });
+
+  it('imports the past-chat search skill toggle through the profile settings sink, like shared agent config', () => {
+    const s = sinks();
+    const applied = applyImport(
+      { sessions: { sharedAgentConfig: true, historySkill: false } },
+      s,
+      sources(),
+      ['sessions'],
+    );
+    expect(applied).toEqual(['Sessions']);
+    expect(s.calls.settings).toEqual([{ sharedAgentConfig: true, historySkill: false }]);
   });
 
   it('creates only the scratchpad entries with no identical local copy', () => {

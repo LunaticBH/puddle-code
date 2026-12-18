@@ -270,6 +270,14 @@ export const profileSettingsSchema = z.looseObject({
    */
   sharedAgentConfig: z.boolean().default(false),
   /**
+   * The past-chat search skill (memory and history M12a, protocol 28.82). On by
+   * default and synced between machines, whatever shared agent config says.
+   * Off means no history grant, no route file and, from M14a, no skill copy
+   * for the profile's interactive Claude sessions. Read in the daemon only by
+   * `historySkillEnabled` (`history/skill-setting.ts`).
+   */
+  historySkill: z.boolean().default(true),
+  /**
    * Auto-continue (SPEC §5, protocol 28.43): when a session reaches its
    * account's usage limit, move it to the other account of the profile with
    * the most remaining capacity. Off by default and host-local, not synced.

@@ -74,6 +74,12 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.82** (memory and history M12a) adds the profile setting `historySkill`,
+a boolean that defaults to `true`. GET now always returns it, and PATCH refuses a value
+that is not a boolean with 400. Older clients ignore the key. An older daemon keeps it as
+an unknown setting and does nothing with it. No runtime, database or remote-framing
+version changes.
+
 Application **28.81** (memory and history M10d) adds an optional one-shot `reveal: {cursor}`
 to the private desktop project route request and its `navigate-project` command
 (`desktopProjectRevealSchema`, a cursor of 1 to 1,024 characters), and the preload

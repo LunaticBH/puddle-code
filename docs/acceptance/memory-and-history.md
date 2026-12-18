@@ -25,7 +25,8 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M10d the chat reveal across desktop windows | done, application 28.81. Unverified in Electron, against a running `puddled` and between renderer versions | shared, desktop and web unit tests, six headless window cases in both themes, see M10d | `packages/shared/src/desktop/windows/projects.ts`, `bridge.ts`, `packages/desktop/src/preload.ts`, `packages/web/src/features/windows/navigation/` (`route-state.ts`, `reveal-route.ts`, `restore-reveal.ts`, `project-router.tsx`, `project-actions.ts`), `packages/web/src/features/windows/transfers/destination-transfer.ts`, `packages/web/src/features/windows/use-desktop-state.ts` |
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
 | M11b search on the chat project home and in the palette | built, no wire change (application 28.80 still): the chat project home's "In messages" and the palette's "Search past chats". Unverified against a running daemon, a real index and Electron | headless browser checks in both themes, and a headless window case, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/features/palette/PaletteSearch.tsx`, `packages/web/src/features/palette/CommandPalette.tsx`, `packages/web/src/dev/preview/socket.ts` |
-| M12 history grant, route file and agent routes | not built | | |
+| M12a the `historySkill` setting, the grant store and the route file | in progress: the setting (application 28.82) has landed. No grant is made yet | unit and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
+| M12b the agent history routes | not built | | |
 | M13 the puddle-history skill | not built | | |
 | M14 installing the skill | not built | | |
 | M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
@@ -1297,6 +1298,12 @@ Runs on the final tree, with `9131e804` and `875d8583`:
 The working tree held uncommitted edits that are not M10e's during these runs (`history-links.ts`, `markdown.test.ts` and one line each of SPEC and the roadmap, from an M10c review). They were left uncommitted and untouched, and the runs above include them.
 
 Not tested in the review fixes: `test:preview` and `test:windows:headless` whole (only the scripts above ran), `pnpm build` and the search of its assets, Electron, a real host and a real Claude reply. The success line of `past-chat-links.browser.mjs` does not name the new cases.
+
+### M12a (2026-12-18)
+
+M12 to M14 are built as five packages: M12a, M12b, M13, M14a and M14b (roadmap Deviations, 2026-12-18). M12a adds the profile setting `historySkill` (application 28.82), on by default and synced, and its only daemon reader `historySkillEnabled` (`history/skill-setting.ts`), which reads a missing profile, an unparsable stored value or a throwing store as off. The UI has no control for it (M14b).
+
+Tests: `shared/test/api.test.ts` (the default, `false` kept, `'no'`, `'true'`, `1` and `null` refused, and the version pin), `daemon/test/history/skill-setting.test.ts` and `web/test/lib/settings/settings-sync-manifest.test.ts` (the entry sits right after `sharedAgentConfig` and exports and imports like it). Each failed before the code: the schema returned `undefined`, the reader module did not exist and the manifest had no entry.
 
 ## Not tested
 

@@ -17,7 +17,6 @@ const ARCHIVE = `puddle://archive/${PROFILE}/${RECORD}?m=3`;
 
 describe('history link resolve schemas (28.80)', () => {
   it('names the minor links arrived in', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 81 });
     expect(HISTORY_LINKS_FEATURE).toEqual({ major: 28, minor: 80 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_LINKS_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 79 }, HISTORY_LINKS_FEATURE)).toBe(false);

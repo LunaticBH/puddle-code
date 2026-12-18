@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.81 for the chat reveal across desktop windows', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 81 });
+  it('declares protocol 28.82 for the past-chat search skill setting', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 82 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {
@@ -240,6 +240,15 @@ describe('shared API schemas', () => {
     }
     for (const value of ['true', 1, null]) {
       expect(profileSettingsSchema.safeParse({ sharedAgentConfig: value }).success).toBe(false);
+    }
+  });
+
+  it('keeps the past-chat search skill on by default and accepts only booleans (28.82)', () => {
+    expect(profileSettingsSchema.parse({}).historySkill).toBe(true);
+    expect(profileSettingsSchema.parse({ historySkill: false }).historySkill).toBe(false);
+    expect(profileSettingsSchema.parse({ historySkill: true }).historySkill).toBe(true);
+    for (const value of ['no', 'true', 1, null]) {
+      expect(profileSettingsSchema.safeParse({ historySkill: value }).success).toBe(false);
     }
   });
 
