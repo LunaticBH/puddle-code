@@ -168,6 +168,10 @@ const HOSTILE = [
   '```mermaid\ngraph TD\n  A-->B\n  click A href "javascript:window.__hostile=5"\n```',
   '```math\n\\href{javascript:window.__hostile=6}{x}\n```',
   'Inline $\\frac{1}{2}$ stays text.',
+  // Links to past chats stay text in archive prose (memory and history M10c).
+  'Bare: puddle://chat/0000000001/claude-code/preview-ref?m=00000000-0000-4000-8000-0000000000a1',
+  'Autolink: <puddle://chat/0000000001/claude-code/preview-ref?m=00000000-0000-4000-8000-0000000000a1>',
+  'Labelled: [the earlier chat](puddle://chat/0000000001/claude-code/preview-ref?m=00000000-0000-4000-8000-0000000000a1)',
 ].join('\n\n');
 
 function prose(text: string, offset: number) {

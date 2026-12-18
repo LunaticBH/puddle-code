@@ -1137,8 +1137,47 @@ Runs on the final tree: `chat-states.mjs` passes headless in WSL, then `perf-foc
 
 Not tested in the review fixes: a real phone turning, only a headless viewport change. The rest of `test:preview` and the window cases were not run again, since only `chat-states.mjs` changed.
 
+### M10c (2026-12-18)
+
+`puddle://` links in chat prose, and Copy link in the conversation view. Web only. No wire change, no migration, no new dependency: application protocol 28.80, runtime protocol 1.3. The pure modules landed in `f610c11d`, the views, the preview and the browser check after it. Links in the terminals are M10e's, built after M10d.
+
+What shipped, in `packages/web/src/` unless named:
+
+- `features/past-chats/links/find.ts`: `PuddleLinkMatch`, `puddleLinkAt(text, start)` and `findPuddleLinks(text)`, the one finder for bare text, searching with `indexOf`.
+- `features/editor/previews/markdown/history-links.ts`: `installHistoryLinks(parser)`, installed for the `chat` policy only by `markdown.ts`, whose `MarkdownEnvironment` gains `links` and whose `chatMarkdownToHtml(text, docId, { plain, links })` passes it on.
+- `features/past-chats/links/messages.ts`: `PAST_CHAT_LINK_LINES` and `PastChatLinkLineKey`, with the brief's eleven lines.
+- `features/past-chats/links/opener-core.ts`: `PastChatLinkStatus`, `PastChatLinkOpenerDeps` and `PastChatLinkOpener` (`open`, `openConversation`, `statusOf`, `subscribe`, `release`, `dispose`, and the test hook `listenerOwners`).
+- `features/past-chats/links/use-opener.ts` (`usePastChatLinkOpener(home)`), `context.ts` (`PastChatLinksContext`) and `provider.tsx` (`PastChatLinksProvider({ home, children })`), which provides the opener only inside a router and while the host offers links. It wraps `ChatReader` in `chat/ChatPane.tsx` and in `past-chats/conversation/ConversationView.tsx`, nowhere else.
+- `features/past-chats/links/PastChatLinkLine.tsx` (`opener`, `owner`, `body`, `html`), rendered by `chat/AssistantText.tsx` under each prose block while links are on. Its DOM: `data-past-chat-link-line` (the line's key, or empty) with `role="status"`, and `data-past-chat-link-open-conversation`. The anchor is `a[data-puddle-link]` with `role="link"`, `tabindex="0"` and `aria-busy="true"` while looked up. `styles/app.css` gives it a pointer and the muted text colour while busy.
+- `features/past-chats/links/copy.ts` (`CopyIds`, `copyableLink`, `linkToCopy`, `canCopy`) and `CopyLink.tsx` (`turns`, `reader`, `ids`), with `data-conversation-copy-link` in the header's end group. `ChatReaderHandle` gains `readingItem()`, through the reading place's new `readingItem` method.
+- The preview: `dev/preview/chat-links.ts` behind `sessionStorage['puddle-preview-chat-links']` (`chatLinkTo`, `PREVIEW_LINK_MESSAGE`, `PREVIEW_LINKS_SESSION_ENTRY`, `PREVIEW_LINK_CASES`, `PREVIEW_THINKING_LINK`, `PREVIEW_SUMMARY_LINK`, `PREVIEW_REFUSED_FORMS`, `previewLinkConversation` and `chatLinksAnswer`), wired first in `requests.ts`, and three links in the archive's hostile chat in `past-chats.ts`.
+
+Names that differ from the brief: `listenerOwners()` is an extra method of the opener. Copy link is a component of its own and takes the conversation as one `ids` prop. `readingItem()` goes through a new reading-place method. The provider renders its children with no opener outside a router, because the chat's component fixtures render `ChatPane` with no router, and asks the host's version only inside one. The landed names of M9a, M9b, M10a and M10b were used as they are: `HistoryResolveResponse`, `historyResolveResponseSchema`, `ChatReveal`, `ConversationReveal`, `conversationPath`, `ArchiveReveal` and `usePastChatsOffered().links`.
+
+Unit tests, and how each failed first. Each was run before its code existed:
+
+- `test/past-chats/links/find.test.ts`: failed because the module did not exist. With its code, 10 passed.
+- `test/editor/previews/markdown/markdown.test.ts`, a new block of 10: before the rule 7 failed and 28 of the file passed. The rows that passed before the code were the guards: code spans and fences, the terminal and editor policies unchanged, and http links unchanged. With the rule, 35 passed.
+- `test/past-chats/links/opener-core.test.ts`: failed because the module did not exist. With its code, 20 passed, the `home()` rule among them.
+- `test/past-chats/links/copy.test.ts`: failed because the module did not exist. With its code, 5 passed. Its first upper-case row was wrong data, an all-digit uuid that upper-cases to itself, and now holds hex letters.
+
+Browser check `test/dev/past-chats-links.mjs`, new, in `test:preview` after `palette-search.mjs`, headless in WSL against the UI preview. All its cases passed: the anchors in prose, the thinking block and the compaction summary, the refused forms as text, hover and the focus ring in both themes. The looking line and a muted, busy link with one request for two clicks, then the session route with M10a's highlight, by click in both themes and by Enter. The conversation target, the archived session with no composer, and both archive links with no request. Moved and its action, where M10b's not-found line answers. Each failure line in both themes, no second request after three seconds and one request for one more click, and another profile's link with no request. A late reply after another session opened and after the pane went. The hostile archive in both themes, and injected anchors in archived and live prose. An older host. Copy link at an assistant message and at a tool call, its link clicked in live prose opening the conversation at that entry, and the disabled state with its tooltip in both themes. `past-chats-archive.mjs` gained `puddleLinks: 0` and passes.
+
+Performance. The click on one link among 56 prose blocks, with the resolve held, rendered only `PastChatLinkLine`, with no long task before the looking line. The press before it is not M10c's and was measured apart: `PaneLeaf`'s mousedown listener re-renders the workspace on every press in a pane's body, about 1,985 components with 112 `AssistantText`, and made long tasks of 138 and 282 ms in the development preview (roadmap Deviations, 2026-12-18).
+
+Gates on the final tree, on Windows 11 x64 and in WSL Ubuntu 24.04:
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` pass on both (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4). Neither production build holds `puddle-preview-chat-links`.
+- The whole web unit project on both: 270 files, 2,262 tests pass, and only the known `ports/forward-link.test.ts` fails. No test outside the web package imports a changed module.
+- `test:preview`, 71 scripts in eight calls with `perf-popups` last: 67 pass. `ripple-fit` (line 61), `ripple-interactions` (line 169), `ripple-input` (line 79) and `workspace-actions` (line 135) fail as in T2's table, and the intermittent `ripple-seam` passed this time.
+- `test:windows:headless`, each of the 24 cases alone through `acceptance.mjs <case>` with the Chromium preload in `NODE_OPTIONS`: 23 pass and `huddle-transfer` fails as in T2's table (`windows/huddle/transfer.mjs` line 58).
+- `perf-popups` last, medians (mount and settle, ms): Settings 58 and 104, New agent 26 and 100, Layouts 18 and 106, host menu 18 and 95.
+
+Screenshots looked at, in `.reconcile/shots/M10c/`, 1440 px, light and dark: `links-chat` (the link turn, each link in the accent colour with its full stop outside), `links-hover` (an underline and no fill), `links-focus` (the ring round a wrapped link), `links-looking` (the line under the block and the link muted), `links-line-busy`, `-unavailable`, `-maintenance` (the failed line) and `-other-profile`, `links-moved` ("Open the conversation" under the line), `links-thinking` (the link in the open thinking block), `links-copy` and `links-copy-disabled` (the tooltip above the button), and `links-archive-hostile` (the three links as text).
+
 ## Not tested
 
+- M10c's links ran in the UI preview's development build, headless in WSL, never in Electron, against a running `puddled`, a real host or a real Claude reply. A session target that another desktop window shows opens there without the reveal until M10d. The `home()` rule was proved by a unit test only: in a desktop window a pane's own push lands after the click, and that order was not run. A link clicked, then left and returned to before the reply, still opens, because the `home()` rule cannot tell that return from the pane's own push. This was accepted. Links in the terminals are M10e's.
 - M11c's readable hits, one left edge, announcements and open tray control ran headless in WSL against the UI preview, with no screen reader, never in Electron or against a running `puddled`.
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.
 - M11b's home and palette search ran the same way, in the UI preview against synthetic replies, headless in WSL. The palette's `search-hits` case used a synthetic desktop bridge, never Electron. No screen reader was used. A late successful "Open path" after the palette closed was proved by a unit test only, because the preview cannot resolve a path.

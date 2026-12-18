@@ -94,6 +94,23 @@ export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string | nul
     return { boxes, first, boxAt };
   };
   return {
+    /**
+     * The id of the first own item whose bottom is below the scroller's top,
+     * or null when nothing is measured. Reads only: the anchors stay as they
+     * are (Copy link, memory and history M10c).
+     */
+    readingItem(): string | null {
+      const found = parts();
+      if (!found) return null;
+      const { scroller, content } = found;
+      const items = content.querySelectorAll<HTMLElement>(OWN_ITEMS);
+      const origin = scroller.getBoundingClientRect().top;
+      const first = firstReaching(
+        items.length,
+        (index) => items[index]!.getBoundingClientRect().bottom - origin,
+      );
+      return items[first]?.dataset.chatItem ?? null;
+    },
     /** Measures the anchors at the reading line. */
     measure() {
       const found = parts();

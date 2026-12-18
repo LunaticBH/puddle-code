@@ -446,6 +446,8 @@ async function tableAndHostile(page, go, outside, tag) {
     sources: [...document.querySelectorAll('[data-archive-chat] [data-chat-prose] pre')].filter(
       (node) => /graph TD|\\href/.test(node.textContent ?? ''),
     ).length,
+    // Archive prose never links to a past chat (memory and history M10c).
+    puddleLinks: document.querySelectorAll('[data-archive-chat] [data-puddle-link]').length,
   }));
   console.log(`${tag} hostile prose: ${JSON.stringify(ran)}, outside requests ${outside.length}`);
   assert.deepEqual(ran, {
@@ -455,6 +457,7 @@ async function tableAndHostile(page, go, outside, tag) {
     scriptLinks: 0,
     drawn: 0,
     sources: 2,
+    puddleLinks: 0,
   });
   assert.deepEqual(outside, []);
   await shot(page, `archive-chat-hostile-${tag}`);

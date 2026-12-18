@@ -87,6 +87,8 @@ packages/
 │   │                       # copy, results and hit destinations. Preview replies in src/dev/preview/history-search.ts
 │   ├── src/features/past-chats/conversation/ # read-only /conversation/:agent/:ref view.
 │   │                       # Renderer-only routes stay in their window (windows/navigation/renderer-routes.ts)
+│   ├── src/features/past-chats/links/ # puddle:// links in chat prose (28.80): the one finder, the
+│   │                       # framework-free opener and its lines, Copy link. Chat rule in markdown/history-links.ts
 │   ├── src/features/host-shutdown/ # Shut down dialog, entries and stopped strip, with pure models
 │   │                     # (inventory, copy, progress, offer, stopped-store) beside their React wiring
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,

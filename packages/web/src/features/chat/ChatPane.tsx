@@ -31,6 +31,7 @@ import { ChatHeader } from './header/ChatHeader';
 import { promptCalls } from './prompts/prompt-card';
 import { useSentPromptId } from './prompts/use-prompt-answer';
 import { ChatReader, type ChatReaderHandle } from './ChatReader';
+import { PastChatLinksProvider } from '../past-chats/links/provider';
 import './chat.css';
 
 /**
@@ -215,22 +216,24 @@ export function ChatPane({
       className="absolute inset-0"
       {...drop.props}
     >
-      <ChatReader
-        store={store}
-        snapshot={snapshot}
-        viewKey={viewKey}
-        restoring={restoring}
-        turns={turns}
-        subagentScope={subagentScope}
-        onShowTerminal={onShowTerminal}
-        paneId={session.id}
-        readOnly={readOnly}
-        after={<PendingMessages composer={composer} />}
-        paneRef={rootRef}
-        handle={readerHandle}
-        ownReveal={revealId}
-        revealFloor={revealFloor}
-      />
+      <PastChatLinksProvider home={`/project/${session.project_id}/session/${session.id}`}>
+        <ChatReader
+          store={store}
+          snapshot={snapshot}
+          viewKey={viewKey}
+          restoring={restoring}
+          turns={turns}
+          subagentScope={subagentScope}
+          onShowTerminal={onShowTerminal}
+          paneId={session.id}
+          readOnly={readOnly}
+          after={<PendingMessages composer={composer} />}
+          paneRef={rootRef}
+          handle={readerHandle}
+          ownReveal={revealId}
+          revealFloor={revealFloor}
+        />
+      </PastChatLinksProvider>
       {showsHeader ? (
         <div
           ref={headerRef}

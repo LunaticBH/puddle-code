@@ -18,6 +18,7 @@ import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
 import { pastChats } from './past-chats';
+import { chatLinksAnswer } from './chat-links';
 import {
   previewConversationAgents,
   previewConversationAnswer,
@@ -70,6 +71,8 @@ export async function previewRequest(
   if (shutdown) return shutdown;
   const collection = previewCollection(method, route, patch);
   if (collection) return collection;
+  const links = await chatLinksAnswer(method, url);
+  if (links) return links;
   const conversation = await previewConversationAnswer(method, url);
   if (conversation) return conversation;
   const archive = pastChats.answer(method, url, body);

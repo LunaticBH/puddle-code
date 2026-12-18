@@ -279,6 +279,14 @@
     color: var(--accent-hover);
     text-decoration: underline;
   }
+  /* A link to a past chat has no href (memory and history M10c). It keeps the
+     links' colour, hover and focus ring, and dims while its lookup is out. */
+  .md-preview a[data-puddle-link] {
+    cursor: pointer;
+  }
+  .md-preview a[data-puddle-link][aria-busy='true'] {
+    color: var(--text-muted);
+  }
   .md-preview mark {
     border-radius: 2px;
     background: var(--selection);

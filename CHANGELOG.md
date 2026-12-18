@@ -69,6 +69,8 @@ Past releases: see docs/changelogs/.
 - Search the messages of archived Claude app chats on local and SSH hosts with application 28.79: the archive page's field offers Titles and Messages. Messages shows matches with the words marked, says plainly when the search could not look at everything, opens a match at its message, and Back returns to the same search. Typing waits 250 ms and nothing polls.
 - Search a chat project's messages from its home on local and SSH hosts with application 28.79: from two characters, "In messages" lists matching messages of that project under the title matches, which still show as you type. Arrow keys and Enter open a match at its message, and Escape clears the active match, then the field.
 - Add "Search past chats" to the palette on local and SSH hosts with application 28.79. It searches the messages of every chat and archived chat of the profile in place, the arrow keys, the pointer and Enter open a match at its message, and Escape returns to the command list.
+- Open links to past chats that Claude writes in a chat, on local and SSH hosts with application 28.80. A `puddle://chat/…` or `puddle://archive/…` link in a reply, thinking block or compaction summary opens that chat at the message, or the archived chat at its message, on a click or Enter. Puddle asks the host once per click and says under the reply when it is looking, busy, cannot read the chat, cannot find the message or could not look the link up, and never asks again by itself. Text that is not exactly a valid link stays text, and archived Claude app chats never link.
+- Add Copy link to the read-only conversation view, which copies a link to the message you are reading, or says why there is none to copy.
 
 #### Changed
 

@@ -68,6 +68,11 @@ const revealLine = (key: ChatRevealLineKey | 'shown', words?: Record<ChatRevealL
 export interface ChatReaderHandle {
   /** Back to the newest message: "Latest", and after a message was sent. */
   goLatest: () => void;
+  /**
+   * The id of the first own item reaching below the scroller's top, or null
+   * when nothing is measured. Read on demand (Copy link, M10c).
+   */
+  readingItem: () => string | null;
 }
 
 /**
@@ -458,7 +463,10 @@ export function ChatReader({
     if (held?.reveal?.outcome !== 'pending' && (held?.atEnd ?? true)) place.bottom();
     else void storeRef.current?.loadNewest();
   }, [place, hold, syncHold]);
-  useImperativeHandle(handle, () => ({ goLatest }), [goLatest]);
+  useImperativeHandle(handle, () => ({ goLatest, readingItem: () => place.readingItem() }), [
+    goLatest,
+    place,
+  ]);
 
   return (
     <div

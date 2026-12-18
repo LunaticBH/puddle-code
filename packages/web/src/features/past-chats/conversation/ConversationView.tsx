@@ -11,7 +11,7 @@ import {
   useDaemonVersion,
 } from '../../../lib/queries/queries';
 import { cn } from '../../../lib/utils';
-import { CHAT_READER_RETRY, ChatReader } from '../../chat/ChatReader';
+import { CHAT_READER_RETRY, ChatReader, type ChatReaderHandle } from '../../chat/ChatReader';
 import type { ChatSubagentScope } from '../../chat/SubagentGroup';
 import { EMPTY_CHAT_SNAPSHOT, type ChatStore } from '../../chat/state/chat-store';
 import { buildTurns } from '../../chat/state/turns';
@@ -21,7 +21,9 @@ import { desktopWindowContext } from '../../windows/window-context';
 import { usePastChatsOffered } from '../archive/use-availability';
 import { backTarget } from './back';
 import { CONVERSATION_LINES, conversationWording, type ConversationState } from './messages';
-import { readConversationReveal, validConversation } from './path';
+import { CopyLink } from '../links/CopyLink';
+import { PastChatLinksProvider } from '../links/provider';
+import { conversationPath, readConversationReveal, validConversation } from './path';
 import { conversationPlacement } from './placement';
 import { conversationFetcher, createConversationStore, type ConversationFailure } from './store';
 import '../../chat/chat.css';
@@ -71,6 +73,7 @@ export function ConversationView() {
   const version = useDaemonVersion();
   const agents = useAgents({ cached: true });
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const readerRef = useRef<ChatReaderHandle | null>(null);
 
   const valid = validConversation(agent, ref);
   const open = valid && offered.links && profileId !== null && profileId !== undefined;
@@ -200,6 +203,11 @@ export function ConversationView() {
     else void navigate('/', { replace: true });
   };
 
+  const copyIds = useMemo(
+    () => (profileId ? { profile: profileId, agent, ref } : null),
+    [profileId, agent, ref],
+  );
+
   const name = agents.data?.find((entry) => entry.id === agent)?.display_name ?? agent;
 
   return (
@@ -227,47 +235,55 @@ export function ConversationView() {
             </span>
           </>
         ) : null}
-        {placement.kind === 'chat' ? (
-          <button
-            type="button"
-            data-conversation-open-chat
-            onClick={() =>
-              void navigate(
-                `/project/${placement.session.project_id}/session/${placement.session.id}`,
-              )
-            }
-            className={cn(textAction, 'ml-auto')}
-          >
-            {L.openChat}
-          </button>
-        ) : placement.kind === 'none' ? (
-          <span data-conversation-no-chat className="ml-auto text-xs text-fg-muted">
-            {L.noChat}
-          </span>
-        ) : null}
+        <div className="ml-auto flex items-center gap-2">
+          {state === 'ready' && copyIds !== null && snapshot.entries.length > 0 ? (
+            <CopyLink turns={turns} reader={readerRef} ids={copyIds} />
+          ) : null}
+          {placement.kind === 'chat' ? (
+            <button
+              type="button"
+              data-conversation-open-chat
+              onClick={() =>
+                void navigate(
+                  `/project/${placement.session.project_id}/session/${placement.session.id}`,
+                )
+              }
+              className={textAction}
+            >
+              {L.openChat}
+            </button>
+          ) : placement.kind === 'none' ? (
+            <span data-conversation-no-chat className="text-xs text-fg-muted">
+              {L.noChat}
+            </span>
+          ) : null}
+        </div>
       </div>
       <div className="relative min-h-0 flex-1">
         {store && current ? (
-          <ChatReader
-            key={current.identity}
-            store={store}
-            snapshot={snapshot}
-            viewKey={null}
-            restoring={null}
-            turns={turns}
-            subagentScope={SUBAGENT_SCOPE}
-            paneId="conversation"
-            readOnly
-            paneRef={rootRef}
-            ownReveal={ownReveal?.id ?? null}
-            terminalNotes={false}
-            wording={{
-              notice: words.notice,
-              error: words.error,
-              retry: words.retry ? retry : undefined,
-              reveal: REVEAL_LINES,
-            }}
-          />
+          <PastChatLinksProvider home={conversationPath(agent, ref)}>
+            <ChatReader
+              key={current.identity}
+              store={store}
+              snapshot={snapshot}
+              viewKey={null}
+              restoring={null}
+              turns={turns}
+              subagentScope={SUBAGENT_SCOPE}
+              paneId="conversation"
+              readOnly
+              paneRef={rootRef}
+              ownReveal={ownReveal?.id ?? null}
+              terminalNotes={false}
+              wording={{
+                notice: words.notice,
+                error: words.error,
+                retry: words.retry ? retry : undefined,
+                reveal: REVEAL_LINES,
+              }}
+              handle={readerRef}
+            />
+          </PastChatLinksProvider>
         ) : (
           <div
             className={cn(
