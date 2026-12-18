@@ -1,5 +1,5 @@
 import type { MarkdownIt, RendererRule, StateCore, StateInline, Token } from 'markdown-it';
-import { parseHistoryLink } from '@puddle/shared';
+import { HISTORY_LINK_LIMITS, parseHistoryLink } from '@puddle/shared';
 import { puddleLinkAt } from '../../../past-chats/links/find';
 
 /**
@@ -32,11 +32,37 @@ interface LinksEnvironment {
 const SCHEME = 'puddle://';
 /** One of the characters a link may hold. */
 const GRAMMAR_CHAR = /^[A-Za-z0-9._\-/?=:]$/;
-/** markdown-it's own `SCHEME_RE` of its inline linkify rule. */
-const INLINE_SCHEME = /(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*)$/i;
+/** One character of a scheme as markdown-it's inline linkify reads it. */
+const SCHEME_CHAR = /^[a-z0-9.+-]$/i;
 
-/** Whether a `puddle://` run with no white space in it reaches `index` from before it. */
-function gluedToPuddle(text: string, index: number, from = 0): boolean {
+/**
+ * The length of the scheme markdown-it's inline linkify rule finds at the end
+ * of `pending` with its `SCHEME_RE`, `/(?:^|[^a-z0-9.+-])([a-z][a-z0-9.+-]*)$/i`,
+ * or -1 when it finds none. That expression takes the whole run of scheme
+ * characters at the end, and only when the run starts with a letter. Read
+ * backwards over that run alone, so a long paragraph is not scanned again at
+ * each `://` (M10c review).
+ */
+function inlineSchemeLength(pending: string): number {
+  let start = pending.length;
+  while (start > 0 && SCHEME_CHAR.test(pending[start - 1]!)) start -= 1;
+  return start < pending.length && /^[a-z]$/i.test(pending[start]!) ? pending.length - start : -1;
+}
+
+/**
+ * How far back a `puddle://` run can reach. The finder reads at most
+ * `HISTORY_LINK_LIMITS.chars + 1` characters of a run from its scheme, so a
+ * scheme further back than this never makes a run the finder refused.
+ */
+const GLUE_REACH = HISTORY_LINK_LIMITS.chars + SCHEME.length;
+
+/**
+ * Whether a `puddle://` run with no white space in it reaches `index` from
+ * before it. Bounded, so a long paragraph with no white space costs a fixed
+ * amount per call rather than the whole paragraph (M10c review).
+ */
+function gluedToPuddle(text: string, index: number): boolean {
+  const from = Math.max(0, index - GLUE_REACH);
   let start = index;
   while (start > from && !/\s/.test(text[start - 1]!)) start -= 1;
   return text.slice(start, index).toLowerCase().includes(SCHEME);
@@ -94,15 +120,24 @@ export function installHistoryLinks(parser: MarkdownIt): void {
 
   // The inline linkifier runs at each `://` and reads from the scheme, so it
   // cannot see the character before it: refuse there what the finder refuses.
+  // markdown-it calls the rule at every inline terminator, so the wrapper first
+  // keeps the original's own `://` guard: anywhere else the original answers
+  // false at once, and the checks below would scan the paragraph for nothing.
   const inline = parser.inline.ruler.__rules__.find((rule) => rule.name === 'linkify')?.fn;
   if (inline)
     parser.inline.ruler.at('linkify', (state: StateInline, silent: boolean) => {
       const { src, pos } = state;
+      if (
+        src.charCodeAt(pos) !== 0x3a ||
+        src.charCodeAt(pos + 1) !== 0x2f ||
+        src.charCodeAt(pos + 2) !== 0x2f
+      )
+        return inline(state, silent);
       if (pos >= 7 && src.startsWith('puddle', pos - 6) && GRAMMAR_CHAR.test(src[pos - 7]!))
         return false;
       // The scheme the inline rule would read, found as it finds it.
-      const proto = INLINE_SCHEME.exec(state.pending)?.[1];
-      if (proto !== undefined && gluedToPuddle(src, pos - proto.length)) return false;
+      const proto = inlineSchemeLength(state.pending);
+      if (proto >= 0 && gluedToPuddle(src, pos - proto)) return false;
       return inline(state, silent);
     });
 

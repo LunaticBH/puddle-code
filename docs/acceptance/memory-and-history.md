@@ -1176,6 +1176,24 @@ Gates on the final tree, on Windows 11 x64 and in WSL Ubuntu 24.04:
 
 Screenshots looked at, in `.reconcile/shots/M10c/`, 1440 px, light and dark: `links-chat` (the link turn, each link in the accent colour with its full stop outside), `links-hover` (an underline and no fill), `links-focus` (the ring round a wrapped link), `links-looking` (the line under the block and the link muted), `links-line-busy`, `-unavailable`, `-maintenance` (the failed line) and `-other-profile`, `links-moved` ("Open the conversation" under the line), `links-thinking` (the link in the open thinking block), `links-copy` and `links-copy-disabled` (the tooltip above the button), and `links-archive-hostile` (the three links as text).
 
+#### M10c review fixes (2026-12-18)
+
+One finding, real, in the chat Markdown rule for links to past chats.
+
+- The wrapper round markdown-it's inline link rule ran its own checks at every inline terminator and read the whole paragraph each time, so a long paragraph with no white space was slow to render. 50 KB of base64 took 6,972 ms with links on. `history-links.ts` now keeps the original rule's own `://` guard first, reads the scheme backwards over its own run of scheme characters only (`inlineSchemeLength`), and looks back at most 521 characters for a glued `puddle://` run (`GLUE_REACH`).
+- New rows in `markdown.test.ts`, under "a long paragraph with no white space (M10c review)": five 50 KB shapes (base64, minified JSON, dashes, glued http links and a glued past-chat run), each with links on, links off and plain, each under 250 ms and with no `data-puddle-link`. A glued http link is refused within the reach and linked beyond it. A reply growing to 50 KB in 2 KB chunks stays under 250 ms at every chunk.
+- Failing first on Windows 11 x64: "base64 {links:true}: expected 6972.39 to be less than 250" and, for the growing reply, "at 10000 characters: expected 268.34 to be less than 250".
+- Renders after the fix on Windows, best of three at 50 KB, with plain markdown-it and linkify in brackets (ms): base64 5.0 (2.8), minified JSON 8.6 (6.1), dashes 5.4 (3.8), glued http links 2.2 (2.2).
+
+Runs: the whole web unit project on Windows and Linux, 2,265 tests pass and only the known `ports/forward-link.test.ts` fails. `markdown.test.ts` alone on Windows on the committed tree: 38 tests pass. The fix was written during the M10c review and committed after M10e. M10d and M10e were built on a working tree that already held it, so M10e's `pnpm typecheck`, `pnpm lint`, `pnpm build` and its `test:preview` run (72 scripts, 68 pass, the four of T2's table fail) covered it on both systems.
+
+Not tested in the review fixes:
+
+- No browser row streams such a reply. The unit rows time the parser directly, where all of the measured cost was.
+- The review asked for a 50 ms long-task bound. The unit budget is 250 ms, to leave room for a busy test machine.
+- `a://` repeated to 50 KB still takes 636 ms. Plain markdown-it takes 429 ms on the same text, so that cost is its own. The roadmap's Deviation records it.
+- The browser run started for this fix alone did not finish, so its own results are unknown. M10e's later run on the same tree stands in for it.
+
 ### M10d (2026-12-18)
 
 The chat reveal across desktop windows, application 28.81, with no migration, no dependency and runtime protocol 1.3. The project route request and its `navigate-project` command gain an optional `reveal: {cursor}`, and the preload advertises `windows.chatReveal`. Nothing in the daemon, CLI or remote packages changed.

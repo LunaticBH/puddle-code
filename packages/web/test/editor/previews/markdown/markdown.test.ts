@@ -353,4 +353,59 @@ describe('links to past chats in chat Markdown (memory and history M10c)', () =>
       '<a href="https://example.com/page">https://example.com/page</a>',
     );
   });
+
+  describe('a long paragraph with no white space (M10c review)', () => {
+    /** 50 KB of `unit` repeated, as a pasted token, data URI, minified JSON or log line. */
+    const paragraph = (unit: string, size = 50_000) =>
+      unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const shapes: [string, string][] = [
+      ['base64', paragraph('Ab+c/d=')],
+      ['minified JSON', paragraph('{"key":[1,2,{"x":-3}],"y":"z_w"},')],
+      ['dashes', paragraph('a-')],
+      ['glued http links', paragraph('https://e.com/a,')],
+      ['a glued past-chat run', `${CHAT}%${paragraph('Ab+c/d=')}`],
+    ];
+    /**
+     * Each render is far faster than this. Before the review fix the wrapper
+     * scanned the whole paragraph at every inline terminator, and 50 KB of
+     * base64 took seconds. The bound leaves room for a slow, busy machine.
+     */
+    const BUDGET_MS = 250;
+    const timed = (render: () => string) => {
+      const started = performance.now();
+      const html = render();
+      return { html, ms: performance.now() - started };
+    };
+
+    it('renders each shape as the policy without links does, within the budget', () => {
+      // A warm parser: the first render builds it.
+      links('warm');
+      for (const [name, text] of shapes) {
+        for (const options of [{ links: true }, { links: false }, { plain: true }]) {
+          const { html, ms } = timed(() => chatMarkdownToHtml(text, undefined, options));
+          expect(ms, `${name} ${JSON.stringify(options)}`).toBeLessThan(BUDGET_MS);
+          expect(html, name).not.toContain('data-puddle-link');
+          if (name !== 'glued http links') expect(html, name).toBe(terminalMarkdownToHtml(text));
+        }
+      }
+    });
+
+    it('refuses an http link glued to a past-chat run only as far as such a run reaches', () => {
+      // The finder reads at most 513 characters of a run from its scheme.
+      const near = `${CHAT}%${'x'.repeat(400)},https://e.com/a`;
+      expect(links(near)).not.toContain('<a ');
+      const far = `${CHAT}%${'x'.repeat(600)},https://e.com/a`;
+      expect(links(far)).toContain('<a href="https://e.com/a">https://e.com/a</a>');
+      expect(links(far)).not.toContain('data-puddle-link');
+    });
+
+    it('re-renders a reply growing to 50 KB within the budget at every chunk', () => {
+      links('warm');
+      const text = paragraph('Ab+c/d=');
+      for (let end = 2_000; end <= text.length; end += 2_000) {
+        const { ms } = timed(() => links(text.slice(0, end)));
+        expect(ms, `at ${end} characters`).toBeLessThan(BUDGET_MS);
+      }
+    });
+  });
 });
