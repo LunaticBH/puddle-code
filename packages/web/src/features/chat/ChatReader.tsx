@@ -30,6 +30,7 @@ import { RevealHold, revealIsOwn } from './reveal/hold';
 import { revealedItem, shownPlan } from './reveal/item';
 import { markRevealed } from './reveal/mark';
 import { CHAT_REVEAL_LINES, type ChatRevealLineKey } from './reveal/messages';
+import { whenExposed } from './reveal/when-exposed';
 import { ChatTerminalContext } from './terminal-context';
 
 /** How long scrolling must pause before the reading position is saved. */
@@ -178,6 +179,9 @@ export function ChatReader({
   const handled = useRef(new Set<number>());
   const [line, setLine] = useState<ChatRevealLineKey | null>(null);
   const clearMark = useRef<(() => void) | null>(null);
+  // The announcement region, and a reveal's line still waiting for it to be heard (M11c).
+  const announcementRef = useRef<HTMLDivElement | null>(null);
+  const cancelLine = useRef<(() => void) | null>(null);
   const hold = useMemo(() => new RevealHold(), []);
   const holdInput = useRef<AbortController | null>(null);
   const ownRevealRef = useRef(ownReveal);
@@ -256,6 +260,8 @@ export function ChatReader({
         setLine(null);
         clearMark.current?.();
         clearMark.current = null;
+        cancelLine.current?.();
+        cancelLine.current = null;
         if (reveal.outcome === 'pending') {
           pending = reveal.id;
           if (hold.maySave()) place.save();
@@ -348,7 +354,16 @@ export function ChatReader({
         reduced: reducedMotion(),
       });
     if (!plan.announce) return;
-    setAnnouncement((current) => ({ text: revealLine('shown'), count: current.count + 1 }));
+    // Only the live line waits until nothing hides the page, as while a palette that
+    // opened the hit still closes. The scroll and the highlight above never wait.
+    const region = announcementRef.current;
+    const say = () => {
+      cancelLine.current = null;
+      setAnnouncement((current) => ({ text: revealLine('shown'), count: current.count + 1 }));
+    };
+    cancelLine.current?.();
+    if (region === null) say();
+    else cancelLine.current = whenExposed(region, say);
     // Focus follows only from inside the scroller, or from a link that went.
     const focused = document.activeElement;
     if (focused === null || focused === document.body || scroller.contains(focused))
@@ -372,6 +387,8 @@ export function ChatReader({
     () => () => {
       clearMark.current?.();
       clearMark.current = null;
+      cancelLine.current?.();
+      cancelLine.current = null;
       holdInput.current?.abort();
       holdInput.current = null;
     },
@@ -453,7 +470,13 @@ export function ChatReader({
       data-chat-status={snapshot.status}
       className="chat-scroller absolute inset-0 overflow-y-auto scroll-pb-[var(--chat-composer-height,0px)] outline-none"
     >
-      <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
+      <div
+        ref={announcementRef}
+        role="status"
+        aria-live="polite"
+        data-chat-announcement
+        className="sr-only"
+      >
         {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
       </div>
       <ChatTerminalContext.Provider value={terminalNotes}>

@@ -103,6 +103,7 @@ Past releases: see docs/changelogs/.
 - Make the active hit of the palette's "Search past chats" readable in both themes: its role and date take the row's ink instead of a grey that almost vanished on the light theme's navy, and matched words are underlined, since their blue fill barely showed.
 - Start a chat's title and a hit that cannot open at the same left edge as the other hits in the palette's "Search past chats", instead of four pixels to their right.
 - Let a screen reader hear the active hit move in the palette's "Search past chats": the field now names that hit as its active descendant, where it named none.
+- Say "Showing the requested message." for a chat hit opened from the palette's "Search past chats" only once the closing palette no longer hides the page, so a screen reader hears it. The message is still scrolled to and highlighted at once.
 - Show a command that an account switch, a Resume or any later record cut short as "Stopped" in the chat, and keep its stale call out of the "Running" line and the permission banner.
 - Group identical WebSocket errors into a single notification.
 - Keep an SSH frontend running when its tunnel reconnects and its SSH-attached daemon fails to restart. The reconnect now tries again instead of ending the frontend.

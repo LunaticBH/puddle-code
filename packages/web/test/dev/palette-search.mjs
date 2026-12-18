@@ -573,6 +573,101 @@ try {
     await context.close();
   }
 
+  // The reveal's line is heard (M11c): a hit opened from the palette puts its line in the
+  // chat's live region only once no ancestor of that region is aria-hidden or inert, while the
+  // highlight does not wait for that. Times are from the Enter's keydown.
+  {
+    const { context, page, errors } = await open();
+    for (const [n, kind] of [
+      [1, 'session'],
+      [3, 'conversation'],
+    ]) {
+      await search(page, 'sample');
+      await page.evaluate(() => {
+        const m = { t0: null, text: null, textHidden: null, hidden: null, exposed: null };
+        m.mark = null;
+        const marked = new Set(document.querySelectorAll('[data-chat-revealed]'));
+        window.__revealOrder = m;
+        // A line already announced by a pane shown before is not this reveal's.
+        const earlier = new Set(document.querySelectorAll('[data-chat-announcement] > span'));
+        const hiddenAt = (node) => node.closest('[aria-hidden="true"], [inert]') !== null;
+        const check = () => {
+          if (m.t0 === null) return;
+          const now = Math.round((performance.now() - m.t0) * 10) / 10;
+          const mark = [...document.querySelectorAll('[data-chat-revealed]')].find(
+            (node) => !marked.has(node),
+          );
+          if (m.mark === null && mark) m.mark = now;
+          const regions = [...document.querySelectorAll('[data-chat-announcement]')];
+          if (regions.length === 0) return;
+          const hidden = regions.some(hiddenAt);
+          if (hidden) {
+            m.hidden = now;
+            m.exposed = null;
+          } else if (m.exposed === null) m.exposed = now;
+          const line = [...document.querySelectorAll('[data-chat-announcement] > span')].find(
+            (span) => !earlier.has(span) && span.textContent.trim() !== '',
+          );
+          if (m.text === null && line) {
+            m.text = now;
+            m.textHidden = hiddenAt(line);
+            m.line = line.textContent;
+          }
+        };
+        const observer = new MutationObserver(check);
+        observer.observe(document.documentElement, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['aria-hidden', 'inert', 'data-chat-revealed'],
+        });
+        m.stop = () => observer.disconnect();
+        document.addEventListener(
+          'keydown',
+          (event) => {
+            if (event.key === 'Enter') m.t0 ??= performance.now();
+          },
+          { capture: true },
+        );
+      });
+      await openSample(page, n);
+      await closed(page);
+      await page.waitForFunction(
+        () => window.__revealOrder.text !== null && window.__revealOrder.exposed !== null,
+        null,
+        { timeout: 5000 },
+      );
+      const order = await page.evaluate(() => {
+        const m = window.__revealOrder;
+        m.stop();
+        return {
+          text: m.text,
+          textHidden: m.textHidden,
+          lastHidden: m.hidden,
+          highlight: m.mark,
+          exposed: m.exposed,
+          line: m.line,
+        };
+      });
+      console.log(`Reveal from the palette (${kind}): ${JSON.stringify(order)}`);
+      assert.equal(order.line, 'Showing the requested message.');
+      assert.equal(
+        order.textHidden,
+        false,
+        `${kind}: the line landed at ${order.text} ms under a hidden ancestor, exposed at ${order.exposed} ms`,
+      );
+      assert.ok(
+        order.text >= order.exposed,
+        `${kind}: the line landed before the page was exposed`,
+      );
+      assert.ok(order.highlight !== null, `${kind}: the message is highlighted`);
+      assert.ok(order.highlight <= order.text, `${kind}: the highlight waited for the line`);
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
   // Each kind opens where it says, with the palette closed first.
   {
     const { context, page, errors } = await open();
