@@ -18,6 +18,8 @@ import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
 import { loginChanged } from './agents/accounts/usage-reads.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
+import { HistoryGrants } from './security/history-grants.js';
+import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
 import { LogRetention } from './logs/retention.js';
 import { NotebookKernels } from './notebooks/kernels.js';
@@ -322,6 +324,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const events = new EventStore(db);
     // The last frontend report seeds new owners and converges adopted ones.
     const terminalTheme = new TerminalTheme(() => runtimeReconciler.refreshThemes());
+    const adapters = new AdapterRegistry(opts.adapters ?? defaultAdapters);
+    // Past-chat search grants (M12a): minted only here, after the daemon listens.
+    const historyGrants = new HistoryGrants({
+      home: paths.home,
+      runtimes,
+      declaresHistorySkill: (id) =>
+        adapters.has(id) && adapters.get(id).declaresHistorySkill === true,
+      enabled: (id) => historySkillEnabled(profiles, id),
+    });
+    failedStartup.push(() => historyGrants.close());
     const runtimeReconciler = new RuntimeReconciler({
       home: paths.home,
       db,
@@ -331,6 +343,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       events,
       captureEnabled: (profileId) => profiles.getSettings(profileId).captureSessionEnv,
       theme: () => terminalTheme.colours(),
+      historyGrants,
     });
     profiles.onCaptureChanged = (id) => runtimeReconciler.refreshProfile(id);
     const runtimeConnections = new RuntimeConnections(
@@ -447,7 +460,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     failedStartup.push(() => notebooks.dispose());
     const onboarding = new MarkerFileSync({ repos, events, sessions, storage });
     failedStartup.push(() => onboarding.dispose());
-    const adapters = new AdapterRegistry(opts.adapters ?? defaultAdapters);
     // Migration 004 rewrote config-dir paths to id-keyed; rename the dirs before
     // adapters install watches or inspect any native conversation store.
     reconcileProfileDirs(profiles.list(), paths);
@@ -918,6 +930,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       authority,
       admission,
       api: {
+        historyGrants,
         historyImports,
         historyArchive,
         historyIndex,
@@ -986,6 +999,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     writeRuntime(paths, { port, pid: process.pid });
     // Agent spawns from here on carry the /agent-signal env pair (SPEC §4).
     service.setSignalPort(port);
+    historyGrants.listening(port);
     const ownerSettled = (id: string) =>
       runtimeReconciler.settled(id) &&
       (!!runtimeConnections.get(id) ||
@@ -1241,6 +1255,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       cleanup: runtimeServiceCleanup,
       connections: runtimeConnections,
       reconciler: runtimeReconciler,
+      historyGrants,
       refreshAccounts: () => accountObservations.refresh(),
     };
     updateCoordinator = new HostUpdateCoordinator({
@@ -1369,6 +1384,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const searchClosed = historySearch.close().catch(() => undefined);
         const indexClosed = historyIndex.close().catch(() => undefined);
         const historyClosed = historyImports.close().catch(() => undefined);
+        // Every search token dies here at once; route files stay for the next daemon.
+        const grantsClosed = historyGrants.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1420,6 +1437,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await runtimeControls.close();
           await shutdownClosed;
           await runtimeReconciler.close();
+          await grantsClosed;
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.

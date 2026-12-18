@@ -303,6 +303,7 @@ packages/daemon/test/puddlang/puddlang.test.ts
 packages/daemon/test/runtime/controller/checkpoint.test.ts
 packages/daemon/test/runtime/controller/console-reap.test.ts
 packages/daemon/test/runtime/controller/controls.test.ts
+packages/daemon/test/runtime/controller/history-grants.test.ts
 packages/daemon/test/runtime/controller/launch-readiness.test.ts
 packages/daemon/test/runtime/controller/limit-alert.test.ts
 packages/daemon/test/runtime/controller/notification-delivery.test.ts

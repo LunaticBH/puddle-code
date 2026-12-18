@@ -34,6 +34,7 @@ import type { ProfileStateStore } from '../../db/stores/profile-states.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RemovalStore } from '../../db/stores/removals.js';
 import type { PuddlePaths } from '../../paths.js';
+import type { HistoryGrants } from '../../security/history-grants.js';
 import { templateRefusal } from '../../sessions/migration/windows-continue.js';
 import { isStorageFull } from '../../storage/errors.js';
 import { ApiError } from '../errors.js';
@@ -97,6 +98,11 @@ export function profileRoutes(deps: {
    * is not held, and the reply says files were left (X3 review).
    */
   draining?: () => AbortSignal;
+  /**
+   * Past-chat search grants (M12a): a changed `historySkill` revokes or
+   * re-checks the profile's grants before the reply.
+   */
+  historyGrants?: Pick<HistoryGrants, 'settingChanged'>;
   /** The folder steps of a deletion (`profile-folder.ts`). Tests inject them. */
   folderOps?: FolderOps;
   /** The host's platform, `process.platform` by default. */
@@ -459,6 +465,10 @@ export function profileRoutes(deps: {
         }
         const wasOpen = previous.allowSkipPermissions === true;
         const settings = deps.profiles.patchSettings(id, patch);
+        // Before every other changed-value action: turned off, the profile's tokens
+        // are dead and their route files gone before anything else runs (M12a).
+        if (previous.historySkill !== settings.historySkill)
+          await deps.historyGrants?.settingChanged(id, settings.historySkill);
         // A changed retention floor protects the shared store now, not at the next boot.
         if (settings.transcriptRetentionDays !== previous.transcriptRetentionDays) {
           for (const account of deps.accounts.list(id)) {

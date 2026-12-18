@@ -38,6 +38,7 @@ import { RuntimePrompts, type PromptEvent } from './prompts.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { HuddleReconciler } from '../huddle/controller/reconcile.js';
 import type { HuddleOwnerClient } from '../huddle/transport/client.js';
+import type { HistoryGrantSink } from '../../security/history-grants.js';
 
 type PlacementEvent = SessionSwitchEvent | NativeBackgroundFork;
 interface ReconcileDeps {
@@ -58,6 +59,8 @@ interface ReconcileDeps {
   reapConsoles?: (rootsFile: string, ownerBoot: string | null) => Promise<ConsoleReapResult>;
   /** The clock that bounds how long a kept console record holds retirement (tests). */
   now?: () => number;
+  /** Told each session owner's attach and retirement (memory and history M12a). */
+  historyGrants?: HistoryGrantSink;
 }
 
 /**
@@ -158,6 +161,8 @@ export class RuntimeReconciler extends EventEmitter {
       // Nothing reports the dialog any more: it may still be open, so unknown.
       if (this.attached.get(id) === entry) this.announcePrompts(this.prompts.forget(id));
     });
+    // Launch, boot discovery and reconnect all attach here; a disconnect alone revokes nothing.
+    this.deps.historyGrants?.attached(id);
     await this.refresh(id);
   }
 
@@ -498,6 +503,7 @@ export class RuntimeReconciler extends EventEmitter {
     if (retired !== 'retired') return false;
     if (entry?.timer) clearTimeout(entry.timer);
     this.attached.delete(id);
+    this.deps.historyGrants?.retired(id);
     this.announcePrompts(this.prompts.forget(id));
     return true;
   }

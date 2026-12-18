@@ -11,6 +11,7 @@ import type { HistoryArchive } from './archive/service.js';
 import type { HistoryImports } from './import/coordinator.js';
 import type { HistoryIndexService } from './index/service.js';
 import type { HistorySearch } from './search-service.js';
+import type { HistoryGrants } from '../security/history-grants.js';
 
 export interface ProfileDeletionHistory {
   /**
@@ -21,9 +22,10 @@ export interface ProfileDeletionHistory {
   /** The counts, with `importing` when an import is staged, uploading or running (X3). */
   counts(profile: string): Promise<ProfileHistoryCounts>;
   /**
-   * Ends archive reads, then searches (M9a), then the index's window, then
-   * the import, then the worker. Resolves with the release of the refusal of new reads, demands
-   * and uploads.
+   * Ends the profile's search grants (M12a), then archive reads, then
+   * searches (M9a), then the index's window, then the import, then the
+   * worker. Resolves with the release of the refusal of new grants, reads,
+   * demands and uploads.
    */
   end(profile: string): Promise<() => void>;
 }
@@ -39,6 +41,11 @@ export function profileDeletionHistory(options: {
   historyIndex?: Pick<HistoryIndexService, 'end'>;
   /** Absent when search is not wired (M9a). */
   historySearch?: Pick<HistorySearch, 'end'>;
+  /**
+   * Absent when search grants are not wired (M12a). Ended first, so a deleted
+   * profile leaves no live token, and released last.
+   */
+  historyGrants?: Pick<HistoryGrants, 'endProfile'>;
   /** The counts' walk bounds. Tests shrink them. */
   limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
@@ -55,11 +62,16 @@ export function profileDeletionHistory(options: {
       return options.historyImports?.busy(profile) ? { ...counts, importing: true } : counts;
     },
     end: async (profile) => {
-      // Reads first: a rebuild they start needs the worker the import ending then drains.
-      const archive = options.historyArchive ? await options.historyArchive.end(profile) : () => {};
+      // Grants first: every token of the profile dies, and no new one is minted.
+      const grants = options.historyGrants
+        ? await options.historyGrants.endProfile(profile)
+        : () => {};
+      let archive = () => {};
       let search = () => {};
       let index = () => {};
       try {
+        // Reads next: a rebuild they start needs the worker the import ending then drains.
+        if (options.historyArchive) archive = await options.historyArchive.end(profile);
         // Searches before the index's window: none is left to open the index
         // once the window has closed it.
         if (options.historySearch) search = await options.historySearch.end(profile);
@@ -77,11 +89,13 @@ export function profileDeletionHistory(options: {
           index();
           search();
           archive();
+          grants();
         };
       } catch (error) {
         index();
         search();
         archive();
+        grants();
         throw error;
       }
     },

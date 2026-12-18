@@ -47,6 +47,13 @@ export function daemonUpdatePause(deps: {
   cleanup: Participant;
   connections: Participant & Pick<RuntimeConnections, 'controllerIdentity'>;
   reconciler: Participant;
+  /**
+   * History route writes (M12a). Last, after the reconciler: attach, retire
+   * and the settings PATCH queue them. Release collection keeps it (it is not
+   * in `releaseCollectionPause`'s overrides): writing a route file changes the
+   * runtime folder's times, which a retention sweep's proof stamp records.
+   */
+  historyGrants?: Participant;
   refreshAccounts(): void;
 }) {
   const pause = new HostUpdatePause([
@@ -75,6 +82,7 @@ export function daemonUpdatePause(deps: {
     [deps.notifications, deps.cleanup],
     [deps.connections],
     [deps.reconciler],
+    ...(deps.historyGrants ? [[deps.historyGrants]] : []),
   ]);
   return async (
     timeoutMs?: number,
@@ -127,5 +135,6 @@ export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause
     history: undefined,
     historySearch: undefined,
     historyIndex: undefined,
+    // historyGrants stays: no route file may change a runtime folder under a sweep.
   });
 }

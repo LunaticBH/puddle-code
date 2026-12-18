@@ -13,10 +13,15 @@ import { ConversationStore } from '../../src/db/stores/conversations.js';
 import { EventStore } from '../../src/db/stores/events.js';
 import { RuntimeStore } from '../../src/db/stores/runtimes.js';
 import { RuntimeReconciler } from '../../src/runtime/controller/reconcile.js';
+import type { HistoryGrantSink } from '../../src/security/history-grants.js';
 import { ensureHome, resolvePaths } from '../../src/paths.js';
 import { prepare } from './runtime-fixture.js';
 
-export function runtimeDatabase(mode?: 'interactive' | 'headless', agentType = 'runtime-test') {
+export function runtimeDatabase(
+  mode?: 'interactive' | 'headless',
+  agentType = 'runtime-test',
+  options?: { historyGrants?: HistoryGrantSink },
+) {
   const fixture = prepare(mode);
   const { home, launch, directory } = fixture;
   const paths = resolvePaths(home);
@@ -77,7 +82,15 @@ export function runtimeDatabase(mode?: 'interactive' | 'headless', agentType = '
     protocol: RUNTIME_PROTOCOL_VERSION,
     releasePath: directory,
   });
-  const reconciler = new RuntimeReconciler({ home, db, runtimes, sessions, conversations, events });
+  const reconciler = new RuntimeReconciler({
+    home,
+    db,
+    runtimes,
+    sessions,
+    conversations,
+    events,
+    ...(options?.historyGrants ? { historyGrants: options.historyGrants } : {}),
+  });
   return {
     ...fixture,
     db,

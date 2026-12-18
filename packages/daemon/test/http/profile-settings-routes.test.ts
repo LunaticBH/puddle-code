@@ -343,3 +343,110 @@ describe('profile chat projects root (28.55)', () => {
     expect((await patch(fx.ids.profile, { chatProjectsRoot: '/srv/chats' })).status).toBe(200);
   });
 });
+
+describe('the past-chat search skill setting (M12a)', () => {
+  function grantsApp() {
+    const order: string[] = [];
+    let gate: Promise<void> | null = null;
+    const settingChanged = vi.fn(async (profileId: string, enabled: boolean) => {
+      order.push(`grants:${profileId}:${enabled}`);
+      if (gate) await gate;
+    });
+    const adapters = new AdapterRegistry([claudeCode]);
+    const sharedConfig = new ProfileSharedConfig({
+      ...fx.stores,
+      adapters,
+      paths: fx.paths,
+      mutex: new KeyedMutex(),
+    });
+    const enable = sharedConfig.enable.bind(sharedConfig);
+    vi.spyOn(sharedConfig, 'enable').mockImplementation(async (id) => {
+      order.push(`shared:${id}`);
+      return enable(id);
+    });
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    routes.route(
+      '/api/profiles',
+      profileRoutes({
+        ...fx.stores,
+        ...fx,
+        adapters,
+        sharedConfig,
+        historyGrants: { settingChanged },
+      }),
+    );
+    const send = (body: unknown) =>
+      routes.request(`/api/profiles/${fx.ids.profile}/settings`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    return {
+      order,
+      settingChanged,
+      send,
+      routes,
+      hold: () => {
+        let open!: () => void;
+        gate = new Promise((resolve) => (open = resolve));
+        return () => {
+          gate = null;
+          open();
+        };
+      },
+    };
+  }
+
+  it('reads as on for a profile that never stored it', async () => {
+    const { routes } = grantsApp();
+    const response = await routes.request(`/api/profiles/${fx.ids.profile}/settings`);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { historySkill: unknown }).historySkill).toBe(true);
+  });
+
+  it('tells the grant store once when the value changes, and never for a repeat or another key', async () => {
+    const { settingChanged, send } = grantsApp();
+    expect((await send({ historySkill: false })).status).toBe(200);
+    expect(settingChanged).toHaveBeenCalledExactlyOnceWith(fx.ids.profile, false);
+    expect((await send({ historySkill: false })).status).toBe(200);
+    expect((await send({ captureSessionEnv: false })).status).toBe(200);
+    expect(settingChanged).toHaveBeenCalledTimes(1);
+    expect((await send({ historySkill: true })).status).toBe(200);
+    expect(settingChanged).toHaveBeenLastCalledWith(fx.ids.profile, true);
+    expect(settingChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a value that is not a boolean with 400 and tells the grant store nothing', async () => {
+    const { settingChanged, send } = grantsApp();
+    for (const value of [1, 'false', null])
+      expect((await send({ historySkill: value })).status).toBe(400);
+    expect(settingChanged).not.toHaveBeenCalled();
+    expect(fx.stores.profiles.getSettings(fx.ids.profile).historySkill).toBe(true);
+  });
+
+  it('replies only once the grant store has settled', async () => {
+    const { send, hold } = grantsApp();
+    const open = hold();
+    let replied = false;
+    const reply = send({ historySkill: false }).then((response) => {
+      replied = true;
+      return response;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(replied).toBe(false);
+    open();
+    expect((await reply).status).toBe(200);
+  });
+
+  it('tells the grant store before the shared agent config is turned on', async () => {
+    const { order, send } = grantsApp();
+    claudeAccount(fx.ids.profile, 'work');
+    expect((await send({ historySkill: false, sharedAgentConfig: true })).status).toBe(200);
+    expect(order).toEqual([`grants:${fx.ids.profile}:false`, `shared:${fx.ids.profile}`]);
+  });
+});

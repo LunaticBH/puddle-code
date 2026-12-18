@@ -334,3 +334,52 @@ it('tells long admitted work to stop for an update pause, never for release coll
   update.release();
   expect(admission.draining().aborted).toBe(false);
 });
+
+it('pauses and drains history route writes after the reconciler, for updates and release collection (M12a)', async () => {
+  // Route writes are the last writers: the reconciler's own attach and retire queue them.
+  const order: string[] = [];
+  const recorded = (name: string) => ({
+    pause: () => {
+      order.push(`pause:${name}`);
+      return {
+        drain: async () => {
+          order.push(`drain:${name}`);
+        },
+        release: () => order.push(`release:${name}`),
+      };
+    },
+  });
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: recorded('reconciler'),
+    historyGrants: recorded('grants'),
+    refreshAccounts: () => {},
+  };
+  const expected = [
+    'pause:reconciler',
+    'drain:reconciler',
+    'pause:grants',
+    'drain:grants',
+    'release:grants',
+    'release:reconciler',
+  ];
+  const update = await daemonUpdatePause({ ...participants, clients: [inert] })();
+  update.release();
+  expect(order).toEqual(expected);
+  order.length = 0;
+  const collection = await releaseCollectionPause({ ...participants, clients: [inert] })();
+  collection.release();
+  expect(order).toEqual(expected);
+});

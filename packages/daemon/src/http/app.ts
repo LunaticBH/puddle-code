@@ -28,6 +28,7 @@ import type { ConversationShare } from '../sessions/conversation-share.js';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
 import type { ConversationCatalogue } from '../sessions/conversation-catalogue.js';
+import type { HistoryGrants } from '../security/history-grants.js';
 import type { SessionService } from '../sessions/service.js';
 import type { CompilationService } from '../compilation/service.js';
 import type { LatexProvider } from '../latex/provider.js';
@@ -120,6 +121,11 @@ export interface AppDeps {
     historyIndex?: HistoryIndexService;
     /** Past-chat search (28.79): deletion ends a profile's searches first. */
     historySearch?: HistorySearch;
+    /**
+     * Past-chat search grants (M12a): the settings PATCH and deletion end a
+     * profile's tokens, and the search routes (M12b) look tokens up here.
+     */
+    historyGrants?: HistoryGrants;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -183,6 +189,7 @@ export function buildApp(deps: AppDeps): Hono {
           ...(api.historyArchive ? { historyArchive: api.historyArchive } : {}),
           ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
           ...(api.historySearch ? { historySearch: api.historySearch } : {}),
+          ...(api.historyGrants ? { historyGrants: api.historyGrants } : {}),
         }),
       }),
     );
