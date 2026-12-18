@@ -98,6 +98,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep the chat's usage limit banner one height on a phone when "Continue on <account>" goes, also when the reset falls on another day, where its longer line made the banner shrink by a row.
 - Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
 - Keep a palette you open again while an earlier "Open path" is still opening, instead of letting that path's late answer close it or show its error there.
 - Make the active hit of the palette's "Search past chats" readable in both themes: its role and date take the row's ink instead of a grey that almost vanished on the light theme's navy, and matched words are underlined, since their blue fill barely showed.

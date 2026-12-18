@@ -1094,6 +1094,12 @@ Runs on the final tree: `pnpm lint` and `pnpm typecheck` pass on Windows 11 x64 
 
 Not tested in the review fixes: the new observer was not shown catching a foreign value, because no change to the product reproduces cmdk rewriting the attribute. The web unit tests were not run again, as no file they import changed.
 
+### T2, the seven browser checks that still failed (2026-12-18)
+
+Diagnosis first, with one product fix under the brief's rule P. No wire shape, no migration, no dependency: application protocol 28.80, runtime protocol 1.3. Every run was headless Chromium in WSL through the same preload as the branch's runs.
+
+`chat-states`, class E turned P. The page's clock was fixed with Playwright's `page.clock.install` on the same code (`dc4be2df`). At 12:00 New York time the script passed. At 23:00 it failed "One height on a phone" with 74.78 px against 94.58 px, as T1 saw after 22:30. Measured at 390 px: at 23:00 the reset 90 minutes away reads "It resets on 19 Dec at 00:30.", which wraps to three rows in the 149 px left beside "Continue on Home" (banner 94.6 px), and to two rows at the full 282 px once the action goes (74.8 px). At 12:00 "It resets at 13:30." takes two rows in both (74.8 px). So the product, not the script, changed height at those hours. The check has no ancestor on the base, so the turning commit was found by its history: the assertion came with `008be828` ("keep the limit banner one height with or without its action"), and on `008be828` itself the same fixed clocks give the same result, pass at 12:00 and 74.78 against 94.58 at 23:00. The defect was there from the start and showed only after 22:30. The fix, `features/chat/use-steady-height.ts` (`useSteadyHeight`), used by `LimitBanner.tsx`: the banner keeps the tallest height it has had for one limit (session, reset time and model) at one width, read and held in a layout effect after each render, and a new width starts again. `chat-states.mjs` now fixes the phone's clock and zone (UTC) and runs the phone height check at 12:00 and at 23:00, with the same assertion. Failing first on the unchanged product: "One height on a phone at 2026-12-18T23:00:00Z", 74.78 against 94.58. After: both hours pass, and the model case still gives 94.58 px pending, offered and none.
+
 ## Not tested
 
 - M11c's readable hits, one left edge, announcements and open tray control ran headless in WSL against the UI preview, with no screen reader, never in Electron or against a running `puddled`.

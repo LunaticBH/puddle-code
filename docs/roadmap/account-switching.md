@@ -1058,3 +1058,7 @@ Taken 2026-12-05.
 2026-12-13, K14:
 
 - Section 3.3 took the store key from `share.ts:13-16`, which said a linked worktree's conversations sit under the main repository root's name, as recorded on 2.1.208. Check 7 in the acceptance document saw 2.1.303, run with no login, put a worktree's transcript under the worktree's own name and only `memory/` under the main root's. So the key P8b computes is right for the memory folder it names, but the store folder adopted for a worktree session is the worktree's, not the main root's, and the P8b test of "the key of an adopted store directory for a worktree" models a conversation that ran at the main root. The first-use copy still finds a worktree-only repository's memory, in the account's own `projects/<key>/memory/`. The comments, SPEC §5 and the tier-1 script now say so. This answers the "Store key rule" open point for a run with no login only.
+
+2026-12-18, T2:
+
+- K19's "one height with or without its action" held only while the reset fell on the same day. On a phone the text wraps beside "Continue on <account>", so "It resets on 19 Dec at 00:30." took three rows there and two at full width once the action went, and the banner shrank from 94.6 px to 74.8 px. Its browser check passed before 22:30 and failed after. The banner now keeps the tallest height it has had for one limit at one width (`useSteadyHeight`), and the check fixes the page's clock at 12:00 and at 23:00.

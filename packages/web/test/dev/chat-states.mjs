@@ -15,12 +15,15 @@ const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/chat-fixture.html?states', base).href;
 
-async function open(options) {
-  const context = await browser.newContext(options);
+// `time`, when given, fixes the page's clock (it still runs from there) and its zone to UTC, so a
+// check of the reset's wording does not depend on the hour of the run.
+async function open(options, time) {
+  const context = await browser.newContext(time ? { ...options, timezoneId: 'UTC' } : options);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(10000);
+  if (time) await page.clock.install({ time: new Date(time) });
   await page.goto(fixture);
   await page.locator('[data-chat-pane][data-chat-status="ready"]').waitFor();
   const call = (name, ...args) =>
@@ -250,25 +253,37 @@ try {
   assert.deepEqual(errors, []);
   await context.close();
 
-  // Phone width, with a touch screen: the same banner, with larger targets.
-  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
-  await phone.call('update', { limit_reached_at: '2026-12-07T10:00:00.000Z' });
-  await phone.call('tail', { limit: { resetsInMinutes: 90 } });
-  const phoneAction = phone.page.locator('[data-chat-limit-action]');
-  await phoneAction.waitFor();
-  const target = await phoneAction.boundingBox();
-  assert.ok(target.height >= 32, `Continue is ${target.height}px tall on a touch screen`);
-  for (const theme of ['light', 'dark']) {
-    await phone.call('theme', theme);
-    await shot(phone.page, `chat-states-limit-phone-${theme}`);
+  // Phone width, with a touch screen: the same banner, with larger targets. A reset 90 minutes
+  // away is on the same day at noon ("It resets at 13:30.") and on the next day at 23:00, the
+  // longer wording ("It resets on 19 Dec at 00:30."), so the page's clock is fixed at each (T2).
+  let phone;
+  let phoneAction;
+  let phoneBanner;
+  for (const time of ['2026-12-18T12:00:00Z', '2026-12-18T23:00:00Z']) {
+    if (phone) await phone.context.close();
+    phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true }, time);
+    await phone.call('update', { limit_reached_at: '2026-12-07T10:00:00.000Z' });
+    await phone.call('tail', { limit: { resetsInMinutes: 90 } });
+    phoneAction = phone.page.locator('[data-chat-limit-action]');
+    await phoneAction.waitFor();
+    const target = await phoneAction.boundingBox();
+    assert.ok(target.height >= 32, `Continue is ${target.height}px tall on a touch screen`);
+    for (const theme of ['light', 'dark']) {
+      await phone.call('theme', theme);
+      await shot(phone.page, `chat-states-limit-phone-${time.slice(11, 13)}-${theme}`);
+    }
+    // With no account to offer, the banner keeps the height the larger target gave it (K19).
+    phoneBanner = phone.page.locator('[data-chat-limit]');
+    const phoneHeight = (await phoneBanner.boundingBox()).height;
+    await phone.call('capacity', { 3: null, 4: 0 });
+    await phoneBanner.filter({ hasText: 'No other account has capacity left.' }).waitFor();
+    assert.equal(await phoneAction.count(), 0);
+    assert.equal(
+      (await phoneBanner.boundingBox()).height,
+      phoneHeight,
+      `One height on a phone at ${time}`,
+    );
   }
-  // With no account to offer, the banner keeps the height the larger target gave it (K19).
-  const phoneBanner = phone.page.locator('[data-chat-limit]');
-  const phoneHeight = (await phoneBanner.boundingBox()).height;
-  await phone.call('capacity', { 3: null, 4: 0 });
-  await phoneBanner.filter({ hasText: 'No other account has capacity left.' }).waitFor();
-  assert.equal(await phoneAction.count(), 0);
-  assert.equal((await phoneBanner.boundingBox()).height, phoneHeight, 'One height on a phone');
   // The same with a model's longer words (K19 review): while the host answers, with the offer,
   // and with none left for that model. A reset 30 hours away is always on another day, the
   // longer wording ("It resets on 14 Dec at 09:05."), whatever the time of the run.

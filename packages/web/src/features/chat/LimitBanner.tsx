@@ -6,6 +6,7 @@ import { textAction } from '../../components/ui/recipes';
 import { MigrateDialog } from '../workspace/sessions/migration/MigrateDialog';
 import { limitText, type ChatLimit } from './activity';
 import { useLimitOffer } from './use-limit-offer';
+import { useSteadyHeight } from './use-steady-height';
 
 /**
  * A usage limit in the chat (chat-mode C17, roadmap 3.9), with the reset time
@@ -26,7 +27,10 @@ import { useLimitOffer } from './use-limit-offer';
  * spent the same line says so. Both are words in the one line: no new row.
  * While the host answers, an invisible action keeps the offer's place, and
  * the text carries the action's vertical padding, so the banner keeps one
- * height whether an action shows or not.
+ * height whether an action shows or not. On a phone the text wraps beside the
+ * action, so a longer line can take one more row there than at full width:
+ * `useSteadyHeight` keeps the tallest height for one limit, and the banner
+ * never shrinks when the action goes (T2).
  */
 export function LimitBanner({
   session,
@@ -42,8 +46,12 @@ export function LimitBanner({
   const { target, reserve } = offer;
   // A refusal already explains why nothing moved, so it is not repeated.
   const none = limit.refused === undefined ? offer.none : null;
+  const steady = useSteadyHeight<HTMLDivElement>(
+    `${session.id} ${limit.resetsAt ?? ''} ${limit.model ?? ''}`,
+  );
   return (
     <div
+      ref={steady}
       data-chat-limit
       data-chat-limit-moving={limit.moving}
       className="island-outline flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-elevated/85 px-3 py-2 text-xs text-fg"
