@@ -20,8 +20,9 @@ import '../../src/styles/app.css';
 /**
  * Synthetic data only: two Claude Code accounts of one profile. `work` is logged in and in
  * sync. `personal` is logged out and has drifted. `?protocol=28.43` serves a host from
- * before the parity route. Every non-GET request is recorded in `requests`, and each parity
- * read in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409, and
+ * before the parity route. Every non-GET request is recorded in `requests`, except the
+ * accounts re-check Settings → Accounts sends as it opens (K21, 28.73), which goes to
+ * `verifies` with its body. Each parity read is recorded in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409, and
  * `state.holdConnectors` to hold the connectors check until `releaseConnectors()`.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
@@ -165,6 +166,7 @@ export function mountProfileParityFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const parityReads: string[] = [];
+  const verifies: unknown[] = [];
   const state = { adoptChanged: false, holdConnectors: false };
   let releaseConnectors: (() => void) | null = null;
   const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
@@ -225,6 +227,10 @@ export function mountProfileParityFixture() {
         }
         throw new Error(`Profile parity fixture has no GET ${path}`);
       }
+      if (method === 'POST' && path === '/api/accounts/verify') {
+        verifies.push(body);
+        return Response.json({ checking: 0 }, { status: 202 });
+      }
       requests.push({ method, path, body });
       const base = `/api/profiles/${profile.id}`;
       if (method === 'POST' && path === `${base}/parity/connectors?agent=claude-code`) {
@@ -274,6 +280,7 @@ export function mountProfileParityFixture() {
   return {
     requests,
     parityReads,
+    verifies,
     state,
     profile: profile.id,
     releaseConnectors: () => releaseConnectors?.(),

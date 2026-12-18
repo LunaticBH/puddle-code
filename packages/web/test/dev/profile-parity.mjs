@@ -309,6 +309,12 @@ try {
   const settled = await reads();
   await page.waitForTimeout(1500);
   assert.equal(await reads(), settled, 'The panel never polls');
+  // Opening Settings → Accounts asks the host to re-check its accounts once (K21, 28.73).
+  assert.deepEqual(
+    await page.evaluate(() => window.profileParityFixture.verifies),
+    [{ profile_id: profile }],
+    'Accounts asks for one re-check',
+  );
   assert.deepEqual(errors, []);
 
   // A host from before the parity route: no panel and no read.
@@ -320,6 +326,7 @@ try {
   await old.waitForTimeout(300);
   assert.equal(await old.getByText('Compare accounts', { exact: true }).count(), 0);
   assert.equal(await old.evaluate(() => window.profileParityFixture.parityReads.length), 0);
+  assert.equal(await old.evaluate(() => window.profileParityFixture.verifies.length), 0);
   assert.deepEqual(errors, []);
   console.log('Profile parity panel checks out in both themes.');
 } finally {
