@@ -152,6 +152,8 @@ Self-hosted mobile access uses an outbound connector and a separately served tru
 
 Service login uses Google and/or GitHub OAuth only; at least one complete provider configuration is required. Better Auth owns the OAuth state, callback and cookie flows. A current provider-verified email is required at every sign-in; account registration is open to everyone through the configured providers, with no signup allowlist or registration switch. New accounts have no access to another account's hosts, and host access still requires exact browser approval. The example Caddy deployment manages HTTPS without an email contact setting. Puddle has no email/password login, email delivery or password recovery. The public authentication surface allowlists social sign-in, provider callbacks, session inspection/sign-out and optional authenticator MFA enrolment/verification/recovery codes. Passwordless MFA still gates host registration and relay admission. Different provider identities are never linked implicitly by matching email; account recovery belongs to the original provider. Startup retires legacy password credentials and all existing service sessions/challenges when such credentials are present, preserving provider bindings and host ownership. Email-only accounts require fresh service registration through local/SSH host control. Removing email login and changing the frontend pairing invitation contract bumps remote protocol to 2 and daemon/frontend protocol to 19.0; the host lease semantics are unchanged.
 
+**History grants (memory and history M12a).** A history grant lets one agent runtime search its own profile's past chats. The grant store (`security/history-grants.ts`) mints one after the reconciler attaches a session owner, and only for an independent owner with the agent role, launched interactive, whose adapter declares the skill (`declaresHistorySkill`, §5) and whose profile has `historySkill` on (§11). A runtime that a puddlang programme or a huddle spawned, every later runtime of such a placement (auto-resume and the owner's Resume included), and a runtime a huddle lifecycle node resumed or restarted get none (`RuntimeStore.automatedLaunch`). No real adapter declares the skill yet, so no session holds a grant, and a token opens nothing until the search routes land (M12b). A grant is a random 256-bit token (`ph_` and 64 hex characters) and its own reply key (`phr_` and 64 hex characters). The daemon keeps only the token's SHA-256 digest, with the reply key, in memory, bound to one profile and one runtime. Nothing goes in SQLite, logs, events, launch records or environments. The plaintext token and the reply key are written only to the runtime's route file (§2 Persistent runtimes). On Linux and macOS that file is `0600` in three `0700` folders checked before each write. On Windows it inherits the runtime folder's ACL from the home. Each attach rotates the grant: the new file is written before the old token stops. A token works until the next attach of its runtime, its retirement, the setting turning off, the profile's deletion or the daemon stopping, whichever comes first, with no timer. Revocation is synchronous, so a token is dead before the route file is removed. A stopped or crashed daemon leaves route files whose tokens are dead. A reply key never opens anything: the lookup refuses its shape. One exception is accepted (contract T17): terminals and extra shells inherit the daemon's own process environment, so a daemon started with `PUDDLE_AGENT_HELPER_DIR` set (a `nohup` or `none` installation started from inside a Puddle agent's shell, or a developer's run) hands that value to them, and a script run there would read another runtime's route file. Production services start with a clean environment.
+
 ### Why no tmux
 
 Each live runtime has one independent `puddler` owner for its PTYs, output and provider sidecars. The daemon owns application state and adopts those owners after replacement. tmux would duplicate that role with a second session registry that can drift. The "attach from a raw terminal" escape hatch tmux provided is replaced by `puddle attach <session>` (CLI → daemon WebSocket).
@@ -169,6 +171,19 @@ The remote read-only allowlist carries the same public content without granting
 maintenance authority. Presentation remembers rendered component/version notes per
 browser and host, merges matching releases and serialises different releases;
 staged targets never count as installed software.
+
+Each runtime folder may hold a history route file, `runtimes/<runtime id>/history-route.json`,
+beside the `helpers/` folder every agent launch already names in `PUDDLE_AGENT_HELPER_DIR`
+(memory and history M12a). Its content is exactly one JSON line,
+`{"version":1,"url":"http://127.0.0.1:<port>","token":"ph_…","reply":"phr_…"}`, with the
+port in plain decimal. The daemon writes it after it listens, through a fixed temporary
+file `history-route.json.tmp` in the same folder and a rename, and never creates a folder
+to do so. It removes the file on retirement, when the profile's `historySkill` turns off,
+on the profile's deletion, when an attach finds the runtime no longer eligible and after a
+failed write. A grant never changes a launch record, a launch environment, a resume or the
+version probe's key, so a launch is the same with the skill on or off (contract S1). The
+offline removal phase mints nothing. Runtime storage accounting counts the file as
+metadata and its temporary name as temporary.
 
 Managed runtime memory has one durable host ceiling, initialised to a quarter of
 physical memory (or a lower reported process constraint), capped at 8 GiB. Its
@@ -2799,6 +2814,11 @@ export interface AgentAdapter {
   // Render the conversation as readable text (for cross-agent hand-off). Falls back
   // to the puddle PTY log tail when the agent's native format can't be parsed.
   exportTranscript?(ref: string, account: AccountRow, worktree: string): Promise<string>;
+  // The adapter offers the past-chat search skill: only then can a runtime of it
+  // hold a history grant (§2 Local security). No real adapter sets it yet (M12a).
+  declaresHistorySkill?: true;
+  // Named, not built: M14a adds reconcileHistorySkill?(account, enabled, context?),
+  // the installer of the skill's copy. No other member may take this name.
   statusPatterns: {
     waitingInput: RegExp[];
     busy?: RegExp[];
@@ -3110,7 +3130,7 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON — §11 Settings)
            # PATCH refuses an invalid merged result with 400 invalid_request (28.37); a changed transcriptRetentionDays is applied to every account of the profile (§5)
            # turning sharedAgentConfig on (28.38) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
-           # historySkill (28.82, default true, synced): the past-chat search skill's switch, refused with 400 when it is not a boolean; the UI has no control for it yet (§11 Settings)
+           # historySkill (28.82, default true, synced): the past-chat search skill's switch, refused with 400 when it is not a boolean. A change revokes or re-checks the profile's history grants before the reply (§2 Local security). The UI has no control for it yet (§11 Settings)
            # autoContinue and autoContinueTemplate (28.43, §5 Auto-continue): a sent autoContinueTemplate whose first non-blank character is "-" is refused with 400 invalid_continue_prompt
            # On a Windows host one the launch would refuse (a line break, %, ! or " for an agent that starts through cmd.exe, or past the prompt budget) is refused with the same code and a message naming the reason
            POST /api/profiles/:id/shared-config/apply                              # (28.39) apply the shared folder to every account now → {accounts: [{account_id, agent_type, items: [{category, name, state, changed, account_sha256?, shared_sha256?}], error}]}
@@ -4858,7 +4878,7 @@ A settings panel, reachable from a gear icon and ⌘K → "Settings". Three scop
 | profile | `profiles.settings` JSON, via `/api/profiles/:id/settings` | branch prefix, default account & agent, permissions gate, env capture (`captureSessionEnv`), transcript retention floor (`transcriptRetentionDays`), shared agent config (`sharedAgentConfig`), past-chat search skill (`historySkill`), notification preferences, per-kind new-session defaults (`sessionDefaults`) |
 | daemon  | `config.json`, via `/api/config`                           | host display name (`displayName`), log size cap, ui_state GC retention, `autoResume` — marked in the UI as affecting all profiles. The port is CLI/config-file territory (`--port`), never shown in the UI                                                                                                           |
 
-The profile setting `historySkill` (protocol 28.82) switches the past-chat search skill for every account of the profile, whatever `sharedAgentConfig` says. It is on by default, synced between machines, and each host applies it to its own accounts (roadmap D6). The daemon reads it only through `historySkillEnabled` (`history/skill-setting.ts`), and a value it cannot read counts as off. The UI has no control for it yet.
+The profile setting `historySkill` (protocol 28.82) switches the past-chat search skill for every account of the profile, whatever `sharedAgentConfig` says. It is on by default, synced between machines, and each host applies it to its own accounts (roadmap D6). The daemon reads it only through `historySkillEnabled` (`history/skill-setting.ts`), and a value it cannot read counts as off. It gates the profile's history grants and their route files (§2 Local security) as well as the skill's copy. Turned off, every token of the profile stops working before the reply. The UI has no control for it yet.
 
 Appearance includes **Show host when returning to the window** (`showHostOnFocus`,
 client scope, off by default and included in Appearance sync). Returning to a
