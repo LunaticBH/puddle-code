@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 const require = createRequire(new URL('../../../daemon/package.json', import.meta.url));
 const pty = require('node-pty');
 const cwd = process.env.RIPPLE_CODEX_CWD ?? mkdtempSync(`${tmpdir()}/ripple-live-`);
@@ -126,7 +127,7 @@ try {
     0,
     'prose reflows without terminal hard breaks',
   );
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-live-codex.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-live-codex.png') });
   await reader.focus();
   await page.evaluate(() => {
     const range = document.createRange();
@@ -206,7 +207,7 @@ try {
   await page.waitForTimeout(200);
   await page.evaluate(() => window.rippleFixture.enable(true));
   await page.locator('.ripple-scroll').waitFor();
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-live-resized.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-live-resized.png') });
   assert.deepEqual(errors, []);
   console.log(
     `Real Codex overlay, ANSI styling, prompt bubble and anchored summary click, wheel relay, native typing and row-boundary resize checks pass. Test directory: ${cwd}`,

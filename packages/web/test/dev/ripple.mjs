@@ -1,6 +1,7 @@
 /* global window, document, navigator, getComputedStyle -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -181,10 +182,10 @@ try {
   await page.locator('[data-ripple-rich="mermaid"] svg').waitFor();
   await page.evaluate(() => window.rippleFixture.theme('dark'));
   await page.locator('[data-ripple-rich="mermaid"] svg').waitFor();
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-dark.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-dark.png') });
   await page.evaluate(() => window.rippleFixture.theme('light'));
   await page.locator('[data-ripple-rich="mermaid"] svg').waitFor();
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-light.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-light.png') });
   const fonts = await page.evaluate(() => [
     getComputedStyle(document.querySelector('.ripple-content')).fontFamily,
     getComputedStyle(document.querySelector('.ripple-prose code')).fontFamily,
@@ -195,7 +196,7 @@ try {
   await page.locator('.ripple-prose').filter({ hasText: 'Agent reply' }).waitFor();
   await page.locator('[data-ripple-rich="mermaid"] svg').waitFor();
   await page.locator('[data-ripple-rich="math"] .katex').waitFor();
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-alternate.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-alternate.png') });
   const screen = await page.locator('.ripple-scroll').boundingBox();
   const controls = await page.locator('.ripple-native').boundingBox();
   assert.ok(

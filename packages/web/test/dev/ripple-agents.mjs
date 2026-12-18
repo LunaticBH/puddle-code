@@ -1,6 +1,7 @@
 /* global window, document, localStorage -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 
 // Provider-shaped screens based on live Codex/Claude captures and the upstream
 // Gemini UserMessage/InputPrompt and OpenCode UserMessage/SplitBorder components.
@@ -128,7 +129,7 @@ try {
       saved,
     );
     assert.equal(await boundary.getAttribute('aria-valuenow'), saved);
-    await page.screenshot({ path: `/private/tmp/puddle-ripple-${agent}-layout.png` });
+    await page.screenshot({ path: screenshotPath(`puddle-ripple-${agent}-layout.png`) });
     await page.setViewportSize({ width: 1200, height: 900 });
   }
   assert.deepEqual(errors, []);

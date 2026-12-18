@@ -1,6 +1,7 @@
 /* global window, document, getComputedStyle, NodeFilter -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
@@ -81,7 +82,7 @@ try {
     }
     await page.keyboard.press('ArrowDown');
   }
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-seam.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-seam.png') });
   await boundary.press('Home');
   await reader.getByText('Viewed image', { exact: true }).waitFor();
   assert.deepEqual(errors, []);

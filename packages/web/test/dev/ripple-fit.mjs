@@ -1,6 +1,7 @@
 /* global window, document, getComputedStyle, NodeFilter -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
@@ -138,7 +139,7 @@ try {
   await page.setViewportSize({ width: 1100, height: 850 });
   await fits();
   await assertWidth();
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-fit.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-fit.png') });
   const style = await reader.locator('.ripple-content').evaluate((el) => {
     const css = getComputedStyle(el);
     return [css.fontSize, css.lineHeight, css.zoom, el.getBoundingClientRect().y];

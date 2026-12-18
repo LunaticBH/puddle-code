@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 const require = createRequire(new URL('../../../daemon/package.json', import.meta.url));
 const pty = require('node-pty');
 const cwd = process.env.RIPPLE_CODEX_CWD ?? mkdtempSync(`${tmpdir()}/ripple-live-`);
@@ -114,7 +115,7 @@ try {
     caret.y >= pane.y && caret.y + caret.height <= pane.y + pane.height + 1,
     'editing caret stays visible after wrapping and resize',
   );
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-live-input.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-live-input.png') });
   await page.evaluate(() => window.rippleFixture.enable(false));
   await projected.waitFor({ state: 'detached' });
   await page.waitForFunction(() =>

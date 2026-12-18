@@ -1,6 +1,7 @@
 /* global window, document, getComputedStyle -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -99,7 +100,7 @@ try {
   await reader.evaluate((el) => {
     el.scrollTop = 0;
   });
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-mobile.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-mobile.png') });
   const input = () =>
     page.evaluate(() =>
       window.rippleFixture.messages.filter((m) => m.t === 'stdin').map((m) => m.data),

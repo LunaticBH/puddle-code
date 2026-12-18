@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
+import { screenshotPath } from './screenshot-path.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -60,7 +61,7 @@ try {
       await expected(accented ? 'var(--explorer-hover)' : 'var(--border)'),
     );
     await page.screenshot({
-      path: `/private/tmp/puddle-controls-${accented ? 'accent' : 'default'}-${theme}.png`,
+      path: screenshotPath(`puddle-controls-${accented ? 'accent' : 'default'}-${theme}.png`),
     });
     await field.hover();
     await page.waitForTimeout(200);
@@ -103,7 +104,7 @@ try {
     await checkControlFills(false, theme);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await nav.waitFor({ state: 'hidden' });
-    await page.screenshot({ path: `/private/tmp/puddle-islands-default-${theme}.png` });
+    await page.screenshot({ path: screenshotPath(`puddle-islands-default-${theme}.png`) });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await nav.getByRole('button', { name: 'Host', exact: true }).click();
     const held = await page.evaluate(() => {
@@ -279,7 +280,7 @@ try {
     await swatches.getByRole('button', { name: 'blue', exact: true }).click();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await nav.waitFor({ state: 'hidden' });
-    await page.screenshot({ path: `/private/tmp/puddle-islands-${theme}.png` });
+    await page.screenshot({ path: screenshotPath(`puddle-islands-${theme}.png`) });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await nav.getByRole('button', { name: 'Host', exact: true }).click();
   }

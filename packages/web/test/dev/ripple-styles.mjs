@@ -1,6 +1,7 @@
 /* global window, document, getComputedStyle -- browser fixture */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { screenshotPath } from './screenshot-path.mjs';
 
 // Feed actual VT sequences through the mounted xterm, including state written
 // before Ripple is enabled. This catches changes to its pinned internal bridge.
@@ -90,7 +91,7 @@ try {
       'rgb(239, 237, 235)',
   );
   assert.equal(await style('Palette', 'color'), oldPalette);
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-styles.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-styles.png') });
   const screen = page.locator('.xterm-screen');
   const original = await screen.boundingBox();
   const resizes = await page.evaluate(
@@ -164,7 +165,7 @@ try {
     0,
     'no stale white prompt or padding',
   );
-  await page.screenshot({ path: '/private/tmp/puddle-ripple-dark-prompt.png' });
+  await page.screenshot({ path: screenshotPath('puddle-ripple-dark-prompt.png') });
   assert.deepEqual(errors, []);
   console.log(
     'Ripple real-xterm SGR, extended underlines, palette/reset, concealment, Unicode and OSC 8 checks pass.',
