@@ -12,7 +12,7 @@ import { closeReleaseNotes } from './release-notes.mjs';
 // sends once; the index's finish searches once more. Once, in light at 1440: Messages asks
 // the list nothing and Titles returns to its place; a hit opens its message; a hostile
 // snippet stays text; Back returns to a message search, and only to one; Back over an
-// emptied archive shows M7's empty page. Every case starts from a fresh load of /archive,
+// emptied archive shows M7's empty page, and an import there shows its chats. Every case starts from a fresh load of /archive,
 // where no import runs. Set SCREENSHOT_DIR to keep pictures.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -404,7 +404,10 @@ async function backToSearch(page, go, tag) {
   console.log(`${tag} Back after Titles: Titles, an empty field, no search`);
 }
 
-/** Back over an archive emptied in the meantime: one search, then M7's empty page. */
+/**
+ * Back over an archive emptied in the meantime: one search, then M7's empty page,
+ * which an import's `history-changed` reloads even with Messages kept.
+ */
 async function backToEmpty(page, go, tag) {
   await openArchive(go, page);
   await chooseMessages(page);
@@ -429,7 +432,28 @@ async function backToEmpty(page, go, tag) {
   console.log(`${tag} Back to an empty archive: ${JSON.stringify(shown)}, ${searched} search`);
   assert.deepEqual(shown, { field: false, results: false });
   assert.equal(searched, 1);
-  // A reload ends the empty archive.
+  // An import into the empty archive: its change reads the list once, and the kept
+  // message search continues once the archive has chats.
+  await page.evaluate(() => {
+    window.__previewArchiveEmpty = false;
+    window.__previewRequestLog = [];
+    window.__previewHistoryChanged();
+  });
+  await hits(page).first().waitFor();
+  await page.waitForTimeout(1000);
+  const filled = await page.evaluate(() => ({
+    empty: document.querySelector('[data-archive-empty]') !== null,
+    field: document.querySelector('#archive-filter')?.value ?? null,
+    pressed: document.querySelector('[data-archive-mode="messages"]')?.getAttribute('aria-pressed'),
+  }));
+  const listed = await sent(page, '/history/archive');
+  const again = await sent(page, '/history/search');
+  console.log(
+    `${tag} import into the empty archive: ${JSON.stringify(filled)}, ${listed} list read(s), ${again} search`,
+  );
+  assert.deepEqual(filled, { empty: false, field: 'answer', pressed: 'true' });
+  assert.equal(listed, 1);
+  assert.equal(again, 1);
   await page.reload();
 }
 

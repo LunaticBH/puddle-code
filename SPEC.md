@@ -4683,7 +4683,9 @@ at any level is refused.
   hidden on a remote transport and on an older host, where the page is M7's. Titles is M7's title
   filter, unchanged. Messages searches the archive's messages (`scope=archive`) and asks the
   list nothing: the header counts the archive's chats only, a `history-changed` is kept for the
-  return to Titles, and Titles returns to its scroll place. One framework-free controller per
+  return to Titles, and Titles returns to its scroll place. Over an empty archive the page is
+  M7's empty page in either mode and its list reloads on `history-changed`, so an import shows
+  its chats and a kept message search continues. One framework-free controller per
   view (`HistorySearch`) sends nothing under 2 or over 200 characters, waits 250 ms after
   typing, aborts the request it replaces and sends one random 22-character `client` key with
   each of its requests. It searches at once when Messages is chosen, on Retry, once per typed

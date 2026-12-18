@@ -953,6 +953,22 @@ Gates on the final tree:
 
 Not tested: no daemon, no real index and no real transcript or export: every reply came from the preview's fixtures. No Electron and no real desktop window. A real socket loss was simulated by closing the preview's socket. The 409 for an older search of the same key was not reached from the browser, only by the unit tests. The chat project home and the palette are M11b's.
 
+#### M11a review fixes (2026-12-18)
+
+One finding, real, fixed. Web only, no wire change: application protocol 28.80, runtime protocol 1.3.
+
+- Messages kept over an empty archive swallowed `history-changed`. A page restored into Messages over an empty archive (Back over an emptied archive, or Back after a profile switch into an empty one) hides the field and the Titles and Messages choice, and the page listener only noted the event for a return to Titles that could not happen. An import there finished and the page still said the archive was empty. `useArchiveSearch` now sets `messagesRef` to Messages over a non-empty archive only, so over an empty archive the list takes the event as M7's empty page does. Once the list has chats, the controller is enabled and continues the kept text with one search.
+
+Failing first: `test/dev/past-chats-archive-search.mjs`, `backToEmpty` gained a case. After Back over the emptied archive it clears `__previewArchiveEmpty`, calls `__previewHistoryChanged()` and waits for hits. Before the fix it failed with "locator.waitFor: Timeout 15000ms exceeded" waiting for `[data-history-hit]`, the page still empty. After: no empty line, the field holds "answer", Messages pressed, 1 list read and 1 search.
+
+Gates on the final tree:
+
+- Windows 11 x64: `pnpm typecheck` and `pnpm lint` (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4) pass. The whole web project: 265 files, 264 passed, 2,207 tests passed and one failed, the known `ports/forward-link.test.ts`. No unit test imports `ArchiveMessages.tsx` or `ArchivePage.tsx`.
+- Linux (WSL Ubuntu 24.04): typecheck and lint pass. The whole web project: the same 265 files, 2,207 passed, one failed, the same file.
+- Headless in WSL: `past-chats-archive-search.mjs` (all four variants), `past-chats-archive.mjs`, `shutdown`, `perf-focus`, `perf-dialogs` and, last, `perf-popups` pass. Its medians: Settings mount 58 ms and settle 103 ms, New agent 30 and 99 ms, Layouts 14 and 97 ms, the host menu 20 and 92 ms.
+
+Not run again: `pnpm build` and the production build search, the rest of `test:preview` and `test:windows:headless`. The change is one ref in the archive page's listener and no preview-only code. No new screenshots: the restored page looks as before once it has chats.
+
 ## Not tested
 
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.

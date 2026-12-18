@@ -85,7 +85,8 @@ function ArchiveView({
   useEffect(() => {
     list.start();
     // Only while this page is mounted: no listener outlives it. In Messages the
-    // list asks nothing: the event is noted for the return to Titles. The mode
+    // list asks nothing: the event is noted for the return to Titles. Over an
+    // empty archive the list takes it in either mode, so an import shows. The mode
     // is read through a ref, never a key: this effect's cleanup disposes the list.
     const stop = wsManager.onHistory((event) => {
       if (event.t !== 'history-changed') return;

@@ -46,7 +46,10 @@ export interface ArchiveSearchView {
   };
   /** The message search's results, shown in the scroller in place of the rows. */
   results: ReactNode;
-  /** Messages is chosen: a `history-changed` for the profile waits for the return to Titles. */
+  /**
+   * Messages is chosen over a non-empty archive: a `history-changed` for the
+   * profile waits for the return to Titles. Over an empty archive the list takes it.
+   */
   messagesRef: RefObject<boolean>;
   changedRef: RefObject<boolean>;
 }
@@ -85,8 +88,11 @@ export function useArchiveSearch({
   const [text, setText] = useState(restored ?? '');
   const messages = offered && mode === 'messages';
   const textRef = useRef(text);
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  // Over an empty archive the page is M7's empty page in either mode, so its list
+  // still takes `history-changed`: an import there must show its chats.
+  const listPaused = messages && !empty;
+  const messagesRef = useRef(listPaused);
+  messagesRef.current = listPaused;
   const changedRef = useRef(false);
   const savedTop = useRef<number | null>(null);
   const [, rendered] = useReducer((count: number) => count + 1, 0);
