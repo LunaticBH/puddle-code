@@ -693,6 +693,12 @@ export interface AgentAdapter {
    */
   runtimeProviderListed?: true;
   /**
+   * The adapter offers the history search skill. Only an adapter that sets
+   * this can make a runtime eligible for a history grant (SPEC §2).
+   */
+  declaresHistorySkill?: true;
+  // M14a adds reconcileHistorySkill?(account, enabled, context?). Do not use this name for anything else.
+  /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with
    * the copied files). Never surfaces credential material — a boolean only.

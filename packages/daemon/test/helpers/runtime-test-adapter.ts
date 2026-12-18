@@ -199,6 +199,16 @@ export const runtimeTestAdapter: AgentAdapter = {
       : prepare(context),
 };
 
+/**
+ * The same adapter declaring the history search skill (memory and history
+ * M12a). It keeps the id `'runtime-test'` and its runtime assets, so never
+ * list it beside `runtimeTestAdapter`.
+ */
+export const runtimeHistoryTestAdapter: AgentAdapter = {
+  ...runtimeTestAdapter,
+  declaresHistorySkill: true,
+};
+
 /** Preset-id interactive fallback; no native provider executable or lifecycle hook. */
 export const runtimePresetTestAdapter: AgentAdapter = {
   ...runtimeTestAdapter,

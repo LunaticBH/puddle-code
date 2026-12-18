@@ -96,6 +96,7 @@ packages/daemon/test/db/compilation-defaults-migration.test.ts
 packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
+packages/daemon/test/db/runtime-automated-launch.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
 packages/daemon/test/db/sessions-search-links.test.ts
 packages/daemon/test/db/window-arrangements-migration.test.ts

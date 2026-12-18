@@ -168,6 +168,33 @@ export class RuntimeStore {
     ).map((row) => row.active_session_id);
   }
 
+  /**
+   * Whether a puddlang programme, a huddle spawn or a huddle lifecycle node
+   * launched this runtime, from committed rows only. `launchSessionId` is the
+   * binding's `launch_session_id`. The runtime id reads come first, then the
+   * placement reads, which also name every later runtime of a spawned
+   * placement, whoever resumed it. Each column is unique, so each read is one
+   * index lookup.
+   */
+  automatedLaunch(
+    runtimeId: string,
+    launchSessionId: string,
+  ): 'programme' | 'huddle_spawn' | 'huddle_lifecycle' | null {
+    const reads = [
+      ['SELECT 1 FROM puddlang_runtime_spawns WHERE runtime_id = ?', runtimeId, 'programme'],
+      ['SELECT 1 FROM huddle_runtime_spawns WHERE runtime_id = ?', runtimeId, 'huddle_spawn'],
+      [
+        'SELECT 1 FROM huddle_session_operations WHERE runtime_id = ?',
+        runtimeId,
+        'huddle_lifecycle',
+      ],
+      ['SELECT 1 FROM puddlang_runtime_spawns WHERE session_id = ?', launchSessionId, 'programme'],
+      ['SELECT 1 FROM huddle_runtime_spawns WHERE session_id = ?', launchSessionId, 'huddle_spawn'],
+    ] as const;
+    for (const [sql, value, kind] of reads) if (this.db.prepare(sql).get(value)) return kind;
+    return null;
+  }
+
   /** Protect exact placement/conversation ownership independently of saved session status. */
   ownerOf(sessionId: string): RuntimeBinding | null {
     return (
