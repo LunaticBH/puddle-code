@@ -29,6 +29,15 @@ const DIALOG = '[role="dialog"]:not([data-radix-popper-content-wrapper] *)';
 const COMMANDS = 'Type a command or search…';
 const IDLE = 'Type two or more characters to search past messages.';
 const PLACEHOLDER = 'Search past chats…';
+// The openable hits of the preview's `sample` reply (SEARCH_FIXTURES, scope `all`), in order,
+// with the kind of target each one has there. An archive hit's chat carries "Claude app".
+const SAMPLE_HITS = [
+  ['session', /A sample question about the layout\./],
+  ['session', /The sample layout, in an archived chat\./],
+  ['conversation', /Sample question 20, in a conversation no chat holds\./],
+  ['archive', /Answer 4200\. A sample with some text\./],
+  ['archive', /A sample artifact no message mentions\./],
+];
 const browser = await chromium.launch({ headless: true });
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
@@ -79,6 +88,13 @@ async function search(page, text) {
   await chooseSearch(page);
   await input(page).fill(text);
   await hits(page).first().waitFor();
+}
+/** Moves to the `sample` reply's openable hit `n` (from 1), checks its kind, and opens it. */
+async function openSample(page, n) {
+  for (let i = 0; i < n; i++) await input(page).press('ArrowDown');
+  const [kind, text] = SAMPLE_HITS[n - 1];
+  assert.match(await active(page).textContent(), text, `the active hit is the ${kind} hit`);
+  await input(page).press('Enter');
 }
 async function closed(page) {
   await dialog(page).waitFor({ state: 'detached' });
@@ -290,6 +306,21 @@ try {
       /This chat cannot be opened here\./,
     );
     assert.equal(await page.getByRole('group', { name: 'Past chat messages' }).count(), 1);
+    // Hits of all three kinds: each hit is the fixture's, and only archive hits sit under a
+    // chat marked "Claude app".
+    const shown = await hits(page).evaluateAll((elements) =>
+      elements.map((element) => ({
+        text: element.textContent,
+        claudeApp: element
+          .closest('[data-history-conversation]')
+          .firstElementChild.textContent.includes('Claude app'),
+      })),
+    );
+    assert.equal(shown.length, SAMPLE_HITS.length);
+    for (const [index, [kind, text]] of SAMPLE_HITS.entries()) {
+      assert.match(shown[index].text, text, `hit ${index + 1} is the ${kind} hit`);
+      assert.equal(shown[index].claudeApp, kind === 'archive', `hit ${index + 1}'s chat`);
+    }
     const descendant = await input(page).getAttribute('aria-activedescendant');
     const ids = await hits(page).evaluateAll((elements) => elements.map((e) => e.id));
     assert.ok(!ids.includes(descendant), 'the input names no hit of ours');
@@ -347,8 +378,7 @@ try {
   {
     const { context, page, errors } = await open();
     await search(page, 'sample');
-    await input(page).press('ArrowDown');
-    await input(page).press('Enter');
+    await openSample(page, 1);
     await closed(page);
     await page.waitForFunction(
       (path) => window.location.pathname === path,
@@ -364,8 +394,7 @@ try {
     );
 
     await search(page, 'sample');
-    for (let i = 0; i < 2; i++) await input(page).press('ArrowDown');
-    await input(page).press('Enter');
+    await openSample(page, 2);
     await closed(page);
     await page
       .locator(`[data-chat-pane="${ARCHIVED}"] [data-chat-revealed][data-chat-item="q4"]`)
@@ -373,16 +402,14 @@ try {
     assert.equal(await page.locator(`[data-chat-composer="${ARCHIVED}"]`).count(), 0);
 
     await search(page, 'sample');
-    for (let i = 0; i < 3; i++) await input(page).press('ArrowDown');
-    await input(page).press('Enter');
+    await openSample(page, 3);
     await closed(page);
     await page.locator('[data-conversation-view]').waitFor();
     assert.equal(new URL(page.url()).pathname, CONVERSATION);
     await page.locator('[data-chat-revealed][data-chat-item="q19"]').waitFor({ state: 'attached' });
 
     await search(page, 'sample');
-    for (let i = 0; i < 4; i++) await input(page).press('ArrowDown');
-    await input(page).press('Enter');
+    await openSample(page, 4);
     await closed(page);
     const message = page.locator('[data-archive-message="4200"][data-chat-revealed]');
     await message.waitFor();
