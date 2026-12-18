@@ -4719,7 +4719,8 @@ at any level is refused.
   scrolls into view inside the list, and Enter or a click blurs the input, closes the palette and
   opens the hit. Escape in search or path mode returns to the command list with an empty input
   (the dialog's `onEscapeKeyDown`, which Radix runs before the input sees the key), and Escape in
-  the command list closes the palette. cmdk owns the input's `aria-controls` and
+  the command list closes the palette. Escape while a path is opening closes the palette, and
+  that path's late answer neither closes nor marks a palette opened after it. cmdk owns the input's `aria-controls` and
   `aria-activedescendant`, so a screen reader does not hear the active hit move there. Hits open
   as on the archive page: a conversation or archive hit chosen in a desktop project or pane
   window opens in that window (M10b's renderer-only routes).

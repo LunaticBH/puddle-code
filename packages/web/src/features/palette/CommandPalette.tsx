@@ -48,6 +48,7 @@ import { searchKeyAction } from '../past-chats/search/search-keys';
 import { SEARCH_LINES } from '../past-chats/search/search-text';
 import { useHistorySearch } from '../past-chats/search/use-history-search';
 import { PaletteSearch } from './PaletteSearch';
+import { openPalettePath } from './path-submit';
 
 type PaletteMode = 'commands' | 'path' | 'search';
 
@@ -102,6 +103,12 @@ export function CommandPalette({
 
   // Every close returns to the ordinary command list, whether it came from a
   // successful open, Escape, the backdrop, or the palette hotkey.
+  // Each close starts a new generation in the commit that closes, so a path
+  // still opening from before it can never close or mark a later palette.
+  const openGeneration = useRef(0);
+  useLayoutEffect(() => {
+    if (!open) openGeneration.current += 1;
+  }, [open]);
   useEffect(() => {
     if (open) return;
     setMode('commands');
@@ -290,16 +297,19 @@ export function CommandPalette({
   const submitPath = async () => {
     const path = input.trim();
     if (path === '' || openingPath) return;
+    const generation = openGeneration.current;
     setOpeningPath(true);
     setPathError(null);
-    try {
-      await openPath(path);
-      setOpen(false);
-    } catch (error) {
-      setPathError(error instanceof Error ? error.message : 'Could not open that path.');
-    } finally {
-      setOpeningPath(false);
-    }
+    const outcome = await openPalettePath(
+      openPath,
+      path,
+      () => openGeneration.current === generation,
+    );
+    // A palette closed while the path opened was reset on close, and may be open again.
+    if (outcome.kind === 'stale') return;
+    if (outcome.kind === 'opened') setOpen(false);
+    else setPathError(outcome.message);
+    setOpeningPath(false);
   };
 
   const hits = mode === 'search' ? openableHits(snapshot.reply, pastChats.links) : [];

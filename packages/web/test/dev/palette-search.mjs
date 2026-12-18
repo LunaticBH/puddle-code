@@ -9,7 +9,8 @@ import { closeReleaseNotes } from './release-notes.mjs';
 // search mode from the pointer or key event, as perf-popups.mjs does, checks that the mode shows
 // in the choice's own frame, that hits of every kind open where they say with the palette closed
 // first, that keys and the pointer move the active hit and keep it in view, that Escape returns
-// from search and path mode to the command list before it closes the palette, that a query left
+// from search and path mode to the command list before it closes the palette, that a path still
+// opening when the palette closed leaves the next palette alone, that a query left
 // by two quick Escapes sends nothing, and that an older host shows a conversation hit as text the
 // arrows skip. Headless Chromium, no daemon. Set SCREENSHOT_DIR to keep pictures in light and
 // dark at 1440 px.
@@ -439,6 +440,42 @@ try {
       await page.keyboard.press('Escape');
       await closed(page);
     }
+
+    // A path still opening when Escape closed the palette never touches the palette opened
+    // after it: its late answer neither closes it nor shows its outcome there.
+    await page.evaluate(() => {
+      let release;
+      window.__pathHold = new Promise((resolve) => (release = resolve));
+      window.__releasePath = release;
+      window.__previewHold = new Proxy(
+        {},
+        { get: (_, key) => (String(key).endsWith('/resolve') ? window.__pathHold : undefined) },
+      );
+    });
+    await openPalette(page);
+    await option(page, 'Open path').click();
+    await page.locator('[cmdk-input][placeholder="Enter a path…"]').waitFor();
+    await input(page).fill('README');
+    await page.keyboard.press('Enter');
+    await dialog(page).getByText('Opening…', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await openPalette(page);
+    await option(page, 'Open path').click();
+    await page.locator('[cmdk-input][placeholder="Enter a path…"]').waitFor();
+    await page.evaluate(() => window.__releasePath());
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 1, 'the reopened palette stays open');
+    assert.equal(await input(page).getAttribute('placeholder'), 'Enter a path…');
+    assert.equal(
+      (await dialog(page).locator('[aria-live="polite"]').textContent()).trim(),
+      'Press Enter to open.',
+      'the earlier open shows nothing in the reopened palette',
+    );
+    await page.evaluate(() => (window.__previewHold = undefined));
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await closed(page);
 
     // A query left by two quick Escapes sends nothing.
     await openPalette(page);

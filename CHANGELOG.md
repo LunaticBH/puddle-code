@@ -99,6 +99,7 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
+- Keep a palette you open again while an earlier "Open path" is still opening, instead of letting that path's late answer close it or show its error there.
 - Show a command that an account switch, a Resume or any later record cut short as "Stopped" in the chat, and keep its stale call out of the "Running" line and the permission banner.
 - Group identical WebSocket errors into a single notification.
 - Keep an SSH frontend running when its tunnel reconnects and its SSH-attached daemon fails to restart. The reconnect now tries again instead of ending the frontend.
