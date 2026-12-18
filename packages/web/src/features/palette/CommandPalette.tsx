@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
   Bot,
@@ -8,6 +8,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Search,
   Settings,
   Sun,
   TerminalSquare,
@@ -41,6 +42,14 @@ import { useSessionTitleRenderer } from '../profile/use-session-title';
 import { orderByDrag } from '../workspace/sessions/session-order';
 import { openShutdown } from '../host-shutdown/dialog-store';
 import { useShutdownOffered } from '../host-shutdown/queries';
+import { usePastChatsOffered } from '../past-chats/archive/use-availability';
+import { openableHits, type HitDestination } from '../past-chats/search/open-hit';
+import { searchKeyAction } from '../past-chats/search/search-keys';
+import { SEARCH_LINES } from '../past-chats/search/search-text';
+import { useHistorySearch } from '../past-chats/search/use-history-search';
+import { PaletteSearch } from './PaletteSearch';
+
+type PaletteMode = 'commands' | 'path' | 'search';
 
 /** ⌘K palette: switch project/session, new project/agent/terminal, theme, settings (Phase 2). */
 export function CommandPalette({
@@ -52,8 +61,10 @@ export function CommandPalette({
   onNewProject?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<'commands' | 'path'>('commands');
+  const [mode, setMode] = useState<PaletteMode>('commands');
   const [input, setInput] = useState('');
+  const inputRef = useRef(input);
+  inputRef.current = input;
   const [pathError, setPathError] = useState<string | null>(null);
   const [openingPath, setOpeningPath] = useState(false);
   const navigate = useNavigate();
@@ -66,6 +77,22 @@ export function CommandPalette({
   const renderTitle = useSessionTitleRenderer();
   const bindings = useHotkeyBindings();
   const shutdownOffered = useShutdownOffered();
+  const pastChats = usePastChatsOffered();
+  const searchIdPrefix = useId();
+  // Past-chat search (memory and history M11b): a controller only while the
+  // palette is open in search mode, so the render that closes the palette or
+  // leaves the mode disposes it.
+  const { controller, snapshot } = useHistorySearch({
+    profileId,
+    scope: 'all',
+    project: null,
+    enabled: open && mode === 'search',
+  });
+  // A new controller continues the shown text. Keyed on the controller only:
+  // with the text it would search on every keystroke.
+  useLayoutEffect(() => {
+    controller?.setQuery(inputRef.current);
+  }, [controller]);
 
   // The ⌘K binding is the `palette.toggle` hotkey (customisable, SPEC §11).
   useEffect(() => registerHotkey('palette.toggle', () => setOpen((o) => !o)), []);
@@ -144,6 +171,21 @@ export function CommandPalette({
           setInput('');
           setPathError(null);
           setMode('path');
+        },
+      });
+    }
+    if (pastChats.search && profileId) {
+      items.push({
+        id: 'search-past-chats',
+        group: 'Actions',
+        label: SEARCH_LINES.paletteCommand,
+        icon: Search,
+        keywords: 'search past chats messages history find conversation',
+        closeOnRun: false,
+        run: () => {
+          setInput('');
+          setPathError(null);
+          setMode('search');
         },
       });
     }
@@ -231,6 +273,8 @@ export function CommandPalette({
     onNewProject,
     renderTitle,
     shutdownOffered,
+    pastChats.search,
+    profileId,
   ]);
 
   const groups = useMemo(() => {
@@ -258,31 +302,86 @@ export function CommandPalette({
     }
   };
 
+  const hits = mode === 'search' ? openableHits(snapshot.reply, pastChats.links) : [];
+  const openHit = (destination: HitDestination) => {
+    // Focus leaves the input at once, so the chat's reveal can take it while the
+    // palette fades out.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setOpen(false);
+    void navigate(destination.path, destination.state ? { state: destination.state } : undefined);
+  };
+
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      // Radix hears Escape before the input does: path and search mode return to
+      // the command list, and the command list closes the palette.
+      onEscapeKeyDown={(event) => {
+        if (mode === 'commands' || openingPath) return;
+        event.preventDefault();
+        setMode('commands');
+        setInput('');
+        setPathError(null);
+      }}
+    >
       <CommandInput
         value={input}
         onValueChange={(value) => {
           setInput(value);
           setPathError(null);
+          if (mode === 'search') controller?.setQuery(value);
         }}
-        placeholder={mode === 'path' ? 'Enter a path…' : 'Type a command or search…'}
+        placeholder={
+          mode === 'path'
+            ? 'Enter a path…'
+            : mode === 'search'
+              ? SEARCH_LINES.palettePlaceholder
+              : 'Type a command or search…'
+        }
         onKeyDown={(event) => {
-          if (mode !== 'path') return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
+          if (mode === 'path') {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.stopPropagation();
+              void submitPath();
+            }
+            return;
+          }
+          if (mode !== 'search' || event.nativeEvent.isComposing) return;
+          // The caret moves as in any field: cmdk's root would take these.
+          if (event.key === 'Home' || event.key === 'End') {
             event.stopPropagation();
-            void submitPath();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            setMode('commands');
-            setInput('');
-            setPathError(null);
+            return;
+          }
+          const active = snapshot.active;
+          const action = searchKeyAction(event.key, {
+            active: active?.index ?? null,
+            count: hits.length,
+          });
+          // Escape is the dialog's: it returns to the command list.
+          if (!action || action.kind === 'clear-active') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (action.kind === 'move') controller?.moveActive(action.delta, hits.length);
+          else if (active) {
+            const entry = hits[active.index];
+            if (entry) openHit(entry.destination);
           }
         }}
       />
-      {mode === 'path' ? (
+      {mode === 'search' ? (
+        <CommandList>
+          <PaletteSearch
+            text={input}
+            controller={controller}
+            snapshot={snapshot}
+            links={pastChats.links}
+            idPrefix={searchIdPrefix}
+            onOpen={openHit}
+          />
+        </CommandList>
+      ) : mode === 'path' ? (
         <CommandList>
           <div className="px-3 py-3 text-xs text-fg-muted">
             <p>

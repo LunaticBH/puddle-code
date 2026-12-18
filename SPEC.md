@@ -4708,8 +4708,21 @@ at any level is refused.
   coverage line uses the project's words ("Still indexing."). A project with no live chats has
   no field, so no message search: its hook holds no controller. Arrow keys move an active hit,
   Enter opens it, Escape clears the hit first and the field second. The field names the results
-  list and the active hit (`aria-controls`, `aria-activedescendant`) only while they show. The
-  palette's "Search past chats" follows (M11b).
+  list and the active hit (`aria-controls`, `aria-activedescendant`) only while they show. On
+  the same hosts, with a profile selected, the palette offers "Search past chats" (M11b), which
+  needs no project and switches the palette to a third mode in place, as "Open path" does: its
+  input reads "Search past chats…" and searches every chat and archived chat of the profile
+  (`scope=all`, the profile's coverage words), showing message hits only under a group named
+  "Past chat messages" inside cmdk's listbox, with no "Nothing matches.". The palette holds a
+  controller only while it is open in this mode, so the command list and a closed palette hold
+  none. Arrow keys and the pointer move the active hit, which takes the menu's action fill and
+  scrolls into view inside the list, and Enter or a click blurs the input, closes the palette and
+  opens the hit. Escape in search or path mode returns to the command list with an empty input
+  (the dialog's `onEscapeKeyDown`, which Radix runs before the input sees the key), and Escape in
+  the command list closes the palette. cmdk owns the input's `aria-controls` and
+  `aria-activedescendant`, so a screen reader does not hear the active hit move there. Hits open
+  as on the archive page: a conversation or archive hit chosen in a desktop project or pane
+  window opens in that window (M10b's renderer-only routes).
 
 ### Workspace and inline motion
 
@@ -5062,7 +5075,7 @@ Puddle's UI must read as a polished, intentional developer frontend — dense, c
   prompts; when unavailable or set to system, prompts follow the OS. Only registered
   frontend main frames can report that bounded preference.
 
-- **Stack**: Tailwind CSS v4 + **shadcn/ui** (Radix primitives, generated into `packages/web/src/components/ui/` and treated as owned code to restyle, not a dependency), `lucide-react` icons, `cmdk` command palette (⌘K: switch project/session, new session, open any host file/directory path, insert prompt, switch theme, open settings), `sonner` for toasts, `react-resizable-panels` for the workspace layout. No monolithic kits (MUI, Ant): they resist theming and read as generic enterprise chrome.
+- **Stack**: Tailwind CSS v4 + **shadcn/ui** (Radix primitives, generated into `packages/web/src/components/ui/` and treated as owned code to restyle, not a dependency), `lucide-react` icons, `cmdk` command palette (⌘K: switch project/session, new session, open any host file/directory path, search past chats, insert prompt, switch theme, open settings), `sonner` for toasts, `react-resizable-panels` for the workspace layout. No monolithic kits (MUI, Ant): they resist theming and read as generic enterprise chrome.
 
 - **Two-layer token architecture** in `packages/web/src/styles/tokens.css`:
   1. _Primitive palette_: theme-independent colour ramps derived from the five core colours below.

@@ -1,0 +1,465 @@
+/* global window, document, performance, requestAnimationFrame, MutationObserver, sessionStorage, Element, CSSAnimation, getComputedStyle */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
+
+// The palette's "Search past chats" (memory and history M11b), in the UI preview with the chat
+// reveal scenario and synthetic search replies. It times the palette's open and the switch to
+// search mode from the pointer or key event, as perf-popups.mjs does, checks that the mode shows
+// in the choice's own frame, that hits of every kind open where they say with the palette closed
+// first, that keys and the pointer move the active hit and keep it in view, that Escape returns
+// from search and path mode to the command list before it closes the palette, that a query left
+// by two quick Escapes sends nothing, and that an older host shows a conversation hit as text the
+// arrows skip. Headless Chromium, no daemon. Set SCREENSHOT_DIR to keep pictures in light and
+// dark at 1440 px.
+const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+const shots = process.env.SCREENSHOT_DIR;
+const PROJECT = '0000000002';
+const CHAT = '00000000-0000-4000-8000-0000000000c1';
+const ARCHIVED = '00000000-0000-4000-8000-0000000000c2';
+const LONG_ARCHIVE = '00000000-0000-4000-8000-000000000001';
+const CONVERSATION = '/conversation/claude-code/preview-conversation';
+const RUNS = 5;
+const BUDGET = { mount: 100, settle: 115 };
+const FRAMES_WINDOW = 300;
+const FRAMES_AFTER_MOUNT = 15;
+const WORST_FRAME = 34;
+const DIALOG = '[role="dialog"]:not([data-radix-popper-content-wrapper] *)';
+const COMMANDS = 'Type a command or search…';
+const IDLE = 'Type two or more characters to search past messages.';
+const PLACEHOLDER = 'Search past chats…';
+const browser = await chromium.launch({ headless: true });
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+async function open({ scheme = 'light', conversation = null } = {}) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: scheme,
+  });
+  await context.addInitScript((scenario) => {
+    sessionStorage.setItem('puddle-preview-chat-reveal', '1');
+    if (scenario) sessionStorage.setItem('puddle-preview-conversation', scenario);
+  }, conversation);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(15000);
+  await page.goto(new URL(`/project/${PROJECT}`, base).href);
+  await closeReleaseNotes(page);
+  await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
+  await page.waitForTimeout(1000);
+  return { context, page, errors };
+}
+
+const dialog = (page) => page.locator(DIALOG);
+const input = (page) => page.locator('[cmdk-input]');
+const option = (page, name) => page.getByRole('option', { name, exact: true });
+const hits = (page) => page.locator('[data-history-hit]');
+const active = (page) => page.locator('[data-history-hit][data-active]');
+const shot = async (page, name) => {
+  if (!shots) return;
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shots, `${name}.png`) });
+};
+
+/** The top bar's command field, as the owner clicks it. */
+const headerButton = (page) => page.locator('header button').filter({ hasText: 'puddle' }).first();
+async function openPalette(page) {
+  await headerButton(page).click();
+  await input(page).waitFor();
+  assert.equal(await input(page).getAttribute('placeholder'), COMMANDS);
+}
+async function chooseSearch(page) {
+  await option(page, 'Search past chats').click();
+  await page.locator('[data-palette-search]').waitFor();
+}
+async function search(page, text) {
+  await openPalette(page);
+  await chooseSearch(page);
+  await input(page).fill(text);
+  await hits(page).first().waitFor();
+}
+async function closed(page) {
+  await dialog(page).waitFor({ state: 'detached' });
+}
+const searchRequests = (page) =>
+  page.evaluate(
+    () =>
+      (window.__previewRequestLog ?? []).filter((row) => row.endsWith('/history/search')).length,
+  );
+const noAnimation = (page) =>
+  page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+
+/** Arms the page: the next pointer or key event is time zero (perf-popups.mjs). */
+function arm(page, selector) {
+  return page.evaluate(
+    ([target, frameWindow]) => {
+      const m = { t0: null, inDom: null, frames: [], running: [], frameWindow, done: false };
+      window.__popup = m;
+      const observer = new MutationObserver(() => {
+        if (m.t0 !== null && m.inDom === null && document.querySelector(target))
+          m.inDom = performance.now() - m.t0;
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const start = () => {
+        if (m.t0 !== null) return;
+        m.t0 = performance.now();
+        const tick = (timestamp) => {
+          const now = timestamp - m.t0;
+          m.frames.push(now);
+          let own = 0;
+          for (const a of document.getAnimations()) {
+            const node = a.effect?.target;
+            if (a.playState !== 'running' || !(node instanceof Element)) continue;
+            const overlay = a instanceof CSSAnimation && a.animationName.startsWith('overlay-');
+            if (overlay && (node.matches(target) || node.matches('.overlay-backdrop-motion')))
+              own++;
+          }
+          m.running.push(own);
+          if (now < 900) requestAnimationFrame(tick);
+          else {
+            observer.disconnect();
+            m.done = true;
+          }
+        };
+        requestAnimationFrame(tick);
+      };
+      document.addEventListener('pointerdown', start, { capture: true, once: true });
+      document.addEventListener('keydown', start, { capture: true, once: true });
+    },
+    [selector, FRAMES_WINDOW],
+  );
+}
+
+async function collect(page) {
+  await page.waitForFunction(() => window.__popup?.done === true, null, { timeout: 5000 });
+  return page.evaluate(() => {
+    const m = window.__popup;
+    if (m.inDom === null) return { mount: null };
+    let settled = null;
+    for (let i = m.running.length - 1; i >= 0 && settled === null; i--)
+      if (m.running[i] > 0) settled = m.frames[Math.min(i + 1, m.frames.length - 1)];
+    const after = m.frames
+      .slice(1)
+      .map((end, i) => ({ start: m.frames[i], end }))
+      .filter((gap) => gap.start >= m.inDom && gap.end <= m.inDom + m.frameWindow);
+    return {
+      mount: Math.round(m.inDom),
+      animated: settled !== null,
+      settle: settled === null ? 0 : Math.max(0, Math.round(settled - m.inDom)),
+      frames: after.length,
+      worst: Math.round(Math.max(0, ...after.map((gap) => gap.end - gap.start))),
+    };
+  });
+}
+
+const failures = [];
+const report = (label, runs) => {
+  const row = Object.fromEntries(
+    ['mount', 'settle', 'frames', 'worst'].map((key) => [key, median(runs.map((r) => r[key]))]),
+  );
+  console.log(
+    `${label.padEnd(30)} median ${JSON.stringify(row)} runs ${runs
+      .map((r) => `${r.mount}/${r.settle}/${r.frames}/${r.worst}`)
+      .join(' ')}`,
+  );
+  return row;
+};
+
+try {
+  // Timing, with search offered, in the light theme.
+  {
+    const { context, page, errors } = await open();
+    const opens = [];
+    for (let i = 0; i < RUNS; i++) {
+      await arm(page, DIALOG);
+      await headerButton(page).click();
+      await dialog(page).waitFor();
+      const run = await collect(page);
+      assert.notEqual(run.mount, null, `the palette never entered the page on run ${i + 1}`);
+      assert.ok(run.animated, `the palette showed no overlay animation on run ${i + 1}`);
+      await option(page, 'Search past chats').waitFor();
+      opens.push(run);
+      await page.keyboard.press('Escape');
+      await closed(page);
+      await page.waitForTimeout(350);
+    }
+    const row = report('Palette open', opens);
+    if (row.mount > BUDGET.mount) failures.push(`palette mount ${row.mount} > ${BUDGET.mount}`);
+    if (row.settle > BUDGET.settle)
+      failures.push(`palette settle ${row.settle} > ${BUDGET.settle}`);
+
+    // The switch to search mode, by click and by Enter. No overlay animates in a mode switch,
+    // so only the mount and the frames are bounded.
+    for (const how of ['click', 'enter']) {
+      const runs = [];
+      for (let i = 0; i < RUNS; i++) {
+        await openPalette(page);
+        if (how === 'enter') {
+          await input(page).fill('Search past chats');
+          await page.waitForFunction(
+            () =>
+              document.querySelector('[cmdk-item][data-selected="true"]')?.textContent.trim() ===
+              'Search past chats',
+          );
+        }
+        await noAnimation(page);
+        await page.waitForTimeout(300);
+        await arm(page, '[data-palette-search]');
+        if (how === 'click') await option(page, 'Search past chats').click();
+        else await page.keyboard.press('Enter');
+        await page.locator('[data-palette-search]').waitFor();
+        const run = await collect(page);
+        assert.notEqual(run.mount, null, `search mode never entered the page (${how} ${i + 1})`);
+        runs.push(run);
+        await page.keyboard.press('Escape');
+        await option(page, 'Search past chats').waitFor();
+        await page.keyboard.press('Escape');
+        await closed(page);
+        await page.waitForTimeout(350);
+      }
+      const mode = report(`Search mode by ${how}`, runs);
+      if (mode.mount > BUDGET.mount)
+        failures.push(`search mode by ${how} mount ${mode.mount} > ${BUDGET.mount}`);
+      if (mode.frames < FRAMES_AFTER_MOUNT)
+        failures.push(`search mode by ${how} ${mode.frames} frames < ${FRAMES_AFTER_MOUNT}`);
+      if (mode.worst > WORST_FRAME)
+        failures.push(`search mode by ${how} worst frame ${mode.worst} > ${WORST_FRAME}`);
+    }
+
+    // The mode shows in the frame of the choice: read after the click's microtask, before the
+    // frame callback registered in the same task.
+    await openPalette(page);
+    const frame = await page.evaluate(async () => {
+      const read = () => {
+        const root = document.querySelector('[data-palette-search]');
+        return {
+          root: root !== null,
+          idle: root?.textContent.includes('Type two or more characters to search past messages.'),
+          placeholder: document.querySelector('[cmdk-input]')?.getAttribute('placeholder'),
+        };
+      };
+      const item = [...document.querySelectorAll('[cmdk-item]')].find(
+        (element) => element.textContent.trim() === 'Search past chats',
+      );
+      let framed = false;
+      item.click();
+      const inFrame = new Promise((resolve) =>
+        requestAnimationFrame(() => {
+          framed = true;
+          resolve(read());
+        }),
+      );
+      await Promise.resolve();
+      const first = { ...read(), beforeFrame: !framed };
+      return { first, second: await inFrame };
+    });
+    for (const [name, read] of Object.entries(frame)) {
+      assert.equal(read.root, true, `${name} read: [data-palette-search] is there`);
+      assert.equal(read.idle, true, `${name} read: the idle line shows`);
+      assert.equal(read.placeholder, PLACEHOLDER, `${name} read: the search placeholder`);
+    }
+    assert.equal(frame.first.beforeFrame, true, 'the first read is before the frame');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await closed(page);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // Results of all three kinds, keys, the pointer and the list's scroll, in both themes.
+  for (const scheme of ['light', 'dark']) {
+    const { context, page, errors } = await open({ scheme });
+    await openPalette(page);
+    await chooseSearch(page);
+    assert.equal(await input(page).getAttribute('placeholder'), PLACEHOLDER);
+    assert.equal(
+      await page.locator('[data-palette-search]').textContent(),
+      IDLE,
+      'under two characters only the idle line shows',
+    );
+    assert.equal(await page.getByText('Nothing matches.').count(), 0);
+    await shot(page, `palette-search-idle-${scheme}`);
+    await input(page).fill('sample');
+    await hits(page).first().waitFor();
+    assert.equal(await hits(page).count(), 5, 'five hits open');
+    assert.equal(await page.locator('[data-history-hit-closed]').count(), 1);
+    assert.match(
+      await page.locator('[data-history-hit-closed]').textContent(),
+      /This chat cannot be opened here\./,
+    );
+    assert.equal(await page.getByRole('group', { name: 'Past chat messages' }).count(), 1);
+    const descendant = await input(page).getAttribute('aria-activedescendant');
+    const ids = await hits(page).evaluateAll((elements) => elements.map((e) => e.id));
+    assert.ok(!ids.includes(descendant), 'the input names no hit of ours');
+    assert.equal(await page.getByText('Nothing matches.').count(), 0);
+    await shot(page, `palette-search-results-${scheme}`);
+
+    // The list scrolls, and ten ArrowDowns keep the active hit inside its visible box.
+    const list = page.locator('[cmdk-list]');
+    const sizes = await list.evaluate((element) => ({
+      scroll: element.scrollHeight,
+      client: element.clientHeight,
+    }));
+    assert.ok(sizes.scroll > sizes.client, `the list scrolls (${JSON.stringify(sizes)})`);
+    for (let i = 0; i < 10; i++) await input(page).press('ArrowDown');
+    await active(page).waitFor();
+    const place = await list.evaluate((element) => {
+      const hit = element.querySelector('[data-history-hit][data-active]');
+      const box = hit.getBoundingClientRect();
+      const frame = element.getBoundingClientRect();
+      return {
+        top: element.scrollTop,
+        inside: box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1,
+      };
+    });
+    assert.ok(place.top > 0, 'the list scrolled');
+    assert.ok(place.inside, 'the active hit is inside the list');
+    assert.equal(await active(page).getAttribute('aria-selected'), 'true');
+    await shot(page, `palette-search-active-${scheme}`);
+
+    // A pointer over a hit makes it the active hit, its fill changes and its marks keep theirs.
+    await list.evaluate((element) => (element.scrollTop = 0));
+    await page.waitForTimeout(100);
+    const target = hits(page).nth(1);
+    const look = () =>
+      target.evaluate((element) => ({
+        fill: getComputedStyle(element).backgroundColor,
+        mark: getComputedStyle(element.querySelector('mark')).backgroundColor,
+        active: element.hasAttribute('data-active'),
+      }));
+    const before = await look();
+    assert.equal(before.active, false);
+    await target.hover();
+    await page.waitForTimeout(300);
+    const after = await look();
+    assert.equal(after.active, true, 'the hovered hit is active');
+    assert.notEqual(after.fill, before.fill, 'the hovered hit takes the action fill');
+    assert.equal(after.mark, before.mark, 'its marks keep their fill');
+    console.log(`Hover (${scheme}): fill ${before.fill} -> ${after.fill}, mark ${after.mark}`);
+    await shot(page, `palette-search-hover-${scheme}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // Each kind opens where it says, with the palette closed first.
+  {
+    const { context, page, errors } = await open();
+    await search(page, 'sample');
+    await input(page).press('ArrowDown');
+    await input(page).press('Enter');
+    await closed(page);
+    await page.waitForFunction(
+      (path) => window.location.pathname === path,
+      `/project/${PROJECT}/session/${CHAT}`,
+    );
+    await page
+      .locator(`[data-chat-pane="${CHAT}"] [data-chat-revealed][data-chat-item="q4"]`)
+      .waitFor({ state: 'attached' });
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-chat-pane')),
+      CHAT,
+      "focus is on the chat's scroller",
+    );
+
+    await search(page, 'sample');
+    for (let i = 0; i < 2; i++) await input(page).press('ArrowDown');
+    await input(page).press('Enter');
+    await closed(page);
+    await page
+      .locator(`[data-chat-pane="${ARCHIVED}"] [data-chat-revealed][data-chat-item="q4"]`)
+      .waitFor({ state: 'attached' });
+    assert.equal(await page.locator(`[data-chat-composer="${ARCHIVED}"]`).count(), 0);
+
+    await search(page, 'sample');
+    for (let i = 0; i < 3; i++) await input(page).press('ArrowDown');
+    await input(page).press('Enter');
+    await closed(page);
+    await page.locator('[data-conversation-view]').waitFor();
+    assert.equal(new URL(page.url()).pathname, CONVERSATION);
+    await page.locator('[data-chat-revealed][data-chat-item="q19"]').waitFor({ state: 'attached' });
+
+    await search(page, 'sample');
+    for (let i = 0; i < 4; i++) await input(page).press('ArrowDown');
+    await input(page).press('Enter');
+    await closed(page);
+    const message = page.locator('[data-archive-message="4200"][data-chat-revealed]');
+    await message.waitFor();
+    assert.equal(new URL(page.url()).pathname, `/archive/${LONG_ARCHIVE}`);
+    const box = await message.boundingBox();
+    assert.ok(box && box.y < 900 && box.y + box.height > 0, 'message 4,200 is in view');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // Escape returns to the command list from search and path mode, and a second closes.
+  {
+    const { context, page, errors } = await open();
+    for (const mode of ['search', 'path']) {
+      await openPalette(page);
+      if (mode === 'search') await chooseSearch(page);
+      else {
+        await option(page, 'Open path').click();
+        await page.locator('[cmdk-input][placeholder="Enter a path…"]').waitFor();
+      }
+      await input(page).fill(mode === 'search' ? 'sample' : 'README');
+      await page.keyboard.press('Escape');
+      await option(page, 'Search past chats').waitFor();
+      assert.equal(await input(page).getAttribute('placeholder'), COMMANDS, `${mode}: commands`);
+      assert.equal(await input(page).inputValue(), '', `${mode}: the input is cleared`);
+      assert.equal(await dialog(page).count(), 1, `${mode}: the palette stays open`);
+      await page.keyboard.press('Escape');
+      await closed(page);
+    }
+
+    // A query left by two quick Escapes sends nothing.
+    await openPalette(page);
+    await chooseSearch(page);
+    await page.evaluate(() => (window.__previewRequestLog = []));
+    await input(page).pressSequentially('sample');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await page.waitForTimeout(500);
+    assert.equal(await searchRequests(page), 0, 'no search after two quick Escapes');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // An older host: a conversation hit is text the arrows skip. Session and archive hits open.
+  for (const scheme of ['light', 'dark']) {
+    const { context, page, errors } = await open({ scheme, conversation: 'old-host' });
+    await search(page, 'sample');
+    const closedHits = page.locator('[data-history-hit-closed]');
+    assert.equal(await closedHits.count(), 2);
+    for (const text of await closedHits.allTextContents())
+      assert.match(text, /Opening this chat needs a newer Puddle on the host\./);
+    assert.equal(await hits(page).count(), 4);
+    await shot(page, `palette-search-old-host-${scheme}`);
+    if (scheme === 'dark') {
+      assert.deepEqual(errors, []);
+      await context.close();
+      continue;
+    }
+    for (let i = 0; i < 3; i++) await input(page).press('ArrowDown');
+    assert.match(await active(page).textContent(), /Answer 4200/, 'the arrows skip text hits');
+    await input(page).press('Enter');
+    await closed(page);
+    await page.locator('[data-archive-message="4200"][data-chat-revealed]').waitFor();
+    await search(page, 'sample');
+    await input(page).press('ArrowDown');
+    await input(page).press('Enter');
+    await closed(page);
+    await page
+      .locator(`[data-chat-pane="${CHAT}"] [data-chat-revealed][data-chat-item="q4"]`)
+      .waitFor({ state: 'attached' });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  assert.deepEqual(failures, [], `over budget: ${failures.join('; ')}`);
+  console.log('palette-search: all passed');
+} finally {
+  await browser.close();
+}

@@ -18,14 +18,20 @@ export function CommandDialog({
   open,
   onOpenChange,
   children,
+  onEscapeKeyDown,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: React.ReactNode;
+  /** Runs before Escape dismisses the dialog: preventing the event keeps it open. */
+  onEscapeKeyDown?: React.ComponentProps<typeof DialogContent>['onEscapeKeyDown'];
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg overflow-hidden p-0 [&>button]:hidden">
+      <DialogContent
+        className="max-w-lg overflow-hidden p-0 [&>button]:hidden"
+        onEscapeKeyDown={onEscapeKeyDown}
+      >
         <Command loop>{children}</Command>
       </DialogContent>
     </Dialog>

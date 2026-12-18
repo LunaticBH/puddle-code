@@ -23,7 +23,7 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M9b link resolver and the transcript of a conversation no chat holds | done, application 28.80. No UI calls the routes yet (M10, M11). Unverified against real transcripts and a real export | lookup, builder priority, route, cursor, byte-for-byte, synchronous-call, access, policy and schema tests on synthetic transcripts through a real worker thread, mutation checks, on Windows and Linux, see Automated coverage | `packages/daemon/src/history/resolve.ts`, `history/index/lookup.ts`, `history/search-service.ts`, `http/routes/history/links.ts`, `sessions/transcript/service.ts`, `packages/shared/src/api/history/resolve.ts` |
 | M10 opening a chat at a message | not built | | |
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
-| M11b search on the chat project home and in the palette | the chat project home's "In messages" built, no wire change (application 28.80 still). The palette follows. Unverified against a running daemon and a real index | a headless browser check in both themes at 1440 and 390 px, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/dev/preview/socket.ts` |
+| M11b search on the chat project home and in the palette | built, no wire change (application 28.80 still): the chat project home's "In messages" and the palette's "Search past chats". Unverified against a running daemon, a real index and Electron | headless browser checks in both themes, and a headless window case, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/features/palette/PaletteSearch.tsx`, `packages/web/src/features/palette/CommandPalette.tsx`, `packages/web/src/dev/preview/socket.ts` |
 | M12 history grant, route file and agent routes | not built | | |
 | M13 the puddle-history skill | not built | | |
 | M14 installing the skill | not built | | |
@@ -994,9 +994,45 @@ Screenshots in `.reconcile/shots/M11b/`, looked at: the home with title and mess
 
 A chat project with no live chats has no field, so it has no message search, and its hook holds no controller.
 
+The palette's "Search past chats", in a second commit:
+
+- `features/palette/CommandPalette.tsx`: a third mode, `search`, beside `commands` and `path`. The "Search past chats" command (id `search-past-chats`, in Actions) shows when search is offered and a profile is current, and its run keeps the palette open. In that mode `useHistorySearch` runs with scope `all`, the input's placeholder is `SEARCH_LINES.palettePlaceholder`, and keys go through `searchKeyAction`, stopping cmdk from moving a row of its own. Enter opens the active hit: the palette blurs the input, closes and navigates. Escape in search and path modes returns to the command list with an empty input and the palette open. Escape in the command list still closes it.
+- `features/palette/PaletteSearch.tsx` (new): the mode's list. Under 2 characters it shows `SEARCH_LINES.paletteIdle`, otherwise M11a's `HistoryResults` with `look` menu inside cmdk's listbox, labelled "Past chat messages". The pointer makes a hit active.
+- `components/ui/command.tsx`: `CommandDialog` takes an optional `onEscapeKeyDown`, passed to its dialog content.
+- `test/dev/palette-search.mjs` (new, in `test:preview` after `chat-projects.mjs`) and `test/dev/window-search-hits.mjs` (new, the headless window case `search-hits`).
+
+Before the change, `palette-search.mjs` failed waiting for the "Search past chats" option (`Timeout 15000ms exceeded`), and so did `window-search-hits.mjs`. A temporary check (deleted) showed Escape in the palette's "Open path" closing the whole palette before the change, with the palette's input gone, and returning to the command list after it. After the change, in light and dark:
+
+- The command opens search mode with the placeholder and the idle line. "novels" shows hits of each kind with the group named "Past chat messages", and the input's `aria-activedescendant` follows ArrowDown. Ten ArrowDowns scroll the active hit into view.
+- Hovering a hit makes it active, with the menu look's fill (light: rgb(0, 28, 61), dark: rgb(234, 241, 251)) and marks of rgba(46, 107, 214, 0.22) and rgba(125, 173, 255, 0.3).
+- A session, a conversation, an archive message and an archive chat each open from Enter, with the palette closed and focus out of it, at the path M11a's `open-hit.ts` gives. Escape in search mode and in path mode returns to the commands, and two quick Escapes from search mode send no search.
+- The old host (application 28.79): the conversation hit says "Opening this chat needs a newer Puddle on the host." and does not open.
+- Timing, five runs each, medians: palette open mount 32 ms and settle 100 ms, search mode by click mount 8 ms, by Enter mount 11 ms, no animation, one frame of 17 ms at worst.
+- The window case `search-hits`: a conversation hit and an archive hit open in a desktop project window's renderer-only routes, and the conversation view reveals its line.
+
+Screenshots in `.reconcile/shots/M11b/`, looked at: the palette idle, with results, with a hit active and hovered, and on the old host, in both themes, and the window case's revealed conversation.
+
+Not met, found in the screenshots and by reading:
+
+- In light, the marks on the active hit are barely told apart from its navy fill, and the muted role and date text is low in contrast there. Both are M11a's menu look, unchanged here.
+- A screen reader does not hear the active hit in the palette: cmdk names its own active row, not M11a's hits.
+- A hit opened from the palette reveals while the palette's 60 ms close still holds the page `aria-hidden`, so the reveal may not be announced.
+- Closing the palette from search mode shows the command list during its 60 ms fade. Accepted.
+- A session hit shown by another desktop window opens there without its reveal or line, until M10d.
+- In the conversation hit, the title sits at `px-3` and the hit at `px-2`. M11a's markup.
+
+Checks on the final tree:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The whole web project: 265 files, 264 passed, 2,207 tests passed and one failed, the known `ports/forward-link.test.ts`. No web unit test imports a changed module.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass, and the web project gives the same counts and the same failure.
+- The production build in `packages/web/dist` and `packages/cli/dist/public` holds none of `__previewSocketDrop`, `__previewHistoryIndex`, `__previewArchiveEmpty`, `__previewChatReveal`, `puddle-preview-chat-reveal` or "Chat projects fixture", and one file each with "Search past chats", "Past chat messages" and "In messages".
+- `test:preview` whole, headless in WSL, 69 scripts: 64 pass. `ripple-fit`, `ripple-seam`, `ripple-interactions`, `ripple-input` and `workspace-actions` fail with their T1 assertions, all under R4. `chat-states` passed. `perf-popups` ran last, medians: Settings mount 60 ms and settle 101 ms, New agent 32 and 95 ms, Layouts 17 and 103 ms, the host menu 25 and 98 ms.
+- `test:windows:headless` whole, case by case: 24 cases, 23 pass, `huddle-transfer` fails as known under R4.
+
 ## Not tested
 
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.
+- M11b's home and palette search ran the same way, in the UI preview against synthetic replies, headless in WSL. The palette's `search-hits` case used a synthetic desktop bridge, never Electron. No screen reader was used.
 - T1's browser checks ran only headless in WSL. Six `test:preview` scripts and the `huddle-transfer` window case still fail, listed under R4 in the T1 section with their failing assertions.
 - M10b's conversation view and renderer-only routes ran in the UI preview and in a production build of it, in headless Chromium in WSL, with a synthetic desktop bridge. They never ran in Electron, against a running `puddled`, a real transcript or a real host, and the remote state was proved by unit tests only, never in a browser. Nothing in the app links to the view until M10c.
 - M10a's chat reveal ran in the UI preview's development build, and its long tasks also in a production build of the preview, never against a running `puddled`, a real transcript or Electron. A reveal into a session another desktop window shows is lost until M10d.

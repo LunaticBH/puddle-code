@@ -40,6 +40,7 @@ const cases = {
   'browser-components': ['test/dev/browser.mjs', {}],
   'archive-reload': ['test/dev/window-archive-reload.mjs', {}],
   'renderer-routes': ['test/dev/window-renderer-routes.mjs', {}],
+  'search-hits': ['test/dev/window-search-hits.mjs', {}],
   'conversation-transfer': ['test/dev/window-transfer.mjs', { WINDOW_CONVERSATION: '1' }],
   'conversation-refuse-project': [
     'test/dev/window-transfer.mjs',

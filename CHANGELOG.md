@@ -68,6 +68,7 @@ Past releases: see docs/changelogs/.
 - Keep the archive and a past conversation in the desktop window that shows them. Back and Forward ask the desktop shell nothing, and a reload keeps them in the host window and returns a project or pane window to its project. While a project or pane window shows one, moving its content, docking into it or applying a layout is refused with a line asking you to go back to its project first, a notification click for a session it holds returns it to its project and shows that session, and closing a pane window closes it at once, or first returns it to its project to review unsaved files.
 - Search the messages of archived Claude app chats on local and SSH hosts with application 28.79: the archive page's field offers Titles and Messages. Messages shows matches with the words marked, says plainly when the search could not look at everything, opens a match at its message, and Back returns to the same search. Typing waits 250 ms and nothing polls.
 - Search a chat project's messages from its home on local and SSH hosts with application 28.79: from two characters, "In messages" lists matching messages of that project under the title matches, which still show as you type. Arrow keys and Enter open a match at its message, and Escape clears the active match, then the field.
+- Add "Search past chats" to the palette on local and SSH hosts with application 28.79. It searches the messages of every chat and archived chat of the profile in place, the arrow keys, the pointer and Enter open a match at its message, and Escape returns to the command list.
 
 #### Changed
 
@@ -97,6 +98,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
 - Show a command that an account switch, a Resume or any later record cut short as "Stopped" in the chat, and keep its stale call out of the "Running" line and the permission banner.
 - Group identical WebSocket errors into a single notification.
 - Keep an SSH frontend running when its tunnel reconnects and its SSH-attached daemon fails to restart. The reconnect now tries again instead of ending the frontend.
