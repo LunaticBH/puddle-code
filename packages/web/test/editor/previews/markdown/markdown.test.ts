@@ -202,3 +202,155 @@ describe('chatMarkdownToHtml (chat-mode C9)', () => {
     expect(markdownToHtml('![x](https://example.com/a.png)')).toContain('<img');
   });
 });
+
+describe('links to past chats in chat Markdown (memory and history M10c)', () => {
+  const P = '0000000001';
+  const U = '0b5e7c1a-3f2d-4e6a-9b8c-7d6e5f4a3b2c';
+  const V = '1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5';
+  const CHAT = `puddle://chat/${P}/claude-code/ref-1?m=${U}`;
+  const ARCHIVE = `puddle://archive/${P}/${U}`;
+  const links = (text: string) => chatMarkdownToHtml(text, undefined, { links: true });
+  const anchor = (href: string, label = href) => `<a data-puddle-link="${href}">${label}</a>`;
+  /** What markdown-it's own escape gives for text. */
+  const escaped = (text: string) =>
+    text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+  const valid: [string, string, string][] = [
+    [`See ${CHAT}.`, CHAT, `${anchor(CHAT)}.`],
+    [`${ARCHIVE}?m=3.`, `${ARCHIVE}?m=3`, `${anchor(`${ARCHIVE}?m=3`)}.`],
+    [`${ARCHIVE}?m=3: that one`, `${ARCHIVE}?m=3`, `${anchor(`${ARCHIVE}?m=3`)}: that one`],
+    [`(${ARCHIVE})`, ARCHIVE, `(${anchor(ARCHIVE)})`],
+    [`"${ARCHIVE}"`, ARCHIVE, `&quot;${anchor(ARCHIVE)}&quot;`],
+    [`${ARCHIVE}, then`, ARCHIVE, `${anchor(ARCHIVE)}, then`],
+    [`${CHAT.replace(U, V)}?`, CHAT.replace(U, V), `${anchor(CHAT.replace(U, V))}?`],
+    [`${CHAT.replace(U, V)}!`, CHAT.replace(U, V), `${anchor(CHAT.replace(U, V))}!`],
+    [
+      `puddle://chat/${P}/claude-code/notes.com?m=${V}`,
+      `puddle://chat/${P}/claude-code/notes.com?m=${V}`,
+      anchor(`puddle://chat/${P}/claude-code/notes.com?m=${V}`),
+    ],
+    [
+      `puddle://chat/${P}/claude-code/ref_with_under.scores?m=${V}`,
+      `puddle://chat/${P}/claude-code/ref_with_under.scores?m=${V}`,
+      anchor(`puddle://chat/${P}/claude-code/ref_with_under.scores?m=${V}`),
+    ],
+  ];
+
+  const refused = [
+    `${ARCHIVE}%41?m=3`,
+    `${ARCHIVE}#x`,
+    `${ARCHIVE}?m=3&n=1`,
+    `${ARCHIVE}/`,
+    `${ARCHIVE}-`,
+    `${ARCHIVE}?m=0`,
+    `puddle://archive/${P}/${U.toUpperCase()}`,
+    `xpuddle://archive/${P}/${U}`,
+    `a/${ARCHIVE}`,
+    `x_${ARCHIVE}`,
+    `x:${ARCHIVE}`,
+    `PUDDLE://archive/${P}/${U}`,
+    'puddle://00000000-0000-4000-8000-0000000000c1/src/a.ts',
+    `puddle://chat/${P}/claude-code/x%notes.com?m=${V}`,
+    `puddle://chat/${P}/claude-code/x%https://evil.example/a`,
+    `[label](puddle://chat/${P}/claude-code/../x?m=${U})`,
+    `<${ARCHIVE}%41>`,
+  ];
+
+  const everyOutput = () => [
+    ...valid.map(([source]) => links(source)),
+    ...refused.map((source) => links(source)),
+    links(`<${CHAT}>`),
+    links(`[label](${CHAT})`),
+  ];
+
+  it('makes each valid link an anchor with no href, the punctuation outside it', () => {
+    for (const [source, , expected] of valid) {
+      const html = links(source);
+      expect(html, source).toContain(expected);
+      expect(html, source).not.toContain('href=');
+    }
+  });
+
+  it('takes an autolink and a labelled link with the href as the value, never the label', () => {
+    expect(links(`<${CHAT}>`)).toContain(anchor(CHAT));
+    expect(links(`[label](${CHAT})`)).toContain(anchor(CHAT, 'label'));
+    expect(links(`[${ARCHIVE}](${CHAT})`)).toContain(anchor(CHAT, ARCHIVE));
+  });
+
+  it('keeps every refused form as its literal text, with no link of any kind', () => {
+    for (const source of refused) {
+      const html = links(source);
+      expect(html, source).not.toContain('data-puddle-link');
+      expect(html, source).not.toContain('<a ');
+      expect(html, source).toContain(escaped(source));
+    }
+  });
+
+  it('never makes an http link out of a link, nor a puddle href', () => {
+    for (const html of everyOutput()) {
+      expect(html).not.toContain('http://chat');
+      expect(html).not.toContain('href="puddle');
+      expect(html).not.toMatch(/href="[^"]*notes\.com/);
+      expect(html).not.toContain('href="https://evil.example');
+    }
+  });
+
+  it('keeps code spans and fences as code', () => {
+    const span = links(`\`${CHAT}\``);
+    expect(span).toContain(`<code>${CHAT}</code>`);
+    expect(span).not.toContain('data-puddle-link');
+    const fence = links(`\`\`\`\n${CHAT}\n\`\`\``);
+    expect(fence).toContain(`<pre><code>${CHAT}\n</code></pre>`);
+    expect(fence).not.toContain('data-puddle-link');
+  });
+
+  it('links inside bold, once', () => {
+    expect(links(`**${ARCHIVE}**`)).toContain(`<strong>${anchor(ARCHIVE)}</strong>`);
+  });
+
+  it('shows plain text with the label and the link, and an autolink once', () => {
+    for (const render of [
+      (text: string) => chatMarkdownToHtml(text, undefined, { links: false }),
+      (text: string) => chatMarkdownToHtml(text),
+      (text: string) => chatMarkdownToHtml(text, undefined, { plain: true, links: true }),
+    ]) {
+      const labelled = render(`[label](${CHAT})`);
+      expect(labelled).toContain(`label (${CHAT})`);
+      expect(labelled).not.toContain('<a');
+      const auto = render(`<${CHAT}>`);
+      expect(auto).toContain(`<p>${CHAT}</p>`);
+      const bare = render(`See ${CHAT}.`);
+      expect(bare).toContain(`<p>See ${CHAT}.</p>`);
+    }
+  });
+
+  it('shows a label written with an escape once, under plain', () => {
+    const html = chatMarkdownToHtml(
+      `[puddle://chat/${P}/claude\\-code/ref-1?m=${U}](${CHAT})`,
+      undefined,
+      { plain: true },
+    );
+    expect(html).toContain(`<p>${CHAT}</p>`);
+  });
+
+  it('gives no other policy a past-chat link, and leaves the editor as it was', () => {
+    for (const source of [`[x](${CHAT})`, `<${CHAT}>`, `See ${CHAT}.`]) {
+      const terminal = terminalMarkdownToHtml(source);
+      expect(terminal, source).not.toContain('data-puddle-link');
+      expect(terminal, source).not.toContain('<a ');
+      expect(markdownToHtml(source), source).not.toContain('data-puddle-link');
+    }
+    expect(markdownToHtml(`[x](${CHAT})`)).toContain(`<a href="${CHAT}">x</a>`);
+    expect(markdownToHtml(`<${CHAT}>`)).toContain(`<a href="${CHAT}">${CHAT}</a>`);
+    expect(markdownToHtml(`see ${CHAT}`)).toContain(`see ${CHAT}</p>`);
+  });
+
+  it('renders an http link as before, with links on', () => {
+    expect(links('[site](https://example.com/a)')).toContain(
+      '<a href="https://example.com/a">site</a>',
+    );
+    expect(links('See https://example.com/page for more.')).toContain(
+      '<a href="https://example.com/page">https://example.com/page</a>',
+    );
+  });
+});

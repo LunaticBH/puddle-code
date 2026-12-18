@@ -3,6 +3,7 @@ import markdownItFootnote from 'markdown-it-footnote';
 import markdownItGithubAlerts from 'markdown-it-github-alerts';
 import markdownItMark from 'markdown-it-mark';
 import { installGithubStrikethrough } from './github-strikethrough';
+import { installHistoryLinks } from './history-links';
 import { matchMathAt, renderMathHtml, type MathMacros } from './math';
 import { SOURCE_END_LINE_ATTRIBUTE, SOURCE_LINE_ATTRIBUTE } from '../source-anchor-map';
 
@@ -11,6 +12,8 @@ interface MarkdownEnvironment extends Env {
   docId?: string;
   /** Maths and Mermaid stay their source: fences are code, `$` is text. */
   plain?: boolean;
+  /** Links to past chats are anchors Puddle opens (chat only, M10c). `plain` wins. */
+  links?: boolean;
 }
 
 function markdownEnvironment(env: Env | undefined): MarkdownEnvironment {
@@ -47,7 +50,8 @@ function mathIsDisplay(token: Token): boolean {
  * - `terminal`: rich terminal output. No raw HTML, no images, http(s) links
  *   only, and no bare-URL linking (the terminal owns plain URLs).
  * - `chat`: Claude's replies in the chat (chat-mode C9). As `terminal`, but
- *   bare URLs link, since nothing else in the chat finds them.
+ *   bare URLs link, since nothing else in the chat finds them, and links to
+ *   past chats are valid too (memory and history M10c, `history-links.ts`).
  */
 type MarkdownPolicy = 'editor' | 'terminal' | 'chat';
 
@@ -168,6 +172,7 @@ function createMarkdownParser(policy: MarkdownPolicy = 'editor') {
       }
     }
   });
+  if (policy === 'chat') installHistoryLinks(parser);
   return parser;
 }
 
@@ -210,17 +215,20 @@ export function terminalMarkdownToHtml(
  * is written by a model reading untrusted input. `docId` scopes footnote
  * anchors to one message. `plain` keeps maths and Mermaid as their source,
  * for text from an export (the Claude app archive, memory and history M7):
- * nothing in it is typeset or drawn. The caller still sanitises the result.
+ * nothing in it is typeset or drawn. `links` renders links to past chats as
+ * anchors Puddle opens (memory and history M10c), and without it they read as
+ * text. `plain` wins. The caller still sanitises the result.
  */
 export function chatMarkdownToHtml(
   text: string,
   docId?: string,
-  options: { plain?: boolean } = {},
+  options: { plain?: boolean; links?: boolean } = {},
 ): string {
   chatParser ??= createMarkdownParser('chat');
   return chatParser.render(text, {
     mathMacros: {},
     ...(docId ? { docId } : {}),
     ...(options.plain ? { plain: true } : {}),
+    ...(options.links ? { links: true } : {}),
   } satisfies MarkdownEnvironment);
 }
