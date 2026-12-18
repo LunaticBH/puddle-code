@@ -2,6 +2,7 @@
 // Run with the daemon-free preview server already listening on localhost:5174.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -12,7 +13,7 @@ try {
   });
 
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.getByRole('group', { name: 'Workspace controls' }).waitFor();
   const actionTray = page.getByRole('group', { name: 'Workspace controls' });
   assert.equal(

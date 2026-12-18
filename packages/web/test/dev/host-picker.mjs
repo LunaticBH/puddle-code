@@ -1,13 +1,14 @@
 /* global window, document, getComputedStyle */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { renderPrompt } from '../../../desktop/scripts/prompt-assets.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
   const frontend = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await frontend.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await frontend.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(frontend);
   await frontend.getByRole('button', { name: 'Settings', exact: true }).click();
   await frontend
     .getByRole('group', { name: 'Settings sections' })

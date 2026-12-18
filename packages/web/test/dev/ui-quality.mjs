@@ -1,6 +1,7 @@
 /* global document, window, getComputedStyle */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { renderPrompt } from '../../../desktop/scripts/prompt-assets.mjs';
 import { contrastRatio } from '../../scripts/contrast.mjs';
 
@@ -22,7 +23,7 @@ try {
   });
   page.setDefaultTimeout(10000);
   await page.goto(base);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await settings.waitFor();
@@ -219,7 +220,7 @@ try {
   });
   phone.on('pageerror', (error) => errors.push(error.message));
   await phone.goto(base);
-  await phone.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(phone);
   await phone.evaluate(async () => {
     const { mountPhone } = await import('/test/dev/ui-quality-fixture.tsx');
     window.removePhoneCheck = mountPhone();

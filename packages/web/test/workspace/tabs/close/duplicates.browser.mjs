@@ -1,6 +1,7 @@
 /* global DataTransfer, URLSearchParams */
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
+import { closeReleaseNotes } from '../../../dev/release-notes.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -8,7 +9,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   const file = page.locator('[data-path="package.json"]');
   await file.dblclick();
   await page.waitForSelector('.puddle-hidden-diff-controller', { state: 'attached' });

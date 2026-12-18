@@ -1,6 +1,7 @@
 /* global window, document, Element, getComputedStyle, Event */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -23,7 +24,7 @@ try {
     });
   });
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.locator('[data-path="package.json"]').dblclick();
   await page.locator('[data-path="README.md"]').click();
   await page.waitForTimeout(250);

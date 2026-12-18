@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { checkWindowEffects, checkDetachedEffectOwner } from './windows/effects/coordination.mjs';
 import { checkCatalogueLayouts } from './windows/arrangements/catalogue.mjs';
 import { checkArrangementHandshake } from './windows/arrangements/handshake.mjs';
@@ -458,13 +459,9 @@ try {
     .locator(mode === 'session' ? '.xterm' : '[data-editor-surface] .monaco-editor')
     .first()
     .waitFor();
-  const closeNotes = source
-    .locator('[data-release-notes]')
-    .getByRole('button', { name: 'Close', exact: true });
-  // The UI preview answers its release notes with none, so no notes dialogue opens for the
-  // conversation checks to close. The other cases keep the click as they had it.
-  if (conversationCheck === undefined) await closeNotes.click();
-  else await closeNotes.click({ timeout: 2000 }).catch(() => {});
+  // A frontend note opens only when the build's changelog has a Frontend section, decided
+  // by the shared helper. The preview's /api/release-notes answer feeds host notes only.
+  await closeReleaseNotes(source);
   const sourceProfile = await source.evaluate(
     async () => (await import('/src/dev/preview/data.ts')).profile.id,
   );

@@ -1,6 +1,7 @@
 /* global document, window, getComputedStyle, localStorage, DOMMatrix */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -33,7 +34,7 @@ try {
     };
   });
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   const nav = () => page.getByRole('group', { name: 'Navigators', exact: true });
   await nav().getByRole('button', { name: 'Worktrees', exact: true }).click();
   await page.waitForTimeout(220);

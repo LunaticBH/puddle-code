@@ -1,13 +1,14 @@
 /* global document, window, navigator, getComputedStyle, Event */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.locator('[data-path="README.md"]').dblclick();
   await page.locator('[data-path="package.json"]').dblclick();
   await page.locator('.monaco-editor').first().waitFor();
@@ -351,7 +352,7 @@ try {
     };
   });
   await mac.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await mac.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(mac);
   const macHeader = mac.locator('header.host-header');
   assert.equal(await macHeader.evaluate((el) => getComputedStyle(el).paddingLeft), '84px');
   assert.ok(await macHeader.locator('.lucide-server').isVisible());

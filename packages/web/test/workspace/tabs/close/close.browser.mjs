@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
+import { closeReleaseNotes } from '../../../dev/release-notes.mjs';
 
 // Actual workspace, Monaco and dirty dialogue against the daemon-free preview.
 const browser = await chromium.launch();
@@ -16,7 +17,7 @@ try {
     await route.continue();
   });
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   const file = page.locator('[data-path="package.json"]');
   await file.dblclick();
   const close = page.getByRole('button', { name: /Close .*package\.json$/, includeHidden: true });

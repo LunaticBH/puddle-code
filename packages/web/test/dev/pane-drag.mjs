@@ -2,6 +2,7 @@
 // Run against the daemon-free UI preview on localhost:5174.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -17,7 +18,7 @@ try {
   });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.locator('[data-path="README.md"]').dblclick();
   await page.locator('[data-path="package.json"]').dblclick();
   await page.waitForSelector('.monaco-editor');

@@ -2,6 +2,7 @@
 // Ordinary browser layout controls against the daemon-free UI preview.
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
+import { closeReleaseNotes } from '../release-notes.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -9,7 +10,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://127.0.0.1:5186/');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await closeReleaseNotes(page);
   await page.locator('[data-path="package.json"]').dblclick();
   await page.getByRole('button', { name: 'Layouts', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Save layout for' })).toHaveCount(0);

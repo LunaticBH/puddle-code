@@ -3,6 +3,7 @@
 // separate Electron acceptance; this bridge cannot reach or start a daemon.
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -92,8 +93,7 @@ try {
     }, kind);
     await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
     await page.locator('[data-editor-surface] .monaco-editor').waitFor();
-    const closeNotes = page.getByRole('button', { name: 'Close', exact: true });
-    if (await closeNotes.isVisible().catch(() => false)) await closeNotes.click();
+    await closeReleaseNotes(page);
     assert.equal(
       await page.getByRole('group', { name: 'Workspace controls' }).count(),
       kind === 'host' ? 1 : 0,
