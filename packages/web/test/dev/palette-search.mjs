@@ -537,9 +537,50 @@ try {
         document.querySelector('[data-history-hit][data-active]')?.id.endsWith('-hit-3'),
       );
       await names(`${how}, the pointer`);
-      // Nothing of cmdk's rewrites it later.
-      await page.waitForTimeout(500);
-      await names(`${how}, half a second later`);
+      // Nothing of cmdk's rewrites it: an observer records every value the input takes while
+      // cmdk renders again (a character typed and deleted changes its search) and the active hit
+      // moves. No sleep: two frames after the last action settle it.
+      await page.evaluate(() => {
+        const field = document.querySelector('[cmdk-input]');
+        const seen = [];
+        const observer = new MutationObserver(() =>
+          seen.push(field.getAttribute('aria-activedescendant')),
+        );
+        observer.observe(field, { attributes: true, attributeFilter: ['aria-activedescendant'] });
+        window.__activeDescendants = { seen, observer };
+      });
+      await input(page).press('x');
+      await page.waitForFunction(() => document.querySelector('[cmdk-input]').value === 'samplex');
+      await input(page).press('Backspace');
+      await page.waitForFunction(() => document.querySelector('[cmdk-input]').value === 'sample');
+      await hits(page).nth(3).waitFor();
+      // The keys move the active hit away and the pointer brings it back, so the observer has
+      // two writes of ours to record around cmdk's renders.
+      await input(page).press('ArrowUp');
+      await page.waitForFunction(() =>
+        document.querySelector('[data-history-hit][data-active]')?.id.endsWith('-hit-2'),
+      );
+      await page.mouse.move(0, 0);
+      await hits(page).nth(3).hover();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-history-hit][data-active]')?.id.endsWith('-hit-3'),
+      );
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await names(`${how}, after cmdk rendered again`);
+      const seen = await page.evaluate(() => {
+        const { seen, observer } = window.__activeDescendants;
+        observer.disconnect();
+        return seen;
+      });
+      console.log(`${how}: values the input took meanwhile ${JSON.stringify(seen)}`);
+      assert.ok(seen.length >= 2, `${how}: the observer saw both of our writes`);
+      for (const value of seen)
+        assert.ok(
+          value === null || value.includes('-hit-'),
+          `${how}: the input named ${value}, not a hit, while in search mode`,
+        );
       // A query with no match leaves no hit and no active descendant.
       await input(page).press('Backspace');
       await hits(page).first().waitFor({ state: 'detached' });
