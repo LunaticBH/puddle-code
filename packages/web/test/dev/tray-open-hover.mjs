@@ -108,8 +108,16 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+  // Every trigger opened, and every one but More notebook actions was measured under the
+  // pointer: its modal menu turns off pointer events on the page, so it is the one named
+  // exception. A trigger that stops reporting open, or stops matching :hover, fails here
+  // rather than being skipped.
+  assert.equal(rows.length, 10, 'five triggers in each theme');
   for (const row of rows) {
-    if (!row.open || !row.hovered) continue;
+    assert.ok(row.open, `${row.scheme} ${row.label}: the trigger did not report open`);
+    if (row.label !== 'More notebook actions')
+      assert.ok(row.hovered, `${row.scheme} ${row.label}: open but not under the pointer`);
+    if (!row.hovered) continue;
     assert.ok(
       row.ratio >= 4.5,
       `${row.scheme} ${row.label}: open under the pointer at ${row.ratio} to 1, under 4.5`,
