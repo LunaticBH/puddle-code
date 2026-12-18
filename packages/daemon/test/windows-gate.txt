@@ -132,6 +132,7 @@ packages/daemon/test/history/index/db.test.ts
 packages/daemon/test/history/index/lookup.test.ts
 packages/daemon/test/history/index/search.test.ts
 packages/daemon/test/history/read-slots.test.ts
+packages/daemon/test/history/route-file.test.ts
 packages/daemon/test/history/search-service.test.ts
 packages/daemon/test/history/skill-setting.test.ts
 packages/daemon/test/history/special-files.test.ts

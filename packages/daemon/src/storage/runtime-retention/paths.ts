@@ -1,4 +1,5 @@
 import { RUNTIME_LIMITS, runtimeIdentitySchema, runtimeTerminalSchema } from '@puddle/shared';
+import { HISTORY_ROUTE_FILE, HISTORY_ROUTE_TEMPORARY } from '../../history/route-file.js';
 import { SCREEN_LIMITS } from '../../pty/screen/limits.js';
 
 export type RuntimeStorageCategory =
@@ -17,6 +18,7 @@ const metadata = new Set([
   'supervisor.json',
   'release-retirement.json',
   'runtime.plist',
+  HISTORY_ROUTE_FILE,
 ]);
 const temporary =
   /\.(?:[a-f0-9]{64}|[a-f0-9-]{36})\.tmp$|\.tmp-[1-9][0-9]*(?:-[0-9]+)?$|\.retention-[a-f0-9-]{36}$/;
@@ -32,7 +34,12 @@ export function runtimeStorageCategory(
   }
   const parts = relative.split('/');
   const [root, stream, name] = parts;
-  if (!directory && ['.journal-0.tmp', '.native-turns-0.tmp', '.state-0.tmp'].includes(relative))
+  if (
+    !directory &&
+    ['.journal-0.tmp', '.native-turns-0.tmp', '.state-0.tmp', HISTORY_ROUTE_TEMPORARY].includes(
+      relative,
+    )
+  )
     return 'temporary';
   const slot = /^\.checkpoint-(0|[1-9][0-9]{0,2})\.tmp$/.exec(stream ?? '');
   if (

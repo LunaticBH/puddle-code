@@ -286,3 +286,17 @@ it('accounts only the fixed bounded runtime persistence slot names as temporary'
   ])
     expect(runtimeStorageCategory(path, false)).toBe('unknown');
 });
+
+it('accounts the history route file as metadata and only its fixed temporary name as temporary', () => {
+  expect(runtimeStorageCategory('history-route.json', false)).toBe('metadata');
+  expect(runtimeStorageCategory('history-route.json.tmp', false)).toBe('temporary');
+  for (const path of [
+    'history-route.json',
+    'history-route.json.tmp',
+    'history-route.json.tmp2',
+    'history-route.json.tmp-x',
+  ])
+    expect(runtimeStorageCategory(path, true)).toBe('unknown');
+  for (const path of ['helpers/history-route.json.tmp', 'history-route.json.tmp2'])
+    expect(runtimeStorageCategory(path, false)).not.toBe('temporary');
+});
