@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { revealTasks } from './chat-reveal-tasks.mjs';
 
 // The chat reveal (memory and history M10a): router state that opens a session's chat at one
@@ -55,6 +56,7 @@ async function open({
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(new URL(at, base).href);
+  await closeReleaseNotes(page);
   if (wait) await ready(page, CHAT);
   return { context, page, errors };
 }

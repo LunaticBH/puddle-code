@@ -1,6 +1,7 @@
 /* global document, window, navigator, Event, KeyboardEvent, getComputedStyle, performance, requestAnimationFrame */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 const browser = await chromium.launch({ headless: true });
 try {
   for (const platform of ['MacIntel', 'Win32']) {
@@ -25,6 +26,7 @@ try {
       await page.locator('[data-path="package.json"]').waitFor();
     };
     await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
+    await closeReleaseNotes(page);
     await workspace();
     await page.locator('[data-path="package.json"]').dblclick();
     await page.locator('.monaco-editor textarea').first().focus();

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // Window focus (roadmap responsiveness L4, section 4: "Return of focus to the window, nothing
 // open: no request unless its query asked for it by name"). Opens the workspace in the UI-only
@@ -105,6 +106,7 @@ async function measure(scheme) {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(new URL('project/0000000002', base).href);
+  await closeReleaseNotes(page);
   await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
   await page.evaluate(() => {
     window.__focusEvents = 0;

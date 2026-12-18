@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { atHome, conversationPushTasks } from './past-chats-conversation-tasks.mjs';
 
 // The conversation view's long tasks in a production build (memory and history M10b). The brief
@@ -60,6 +61,7 @@ try {
   page.setDefaultTimeout(15000);
   // Warm: the view opens once, then Back returns home.
   await page.goto(`http://127.0.0.1:${PORT}/`);
+  await closeReleaseNotes(page);
   await page.waitForFunction(atHome);
   await page.waitForFunction(() => typeof window.__previewConversation === 'function');
   await conversationPushTasks(page);

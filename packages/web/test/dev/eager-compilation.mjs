@@ -1,6 +1,7 @@
 /* global window */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -8,6 +9,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
+  await closeReleaseNotes(page);
   const mount = (failed = false) =>
     page.evaluate(async (failed) => {
       const { mountEagerCompilation } = await import('/test/dev/eager-compilation-fixture.tsx');

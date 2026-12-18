@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage();
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
+  await closeReleaseNotes(page);
   const result = await page.evaluate(async () => {
     const { monaco } = await import('/src/features/editor/monaco/monaco-setup.ts');
     const { editorLanguages, languageForPath } =

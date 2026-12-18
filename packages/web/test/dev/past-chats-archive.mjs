@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // The Claude app archive's views in the UI preview (memory and history M7, protocol 28.78),
 // against the synthetic fixtures of src/dev/preview/past-chats.ts. In light and dark, at
@@ -43,8 +44,12 @@ async function open(viewport, scheme) {
     if (url.protocol.startsWith('http') && url.host !== local) outside.push(request.url());
   });
   page.setDefaultTimeout(15000);
+  // The note opens on the context's first load only, then counts as seen.
+  let first = true;
   const go = async (path) => {
     await page.goto(new URL(path, base).href);
+    if (first) await closeReleaseNotes(page);
+    first = false;
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
   };
   return { context, page, errors, outside, go };

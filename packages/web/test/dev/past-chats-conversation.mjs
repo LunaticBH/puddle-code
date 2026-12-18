@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { atHome, conversationPushTasks } from './past-chats-conversation-tasks.mjs';
 
 // The read-only conversation view (memory and history M10b, protocol 28.80) in the UI preview,
@@ -63,6 +64,7 @@ async function open({
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(new URL(at, base).href);
+  await closeReleaseNotes(page);
   await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
   if (wait) await ready(page);
   return { context, page, errors };

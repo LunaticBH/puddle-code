@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // Renderer-only routes in desktop windows (memory and history M10b): the archive and a read-only
 // past conversation are never sent to the shell. Pushed in any window they open there; Back and
@@ -157,6 +158,7 @@ try {
   {
     const { context, page, errors } = await open('host');
     await page.goto(new URL('/', base).href);
+    await closeReleaseNotes(page);
     await hook(page);
     await conversation(page);
     await quiet(page, 'host push');
@@ -190,6 +192,7 @@ try {
   {
     const { context, page, errors } = await open('project');
     await page.goto(new URL(`/project/${PROJECT}`, base).href);
+    await closeReleaseNotes(page);
     await workspace(page);
     await hook(page);
     await push(page, '/archive');
@@ -231,6 +234,7 @@ try {
   {
     const { context, page, errors } = await open('pane');
     await page.goto(new URL(`/project/${PROJECT}`, base).href);
+    await closeReleaseNotes(page);
     await hook(page);
     await conversation(page);
     assert.equal(path(page), CONVERSATION);

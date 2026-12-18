@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // Dialogs that open at once (roadmap responsiveness L5, section 4). Each dialog here waits on a
 // read, which the check holds unanswered. It proves the dialog's node and title are in the page
@@ -123,6 +124,7 @@ async function newAgent(scheme) {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(new URL('project/0000000002', base).href);
+  await closeReleaseNotes(page);
   const trigger = page.getByRole('button', { name: 'New agent', exact: true }).first();
   await trigger.waitFor().catch(async (error) => {
     if (shots)
@@ -536,6 +538,7 @@ async function importChats(scheme) {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(10000);
   await page.goto(new URL('archive', base).href);
+  await closeReleaseNotes(page);
   await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
   const trigger = page
     .locator('[data-archive-page]')

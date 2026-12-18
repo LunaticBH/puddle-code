@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // Shut down (roadmap shutdown.md P1d) in the UI-only preview, with synthetic sessions: a working
 // agent, an idle agent, a terminal with an agent hint, an armed huddle, a plain terminal and
@@ -46,6 +47,7 @@ async function open(scenario, options = {}, delay = 1500) {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(new URL('project/0000000002', base).href);
+  await closeReleaseNotes(page);
   await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
   await page.waitForTimeout(1500);
   return { context, page, errors };

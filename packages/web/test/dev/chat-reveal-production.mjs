@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { revealTasks } from './chat-reveal-tasks.mjs';
 
 // The chat reveal's long tasks in a production build (memory and history M10a review). The brief
@@ -63,6 +64,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.goto(`http://127.0.0.1:${PORT}${sessionPath}`);
+  await closeReleaseNotes(page);
   const pane = page.locator(`[data-chat-pane="${CHAT}"]`);
   await page.locator(`[data-chat-pane="${CHAT}"][data-chat-status="ready"]`).waitFor();
   await page.waitForFunction(() => typeof window.__previewChatReveal === 'function');

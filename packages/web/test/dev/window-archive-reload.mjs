@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // A desktop host window reloaded on the Claude app archive stays there (memory and history
 // M7). The shell's route schema does not know /archive, so the renderer must not ask it: a
@@ -54,6 +55,8 @@ try {
 
   for (const path of ['archive', `archive/${chat}`]) {
     await page.goto(new URL(path, base).href);
+    // The note opens on the context's first load only, then counts as seen.
+    if (path === 'archive') await closeReleaseNotes(page);
     const marker = path === 'archive' ? '[data-archive-page]' : `[data-archive-chat="${chat}"]`;
     const check = async (when) => {
       await page
