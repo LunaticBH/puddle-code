@@ -133,6 +133,32 @@ it('never creates a missing runtimes or runtime folder', async () => {
   expect(existsSync(join(bare, 'runtimes', id))).toBe(false);
 });
 
+it('checks the home itself before each write and refuses a home reached through a link', async () => {
+  const f = runtimeHome();
+  const { symlinkSync } = await import('node:fs');
+  const linked = join(home(), 'linked-home');
+  // A junction on Windows needs no privilege; a symbolic link elsewhere.
+  symlinkSync(f.home, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  expect(await writeHistoryRoute(linked, f.id, route(), current)).toBe('failed');
+  expect(existsSync(f.target)).toBe(false);
+  expect(existsSync(join(f.folder, HISTORY_ROUTE_TEMPORARY))).toBe(false);
+});
+
+it.skipIf(process.platform === 'win32')(
+  // Windows has no mode bits to widen: privatePath checks links and types there,
+  // and the case above covers the home's link check.
+  'refuses a home whose mode was widened after start',
+  async () => {
+    const f = runtimeHome();
+    const { chmodSync } = await import('node:fs');
+    chmodSync(f.home, 0o755);
+    expect(await writeHistoryRoute(f.home, f.id, route(), current)).toBe('failed');
+    expect(existsSync(f.target)).toBe(false);
+    chmodSync(f.home, 0o700);
+    expect(await writeHistoryRoute(f.home, f.id, route(), current)).toBe('written');
+  },
+);
+
 it('refuses a route that does not match its schema and an invalid runtime id', async () => {
   const f = runtimeHome();
   const bad = { ...route(), token: 'ph_short' };

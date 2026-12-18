@@ -69,6 +69,9 @@ export async function writeHistoryRoute(
     if (!historyRouteSchema.safeParse(route).success) return 'failed';
     content = `${JSON.stringify(route)}\n`;
     if (Buffer.byteLength(content) > HISTORY_ROUTE_MAX_BYTES) return 'failed';
+    // The home and both folders below it, each a private folder and never a
+    // link, checked before every write (SPEC §2).
+    privatePath(home, true);
     privatePath(join(home, 'runtimes'), true);
     privatePath(dirname(target), true);
   } catch {
