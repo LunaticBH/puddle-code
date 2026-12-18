@@ -1198,6 +1198,15 @@ Browser cases, headless in WSL (Chromium) through `test:windows:headless` with a
 
 Screenshots looked at, in `.reconcile/shots/M10d/`, 1440 px, light and dark: `m10d-revealed-project-window` (the project window's chat with "Sample question 5" under the static reveal fill) and `m10d-not-carried-host` (the host's dashboard with the `notCarried` toast at the bottom right). In the dark host picture the dashboard cards are pale with faint titles, a frame of the preview's own dashboard that M10d does not change.
 
+Gates, on `2adc50d3`:
+
+- Windows 11 x64 and Linux (WSL Ubuntu 24.04): `pnpm typecheck`, `pnpm lint` and `pnpm build` pass (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4). Neither production build holds `__previewChatReveal`, `puddle-preview-chat-reveal`, `PreviewNavigation` or `puddle-preview-chat-links`, and each holds the `notCarried` line.
+- The whole web unit project on both: 273 files, 2,297 tests pass, and only the known `ports/forward-link.test.ts` fails.
+- The shared project: 84 files and 715 tests pass on Windows. Shared and desktop together on Linux: 114 files and 880 tests pass. The desktop project on Windows: 181 pass and 32 fail in `ssh-askpass.test.ts`, `ssh-reconnect.test.ts` and `windows/lifecycle/window-lifecycle.test.ts`, the same 32 with M10d's changes reverted. Outside the web package only the native desktop checks import a changed web module, and those are not run here.
+- `test:preview`, 71 scripts in nine calls with `perf-popups` last: 67 pass. `ripple-fit`, `ripple-interactions`, `ripple-input` and `workspace-actions` fail as in T2's table, and the intermittent `ripple-seam` passed. `perf-dialogs` failed once with the import dialog mounting in 107 ms against its 100 ms budget, then passed alone at 95 and 83 ms.
+- `test:windows:headless`, all 30 cases in eight calls with the Chromium preload in `NODE_OPTIONS`: 29 pass and `huddle-transfer` fails as in T2's table (`windows/huddle/transfer.mjs` line 58).
+- `perf-popups` last, medians (mount and settle, ms): Settings 60 and 104, New agent 30 and 94, Layouts 16 and 97, host menu 24 and 101.
+
 ## Not tested
 
 - M10d's reveal across windows ran headless in WSL with a synthetic desktop bridge, never in Electron. Not verified: the real Electron IPC between renderers and main, main's `pendingProjectCommands` for a window still loading, raising a native window that shows the session, and an older renderer meeting a newer one (the schema strips `reveal`, shown by unit tests only).
