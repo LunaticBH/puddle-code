@@ -32,7 +32,16 @@ export class DestinationTransfer {
       suspend(active: boolean): void;
       staging(id?: string): void;
       route(): string;
-      navigate(route: string): void;
+      /**
+       * `staged` is true for the stage of a planned transfer, whose navigation may
+       * take a chat reveal this window holds for the restore (memory and history M10d).
+       */
+      navigate(route: string, staged?: boolean): void;
+      /**
+       * The committed destination route, once its workspace has adopted the
+       * commit and takes edits again (memory and history M10d).
+       */
+      adopted?(route: string): void;
     },
   ) {}
 
@@ -86,7 +95,7 @@ export class DestinationTransfer {
     pending.owner.stage(staged);
     pending.staged = staged;
     this.environment.staging(pending.id);
-    this.environment.navigate(pending.destinationRoute);
+    this.environment.navigate(pending.destinationRoute, true);
     this.environment.suspend(false);
   }
 
@@ -155,6 +164,7 @@ export class DestinationTransfer {
     this.pending = null;
     this.environment.staging();
     this.environment.fence(false);
+    this.environment.adopted?.(pending.destinationRoute);
     if (late) await pending.owner.flush();
     return true;
   }

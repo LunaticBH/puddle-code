@@ -59,6 +59,54 @@ const cases = {
     'test/dev/window-transfer.mjs',
     { WINDOW_TRANSFER_KIND: 'session', WINDOW_CONVERSATION: 'notification' },
   ],
+  'chat-reveal': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'flag',
+      WINDOW_CHAT_REVEAL_CASE: 'open',
+    },
+  ],
+  'chat-reveal-old-shell': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'none',
+      WINDOW_CHAT_REVEAL_CASE: 'open',
+    },
+  ],
+  'chat-reveal-restore': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'flag',
+      WINDOW_CHAT_REVEAL_CASE: 'restore',
+    },
+  ],
+  'chat-reveal-restore-old-shell': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'none',
+      WINDOW_CHAT_REVEAL_CASE: 'restore',
+    },
+  ],
+  'chat-reveal-forwarded': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'flag',
+      WINDOW_CHAT_REVEAL_CASE: 'forwarded',
+    },
+  ],
+  'chat-reveal-failed': [
+    'test/dev/window-transfer.mjs',
+    {
+      WINDOW_TRANSFER_KIND: 'project',
+      WINDOW_CHAT_REVEAL: 'none',
+      WINDOW_CHAT_REVEAL_CASE: 'failed',
+    },
+  ],
 };
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : Object.keys(cases);

@@ -12,6 +12,12 @@ export const CHAT_REVEAL_LINES = Object.freeze({
   shown: 'Showing the requested message.',
   /** A toast only: the session opens as a terminal. */
   terminal: 'This chat can only be shown as a terminal here, so it did not open at that message.',
+  /**
+   * A toast only, in the source window: another desktop window handles the
+   * session and this shell cannot pass the reveal on (memory and history M10d).
+   */
+  notCarried:
+    'The other window did not jump to the message, because this desktop app cannot pass it on. Update the desktop app to jump.',
 });
 
 /** The lines a pane shows in its Latest band, by the value of `data-chat-reveal-line`. */

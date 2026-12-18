@@ -53,6 +53,7 @@ async function setup() {
     staging: vi.fn(),
     route: () => '/project/0000000001/session/00000000-0000-4000-8000-000000000001',
     navigate: vi.fn(),
+    adopted: vi.fn(),
   };
   const destination = new DestinationTransfer(environment);
   const plan: Extract<DesktopWindowTransferCommand, { kind: 'plan-pane' }> = {
@@ -103,7 +104,10 @@ it('keeps existing content until preparation, remounts staged models, and adopts
   ).toBe(true);
   expect(f.owner.locked()).toBe(false);
   expect(f.environment.fence).toHaveBeenLastCalledWith(false);
-  expect(f.environment.navigate).toHaveBeenLastCalledWith(`/project/${projectId}`);
+  // A stage navigates as staged, so it may take a held chat reveal (memory and history M10d).
+  expect(f.environment.navigate).toHaveBeenLastCalledWith(`/project/${projectId}`, true);
+  // Told once the commit is adopted, so a held chat reveal opens in a settled workspace.
+  expect(f.environment.adopted).toHaveBeenCalledExactlyOnceWith(`/project/${projectId}`);
 });
 
 it('rolls a staged destination back without retiring its existing window or keeping imported drafts', async () => {
@@ -117,6 +121,9 @@ it('rolls a staged destination back without retiring its existing window or keep
   expect(f.content.capture().buffers).toEqual([]);
   expect(f.owner.locked()).toBe(false);
   expect(f.environment.navigate).toHaveBeenLastCalledWith(f.environment.route());
+  // A cancel restores the earlier route alone: it never takes a reveal.
+  expect(f.environment.navigate.mock.lastCall).toEqual([f.environment.route()]);
+  expect(f.environment.adopted).not.toHaveBeenCalled();
   expect(f.environment.suspend).toHaveBeenLastCalledWith(false);
 });
 
@@ -126,11 +133,13 @@ it('stages a returned project through the same controller and retains its reques
   const planned = (await f.destination.command({ ...f.plan, kind: 'plan-project', route }))!;
   f.present(planned);
   await f.destination.command(f.stage);
-  expect(f.environment.navigate).toHaveBeenLastCalledWith(route);
+  expect(f.environment.navigate).toHaveBeenLastCalledWith(route, true);
   expect(f.content.capture().buffers).toEqual([draft('incoming')]);
   expect(f.owner.locked()).toBe(true);
+  expect(f.environment.adopted).not.toHaveBeenCalled();
   await f.destination.committed('move', { ...planned, revision: planned.revision + 1 });
   expect(f.owner.locked()).toBe(false);
+  expect(f.environment.adopted).toHaveBeenCalledExactlyOnceWith(route);
 });
 
 it('rejects dirty conflicts and leaves the destination editable with its own text', async () => {

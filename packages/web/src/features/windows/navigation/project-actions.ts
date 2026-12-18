@@ -7,16 +7,16 @@ import { desktopWindowContext, suspendDesktopContent } from '../window-context';
 import { transferProject, transferProjectToHost } from '../transfers/pane-transfer';
 import { fenceWindowInteraction } from '../lifecycle/interaction-fence';
 import { currentProfileId, profileStore } from '../../profile/profile-store';
+import { projectRouteState } from './route-state';
 
-/** Native navigation uses the same notification activation marker as ordinary links. */
-export function navigateProjectRoute(route: string): void {
-  const session = /\/session\/([^/]+)$/.exec(route)?.[1];
+/**
+ * Native navigation uses the same notification activation marker as ordinary
+ * links. A chat reveal another window sent with `navigate-project` becomes
+ * M10a's router state here (memory and history M10d).
+ */
+export function navigateProjectRoute(route: string, reveal?: { cursor: string }): void {
   window.history.replaceState(
-    {
-      ...window.history.state,
-      key: crypto.randomUUID(),
-      usr: session ? { notificationSession: session } : null,
-    },
+    projectRouteState(window.history.state, route, crypto.randomUUID(), reveal),
     '',
     route,
   );
@@ -57,7 +57,7 @@ export async function handleProjectCommand(command: DesktopProjectCommand): Prom
     throw new Error('This window belongs to another profile');
   if (identity.kind === 'host' && currentProfileId() !== command.profileId)
     profileStore.set(command.profileId);
-  if (command.kind === 'navigate-project') navigateProjectRoute(command.route);
+  if (command.kind === 'navigate-project') navigateProjectRoute(command.route, command.reveal);
   else await openProjectWindow(command.profileId, command.projectId);
 }
 

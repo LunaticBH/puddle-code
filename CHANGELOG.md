@@ -71,6 +71,7 @@ Past releases: see docs/changelogs/.
 - Add "Search past chats" to the palette on local and SSH hosts with application 28.79. It searches the messages of every chat and archived chat of the profile in place, the arrow keys, the pointer and Enter open a match at its message, and Escape returns to the command list.
 - Open links to past chats that Claude writes in a chat, on local and SSH hosts with application 28.80. A `puddle://chat/…` or `puddle://archive/…` link in a reply, thinking block or compaction summary opens that chat at the message, or the archived chat at its message, on a click or Enter. Puddle asks the host once per click and says under the reply when it is looking, busy, cannot read the chat, cannot find the message or could not look the link up, and never asks again by itself. Text that is not exactly a valid link stays text, and archived Claude app chats never link.
 - Add Copy link to the read-only conversation view, which copies a link to the message you are reading, or says why there is none to copy.
+- Open a chat at its message when another desktop window shows that session (application 28.81): a search match or link opens the message in that window, including a project returned to this window. A desktop app too old to pass the message on still opens the session there, and this window says "The other window did not jump to the message, because this desktop app cannot pass it on. Update the desktop app to jump."
 
 #### Changed
 

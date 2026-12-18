@@ -23,6 +23,7 @@ import {
   checkConversationRefuseProject,
   checkConversationTransfer,
 } from './windows/conversation/checks.mjs';
+import { checkChatReveal } from './windows/chat-reveal.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), 'puddle-live-window-'));
@@ -66,6 +67,16 @@ assert.ok(
   ),
 );
 const reviewedPanes = new Set();
+// WINDOW_CHAT_REVEAL (memory and history M10d): `flag` stubs the shell's `windows.chatReveal`,
+// `none` leaves it out. WINDOW_CHAT_REVEAL_CASE picks `open`, `restore`, `forwarded` or
+// `failed`. Both need the project kind, and every page runs M10a's reveal scenario.
+const chatReveal = process.env.WINDOW_CHAT_REVEAL;
+const chatRevealCase = process.env.WINDOW_CHAT_REVEAL_CASE;
+assert.ok([undefined, 'flag', 'none'].includes(chatReveal));
+assert.equal(chatRevealCase !== undefined, chatReveal !== undefined);
+/** Every project route request main receives, and each answer once it settles. */
+const routeRequests = [];
+const routeAnswers = [];
 assert.ok(['pane', 'file', 'session', 'project'].includes(mode));
 let focused = 0;
 const state = new DesktopWindowState(join(directory, 'windows.json'));
@@ -270,6 +281,19 @@ async function openPage(record) {
       reviewedPanes.add(id);
       return;
     }
+    if (method === 'project-route') {
+      routeRequests.push(request);
+      return projects.route(id, request).then(
+        (handled) => {
+          routeAnswers.push({ request, handled });
+          return handled;
+        },
+        (error) => {
+          routeAnswers.push({ request, error: error.message });
+          throw error;
+        },
+      );
+    }
     if (method.startsWith('project-'))
       return projects[method.slice('project-'.length)](id, request);
     if (method === 'reply') {
@@ -310,7 +334,8 @@ async function openPage(record) {
     return coordinator[method](id, request);
   });
   await page.addInitScript(
-    ({ mode, effectsCheck, huddles }) => {
+    ({ mode, effectsCheck, huddles, chatRevealScenario, chatRevealFlag }) => {
+      if (chatRevealScenario) window.sessionStorage.setItem('puddle-preview-chat-reveal', '1');
       window.notificationDeliveries = [];
       window.notificationSounds = 0;
       const Audio = window.AudioContext;
@@ -347,6 +372,7 @@ async function openPage(record) {
         windows: {
           version: 1,
           ...(huddles ? { huddles: true } : {}),
+          ...(chatRevealFlag ? { chatReveal: true } : {}),
           effects: {
             status: () => window.windowRequest('effects-status'),
             claimNotification: (request) => window.windowRequest('effects-claim', request),
@@ -447,7 +473,13 @@ async function openPage(record) {
         },
       };
     },
-    { mode, effectsCheck: process.env.WINDOW_EFFECTS === '1', huddles: !!huddleBackend },
+    {
+      mode,
+      effectsCheck: process.env.WINDOW_EFFECTS === '1',
+      huddles: !!huddleBackend,
+      chatRevealScenario: chatReveal !== undefined,
+      chatRevealFlag: chatReveal === 'flag',
+    },
   );
   await page.goto(new URL(record.route ?? '/', preview).href);
 }
@@ -597,7 +629,26 @@ try {
     await expect.poll(() => focused).toBe(1);
     assert.equal(records.size, 2);
   }
-  if (conversationCheck !== undefined) {
+  if (chatReveal !== undefined) {
+    assert.equal(mode, 'project');
+    await checkChatReveal({
+      kind: chatRevealCase,
+      flag: chatReveal === 'flag',
+      source,
+      target,
+      targetId: destination.window.id,
+      profileId: profile,
+      state,
+      commands,
+      coordinator,
+      routeRequests,
+      routeAnswers,
+      closePage,
+    });
+    // The restore cases close the project window, so no later step of the project flow follows.
+    assert.deepEqual(errors, []);
+    console.log(`Chat reveal across windows: ${chatRevealCase}, shell ${chatReveal}.`);
+  } else if (conversationCheck !== undefined) {
     const options = {
       state,
       commands,

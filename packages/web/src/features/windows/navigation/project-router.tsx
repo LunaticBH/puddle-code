@@ -1,12 +1,21 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPath, UNSAFE_NavigationContext, useLocation } from 'react-router';
+import { toast } from 'sonner';
 import { desktopWindowRouteSchema } from '@puddle/shared';
 import { desktopBridge } from '../../../lib/desktop';
 import { toastError } from '../../../lib/transport/errors';
+import { CHAT_REVEAL_LINES } from '../../chat/reveal/messages';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { desktopWindowContext } from '../window-context';
 import { navigateProjectRoute } from './project-actions';
 import { ApprovedRoutes, rendererOnlyRoute } from './renderer-routes';
+import { revealAfterRoute, routeReveal, routeRequest } from './reveal-route';
+import {
+  clearRestoreReveal,
+  holdRestoreReveal,
+  releaseRestoreReveal,
+  type RestoreReveal,
+} from './restore-reveal';
 
 /**
  * The renderer-only routes pushed in this renderer, for its whole life
@@ -17,6 +26,32 @@ import { ApprovedRoutes, rendererOnlyRoute } from './renderer-routes';
  * window to its project quietly, as M7 decided for the archive.
  */
 const pushedRoutes = new ApprovedRoutes();
+
+/** Whether the shell forwards a project route's chat reveal (memory and history M10d). */
+const chatRevealFlag = () => desktopBridge()?.windows?.chatReveal === true;
+
+/**
+ * Once main has answered a route that carried a chat reveal: releases this
+ * call's restore slot and, when another window handles the route and this
+ * shell cannot pass the reveal on, says so in this window. A reveal the
+ * restore took here, or one a newer routing intent replaced, says nothing.
+ */
+function settleReveal(
+  held: RestoreReveal | null,
+  reveal: boolean,
+  handled: boolean,
+  flag: boolean,
+): void {
+  if (held) releaseRestoreReveal(held);
+  const after = revealAfterRoute({
+    reveal,
+    handled,
+    flag,
+    carried: held?.carried ?? false,
+    superseded: held?.superseded ?? false,
+  });
+  if (after === 'dropped') toast(CHAT_REVEAL_LINES.notCarried);
+}
 
 /** One routing boundary covers links, palette actions, notifications and history visits. */
 export function ProjectWindowRouter({ children }: { children: ReactNode }) {
@@ -42,9 +77,26 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
     const intercept =
       (method: 'push' | 'replace'): typeof navigation.navigator.push =>
       (...args) => {
-        const [to] = args;
+        const [to, state] = args;
         const path =
           (typeof to === 'string' ? to : createPath(to)).split(/[?#]/)[0] || location.pathname;
+        // A replace to the path already shown is a view clearing its own
+        // router state, not a routing intent, so it leaves the restore slot
+        // alone. Every other push or replace replaces or clears it.
+        const own = method === 'replace' && path === location.pathname;
+        const reveal = desktopWindowRouteSchema.safeParse(path).success
+          ? routeReveal(path, state)
+          : null;
+        const held = reveal
+          ? holdRestoreReveal({
+              profileId,
+              route: path,
+              ...reveal,
+              carried: false,
+              superseded: false,
+            })
+          : null;
+        if (!reveal && !own) clearRestoreReveal();
         if (rendererOnlyRoute(path)) {
           const pushed = `${profileId}:${path}`;
           pushedRoutes.add(pushed);
@@ -61,14 +113,21 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
           return;
         }
         const request = ++intent.current;
+        const flag = chatRevealFlag();
         void bridge
-          .route({ profileId, route: path })
+          .route(routeRequest(profileId, path, reveal, flag))
           .then((handled) => {
+            // This describes this push, whatever came after it.
+            settleReveal(held, reveal !== null, handled, flag);
             if (request !== intent.current || handled) return;
             approved.current = `${profileId}:${path}`;
             navigation.navigator[method](...args);
           })
-          .catch(toastError);
+          .catch((error: unknown) => {
+            // A failed route keeps the router's error, with main's reason.
+            if (held) releaseRestoreReveal(held);
+            toastError(error);
+          });
       };
     return {
       ...navigation,
@@ -98,9 +157,21 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
       }
       return;
     }
+    // An unmediated visit or a `navigate-project` from another window may
+    // carry a reveal M10a has not consumed yet. Holding it lets the restore
+    // this route may start take it (memory and history M10d).
+    const route = location.pathname;
+    const reveal = routeReveal(route, location.state);
+    const flag = chatRevealFlag();
+    const held = reveal
+      ? holdRestoreReveal({ profileId, route, ...reveal, carried: false, superseded: false })
+      : null;
+    if (!reveal) clearRestoreReveal();
     void bridge
-      .route({ profileId, route: location.pathname })
+      .route(routeRequest(profileId, route, reveal, flag))
       .then((handled) => {
+        // Before `active`: a restore unmounts this router before main answers.
+        settleReveal(held, reveal !== null, handled, flag);
         if (!active) return;
         if (handled) fallback();
         else {
@@ -109,6 +180,7 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
         }
       })
       .catch((error: unknown) => {
+        if (held) releaseRestoreReveal(held);
         if (active) {
           toastError(error);
           fallback();

@@ -21,6 +21,8 @@ import { registerPaneCloseAway } from './lifecycle/pane-close';
 import { currentProfileId } from '../profile/profile-store';
 import { DestinationTransfer } from './transfers/destination-transfer';
 import { projectReturnRoute } from './navigation/renderer-routes';
+import { takeRestoreReveal } from './navigation/restore-reveal';
+import { projectRouteState } from './navigation/route-state';
 import { ArrangementParticipant } from './arrangements/participant';
 import {
   transferDock,
@@ -55,6 +57,11 @@ export const arrangementParticipant = new ArrangementParticipant({
   route: () => window.location.pathname,
   navigate: (route) => window.history.replaceState(null, '', route),
 });
+/**
+ * A chat reveal the stage of a restore took, until the commit is adopted.
+ * One renderer-local value, never written to disk (memory and history M10d).
+ */
+let stagedReveal: { route: string; cursor: string } | null = null;
 export const destinationTransfer = new DestinationTransfer({
   activeProfile: currentProfileId,
   owner: loadOwner,
@@ -69,7 +76,29 @@ export const destinationTransfer = new DestinationTransfer({
     }
   },
   route: () => window.location.pathname,
-  navigate: (route) => window.history.replaceState(null, '', route),
+  navigate: (route, staged) => {
+    // The stage of a returned project's restore takes the chat reveal this
+    // window held for that route (memory and history M10d). A staging
+    // workspace shows exactly its capture and drops tab changes, so the
+    // reveal waits in memory for the commit. A cancel drops it.
+    const reveal = staged ? takeRestoreReveal(currentProfileId(), route) : null;
+    stagedReveal = reveal ? { route, cursor: reveal.cursor } : null;
+    window.history.replaceState(null, '', route);
+  },
+  adopted: (route) => {
+    const reveal = stagedReveal;
+    stagedReveal = null;
+    if (!reveal || reveal.route !== route || window.location.pathname !== route) return;
+    // As a `navigate-project` writes it: the session, the reveal and a fresh key.
+    window.history.replaceState(
+      projectRouteState(window.history.state, route, crypto.randomUUID(), {
+        cursor: reveal.cursor,
+      }),
+      '',
+      route,
+    );
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  },
 });
 
 /**
