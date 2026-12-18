@@ -6,17 +6,17 @@ import { toastError } from '../../../lib/transport/errors';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { desktopWindowContext } from '../window-context';
 import { navigateProjectRoute } from './project-actions';
+import { ApprovedRoutes, rendererOnlyRoute } from './renderer-routes';
 
 /**
- * The Claude app archive's routes (memory and history M7). They belong to the
- * host window and live in this renderer alone: a desktop shell's route schema
- * does not know them, so they are never sent to it. A reload keeps them, and
- * a project or pane window that somehow reaches one returns to its project
- * quietly. Carrying them across a restart would need a new persistence
- * format, which the archive does not add: a restarted window opens the
- * dashboard.
+ * The renderer-only routes pushed in this renderer, for its whole life
+ * (memory and history M10b). The router never sends a renderer-only route to
+ * the bridge: pushed in any window, one opens there, and Back or Forward to
+ * one pushed here renders with no ask. A reload, or a history entry from
+ * before one, keeps it in the host window and returns a project or pane
+ * window to its project quietly, as M7 decided for the archive.
  */
-const ARCHIVE_ROUTE = /^\/archive(?:\/[0-9a-f-]{36})?$/;
+const pushedRoutes = new ApprovedRoutes();
 
 /** One routing boundary covers links, palette actions, notifications and history visits. */
 export function ProjectWindowRouter({ children }: { children: ReactNode }) {
@@ -45,6 +45,17 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
         const [to] = args;
         const path =
           (typeof to === 'string' ? to : createPath(to)).split(/[?#]/)[0] || location.pathname;
+        if (rendererOnlyRoute(path)) {
+          const pushed = `${profileId}:${path}`;
+          pushedRoutes.add(pushed);
+          approved.current = pushed;
+          // A replace to the path already shown is a view clearing its own
+          // router state, not the owner asking for another place, so an
+          // earlier push still waiting on the bridge is not dropped by it.
+          if (method === 'push' || path !== location.pathname) ++intent.current;
+          navigation.navigator[method](...args);
+          return;
+        }
         if (!desktopWindowRouteSchema.safeParse(path).success) {
           navigation.navigator[method](...args);
           return;
@@ -70,7 +81,7 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
   }, [bridge, profileId, navigation, location.pathname]);
 
   useEffect(() => {
-    if (!bridge || !profileId || approved.current === key) return;
+    if (!bridge || !profileId || approved.current === key || pushedRoutes.has(key)) return;
     let active = true;
     const fallback = () => {
       const identity = context?.identity;
@@ -79,7 +90,7 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
       navigateProjectRoute(route);
       render((value) => value + 1);
     };
-    if (ARCHIVE_ROUTE.test(location.pathname)) {
+    if (rendererOnlyRoute(location.pathname)) {
       if (context?.identity && context.identity.kind !== 'host') fallback();
       else {
         approved.current = key;
@@ -110,7 +121,7 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
 
   // Gate only unmediated initial/POP navigation. Normal route changes retain the
   // same Workspace instance; staged handoffs intentionally remount its models.
-  if (bridge && profileId && approved.current !== key) return null;
+  if (bridge && profileId && approved.current !== key && !pushedRoutes.has(key)) return null;
   return (
     <UNSAFE_NavigationContext.Provider value={value}>{children}</UNSAFE_NavigationContext.Provider>
   );

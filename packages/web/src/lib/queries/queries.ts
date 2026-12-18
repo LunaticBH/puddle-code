@@ -92,14 +92,18 @@ export function useRepos(enabled = true) {
   });
 }
 
-/** All projects when profileId is undefined (the "everyone" view). */
-export function useProjects(profileId: string | undefined, enabled = true) {
+/**
+ * The projects query's options, shared by `useProjects` and
+ * `fetchProfileProjects` so both read and write one cache entry. All
+ * projects when profileId is undefined (the "everyone" view).
+ */
+function projectsQuery(profileId: string | undefined) {
   const scope = projectCacheScope();
-  return useQuery({
+  return {
     queryKey: ['projects', profileId ?? 'all', scope],
     initialData: () => projectListCache.read(scope, profileId),
     initialDataUpdatedAt: 0,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const projects = await api<Project[]>(
         'GET',
         profileId === undefined ? '/api/projects' : `/api/projects?profile=${profileId}`,
@@ -110,11 +114,24 @@ export function useProjects(profileId: string | undefined, enabled = true) {
         projectListCache.write(scope, projects, profileId);
       return projects;
     },
-    enabled,
     // D5 opt-in: another frontend or client may change this list, and no event says so. Other
     // windows on this origin hear of this window's own changes at once (window-invalidation.ts).
     refetchOnWindowFocus: true,
-  });
+  };
+}
+
+/** All projects when profileId is undefined (the "everyone" view). */
+export function useProjects(profileId: string | undefined, enabled = true) {
+  return useQuery({ ...projectsQuery(profileId), enabled });
+}
+
+/**
+ * One fresh read of a profile's projects through the same cache entry, for
+ * the conversation view's "Open the chat" (memory and history M10b). A
+ * cached or retained list is not enough to say a conversation has a chat.
+ */
+export function fetchProfileProjects(qc: QueryClient, profileId: string): Promise<Project[]> {
+  return qc.fetchQuery({ ...projectsQuery(profileId), staleTime: 0 });
 }
 
 /**

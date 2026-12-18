@@ -83,6 +83,8 @@ packages/
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   ├── src/features/past-chats/archive/ # /archive list, import dialog and read-only chat viewer
 │   │                       # (local/SSH, 28.77/28.78), preview fixtures in src/dev/preview/past-chats.ts
+│   ├── src/features/past-chats/conversation/ # read-only /conversation/:agent/:ref view.
+│   │                       # Renderer-only routes stay in their window (windows/navigation/renderer-routes.ts)
 │   ├── src/features/host-shutdown/ # Shut down dialog, entries and stopped strip, with pure models
 │   │                     # (inventory, copy, progress, offer, stopped-store) beside their React wiring
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,

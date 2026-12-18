@@ -18,6 +18,7 @@ import { fenceWindowInteraction } from './lifecycle/interaction-fence';
 import { allLeaves, focusTab, tabRefKey } from '../workspace/layout/layout-tree';
 import { currentProfileId } from '../profile/profile-store';
 import { DestinationTransfer } from './transfers/destination-transfer';
+import { projectReturnRoute } from './navigation/renderer-routes';
 import { ArrangementParticipant } from './arrangements/participant';
 import {
   transferDock,
@@ -70,6 +71,16 @@ export const destinationTransfer = new DestinationTransfer({
 });
 
 /** Installed once before workspace children mount, including on the dashboard. */
+/**
+ * A project or pane window showing a renderer-only route (the archive or a
+ * past conversation, memory and history M10b) refuses a command that would
+ * move its content or start a transfer or an arrangement, before any change.
+ */
+function refuseOnRendererRoute(): void {
+  if (projectReturnRoute(desktopWindowContext()?.identity, window.location.pathname) !== null)
+    throw new Error('This window is showing past chats. Go back to its project first.');
+}
+
 export async function registerDesktopWindowLifecycle(): Promise<void> {
   const bridge = desktopBridge()?.windows?.lifecycle;
   if (!bridge) return;
@@ -84,6 +95,8 @@ export async function registerDesktopWindowLifecycle(): Promise<void> {
       fenceWindowInteraction(active || [...workingSets.values()].some((owner) => owner.locked())),
     toastError,
     async ({ profileId, ref }) => {
+      // Loaded first, so no await is left after the checks below.
+      const { navigateProjectRoute } = await import('./navigation/project-actions');
       const owner = desktopWorkingSet(profileId);
       if (!owner) throw new Error('Window working set is unavailable');
       await owner.load(async () => {
@@ -95,10 +108,24 @@ export async function registerDesktopWindowLifecycle(): Promise<void> {
         tree && allLeaves(tree).find((leaf) => leaf.tabs.some((tab) => desktopTabKey(tab) === key));
       const tab = leaf?.tabs.find((tab) => desktopTabKey(tab) === key);
       if (!tree || !leaf || !tab) throw new Error('The tab is no longer in this window');
+      // A project or pane window on a renderer-only route returns to its project
+      // first (M10b). The route renders after this synchronous run, so the
+      // Workspace mounts with the tab already active.
+      const route = projectReturnRoute(desktopWindowContext()?.identity, window.location.pathname);
+      if (route !== null) navigateProjectRoute(route);
       owner.update({ layout_tree: focusTab(tree, leaf.id, tabRefKey(tab)) });
     },
-    (command) => destinationTransfer.command(command),
     (command) => {
+      if (
+        command.kind === 'plan-pane' ||
+        command.kind === 'plan-tab' ||
+        command.kind === 'plan-project'
+      )
+        refuseOnRendererRoute();
+      return destinationTransfer.command(command);
+    },
+    (command) => {
+      refuseOnRendererRoute();
       const context = desktopWindowContext();
       const owner = desktopWorkingSet(command.profileId);
       const transfers = desktopBridge()?.windows?.transfers;
@@ -171,7 +198,10 @@ export async function registerDesktopWindowLifecycle(): Promise<void> {
         .then(({ handleProjectCommand }) => handleProjectCommand(command))
         .catch(toastError);
     },
-    (command) => arrangementParticipant.command(command),
+    (command) => {
+      if (command.kind === 'seal-layout') refuseOnRendererRoute();
+      return arrangementParticipant.command(command);
+    },
     async (command) => {
       if (
         desktopWindowContext()?.identity.id !== command.ownerId ||
@@ -269,7 +299,11 @@ export function useDesktopUiState(profileId: string | null): UiStateHandle | nul
       });
     return () => {
       active = false;
-      void workingSet.flush().catch(toastError);
+      // A window frozen for a transfer keeps the capture main holds: a write
+      // now would move its revision past it, so the cancel could not adopt
+      // it. The Workspace leaves while frozen only for a renderer-only route
+      // (M10b), and the cancel keeps any late drafts itself.
+      if (!workingSet.locked()) void workingSet.flush().catch(toastError);
     };
   }, [workingSet, profileId]);
   if (error) throw error;

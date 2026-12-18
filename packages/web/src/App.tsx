@@ -31,6 +31,12 @@ const ArchivePage = lazy(() =>
 const ArchivedChat = lazy(() =>
   import('./features/past-chats/archive/ArchivedChat').then((m) => ({ default: m.ArchivedChat })),
 );
+// A past conversation by its agent and ref, read only (memory and history M10b).
+const ConversationView = lazy(() =>
+  import('./features/past-chats/conversation/ConversationView').then((m) => ({
+    default: m.ConversationView,
+  })),
+);
 // The UI preview's navigation hook for browser checks (memory and history
 // M10a). The guard `main.tsx` uses, so the production build drops the chunk.
 const PreviewNavigation =
@@ -79,6 +85,7 @@ function Gated() {
                   <Route path="/project/:id/session/:sid" element={<Workspace />} />
                   <Route path="/archive" element={<ArchivePage />} />
                   <Route path="/archive/:uuid" element={<ArchivedChat />} />
+                  <Route path="/conversation/:agent/:ref" element={<ConversationView />} />
                 </Route>
               </Routes>
             </Suspense>

@@ -39,6 +39,16 @@ const cases = {
   'browser-workspace': ['test/dev/workspace-transitions.mjs', {}],
   'browser-components': ['test/dev/browser.mjs', {}],
   'archive-reload': ['test/dev/window-archive-reload.mjs', {}],
+  'renderer-routes': ['test/dev/window-renderer-routes.mjs', {}],
+  'conversation-transfer': ['test/dev/window-transfer.mjs', { WINDOW_CONVERSATION: '1' }],
+  'conversation-activate': [
+    'test/dev/window-transfer.mjs',
+    { WINDOW_TRANSFER_KIND: 'project', WINDOW_CONVERSATION: 'activate' },
+  ],
+  'conversation-notification': [
+    'test/dev/window-transfer.mjs',
+    { WINDOW_TRANSFER_KIND: 'session', WINDOW_CONVERSATION: 'notification' },
+  ],
 };
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : Object.keys(cases);

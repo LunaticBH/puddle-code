@@ -15,6 +15,11 @@ import { checkArrangementApply, checkArrangementMode } from './windows/arrangeme
 import { checkHuddleRecovery } from './windows/recovery/huddle.mjs';
 import { checkHuddleTransfer } from './windows/huddle/transfer.mjs';
 import { huddleTransferReplies } from './windows/huddle/replies.mjs';
+import {
+  checkConversationActivate,
+  checkConversationNotification,
+  checkConversationTransfer,
+} from './windows/conversation/checks.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), 'puddle-live-window-'));
@@ -47,6 +52,11 @@ const huddleBackend = process.env.WINDOW_HUDDLE_TRANSFER === '1' ? huddleWindowB
 const dragBack = process.env.WINDOW_DOCK_BACK === 'drag';
 const dockBack = process.env.WINDOW_DOCK_BACK === '1' || dragBack;
 const addTab = process.env.WINDOW_ADD_TAB;
+// WINDOW_CONVERSATION (memory and history M10b): `1` for the refusals of a pane window on a
+// conversation, `activate` (project kind) and `notification` (session kind) for the commands
+// that return such a window to its project.
+const conversationCheck = process.env.WINDOW_CONVERSATION;
+assert.ok([undefined, '1', 'activate', 'notification'].includes(conversationCheck));
 assert.ok(['pane', 'file', 'session', 'project'].includes(mode));
 let focused = 0;
 const state = new DesktopWindowState(join(directory, 'windows.json'));
@@ -437,7 +447,10 @@ try {
   const closeNotes = source
     .locator('[data-release-notes]')
     .getByRole('button', { name: 'Close', exact: true });
-  await closeNotes.click();
+  // The UI preview answers its release notes with none, so no notes dialogue opens for the
+  // conversation checks to close. The other cases keep the click as they had it.
+  if (conversationCheck === undefined) await closeNotes.click();
+  else await closeNotes.click({ timeout: 2000 }).catch(() => {});
   const sourceProfile = await source.evaluate(
     async () => (await import('/src/dev/preview/data.ts')).profile.id,
   );
@@ -573,7 +586,27 @@ try {
     await expect.poll(() => focused).toBe(1);
     assert.equal(records.size, 2);
   }
-  if (mode === 'project') {
+  if (conversationCheck !== undefined) {
+    const options = {
+      state,
+      commands,
+      source,
+      target,
+      targetId: destination.window.id,
+      profileId: profile,
+    };
+    if (conversationCheck === '1') {
+      assert.equal(mode, 'pane');
+      await checkConversationTransfer(options);
+    } else if (conversationCheck === 'activate') {
+      assert.equal(mode, 'project');
+      await checkConversationActivate(options);
+    } else {
+      assert.equal(mode, 'session');
+      await checkConversationNotification(options);
+    }
+    assert.deepEqual(errors, []);
+  } else if (mode === 'project') {
     await expect(target.locator('[data-path="README.md"]').first()).toBeVisible();
     await trigger.click();
     await expect.poll(() => focused).toBeGreaterThan(0);

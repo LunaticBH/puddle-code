@@ -754,8 +754,74 @@ Gates, on the tree of the second fix commit:
 
 Not tested: a pane with no height was made by hiding the scroller through its style, not by a real collapsed or hidden pane. The phone rule after a later change of the default was proved by the unit test and the stored key, not by changing the setting in the browser. The production check ran in headless Chromium in WSL only, never in Electron or on Windows.
 
+### M10b (2026-12-17)
+
+The read-only conversation view at `/conversation/:agent/:ref`, and renderer-only routes. Web only. No wire change, no migration, no new dependency: application protocol 28.80, runtime protocol 1.3. Nothing in the app links to the view yet. M10c's links and M11's search hits will, by pushing the path with `conversationReveal` router state. The browser checks push it through the preview-only hooks `__previewConversation(agent, ref, cursor?)` and `__previewPush(path)`.
+
+The reading surface first learned to speak for a view with no terminal, in `05027b58`, with no change to the session chat: `chat/terminal-context.ts` (`ChatTerminalContext`, true by default), a `terminal` argument on the hidden-record, cut and version notes, `CHAT_PANE_TEXT.cutHere` and `TOOL_TEXT.cutHere` ("Shown in part."), `SUBAGENT_TEXT.conversation` with `subagentShown` and `ChatSubagentScope.onlyLine`, `createReadingPlace(refs, null)`, and on `ChatReader` the props `viewKey: string | null`, `wording` (`ChatReaderWording`) and `terminalNotes`, with a `data-chat-retry` button (`CHAT_READER_RETRY`). Its seven failing-first unit tests failed on wording and with `subagentShown is not a function`. After it, `test/chat`: 40 files, 476 passed.
+
+What shipped after it, in `packages/web/src/` unless named:
+
+- `features/past-chats/conversation/`: `path.ts` (`validConversation`, `conversationPath`, `ConversationReveal`, `readConversationReveal`), `store.ts` (`conversationFetcher`, `ConversationFailure`, `createConversationStore`, whose store schedules nothing), `messages.ts` (`CONVERSATION_LINES`, `ConversationState`, `ConversationWording`, `conversationWording`), `placement.ts` (`ConversationPlacement`, `conversationPlacement`), `back.ts` (`BackTarget`, `backTarget`) and `ConversationView.tsx`, lazy in `App.tsx` beside the archive routes. Its DOM: `data-conversation-view`, `-header`, `-back`, `-agent`, `-read-only`, `-open-chat` and `-no-chat`, with the reader at `data-chat-pane="conversation"`.
+- `past-chats/archive/availability.ts`: `linksOffered`, `LinksState` and `linksState`. `usePastChatsOffered()` now also returns `links` and `linksState`.
+- `lib/queries/queries.ts`: `fetchProfileProjects`, sharing the options of `useProjects`.
+- `features/windows/navigation/renderer-routes.ts`: `ARCHIVE_ROUTE` (moved from the project router), `CONVERSATION_ROUTE`, `rendererOnlyRoute`, `ApprovedRoutes` with `APPROVED_ROUTES_LIMIT` 32, and `projectReturnRoute`. `project-router.tsx` keeps a pushed renderer-only route in the window that pushed it. `use-desktop-state.ts` refuses a pane, tab or project transfer, a move and a sealed layout while a project or pane window shows one ("This window is showing past chats. Go back to its project first."), returns to the project before an activate-tab or a notification click, and no longer flushes a frozen working set when the workspace unmounts.
+- The preview: `dev/preview/conversation.ts` (`PREVIEW_CONVERSATION`, `PREVIEW_CONVERSATION_CURSOR`, `previewConversationEntries`, `previewConversationVersion`, `previewConversationAgents`, `previewConversationAnswer`, the refs `preview-conversation`, `preview-ref`, `preview-busy`, `preview-unavailable` and `preview-broken`, the `stale` and `busy` cursors, and `sessionStorage['puddle-preview-conversation']` with `old-host` or `version-fails`), wired in `requests.ts` and `navigation.tsx`.
+
+Unit tests, and how each failed first. Each was run before its code existed:
+
+- `test/past-chats/availability.test.ts`: 4 failed with `linksOffered is not a function`.
+- `test/past-chats/conversation/path.test.ts`, `store.test.ts`, `messages.test.ts`, `placement.test.ts`, `back.test.ts` and `test/windows/navigation/renderer-routes.test.ts` failed because their modules did not exist. With their code the seven files: 37 passed.
+- `test/past-chats/conversation/preview.test.ts` checks every preview entry against the shared transcript schema. It was written after the first browser run showed the view's error state: the subagent result's `agent_id` was not hexadecimal.
+- `test/past-chats` with `test/windows/navigation`: 11 files, 97 passed.
+
+Browser check `test/dev/past-chats-conversation.mjs`, new, in `test:preview` after `past-chats-archive.mjs`, headless in WSL against the UI preview. All 27 cases passed:
+
+- A direct load in both themes: the header line, the kinds of the newest page, the subagent line, and no line naming a terminal or "this chat".
+- The page held.
+- A reveal in both themes that opens at "Sample question 20", announces it and clears its router state, then a reload at the newest page.
+- The `changed` and `busy` reveal lines, and Try again after `busy` revealing again.
+- A switch to another conversation, and Show newer.
+- Each failure line (`not_found`, `history_busy`, `history_unavailable`, any other), with one request for one Try again.
+- The older host and the invalid path.
+- No chat, the placement held, and Open the chat in both themes.
+- Back after a push and on a direct load.
+- The keyboard order and focus ring in both themes.
+- `version-fails`, with one version request for Try again.
+- The header at 390 px with nothing cut or overlapping, and Back's hover background.
+- The warm push.
+
+Long tasks. The brief allows no task over 50 ms from a warm push to the header line. Both checks count tasks that start before the header line's first frame, and print the page of messages apart (shared `test/dev/past-chats-conversation-tasks.mjs`). In the preview's development build the push made one task of 50, 51 and 52 ms in three of five runs, so the development check allows 100 ms (roadmap Deviations, 2026-12-17). The new `test/dev/past-chats-conversation-production.mjs`, in `test:preview` after it, builds the preview with React's production build as `chat-reveal-production.mjs` does and asserts the rule on three warm pushes: no task over 50 ms before or after the header line, in each run. Red run: an 80 ms busy loop put in the view's render failed it with tasks of 251, 250 and 250 ms before the header. The loop was removed.
+
+Headless windows, in WSL through the cases of `test:windows:headless`, each run as its script with its environment:
+
+- `renderer-routes` (`test/dev/window-renderer-routes.mjs`, new): a host, a project and a pane window with a synthetic bridge and a seeded working set. A pushed conversation opens in each, asks the bridge nothing and shows no toast, and Back and Forward stay in the renderer. A reload of the host window stays on the conversation, and a project or pane window returns to its project. Run with the project router of the previous commit, the host push asked the bridge, toasted and fell back, and the check timed out waiting for `[data-conversation-view]`.
+- `conversation-transfer` (`WINDOW_CONVERSATION=1`): a pane move, a pane, tab and layout plan and a sealed layout, each refused while the project window shows a conversation, with the working set unchanged byte for byte. Then Back, a planned pane transfer that makes the window inert, a push to the conversation, a cancel, and the window no longer inert. Without the refusal it failed with "Missing expected rejection". Before the frozen-flush fix the late cancel failed with "Window revision moved backwards".
+- `conversation-activate` (project window, activate-tab, then navigate-project) and `conversation-notification` (pane window, a notification click through `focusPane`): each shows its session. Without the return to the project they failed with `Expected true, Received false` and with the path still `/conversation/claude-code/preview-conversation`. The shell sends activate-tab only to pane windows, so the project window's case calls the real `WindowCommands` directly, while the pane case goes through `findPane`. Both stay.
+
+Behaviour accepted as built. The return to a project goes to the bare `/project/<id>`, the workspace restoring its own tabs. A hand-typed conversation path that fails its own check is not renderer-only, so in a desktop project or pane window it asks the bridge, toasts and falls back, rather than showing the invalid line (the host window and a browser show the line). The view's notes and the version trailer name no terminal: "Shown in part." for a cut, and the hidden-record and version notes without their terminal clause.
+
+Screenshots, light and dark at 1440 by 900, and the narrow layout at 390 by 844, in `.reconcile/shots/M10b/`, were looked at:
+
+- The header line reads Back, "Claude Code", "Read only" and "This conversation has no chat in Puddle." (or "Open the chat") across the reading column, with no box or border.
+- The revealed "Sample question 20" bubble is tinted in both themes, with Latest below.
+- The subagent call reads "Subagent conversations open only from a Puddle chat." under its result, beside the novel-record, oversized-record and "Shown in part." notes.
+- The busy line and its Try again sit in the middle of the page. The older-host line shows alone under the header.
+- Back's focus ring and hover fill show in both themes.
+- At 390 px the no-chat line wraps under the header with nothing cut.
+
+`window-renderer-routes-host.png` and `-project.png` show the conversation in the host window and the project window back on its workspace after a reload. Screenshots wait for the prose chunk, whose source shows as plain text until it loads.
+
+Gates:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The whole web project: 254 files, 253 passed, 2,098 tests passed and one failed, the known `ports/forward-link.test.ts`. Every importer of a changed module is a web test inside that run: the desktop tests that import web modules import none that changed.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The whole web project: 254 files, 253 passed, 2,098 tests passed, one failed, the same `ports/forward-link.test.ts`.
+- The production web build, searched on both systems, holds no `__previewConversation`, `__previewPush` or `puddle-preview-conversation`.
+- Headless in WSL, every script of `test:preview` M10a recorded as passing passes again: `inline-math`, `ripple-boundary`, `terminal/divider-resize`, `tex-highlighting`, `host-peek`, `workspace-compilation`, `eager-compilation`, `workspace-transitions`, `native-conversations`, `session-limit`, `migration-preflight`, `profile-usage`, `changes/restore`, every `chat-*.mjs` (with `chat-reveal`: push 73 ms, reveal 92 ms, medians, and `chat-reveal-production`: no task over 50 ms), `past-chats-archive`, `past-chats-conversation`, `past-chats-conversation-production`, `window-archive-reload`, `perf-focus`, `perf-dialogs`, `shutdown` and, last, `perf-popups`. Its medians: Settings mount 59 ms and settle 109 ms, New agent 25 and 103 ms, Layouts 12 and 99 ms, the host menu 18 and 94 ms. `browser.mjs` timed out on the release notes' Close button and `ripple.mjs` wrote to `/private/tmp`, as M10a recorded on `46637de8`. The other scripts M10a recorded as failing on that base were not run again. Of `test:windows:headless`, the four new cases, `archive-reload` and `browser-workspace` pass, and `pane-return` timed out on the release notes as before. The other window-transfer cases were not run again.
+
 ## Not tested
 
+- M10b's conversation view and renderer-only routes ran in the UI preview and in a production build of it, in headless Chromium in WSL, with a synthetic desktop bridge. They never ran in Electron, against a running `puddled`, a real transcript or a real host, and the remote state was proved by unit tests only, never in a browser. Nothing in the app links to the view until M10c.
 - M10a's chat reveal ran in the UI preview's development build, and its long tasks also in a production build of the preview, never against a running `puddled`, a real transcript or Electron. A reveal into a session another desktop window shows is lost until M10d.
 - M9b's resolve and conversation page have never run on real transcripts, a real export, or through a running `puddled`. No UI calls them (M10, M11).
 - A resolve's 10 s priority bound was tested with a manual clock, not a real wait over a large transcript. Its loop delay was checked with a held catch-up, not on a full-size index.

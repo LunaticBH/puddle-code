@@ -1,6 +1,7 @@
 import {
   HISTORY_ARCHIVE_FEATURE,
   HISTORY_IMPORT_FEATURE,
+  HISTORY_LINKS_FEATURE,
   supportsApplicationFeature,
 } from '@puddle/shared';
 
@@ -18,4 +19,30 @@ export function archiveOffered(protocol: Protocol, remote: boolean): boolean {
 /** Whether this window offers importing a Claude app export (application 28.77). */
 export function importOffered(protocol: Protocol, remote: boolean): boolean {
   return !remote && supportsApplicationFeature(protocol, HISTORY_IMPORT_FEATURE);
+}
+
+/**
+ * Whether this window opens a past conversation by its agent and ref
+ * (application 28.80, memory and history M10b). Local and SSH only, as the
+ * archive is.
+ */
+export function linksOffered(protocol: Protocol, remote: boolean): boolean {
+  return !remote && supportsApplicationFeature(protocol, HISTORY_LINKS_FEATURE);
+}
+
+/**
+ * Why the conversation view opens or not: `remote` on a remote transport,
+ * `unknown` while the host's version is not read yet, `failed` when that read
+ * failed, `old` on a host without the feature, else `yes`.
+ */
+export type LinksState = 'remote' | 'unknown' | 'failed' | 'old' | 'yes';
+
+export function linksState(
+  protocol: Protocol,
+  remote: boolean,
+  versionFailed: boolean,
+): LinksState {
+  if (remote) return 'remote';
+  if (!protocol) return versionFailed ? 'failed' : 'unknown';
+  return linksOffered(protocol, remote) ? 'yes' : 'old';
 }
