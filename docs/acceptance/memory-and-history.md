@@ -1125,7 +1125,17 @@ Final tree, `a748547c` with this record, headless in WSL:
 
 Teardown: the base tree was removed with `git worktree remove` and pruned, so the clone's `git worktree list` shows only itself and it has no `.git/worktrees`. Its folder and the screenshot folder are gone, no Vite, Chromium or node process of the user runs in WSL, nothing listens on 5174 or 5191, and no node, PowerShell or console host process on Windows names the worktree or a temporary folder of this run.
 
-Not tested in T2: `pnpm build` and the whole web unit project were not run again (one hook and one browser script changed). No run on macOS or on Windows' own Chromium. The six class U checks were not diagnosed upstream. The banner's kept height after a phone turns was read in the code only: no check rotates the viewport.
+Not tested in T2: `pnpm build` and the whole web unit project were not run again (one hook and one browser script changed). No run on macOS or on Windows' own Chromium. The six class U checks were not diagnosed upstream. The banner's kept height after a phone turns was read in the code only: no check rotates the viewport. (The T2 review fixes below add that check.)
+
+#### T2 review fixes (2026-12-18)
+
+One finding, real, in the browser script only. No product code changed.
+
+- Nothing checked that a new width starts the banner's kept height again. `chat-states.mjs` now turns the phone after the 23:00 step with no action: it sets the viewport to 844 by 390, lets two animation frames pass for the resize observer, and reads the banner's height and its natural height with `min-height` cleared and put back in the same task. They must be equal, and lower than the upright height. It then turns back to 390 by 844 and asks the same equality. Shown failing first with the observer's width test made never to match, as if it never fired: "A new width starts again from the banner’s own height", 94.58 against 54.98. Restored, it passes: held 54.98 and natural 54.98 in landscape against 94.58 upright, and the model case still gives 94.58 px pending, offered and none.
+
+Runs on the final tree: `chat-states.mjs` passes headless in WSL, then `perf-focus.mjs`, `perf-dialogs.mjs` and `shutdown.mjs`, then `perf-popups.mjs` last. Its medians (mount and settle, ms): Settings 49 and 98, New agent 26 and 102, Layouts 16 and 98, host menu 21 and 102. `pnpm lint` and `pnpm typecheck` pass on Windows 11 x64 and in WSL Ubuntu 24.04 (gate lists unchanged).
+
+Not tested in the review fixes: a real phone turning, only a headless viewport change. The rest of `test:preview` and the window cases were not run again, since only `chat-states.mjs` changed.
 
 ## Not tested
 

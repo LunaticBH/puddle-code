@@ -259,6 +259,7 @@ try {
   let phone;
   let phoneAction;
   let phoneBanner;
+  let phoneHeight;
   for (const time of ['2026-12-18T12:00:00Z', '2026-12-18T23:00:00Z']) {
     if (phone) await phone.context.close();
     phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true }, time);
@@ -274,7 +275,7 @@ try {
     }
     // With no account to offer, the banner keeps the height the larger target gave it (K19).
     phoneBanner = phone.page.locator('[data-chat-limit]');
-    const phoneHeight = (await phoneBanner.boundingBox()).height;
+    phoneHeight = (await phoneBanner.boundingBox()).height;
     await phone.call('capacity', { 3: null, 4: 0 });
     await phoneBanner.filter({ hasText: 'No other account has capacity left.' }).waitFor();
     assert.equal(await phoneAction.count(), 0);
@@ -284,6 +285,42 @@ try {
       `One height on a phone at ${time}`,
     );
   }
+  // The kept height holds for one width only (T2 review): the phone turns, and the banner starts
+  // again from its own height. At 23:00 its words took three rows beside the action at 390 px,
+  // and need fewer in landscape, so a held 390 px height would leave an empty, taller island.
+  // Two frames let the resize observer run. The natural height is read with min-height cleared
+  // and put back in the same task, so nothing paints in between.
+  const settled = () =>
+    phoneBanner.evaluate(
+      (element) =>
+        new Promise((resolve) =>
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(() => {
+              const held = element.getBoundingClientRect().height;
+              const kept = element.style.minHeight;
+              element.style.minHeight = '';
+              const natural = element.getBoundingClientRect().height;
+              element.style.minHeight = kept;
+              resolve({ held, natural });
+            }),
+          ),
+        ),
+    );
+  await phone.page.setViewportSize({ width: 844, height: 390 });
+  const turned = await settled();
+  console.log(
+    `phone turned: held ${turned.held}, natural ${turned.natural}, upright ${phoneHeight}`,
+  );
+  assert.equal(
+    turned.held,
+    turned.natural,
+    'A new width starts again from the banner’s own height',
+  );
+  assert.ok(turned.held < phoneHeight, `Lower in landscape: ${turned.held} against ${phoneHeight}`);
+  // Turned back, the same: the words alone, without the action that made three rows.
+  await phone.page.setViewportSize({ width: 390, height: 844 });
+  const upright = await settled();
+  assert.equal(upright.held, upright.natural, 'Turned back, it starts again too');
   // The same with a model's longer words (K19 review): while the host answers, with the offer,
   // and with none left for that model. A reset 30 hours away is always on another day, the
   // longer wording ("It resets on 14 Dec at 09:05."), whatever the time of the run.
