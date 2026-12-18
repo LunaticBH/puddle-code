@@ -52,6 +52,7 @@ export function KeepAliveHost({
   tree,
   parked = [],
   onOpenFile,
+  onOpenPastChatLink,
   viewOf = storedView,
   alsoWarm,
   children,
@@ -66,6 +67,8 @@ export function KeepAliveHost({
   parked?: string[];
   /** A validated terminal link opened in `session`'s terminal (SPEC §7). */
   onOpenFile: (session: string, target: FileLinkTarget) => void;
+  /** A link to a past chat clicked in `session`'s terminal (memory and history M10e). */
+  onOpenPastChatLink?: (session: string, text: string) => void;
   /**
    * What a terminal tab shows (chat-mode C7): the workspace passes the same
    * decision its panes use. Fixtures without a chat default to the stored view.
@@ -160,6 +163,9 @@ export function KeepAliveHost({
               warm: warm.has(session) || !!alsoWarm?.has(session),
             })}
             onOpenFile={(target) => onOpenFile(session, target)}
+            onOpenPastChatLink={
+              onOpenPastChatLink ? (text) => onOpenPastChatLink(session, text) : undefined
+            }
           />,
           containerFor(session),
           session,

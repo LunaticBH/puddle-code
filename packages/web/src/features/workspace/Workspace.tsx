@@ -73,6 +73,7 @@ import {
 } from '../mobile/phone-chat';
 import { usePhoneView } from '../mobile/use-phone-view';
 import { KeepAliveHost } from './keep-alive';
+import { useTerminalPastChatLinks } from '../past-chats/links/use-terminal-links';
 import { useWorkspaceTabs } from './tabs/use-workspace-tabs';
 import { allLeaves, tabRefKey } from './layout/layout-tree';
 
@@ -170,6 +171,16 @@ function WorkspaceInner() {
     [projectDetail, allSessions.data, projectId],
   );
   const tabSessions = allSessions.data ?? sessions;
+  // Links to past chats in the terminals (memory and history M10e): one opener
+  // for every terminal this workspace keeps, reading the sessions through a ref.
+  const tabSessionsRef = useRef(tabSessions);
+  tabSessionsRef.current = tabSessions;
+  const projectOfSession = useCallback(
+    (session: string) =>
+      tabSessionsRef.current.find((candidate) => candidate.id === session)?.project_id ?? null,
+    [],
+  );
+  const openPastChatLink = useTerminalPastChatLinks(projectOfSession);
   // What each agent tab shows, chat or terminal (chat-mode C7): one decision
   // for the panes, the warm terminal set, the hotkey and the palette.
   const terminalViews = useTerminalViews(tabSessions);
@@ -1035,6 +1046,7 @@ function WorkspaceInner() {
         (id) => tabSessions.some((session) => session.id === id && session.kind !== 'huddle'),
       )}
       onOpenFile={openFromTerminal}
+      onOpenPastChatLink={openPastChatLink}
       viewOf={terminalViews.viewOf}
       alsoWarm={phoneWarm}
     >

@@ -41,6 +41,7 @@ import { registerDynamicColourQueries } from './osc-colour';
 import { terminalClipboard, writeTerminalClipboard } from './clipboard/clipboard';
 import { terminalSelectionText } from './clipboard/copy-text';
 import { registerUrlLinks } from './links/url-links';
+import { registerPastChatLinks } from './links/puddle-links';
 import { interceptImagePaste } from './clipboard/paste-image';
 import { macLineEditSequence } from './input/line-edit-shortcut';
 import { rewriteTerminalUri } from './links/proxy-links';
@@ -147,6 +148,12 @@ export interface TerminalProps {
   /** Cmd/Ctrl+click on a validated path opens it — a file in the editor, a directory in the file tree (SPEC §7). */
   onOpenFile?: (target: FileLinkTarget) => void;
   /**
+   * A plain click on a link to a past chat (memory and history M10e). Read on
+   * each hover and click, so a terminal made while links were off offers them
+   * once they are on, with no new xterm.
+   */
+  onOpenPastChatLink?: (text: string) => void;
+  /**
    * True while this terminal's DOM is parked out of sight (a background tab in
    * the tiling layout). A paused terminal detaches its PTY viewer — no output
    * arrives, nothing is parsed — and re-attaches on unpause, where the daemon's
@@ -202,6 +209,7 @@ function TerminalView({
   className,
   onExit,
   onOpenFile,
+  onOpenPastChatLink,
   paused = false,
   parked = paused,
   initialSnapshot,
@@ -255,6 +263,8 @@ function TerminalView({
   onExitRef.current = onExit;
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
+  const onOpenPastChatLinkRef = useRef(onOpenPastChatLink);
+  onOpenPastChatLinkRef.current = onOpenPastChatLink;
   const openUri = useCallback(
     (uri: string) => {
       const sessionless = stream.startsWith('login-') || stream === HOME_STREAM;
@@ -463,6 +473,9 @@ function TerminalView({
     xterm.loadAddon(fit);
     xterm.loadAddon(search);
     const urlLinks = registerUrlLinks(xterm, openUri);
+    // Always registered, reading the prop through its ref: links that turn on
+    // later need no new xterm (memory and history M10e).
+    const pastChatLinks = registerPastChatLinks(xterm, () => onOpenPastChatLinkRef.current ?? null);
     xterm.open(container);
     setRichTerminal(xterm);
     if (!savedView.current) fit.fit();
@@ -718,6 +731,7 @@ function TerminalView({
       oscColours.dispose();
       oscClipboard.dispose();
       urlLinks.dispose();
+      pastChatLinks.dispose();
       fileLinks?.dispose();
       unregisterInput();
       unregisterDraft();
