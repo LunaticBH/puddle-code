@@ -1,3 +1,4 @@
+import { useContext } from 'react';
 import { cn } from '../../lib/utils';
 import type { ChatItem } from './state/turns';
 import { ActivityGroup } from './ActivityGroup';
@@ -5,6 +6,7 @@ import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
 import { UnknownEntry } from './UnknownEntry';
 import { commandDetails, errorDetails, noticeDetails } from './item-details';
 import { secondaryLine } from './presentation';
+import { ChatTerminalContext } from './terminal-context';
 
 /**
  * Everything in a turn that is not prose (chat-mode C13, roadmap 3.7): tool
@@ -20,6 +22,7 @@ export function SecondaryItem({
   item: Exclude<ChatItem, { kind: 'message' }>;
   onShowTerminal?: () => void;
 }) {
+  const terminal = useContext(ChatTerminalContext);
   switch (item.kind) {
     case 'activity':
       return <ActivityGroup item={item} />;
@@ -29,7 +32,7 @@ export function SecondaryItem({
     case 'command': {
       const details = commandDetails(item);
       if (!details) break;
-      const line = secondaryLine(item);
+      const line = secondaryLine(item, terminal);
       return (
         <ChatDisclosure
           data-chat-item={item.id}
@@ -44,7 +47,7 @@ export function SecondaryItem({
       );
     }
     case 'error': {
-      const line = secondaryLine(item);
+      const line = secondaryLine(item, terminal);
       const lines = errorDetails(item.entry, line);
       if (lines.length === 0) break;
       return (
@@ -65,7 +68,7 @@ export function SecondaryItem({
         <ChatDisclosure
           data-chat-item={item.id}
           data-chat-item-kind="notice"
-          summary={secondaryLine(item)}
+          summary={secondaryLine(item, terminal)}
           wrap
         >
           <DetailText text={text} />
@@ -82,7 +85,8 @@ export function SecondaryItem({
  * how a task ended, and touch cannot reach a tooltip (K17 review).
  */
 export function SecondaryLine({ item }: { item: ChatItem }) {
-  const line = secondaryLine(item);
+  const terminal = useContext(ChatTerminalContext);
+  const line = secondaryLine(item, terminal);
   const wraps = item.kind === 'notice';
   return (
     <p

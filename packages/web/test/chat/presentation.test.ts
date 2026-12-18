@@ -226,3 +226,42 @@ describe('items that fade in (C15)', () => {
     expect(enteringItems({ generation: 1, items: ['i0'] }, 1, items)).toHaveLength(FADE_ITEM_LIMIT);
   });
 });
+
+describe('secondary lines in a view with no terminal (memory and history M10b)', () => {
+  it('says a record is not shown without naming a terminal or a chat', () => {
+    const lines = [
+      [
+        secondaryLine(
+          itemOf(e.user('u', 0, 'Go'), e.unknown('x1', 1, 'novel'), e.unknown('x2', 2, 'novel')),
+          false,
+        ),
+        '2 novel records not shown.',
+      ],
+      [
+        secondaryLine(itemOf(e.user('u', 0, 'Go'), e.unknown('x1', 1, 'novel')), false),
+        '1 novel record not shown.',
+      ],
+      [
+        secondaryLine(itemOf(e.user('u', 0, 'Go'), e.oversized('o', 1)), false),
+        'A record of 9.0 MiB is too large to show.',
+      ],
+    ];
+    for (const [line, expected] of lines) {
+      expect(line).toBe(expected);
+      expect(line).not.toMatch(/terminal|chat/i);
+    }
+  });
+
+  it('keeps every other line and the default wording unchanged', () => {
+    const unknown = itemOf(e.user('u', 0, 'Go'), e.unknown('x1', 1, 'novel'));
+    expect(secondaryLine(unknown)).toBe('1 novel record not shown. The terminal holds it.');
+    expect(secondaryLine(unknown, true)).toBe(secondaryLine(unknown));
+    const command = itemOf(e.user('u', 0, 'Go'), e.command('c', 1, '/cost', null));
+    expect(secondaryLine(command, false)).toBe(secondaryLine(command));
+  });
+
+  it('has a cut note that names no terminal', () => {
+    expect(CHAT_PANE_TEXT.cutHere).toBe('Shown in part.');
+    expect(CHAT_PANE_TEXT.cut).toBe('Shown in part. The terminal holds all of it.');
+  });
+});

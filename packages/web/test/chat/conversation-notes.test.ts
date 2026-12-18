@@ -57,3 +57,29 @@ describe('the version notice', () => {
     );
   });
 });
+
+describe('the notes in a view with no terminal (memory and history M10b)', () => {
+  it('says records are not shown, not that the chat does not show them', () => {
+    expect(hiddenNote(1, { meta: 1 }, false)?.text).toBe('1 record is not shown');
+    expect(hiddenNote(6, { meta: 6 }, false)?.text).toBe('6 records are not shown');
+    expect(hiddenNote(6, { meta: 6 }, true)?.text).toBe('6 records are not shown in the chat');
+  });
+
+  it('drops the trailer sentence that names the terminal', () => {
+    expect(versionNote(['2.1.303'], null, false)).toBe(
+      'Puddle has not been checked against transcripts from Claude Code 2.1.303 yet. Some records may show in part.',
+    );
+    expect(versionNote(['2.1.310', '2.1.320'], '2.1.303', false)).toBe(
+      'Written by Claude Code 2.1.310 and 2.1.320, newer than the version Puddle was checked against (2.1.303). Some records may show in part.',
+    );
+    expect(versionNote([], null, false)).toBeNull();
+    for (const text of [
+      versionNote(['2.1.303'], null, false),
+      versionNote(['2.1.310'], '2.1.303', false),
+      hiddenNote(1, { meta: 1 }, false)?.text,
+      hiddenNote(3, { meta: 3 }, false)?.text,
+    ])
+      expect(text).not.toMatch(/terminal|chat/i);
+    expect(versionNote(['2.1.303'], null, true)).toBe(versionNote(['2.1.303'], null));
+  });
+});

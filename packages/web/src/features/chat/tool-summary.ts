@@ -14,6 +14,8 @@ type ToolResult = Extract<TranscriptEntry, { kind: 'tool_result' }>;
 
 export const TOOL_TEXT = Object.freeze({
   cut: 'Shown in part. The terminal holds all of it.',
+  /** The cut note where no terminal is offered (memory and history M10b). */
+  cutHere: 'Shown in part.',
   input: 'Input',
   result: 'Result',
   noResult: 'No result yet.',

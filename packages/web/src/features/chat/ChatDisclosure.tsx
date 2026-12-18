@@ -10,6 +10,7 @@ import { Disclosure } from '../../components/ui/disclosure';
 import { cn } from '../../lib/utils';
 import type { ChatOpenState } from './open-state';
 import { TOOL_TEXT } from './tool-summary';
+import { ChatTerminalContext } from './terminal-context';
 
 /** The message list's open state, for lines that React may mount again (`open-state.ts`). */
 export const ChatOpenStateContext = createContext<ChatOpenState | null>(null);
@@ -104,9 +105,10 @@ export function ChatDisclosure({
 
 /** Says the details above are only the part the daemon kept. */
 export function CutLine() {
+  const terminal = useContext(ChatTerminalContext);
   return (
     <p data-chat-cut="" className="text-fg-muted">
-      {TOOL_TEXT.cut}
+      {terminal ? TOOL_TEXT.cut : TOOL_TEXT.cutHere}
     </p>
   );
 }

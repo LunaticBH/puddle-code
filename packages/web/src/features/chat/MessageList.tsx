@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { ChatItem, ChatTurn } from './state/turns';
 import { ChatOpenStateContext } from './ChatDisclosure';
 import { ChatOpenState } from './open-state';
@@ -8,6 +8,7 @@ import { MarkerTurn } from './Markers';
 import { CHAT_PANE_TEXT, messageSegments, type MessageSegment } from './presentation';
 import { SecondaryItem } from './SecondaryItem';
 import { Thinking } from './Thinking';
+import { ChatTerminalContext } from './terminal-context';
 
 /**
  * The conversation as turns (chat-mode C9, roadmap 3.7). The owner's messages
@@ -141,5 +142,10 @@ function Segment({
 }
 
 function CutNote() {
-  return <span className="chat-secondary mt-1 block text-xs">{CHAT_PANE_TEXT.cut}</span>;
+  const terminal = useContext(ChatTerminalContext);
+  return (
+    <span className="chat-secondary mt-1 block text-xs">
+      {terminal ? CHAT_PANE_TEXT.cut : CHAT_PANE_TEXT.cutHere}
+    </span>
+  );
 }

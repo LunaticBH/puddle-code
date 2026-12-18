@@ -46,7 +46,7 @@ export type ReadingPlace = ReturnType<typeof createReadingPlace>;
  * Every method reads the current refs, so the observers set up once use the
  * latest state.
  */
-export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string) {
+export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string | null) {
   const { scrollerRef, contentRef, storeRef, cursorsRef, following, opened, anchors, inner } = refs;
   // Where the pane last put the scroll itself, until the scroll event that follows.
   let ownTop: number | null = null;
@@ -198,10 +198,11 @@ export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string) {
     /**
      * Saves the reading position in the tab's view state. `atEnd` is the
      * window's when the DOM still shows an earlier snapshot than the store's
-     * (a reveal about to replace it, memory and history M10a).
+     * (a reveal about to replace it, memory and history M10a). A view with no
+     * key keeps no place (memory and history M10b).
      */
     save(atEnd?: boolean) {
-      if (!opened.current) return;
+      if (viewKey === null || !opened.current) return;
       const held = storeRef.current?.getSnapshot();
       const position = chatPositionOf({
         atBottom: following.current && (atEnd ?? held?.atEnd ?? true),

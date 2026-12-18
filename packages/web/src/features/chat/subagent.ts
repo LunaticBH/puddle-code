@@ -35,6 +35,8 @@ export const SUBAGENT_TEXT = Object.freeze({
   earlier: 'Show earlier messages',
   loadingEarlier: 'Loading earlier messages…',
   newer: 'Show newer messages',
+  /** The one line a read-only conversation shows for a subagent call (memory and history M10b). */
+  conversation: 'Subagent conversations open only from a Puddle chat.',
 });
 
 /**
@@ -62,6 +64,21 @@ export function subagentOffer(tool: ChatTool, supported: boolean, nested: boolea
   if (tool.agent_id !== null) return supported ? 'open' : 'unsupported';
   if (toolState(tool) === 'stopped') return 'stopped';
   return tool.result !== null ? 'missing' : 'pending';
+}
+
+/**
+ * What a call shows where the scope gives one fixed line instead of offers
+ * (memory and history M10b): `fixed` for every subagent call, whatever its
+ * state, so a view with no session opens none and asks the host nothing.
+ * Without the line, the offer as `subagentOffer` decides it.
+ */
+export function subagentShown(
+  tool: ChatTool,
+  scope: { supported: boolean; nested: boolean; onlyLine?: string },
+): SubagentOffer | 'fixed' {
+  if (scope.onlyLine !== undefined)
+    return subagentOffer(tool, false, false) === 'none' ? 'none' : 'fixed';
+  return subagentOffer(tool, scope.supported, scope.nested);
 }
 
 /**

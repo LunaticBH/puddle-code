@@ -1,6 +1,8 @@
+import { useContext } from 'react';
 import { ChatDisclosure } from './ChatDisclosure';
 import { LazyAssistantText } from './lazy-assistant-text';
 import { CHAT_PANE_TEXT } from './presentation';
+import { ChatTerminalContext } from './terminal-context';
 
 /** What the closed thinking line says: how long Claude thought, when the transcript says. */
 export function thinkingLine(thinkingMs: number | null): string {
@@ -26,6 +28,7 @@ export function Thinking({
   thinkingMs: number | null;
 }) {
   const line = thinkingLine(thinkingMs);
+  const terminal = useContext(ChatTerminalContext);
   if (text === null || text.trim() === '')
     return (
       <p data-chat-segment="thinking" className="chat-secondary text-xs">
@@ -37,7 +40,9 @@ export function Thinking({
       <div className="text-sm">
         <LazyAssistantText source={text} />
       </div>
-      {cut ? <p className="text-fg-muted">{CHAT_PANE_TEXT.cut}</p> : null}
+      {cut ? (
+        <p className="text-fg-muted">{terminal ? CHAT_PANE_TEXT.cut : CHAT_PANE_TEXT.cutHere}</p>
+      ) : null}
     </ChatDisclosure>
   );
 }

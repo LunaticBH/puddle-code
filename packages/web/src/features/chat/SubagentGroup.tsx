@@ -13,13 +13,15 @@ import { TurnList } from './MessageList';
 import { subagentOpenKey } from './open-state';
 import { EMPTY_CHAT_SNAPSHOT, type ChatStore } from './state/chat-store';
 import { buildTurns, type ChatTool } from './state/turns';
-import { SUBAGENT_TEXT, subagentNotice, subagentOffer, subagentStoreKey } from './subagent';
+import { SUBAGENT_TEXT, subagentNotice, subagentShown, subagentStoreKey } from './subagent';
 
 /**
  * Where subagent conversations may open (chat-mode C18): the session, whether
  * its host pages them (28.49), a value that changes when the session's own
  * conversation moved on, and whether this is already inside a subagent.
- * Without a provider no call offers its subagent.
+ * Without a provider no call offers its subagent. `onlyLine`, in a view with
+ * no session (memory and history M10b), is the one line every subagent call
+ * shows instead: nothing opens and the host is asked nothing.
  */
 export interface ChatSubagentScope {
   sessionId: string;
@@ -27,6 +29,7 @@ export interface ChatSubagentScope {
   version: string | null;
   nested: boolean;
   onShowTerminal?: () => void;
+  onlyLine?: string;
 }
 
 export const ChatSubagentContext = createContext<ChatSubagentScope | null>(null);
@@ -40,8 +43,14 @@ export const ChatSubagentContext = createContext<ChatSubagentScope | null>(null)
 export function SubagentGroup({ tool }: { tool: ChatTool }) {
   const scope = useContext(ChatSubagentContext);
   if (scope === null) return null;
-  const offer = subagentOffer(tool, scope.supported, scope.nested);
+  const offer = subagentShown(tool, scope);
   if (offer === 'none') return null;
+  if (offer === 'fixed')
+    return (
+      <p data-chat-subagent-offer="conversation" className="text-fg-muted">
+        {scope.onlyLine}
+      </p>
+    );
   if (offer !== 'open' || tool.agent_id === null)
     return (
       <p data-chat-subagent-offer={offer} className="text-fg-muted">

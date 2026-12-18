@@ -1,6 +1,8 @@
+import { useContext } from 'react';
 import { EyeOff, Info } from 'lucide-react';
 import { ChatDisclosure } from './ChatDisclosure';
 import { hiddenNote, versionNote } from './conversation-notes';
+import { ChatTerminalContext } from './terminal-context';
 
 /**
  * Notes shown once at the top of a conversation (chat-mode C13, roadmap 3.7):
@@ -19,8 +21,9 @@ export function ConversationNotes({
   hidden: number;
   hiddenTypes: Readonly<Record<string, number>>;
 }) {
-  const version = versionNote(newerVersions, checkedVersion);
-  const hiddenRecords = hiddenNote(hidden, hiddenTypes);
+  const terminal = useContext(ChatTerminalContext);
+  const version = versionNote(newerVersions, checkedVersion, terminal);
+  const hiddenRecords = hiddenNote(hidden, hiddenTypes, terminal);
   if (version === null && hiddenRecords === null) return null;
   return (
     <div className="flex flex-col items-center gap-1.5 text-center text-xs">

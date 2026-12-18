@@ -20,10 +20,14 @@ export interface HiddenNote {
   more: number;
 }
 
-/** The hidden records note, or null when nothing on the loaded pages was hidden. */
+/**
+ * The hidden records note, or null when nothing on the loaded pages was hidden.
+ * `terminal` false is a view that is not a chat (memory and history M10b).
+ */
 export function hiddenNote(
   hidden: number,
   types: Readonly<Record<string, number>>,
+  terminal = true,
 ): HiddenNote | null {
   if (!Number.isSafeInteger(hidden) || hidden <= 0) return null;
   const all = Object.entries(types)
@@ -31,10 +35,7 @@ export function hiddenNote(
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   return {
-    text:
-      hidden === 1
-        ? '1 record is not shown in the chat'
-        : `${hidden} records are not shown in the chat`,
+    text: `${hidden === 1 ? '1 record is' : `${hidden} records are`} not shown${terminal ? ' in the chat' : ''}`,
     rows: all.slice(0, HIDDEN_ROWS),
     more: Math.max(0, all.length - HIDDEN_ROWS),
   };
@@ -45,17 +46,25 @@ function listed(values: readonly string[]): string {
   return `${values.slice(0, -1).join(', ')} and ${values.at(-1)}`;
 }
 
-const TRAILER = 'Some records may show in part. The terminal shows everything.';
+const PART = 'Some records may show in part.';
+/** The trailer's second sentence, left out where no terminal is offered (M10b). */
+const TERMINAL = ' The terminal shows everything.';
 
 /**
  * The version notice, or null when every record came from a checked version.
  * `newer` holds the record versions the pages saw above the checked one (all
- * of them while nothing was checked, fact R1).
+ * of them while nothing was checked, fact R1). `terminal` false leaves out the
+ * sentence that points at a terminal (memory and history M10b).
  */
-export function versionNote(newer: readonly string[], checked: string | null): string | null {
+export function versionNote(
+  newer: readonly string[],
+  checked: string | null,
+  terminal = true,
+): string | null {
   if (newer.length === 0) return null;
   const versions = listed(newer);
+  const trailer = `${PART}${terminal ? TERMINAL : ''}`;
   if (checked === null)
-    return `Puddle has not been checked against transcripts from Claude Code ${versions} yet. ${TRAILER}`;
-  return `Written by Claude Code ${versions}, newer than the version Puddle was checked against (${checked}). ${TRAILER}`;
+    return `Puddle has not been checked against transcripts from Claude Code ${versions} yet. ${trailer}`;
+  return `Written by Claude Code ${versions}, newer than the version Puddle was checked against (${checked}). ${trailer}`;
 }

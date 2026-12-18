@@ -14,6 +14,8 @@ export const CHAT_PANE_TEXT = Object.freeze({
   pending: 'The conversation is still loading. The terminal holds all of it.',
   empty: 'No messages yet. The terminal shows everything Claude does.',
   cut: 'Shown in part. The terminal holds all of it.',
+  /** The cut note where no terminal is offered: a read-only conversation (memory and history M10b). */
+  cutHere: 'Shown in part.',
   earlier: 'Show earlier messages',
   loadingEarlier: 'Loading earlier messages…',
   newer: 'Show newer messages',
@@ -119,8 +121,11 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
  * cannot show. It is the closed line of their disclosure (C13), or all they
  * show when there is nothing more, so nothing disappears without a trace.
  * Tool activity's closed line is `activityHeadline` in `tool-summary.ts`.
+ *
+ * `terminal` false words a record the view cannot show without pointing at a
+ * terminal the view does not have (memory and history M10b).
  */
-export function secondaryLine(item: ChatItem): string {
+export function secondaryLine(item: ChatItem, terminal = true): string {
   switch (item.kind) {
     case 'message':
       return item.role === 'user' ? 'You' : 'Claude';
@@ -173,9 +178,13 @@ export function secondaryLine(item: ChatItem): string {
     case 'notice':
       return firstLine(item.entry.text_head) || (item.entry.notice === 'task' ? 'Task' : 'Queued');
     case 'unknown':
-      return `${item.count} ${item.type} ${plural(item.count, 'record', 'records')} not shown. The terminal holds ${plural(item.count, 'it', 'them')}.`;
-    case 'oversized':
-      return `A record of ${(item.entry.bytes / (1024 * 1024)).toFixed(1)} MiB is too large to show. The terminal holds it.`;
+      return terminal
+        ? `${item.count} ${item.type} ${plural(item.count, 'record', 'records')} not shown. The terminal holds ${plural(item.count, 'it', 'them')}.`
+        : `${item.count} ${item.type} ${plural(item.count, 'record', 'records')} not shown.`;
+    case 'oversized': {
+      const size = `A record of ${(item.entry.bytes / (1024 * 1024)).toFixed(1)} MiB is too large to show.`;
+      return terminal ? `${size} The terminal holds it.` : size;
+    }
     case 'event':
       return eventText(item.event);
   }

@@ -6,6 +6,7 @@ import { EMPTY_CHAT_SNAPSHOT } from '../../src/features/chat/state/chat-store';
 import { buildTurns, type ChatTool } from '../../src/features/chat/state/turns';
 import {
   SUBAGENT_TEXT,
+  subagentShown,
   subagentNotice,
   subagentOffer,
   subagentStoreKey,
@@ -106,6 +107,54 @@ describe("a subagent's own conversation (chat-mode C18)", () => {
     for (const text of Object.values(SUBAGENT_TEXT)) {
       expect(text.length).toBeGreaterThan(0);
       expect(text).not.toMatch(/—|;/);
+    }
+  });
+});
+
+describe('the one line of a view that opens no subagent (memory and history M10b)', () => {
+  const scope = (onlyLine?: string) => ({
+    sessionId: '',
+    supported: true,
+    version: null,
+    nested: false,
+    ...(onlyLine === undefined ? {} : { onlyLine }),
+  });
+
+  it('shows the fixed line for every subagent call', () => {
+    const tools = [
+      toolsOf(call(), e.toolResult('r1', 2, 'tool-1', 'done', { agent_id: 'abc123' }))[0]!,
+      toolsOf(call())[0]!,
+      toolsOf(call('Task'), e.toolResult('r1', 2, 'tool-1', 'done'))[0]!,
+      toolsOf(e.toolResult('r1', 2, 'tool-1', 'done', { agent_id: 'abc123' }))[0]!,
+      { ...toolsOf(call())[0]!, stopped: true as const },
+    ];
+    for (const tool of tools)
+      expect(subagentShown(tool, scope(SUBAGENT_TEXT.conversation))).toBe('fixed');
+    expect(SUBAGENT_TEXT.conversation).toBe('Subagent conversations open only from a Puddle chat.');
+  });
+
+  it('shows nothing for an ordinary call', () => {
+    const [read] = toolsOf(
+      e.toolCall('c1', 1, 'tool-1', 'Read', 'a.md', 'm1'),
+      e.toolResult('r1', 2, 'tool-1', 'text'),
+    );
+    expect(subagentShown(read!, scope(SUBAGENT_TEXT.conversation))).toBe('none');
+  });
+
+  it('keeps every offer without the line', () => {
+    const cases = [
+      toolsOf(call(), e.toolResult('r1', 2, 'tool-1', 'done', { agent_id: 'abc123' }))[0]!,
+      toolsOf(call())[0]!,
+      toolsOf(call('Task'), e.toolResult('r1', 2, 'tool-1', 'done'))[0]!,
+      { ...toolsOf(call())[0]!, stopped: true as const },
+      toolsOf(e.toolCall('c1', 1, 'tool-1', 'Read', 'a.md', 'm1'))[0]!,
+    ];
+    for (const tool of cases) {
+      expect(subagentShown(tool, scope())).toBe(subagentOffer(tool, true, false));
+      expect(subagentShown(tool, { ...scope(), supported: false })).toBe(
+        subagentOffer(tool, false, false),
+      );
+      expect(subagentShown(tool, { ...scope(), nested: true })).toBe('none');
     }
   });
 });

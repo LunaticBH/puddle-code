@@ -1,7 +1,9 @@
+import { useContext } from 'react';
 import type { ChatItem } from './state/turns';
 import { ChatDisclosure } from './ChatDisclosure';
 import { unknownDetails } from './item-details';
 import { secondaryLine } from './presentation';
+import { ChatTerminalContext } from './terminal-context';
 
 /**
  * Records the chat cannot show (chat-mode C13, roadmap 3.7): unknown records
@@ -16,7 +18,7 @@ export function UnknownEntry({
   item: Extract<ChatItem, { kind: 'unknown' | 'oversized' }>;
   onShowTerminal?: () => void;
 }) {
-  const line = secondaryLine(item);
+  const line = secondaryLine(item, useContext(ChatTerminalContext));
   return (
     <ChatDisclosure
       data-chat-item={item.id}

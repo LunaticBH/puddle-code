@@ -12,6 +12,8 @@ import {
 } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { reducedMotion } from '../../lib/appearance/motion';
+import { textAction } from '../../components/ui/recipes';
+import { cn } from '../../lib/utils';
 import type { ChatRevealState, ChatStore, ChatStoreSnapshot } from './state/chat-store';
 import type { ChatTurn } from './state/turns';
 import { chatAnnouncement, type ChatAnnounceState } from './announce';
@@ -28,6 +30,7 @@ import { RevealHold, revealIsOwn } from './reveal/hold';
 import { revealedItem, shownPlan } from './reveal/item';
 import { markRevealed } from './reveal/mark';
 import { CHAT_REVEAL_LINES, type ChatRevealLineKey } from './reveal/messages';
+import { ChatTerminalContext } from './terminal-context';
 
 /** How long scrolling must pause before the reading position is saved. */
 const SAVE_DELAY_MS = 300;
@@ -38,11 +41,27 @@ const REVEAL_TOP_FRACTION = 0.25;
 /** The owner's own input, which lets the next scroll release the save hold. */
 const HOLD_INPUTS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
 
+/** The words of a reading surface that is not a session's chat (memory and history M10b). */
+export interface ChatReaderWording {
+  /** Shown in `data-chat-notice` in place of `chatPaneNotice`, or null for the messages. */
+  notice: string | null;
+  /** Shown in `data-chat-error` in place of the store's own wording. */
+  error: string | null;
+  /** Offers "Try again" after whichever line shows. */
+  retry?: () => void;
+  /** The reveal's lines in place of `CHAT_REVEAL_LINES`, which say "This chat". */
+  reveal?: Record<ChatRevealLineKey, string>;
+}
+
+/** The text of the Try again action a view's wording offers. */
+export const CHAT_READER_RETRY = 'Try again';
+
 /**
  * A reveal's words, the band's lines and the announcement: the one lookup, so
  * a view that words them otherwise changes one place.
  */
-const revealLine = (key: ChatRevealLineKey | 'shown') => CHAT_REVEAL_LINES[key];
+const revealLine = (key: ChatRevealLineKey | 'shown', words?: Record<ChatRevealLineKey, string>) =>
+  key === 'shown' || words === undefined ? CHAT_REVEAL_LINES[key] : words[key];
 
 /** What the reading surface offers its parent. */
 export interface ChatReaderHandle {
@@ -83,11 +102,13 @@ export function ChatReader({
   handle,
   ownReveal,
   revealFloor,
+  wording,
+  terminalNotes = true,
 }: {
   store: ChatStore | null;
   snapshot: ChatStoreSnapshot;
-  /** The tab's view state key the reading position is saved under. */
-  viewKey: string;
+  /** The tab's view state key the reading position is saved under. Null reads and saves none. */
+  viewKey: string | null;
   /** The saved place to open at, read once by the parent. */
   restoring: Extract<ChatViewPosition, { atBottom: false }> | null;
   turns: readonly ChatTurn[];
@@ -106,19 +127,31 @@ export function ChatReader({
   ownReveal: number | null;
   /** The id of the reveal the store held when this pane took it. None: only `ownReveal` is own. */
   revealFloor?: number;
+  /**
+   * A view's own words for its notice, error, Try again and reveal lines. With
+   * it the reader announces no reply and no limit: what it shows is past.
+   */
+  wording?: ChatReaderWording;
+  /** False: item notes name no terminal, for a view that has none. */
+  terminalNotes?: boolean;
 }) {
   // One polite announcement per completed reply and per usage limit (3.7).
   const announced = useRef<ChatAnnounceState | null>(null);
   // The count gives a repeated text a new node, so it is read again.
   const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
+  const quiet = wording !== undefined;
   useEffect(() => {
+    if (quiet) return;
     const next = chatAnnouncement(announced.current, snapshot);
     announced.current = next.state;
     const text = next.text;
     if (text !== null) setAnnouncement((current) => ({ text, count: current.count + 1 }));
-  }, [snapshot]);
+  }, [snapshot, quiet]);
   const cursors = useMemo(() => itemCursors(turns), [turns]);
-  const notice = chatPaneNotice(snapshot);
+  const notice = wording === undefined ? chatPaneNotice(snapshot) : wording.notice;
+  const error = wording === undefined ? snapshot.error : wording.error;
+  const retry = wording?.retry;
+  const revealWords = wording?.reveal;
   const copiesNote = conflictCopiesNote(snapshot.conflictCopies, snapshot.conflictCopiesTruncated);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -423,111 +456,133 @@ export function ChatReader({
       <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
         {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
       </div>
-      <div
-        ref={contentRef}
-        className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6 pb-[var(--chat-composer-height,0px)] pt-[var(--chat-header-height,0px)]"
-      >
+      <ChatTerminalContext.Provider value={terminalNotes}>
         <div
-          role="log"
-          aria-live="off"
-          aria-label="Conversation"
-          className={
-            notice === null
-              ? 'flex flex-1 flex-col gap-6 py-8 text-[0.9375rem]'
-              : 'flex flex-1 items-center justify-center py-10'
-          }
+          ref={contentRef}
+          className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6 pb-[var(--chat-composer-height,0px)] pt-[var(--chat-header-height,0px)]"
         >
-          {notice !== null ? (
-            <p data-chat-notice className="max-w-sm text-center text-sm text-fg-muted">
-              {notice}
-            </p>
-          ) : (
-            <>
-              {copiesNote !== null ? <ConflictCopiesNote text={copiesNote} /> : null}
-              {snapshot.older !== null ? (
-                <button
-                  type="button"
-                  data-chat-earlier
-                  disabled={snapshot.loadingOlder}
-                  onClick={() => {
-                    // Earlier pages go above: stay where the reader is.
-                    following.current = false;
-                    void store?.loadOlder();
-                  }}
-                  className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs disabled:cursor-default"
-                >
-                  {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
-                </button>
-              ) : null}
-              <ConversationNotes
-                newerVersions={snapshot.newerVersions}
-                checkedVersion={snapshot.checkedVersion}
-                hidden={snapshot.hidden}
-                hiddenTypes={snapshot.hiddenTypes}
-              />
-              <ChatSubagentContext.Provider value={subagentScope}>
-                <MessageList turns={turns} onShowTerminal={onShowTerminal} />
-              </ChatSubagentContext.Provider>
-              {showsNewer(snapshot) ? (
-                <button
-                  type="button"
-                  data-chat-newer
-                  onClick={() => {
-                    // Newer pages go below: read on from here, not from the end.
-                    following.current = false;
-                    void store?.showNewer();
-                  }}
-                  className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs"
-                >
-                  {CHAT_PANE_TEXT.newer}
-                </button>
-              ) : null}
-              {snapshot.error !== null ? (
-                <p data-chat-error className="text-center text-xs text-fg-muted">
-                  {snapshot.error}
+          <div
+            role="log"
+            aria-live="off"
+            aria-label="Conversation"
+            className={
+              notice === null
+                ? 'flex flex-1 flex-col gap-6 py-8 text-[0.9375rem]'
+                : retry
+                  ? 'flex flex-1 flex-col items-center justify-center gap-2 py-10'
+                  : 'flex flex-1 items-center justify-center py-10'
+            }
+          >
+            {notice !== null ? (
+              <>
+                <p data-chat-notice className="max-w-sm text-center text-sm text-fg-muted">
+                  {notice}
                 </p>
-              ) : null}
-            </>
-          )}
-        </div>
-        {after}
-        {/* Pinned to the bottom of the view, above the composer, while the
+                {retry ? <RetryAction onRetry={retry} /> : null}
+              </>
+            ) : (
+              <>
+                {copiesNote !== null ? <ConflictCopiesNote text={copiesNote} /> : null}
+                {snapshot.older !== null ? (
+                  <button
+                    type="button"
+                    data-chat-earlier
+                    disabled={snapshot.loadingOlder}
+                    onClick={() => {
+                      // Earlier pages go above: stay where the reader is.
+                      following.current = false;
+                      void store?.loadOlder();
+                    }}
+                    className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs disabled:cursor-default"
+                  >
+                    {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
+                  </button>
+                ) : null}
+                <ConversationNotes
+                  newerVersions={snapshot.newerVersions}
+                  checkedVersion={snapshot.checkedVersion}
+                  hidden={snapshot.hidden}
+                  hiddenTypes={snapshot.hiddenTypes}
+                />
+                <ChatSubagentContext.Provider value={subagentScope}>
+                  <MessageList turns={turns} onShowTerminal={onShowTerminal} />
+                </ChatSubagentContext.Provider>
+                {showsNewer(snapshot) ? (
+                  <button
+                    type="button"
+                    data-chat-newer
+                    onClick={() => {
+                      // Newer pages go below: read on from here, not from the end.
+                      following.current = false;
+                      void store?.showNewer();
+                    }}
+                    className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs"
+                  >
+                    {CHAT_PANE_TEXT.newer}
+                  </button>
+                ) : null}
+                {error !== null ? (
+                  <p data-chat-error className="text-center text-xs text-fg-muted">
+                    {error}
+                  </p>
+                ) : null}
+                {error !== null && retry ? <RetryAction onRetry={retry} /> : null}
+              </>
+            )}
+          </div>
+          {after}
+          {/* Pinned to the bottom of the view, above the composer, while the
             reader is away from the newest message or a reveal has a line. It
             takes no height, so it never moves the list. */}
-        {showsLatest || line !== null ? (
-          <div className="pointer-events-none sticky bottom-[calc(var(--chat-composer-height,0px)+1rem)] flex h-0 flex-col items-center">
-            <div className="flex -translate-y-full flex-col items-center gap-2">
-              {line !== null ? (
-                <p
-                  role="status"
-                  data-chat-reveal-line={line}
-                  className="pointer-events-auto max-w-sm rounded-xl bg-elevated/85 px-3 py-1.5 text-center text-xs text-fg-muted backdrop-blur-sm"
-                >
-                  {revealLine(line)}
-                </p>
-              ) : null}
-              {showsLatest ? (
-                <button
-                  type="button"
-                  data-chat-latest
-                  aria-label={CHAT_PANE_TEXT.latestLabel}
-                  title={CHAT_PANE_TEXT.latestLabel}
-                  onClick={() => {
-                    scrollerRef.current?.focus({ preventScroll: true });
-                    goLatest();
-                  }}
-                  // A small island over the list: translucent backing so it stays
-                  // legible, a fill change on hover and no border change.
-                  className="island-outline pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
-                >
-                  <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
-                  {CHAT_PANE_TEXT.latest}
-                </button>
-              ) : null}
+          {showsLatest || line !== null ? (
+            <div className="pointer-events-none sticky bottom-[calc(var(--chat-composer-height,0px)+1rem)] flex h-0 flex-col items-center">
+              <div className="flex -translate-y-full flex-col items-center gap-2">
+                {line !== null ? (
+                  <p
+                    role="status"
+                    data-chat-reveal-line={line}
+                    className="pointer-events-auto max-w-sm rounded-xl bg-elevated/85 px-3 py-1.5 text-center text-xs text-fg-muted backdrop-blur-sm"
+                  >
+                    {revealLine(line, revealWords)}
+                  </p>
+                ) : null}
+                {showsLatest ? (
+                  <button
+                    type="button"
+                    data-chat-latest
+                    aria-label={CHAT_PANE_TEXT.latestLabel}
+                    title={CHAT_PANE_TEXT.latestLabel}
+                    onClick={() => {
+                      scrollerRef.current?.focus({ preventScroll: true });
+                      goLatest();
+                    }}
+                    // A small island over the list: translucent backing so it stays
+                    // legible, a fill change on hover and no border change.
+                    className="island-outline pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
+                  >
+                    <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+                    {CHAT_PANE_TEXT.latest}
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      </ChatTerminalContext.Provider>
     </div>
+  );
+}
+
+/** "Try again", after the line a view's wording shows (memory and history M10b). */
+function RetryAction({ onRetry }: { onRetry: () => void }) {
+  return (
+    <button
+      type="button"
+      data-chat-retry
+      onClick={onRetry}
+      className={cn(textAction, 'self-center')}
+    >
+      {CHAT_READER_RETRY}
+    </button>
   );
 }
