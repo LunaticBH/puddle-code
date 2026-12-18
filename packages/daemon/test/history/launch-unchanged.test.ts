@@ -14,6 +14,7 @@ import { acquireRuntimeController } from '../../src/runtime/ownership/storage.js
 import { RuntimeConnections } from '../../src/runtime/transport/connections.js';
 import { HistoryGrants } from '../../src/security/history-grants.js';
 import { historySkillEnabled } from '../../src/history/skill-setting.js';
+import { HISTORY_ROUTE_FILE, historyRouteSchema } from '../../src/history/route-file.js';
 import { writeFakeExecutable } from '../helpers/fake-executable.js';
 import { runtimeDatabase } from '../helpers/runtime-database.js';
 import { bundleDir, prepare } from '../helpers/runtime-fixture.js';
@@ -32,6 +33,23 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
+// The launch record's shape for this fixture, fixed by hand: launch.json's
+// top-level keys, its baseline environment and the agent command's variables.
+const LAUNCH_KEYS = [
+  'boot_id',
+  'capture_env',
+  'environment',
+  'format',
+  'identity',
+  'lifetime',
+  'main',
+  'provider',
+  'secret',
+  'shell_hooks',
+];
+const ENVIRONMENT_KEYS = ['HOME', 'PATH'];
+const MAIN_ENV_KEYS = ['HOME', 'PATH', 'PS1'];
+
 const withoutPerLaunch = (launch: RuntimeLaunch) => {
   const { identity: _identity, secret: _secret, boot_id: _boot, ...rest } = launch;
   return rest;
@@ -41,7 +59,7 @@ const withoutPerLaunch = (launch: RuntimeLaunch) => {
 // injected dispatch: the fixture launches through the launchd kind, which has
 // no Windows path. The agent and probe checks below run on every system.
 it.skipIf(process.platform === 'win32')(
-  'writes the same launch record with the setting off and with a listening grant store and the setting on',
+  'writes the same, fixed launch record with the setting off and while a live grant exists with the setting on',
   async () => {
     const records: RuntimeLaunch[] = [];
     const errors: string[] = [];
@@ -108,19 +126,34 @@ it.skipIf(process.platform === 'win32')(
     try {
       f.profiles.patchSettings(f.profile.id, { historySkill: false });
       await launcher.launch(f.session.id, () => f.launch.main, { provider }).catch(refused);
+      expect(grants.size().grants).toBe(0);
       f.profiles.patchSettings(f.profile.id, { historySkill: true });
       await grants.settingChanged(f.profile.id, true);
+      // A real grant is live while the second launch runs: the fixture's own
+      // runtime, eligible and attached, holds a token with its route file.
+      grants.attached(f.binding.runtime_id);
+      await grants.settled();
+      const route = historyRouteSchema.parse(
+        JSON.parse(readFileSync(join(f.directory, HISTORY_ROUTE_FILE), 'utf8')),
+      );
+      expect(grants.lookup(route.token)?.runtimeId).toBe(f.binding.runtime_id);
       // A second placement of the same project and account: the first launch's
       // unconfirmed owner still holds the first one.
       const other = f.sessions.create({ ...f.session, id: randomUUID() });
       await launcher.launch(other.id, () => f.launch.main, { provider }).catch(refused);
+      expect(grants.lookup(route.token)?.runtimeId).toBe(f.binding.runtime_id);
       // The refused dispatch leaves each launch unconfirmed; no owner starts.
       expect(errors).toEqual(['runtime_launch_unconfirmed', 'runtime_launch_unconfirmed']);
       expect(run).toHaveBeenCalledTimes(2);
       expect(records).toHaveLength(2);
       expect(records[0]!.identity.runtime_id).not.toBe(records[1]!.identity.runtime_id);
       expect(withoutPerLaunch(records[1]!)).toEqual(withoutPerLaunch(records[0]!));
+      // Pinned against fixed expectations, not only against each other, so a
+      // change that adds the same thing to every launch still fails here.
       for (const record of records) {
+        expect(Object.keys(record).sort()).toEqual(LAUNCH_KEYS);
+        expect(Object.keys(record.environment ?? {}).sort()).toEqual(ENVIRONMENT_KEYS);
+        expect(Object.keys(record.main.env ?? {}).sort()).toEqual(MAIN_ENV_KEYS);
         const keys = Object.keys({ ...record.environment, ...record.main.env });
         expect(keys.filter((key) => key.toUpperCase().includes('HISTORY'))).toEqual([]);
       }

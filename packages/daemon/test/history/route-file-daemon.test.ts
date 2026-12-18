@@ -117,11 +117,23 @@ it(
   () =>
     withOwner(async (f, path) => {
       f.profiles.patchSettings(f.profile.id, { historySkill: false });
+      // A route file an earlier daemon left, with a synthetic dead token. A
+      // check that finds the setting off removes it, and one that finds it on
+      // replaces it, so its removal is positive evidence that the daemon
+      // adopted the owner, ran the check and refused the grant. The first case
+      // shows the same fixture writes a route when the setting is on.
+      const stale = historyRouteSchema.parse({
+        version: 1,
+        url: 'http://127.0.0.1:9',
+        token: `ph_${'0'.repeat(64)}`,
+        reply: `phr_${'0'.repeat(64)}`,
+      });
+      writeFileSync(path, `${JSON.stringify(stale)}\n`, { mode: 0o600 });
       const { daemon } = await startFixtureDaemon(f);
-      // The attach happens at boot discovery, before the daemon reports ready;
-      // allow its check a generous margin.
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
-      expect(existsSync(path)).toBe(false);
+      await vi.waitFor(() => expect(existsSync(path)).toBe(false), {
+        timeout: 5_000,
+        interval: 25,
+      });
       await stopDaemon(daemon);
       expect(existsSync(path)).toBe(false);
     }),

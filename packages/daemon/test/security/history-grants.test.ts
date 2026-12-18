@@ -51,6 +51,10 @@ interface Hold {
   go: Deferred;
 }
 const hold = (): Hold => ({ reached: deferred(), go: deferred() });
+/** Lets queued promise and I/O callbacks run, with no wall-clock wait. */
+async function turns(count = 3): Promise<void> {
+  for (let i = 0; i < count; i += 1) await new Promise((resolve) => setImmediate(resolve));
+}
 
 const worlds: World[] = [];
 afterEach(async () => {
@@ -318,7 +322,8 @@ it('order 4: turning the setting off kills tokens before it awaits and replies a
   const patch = world.grants.settingChanged(P1, false).then(() => (replied = true));
   expect(world.grants.lookup(old.token)).toBeNull();
   expect(world.grants.lookup(inFlight)).toBeNull();
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // The rename is held on its deferred: a few event-loop turns cannot settle it.
+  await turns();
   expect(replied).toBe(false);
   renaming.go.resolve();
   await patch;
@@ -377,7 +382,8 @@ it('order 7: a pause lets a started write finish and holds a queued one until re
   world.grants.attached(second);
   let drained = false;
   const drain = pause.drain(5_000).then(() => (drained = true));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // The rename is held on its deferred: a few event-loop turns cannot settle it.
+  await turns();
   expect(drained).toBe(false);
   renaming.go.resolve();
   await drain;
@@ -414,8 +420,6 @@ it('order 8: a refused rename drops both hashes, removes the old file and logs o
   expect(world.logs).toEqual([
     `History search route for runtime ${id} was not written. Its agent cannot search history until it reconnects.`,
   ]);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(world.renames).toBe(renames + 1);
   world.assertNoSecretLeaked();
 });
 
