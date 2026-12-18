@@ -12,6 +12,7 @@ import { readRuntimeJson } from '../../src/runtime/ownership/storage.js';
 import type { RuntimeLaunchConfiguration } from '../../src/runtime/lifecycle/launcher.js';
 import {
   runtimeTestAdapter,
+  runtimeHistoryTestAdapter,
   runtimePresetTestAdapter,
   runtimeTerminalTestAdapter,
 } from './runtime-test-adapter.js';
@@ -95,7 +96,10 @@ const daemon = await startDaemon({
   home,
   port: 0,
   adapters: [
-    runtimeTestAdapter,
+    // The two share the id 'runtime-test': one declares the history search skill (M12a).
+    existsSync(join(home, 'test-history-skill-adapter'))
+      ? runtimeHistoryTestAdapter
+      : runtimeTestAdapter,
     runtimePresetTestAdapter,
     runtimeTerminalTestAdapter,
     runtimeMigrationTestAdapter,
