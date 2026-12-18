@@ -1071,8 +1071,21 @@ The reveal's line after the palette closes. Measured first, with a `MutationObse
 
 An open control under the pointer in an actions tray. Every `ControlTray` of the `actions` variant whose buttons open something was checked: the shell header's "Workspace controls" (Layouts, Scratchpad, the profile menu) and a notebook's "Notebook actions" (Outline, More notebook actions). The other actions trays hold plain commands or pressed choices, which M11a covered. New `test/dev/tray-open-hover.mjs` opens each by a click, puts the pointer on it and reads the label's computed colour against its computed fills, in both themes. Open means `aria-expanded="true"`: the header's triggers sit inside a tooltip whose own `data-state` ("closed") overrides the popover's, so they take no open fill and kept their navy (light, 15.89 to 1) or mist (dark, 16.38 to 1) label on the hover fill. More notebook actions opens a modal menu that turns off pointer events on the page, so it is not under the pointer while open (17.02 light, 14.98 dark, on its open fill). Outline opens a non-modal popover and kept `data-state="open"` under the pointer, and failed first: "light Outline: open under the pointer at 1.15 to 1, under 4.5", white on the elevated fill, and in dark 1 to 1, navy on navy. The fix is M11a's pressed rule in `control-tray.css` widened to `:is([aria-pressed='true'], [data-state='open'])`, so the open trigger takes `--action-hover` under its pointer. After: Outline 14.19 to 1 in light and 10.13 to 1 in dark. The script joins `test:preview` after `palette-search.mjs`.
 
+The roadmap's M10b line on the release notes dialogue now has a dated correction beside it naming `closeReleaseNotes` in `test/dev/release-notes.mjs`, and M11c's deviations sit at the end of the roadmap's list.
+
+On the final tree, headless in WSL against the UI preview: `palette-search.mjs`, `past-chats-archive-search.mjs`, `chat-projects.mjs`, `tray-open-hover.mjs`, `header-menus.mjs`, `perf-focus.mjs`, `perf-dialogs.mjs` and `shutdown.mjs` pass, then `perf-popups.mjs` last. Its medians beside M11b's review run (mount and settle, ms): Settings 58 and 102 (56 and 105), New agent 27 and 100 (28 and 98), Layouts 13 and 97 (12 and 97), host menu 19 and 94 (22 and 104). The palette opens at a median 36 ms mount and 94 ms settle, and search mode by a click or by Enter mounts at 8 ms. Typecheck and lint pass on Windows and Linux, and the past-chat, palette, chat reveal and component unit tests pass on both (140 and 188 tests in two runs).
+
+Not tested in M11c:
+
+- No screen reader was used. That the active hit and the reveal's line are heard is inferred from the DOM: the attribute names an existing `option`, and the line enters the live region once no ancestor is `aria-hidden` or `inert`.
+- Everything ran headless in WSL against the UI preview's synthetic replies, never in Electron, against a running `puddled` or on Windows' own Chromium.
+- The palette's keys path into search mode was not run on the code before the fix, so its failing-first evidence is the click path.
+- The `page` look's closed hit is held by a unit test only, because the archive scope has no hit that cannot open.
+- The header's Layouts, Scratchpad and profile triggers show no open fill, because the tooltip's `data-state` wins on the button. Whether they should is not decided here.
+
 ## Not tested
 
+- M11c's readable hits, one left edge, announcements and open tray control ran headless in WSL against the UI preview, with no screen reader, never in Electron or against a running `puddled`.
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.
 - M11b's home and palette search ran the same way, in the UI preview against synthetic replies, headless in WSL. The palette's `search-hits` case used a synthetic desktop bridge, never Electron. No screen reader was used. A late successful "Open path" after the palette closed was proved by a unit test only, because the preview cannot resolve a path.
 - T1's browser checks ran only headless in WSL. Six `test:preview` scripts and the `huddle-transfer` window case still fail, listed under R4 in the T1 section with their failing assertions.
