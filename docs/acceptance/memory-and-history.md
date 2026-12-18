@@ -1248,6 +1248,17 @@ Gates so far, on the tree of this commit:
 
 Screenshots looked at, in `.reconcile/shots/M10e/`, 1440 px, from the browser entry with no app theme: `m10e-link-hover` (the hovered link underlined, the soft and hard wraps on two rows each), `m10e-looking` (the looking toast at the bottom right, the clicked link underlined), `m10e-moved` (the moved line with "Open the conversation" beside it) and `m10e-busy` (the busy line).
 
+Final gates, on `77f12fda`, headless in WSL Ubuntu 24.04 unless named:
+
+- `pnpm build` passes on Linux too, and its `packages/cli/dist/public` holds the same: none of the preview-only or test-only names above, and `past-chat-link` and "Looking for that message".
+- `test:preview`, 72 scripts in eight calls with `perf-popups` last: 68 pass. `ripple-fit` ("first native row is fully exposed"), `ripple-interactions` ("Working has a breathing row: -8.266666666666667"), `ripple-input` and `workspace-actions` (a timeout) fail as in T2's table, and the intermittent `ripple-seam` passed. The new `past-chat-links.browser.mjs` passes with no long task after the click.
+- `test/terminal/parked-view.browser.mjs` and `parked-snapshot.browser.mjs`, run alone: both pass.
+- `test:windows:headless`, all 30 cases in seven calls, each alone through `acceptance.mjs <case>` with the Chromium preload in `NODE_OPTIONS`: 29 pass and `huddle-transfer` fails as in T2's table (`windows/huddle/transfer.mjs` line 58, waiting for "Unsaved changes").
+- `perf-popups` last, medians (mount and settle, ms): Settings 51 and 102, New agent 26 and 101, Layouts 12 and 99, host menu 17 and 94.
+- Teardown: no node, Vite or Chromium process of these runs is left in WSL and nothing listens on 5174, and no node, PowerShell, ConPTY, hidden-launcher or console host process on Windows names the worktree or a temporary folder.
+
+Not tested in M10e: Electron and any native window check, a running `puddled`, a real host, a real Claude reply in a real terminal, and how wide Claude Code really leaves a link. The e2e fixtures that import a changed module (`e2e/fixtures/desktop-notifications.tsx`, `ripple.tsx` and `view-state-surfaces.tsx`, run by `test:mobile`) were not run. No browser check ran on Windows.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
