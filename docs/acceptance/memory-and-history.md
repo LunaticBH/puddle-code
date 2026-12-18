@@ -1044,6 +1044,23 @@ Checks on the final tree:
 - Headless in WSL: `palette-search.mjs`, `shutdown.mjs`, `chat-toggle.mjs`, `window-search-hits.mjs` and `perf-popups.mjs`, in that order, all pass. Medians: palette open mount 32 ms and settle 97 ms, search mode by click mount 7 ms, by Enter 6 ms, worst frame 17 ms. `perf-popups` last: Settings mount 56 ms and settle 105 ms, New agent 28 and 98 ms, Layouts 12 and 97 ms, the host menu 22 and 104 ms. An earlier run the same day also passed `perf-dialogs.mjs` and `perf-focus.mjs`.
 - Not run again: the rest of `test:preview` and `test:windows:headless`, and no new screenshots. The fix changes only what a stale path open does after it settles.
 
+### M11c (2026-12-18)
+
+The look and the announcements of past-chat search, finished. Web only, no wire change, no migration, no dependency: application protocol 28.80, runtime protocol 1.3.
+
+An active hit in the palette is readable. `HistoryResults.tsx`'s `menu` look now gives an active hit's role and date the fill's own ink (`text-action-ink`), as `CommandItem` does for a selected row's icon, and underlines a mark (`decoration-2`) in the text's colour while keeping its selection fill. The underline is on every mark of the `menu` look, because a hit the keys left under the pointer fails the same rule. The `page` look is unchanged. New test helper `test/dev/computed-contrast.mjs` (`parseColour`, `over`, `flatten`, `contrast`, `backgrounds`) lays computed colours over what is under them and uses the token checker's `contrastRatio`. The new case in `palette-search.mjs` reads the computed colours of the role, the date, the snippet, a mark and the fill, out to the page's root, in both themes, for the active hit and for a hit the keys left under the pointer.
+
+Failing first, light theme: "light, the active hit: role is 3.19 to 1, under 4.5", with the mark's fill at 1.26 and no underline. Dark before the change, worked out from the same computed colours: role and date 2.75, the mark's fill 1.21 on the active hit and 1.84 on a hit under the pointer. Light under the pointer: the mark's fill 1.33. After, as the check printed them (role, date, snippet, the mark's words on the mark, the mark's fill, the underline):
+
+| Theme | Hit | Role | Date | Snippet | Mark words | Mark fill | Underline |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Light | active | 17.02 | 17.02 | 17.02 | 13.52 | 1.26 | 13.52 |
+| Light | under the pointer | 4.63 | 4.63 | 14.81 | 11.17 | 1.33 | 11.17 |
+| Dark | active | 14.98 | 14.98 | 14.98 | 12.35 | 1.21 | 12.35 |
+| Dark | under the pointer | 5.44 | 5.44 | 14.98 | 8.12 | 1.84 | 8.12 |
+
+The marks are told apart by the underline. The selection fill stays, as decoration only. Screenshots in `.reconcile/shots/M11c/`, looked at: `palette-search-active-*`, `palette-search-hover-*` and `palette-search-pointer-*` in light and dark. The active row reads white on navy in light and navy on pale mist in dark, with each matched word underlined.
+
 ## Not tested
 
 - M11a's message search ran in the UI preview against synthetic replies, headless in WSL, never against a running `puddled`, a real index or in Electron.

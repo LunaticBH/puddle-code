@@ -4715,9 +4715,11 @@ at any level is refused.
   (`scope=all`, the profile's coverage words), showing message hits only under a group named
   "Past chat messages" inside cmdk's listbox, with no "Nothing matches.". The palette holds a
   controller only while it is open in this mode, so the command list and a closed palette hold
-  none. Arrow keys and the pointer move the active hit, which takes the menu's action fill and
-  scrolls into view inside the list, and Enter or a click blurs the input, closes the palette and
-  opens the hit. Escape in search or path mode returns to the command list with an empty input
+  none. Arrow keys and the pointer move the active hit, which takes the menu's action fill with
+  its role and date in the fill's own ink (as a palette row's icon) and scrolls into view inside
+  the list. The palette underlines a hit's matched words in the text's colour as well as giving
+  them the selection fill, which barely shows on the menu or the action fill. Enter or a click
+  blurs the input, closes the palette and opens the hit. Escape in search or path mode returns to the command list with an empty input
   (the dialog's `onEscapeKeyDown`, which Radix runs before the input sees the key), and Escape in
   the command list closes the palette. Escape while a path is opening closes the palette, and
   that path's late answer neither closes nor marks a palette opened after it. cmdk owns the input's `aria-controls` and

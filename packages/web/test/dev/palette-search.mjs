@@ -1,8 +1,9 @@
 /* global window, document, performance, requestAnimationFrame, MutationObserver, sessionStorage, Element, CSSAnimation, getComputedStyle */
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
+import { contrast, flatten, over, parseColour } from './computed-contrast.mjs';
+import { screenshotPath } from './screenshot-path.mjs';
 
 // The palette's "Search past chats" (memory and history M11b), in the UI preview with the chat
 // reveal scenario and synthetic search replies. It times the palette's open and the switch to
@@ -70,7 +71,7 @@ const active = (page) => page.locator('[data-history-hit][data-active]');
 const shot = async (page, name) => {
   if (!shots) return;
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(shots, `${name}.png`) });
+  await page.screenshot({ path: screenshotPath(`${name}.png`) });
 };
 
 /** The top bar's command field, as the owner clicks it. */
@@ -107,6 +108,62 @@ const searchRequests = (page) =>
   );
 const noAnimation = (page) =>
   page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+
+/** A hit's computed colours: its backgrounds out to the root, its text and a mark. */
+const hitColours = (locator) =>
+  locator.evaluate((element) => {
+    const stack = (node) => {
+      const colours = [];
+      for (let at = node; at instanceof Element; at = at.parentElement)
+        colours.push(getComputedStyle(at).backgroundColor);
+      return colours;
+    };
+    const [role, date] = element.firstElementChild.children;
+    const snippet = element.children[1];
+    const mark = getComputedStyle(snippet.querySelector('mark'));
+    return {
+      active: element.hasAttribute('data-active'),
+      ground: stack(element),
+      role: getComputedStyle(role).color,
+      date: date ? getComputedStyle(date).color : null,
+      snippet: getComputedStyle(snippet).color,
+      mark: {
+        ink: mark.color,
+        fill: mark.backgroundColor,
+        line: mark.textDecorationLine,
+        decoration: mark.textDecorationColor,
+      },
+    };
+  });
+
+/**
+ * The rule for a `menu` hit (M11c): role, date and snippet at 4.5 to 1 or more against the
+ * hit's fill, a mark's words at 4.5 to 1 on the mark, and a mark told apart from the other
+ * words by its fill or its underline at 3 to 1 or more, never by a weaker pair alone.
+ */
+function readable(look, label) {
+  assert.ok(look.date, `${label}: the hit has a date`);
+  const ground = flatten(look.ground);
+  const markGround = over(parseColour(look.mark.fill), ground);
+  const ratios = {
+    role: contrast(look.role, ground),
+    date: contrast(look.date, ground),
+    snippet: contrast(look.snippet, ground),
+    markInk: contrast(look.mark.ink, markGround),
+    markFill: contrast(markGround, ground),
+    underline: look.mark.line.includes('underline')
+      ? contrast(look.mark.decoration, markGround)
+      : 0,
+  };
+  console.log(`Contrast (${label}): ${JSON.stringify(ratios)}`);
+  for (const part of ['role', 'date', 'snippet', 'markInk'])
+    assert.ok(ratios[part] >= 4.5, `${label}: ${part} is ${ratios[part]} to 1, under 4.5`);
+  assert.ok(
+    ratios.markFill >= 3 || ratios.underline >= 3,
+    `${label}: a mark differs by its fill at ${ratios.markFill} and its underline at ` +
+      `${ratios.underline}, both under 3`,
+  );
+}
 
 /** Arms the page: the next pointer or key event is time zero (perf-popups.mjs). */
 function arm(page, selector) {
@@ -371,6 +428,23 @@ try {
     assert.equal(after.mark, before.mark, 'its marks keep their fill');
     console.log(`Hover (${scheme}): fill ${before.fill} -> ${after.fill}, mark ${after.mark}`);
     await shot(page, `palette-search-hover-${scheme}`);
+
+    // The active hit is readable (M11c): its role, date and snippet reach 4.5 to 1 on its
+    // fill, and its marks differ from the other words by more than a pair under 3 to 1.
+    await noAnimation(page);
+    const activeLook = await hitColours(target);
+    assert.equal(activeLook.active, true);
+    readable(activeLook, `${scheme}, the active hit`);
+    // A hit the keys left under the pointer is held to the same rule.
+    await input(page).press('ArrowDown');
+    await page.waitForFunction(() =>
+      document.querySelector('[data-history-hit][data-active]')?.id.endsWith('-hit-2'),
+    );
+    await noAnimation(page);
+    const pointerLook = await hitColours(target);
+    assert.equal(pointerLook.active, false, 'the hit under the pointer is no longer active');
+    readable(pointerLook, `${scheme}, a hit under the pointer, not active`);
+    await shot(page, `palette-search-pointer-${scheme}`);
     assert.deepEqual(errors, []);
     await context.close();
   }

@@ -29,15 +29,26 @@ export interface HistoryResultsProps {
   onPoint?(index: number): void;
 }
 
+const MARK = 'rounded-none bg-selection text-inherit';
+
 const LOOK = {
   page: {
     hit: 'block cursor-pointer rounded-[var(--ui-radius)] px-3 py-2 transition-colors hover:bg-elevated',
     active: 'bg-elevated outline-2 outline-focus outline-offset-1',
+    meta: 'text-fg-muted',
+    activeMeta: 'text-fg-muted',
+    mark: MARK,
     retry: textAction,
   },
   menu: {
     hit: cn(menuRow, 'block'),
     active: 'bg-action text-action-ink',
+    // On the action fill the role and date take its ink, as a palette row's icon does
+    // (`CommandItem`). The selection fill barely shows on that fill or on the menu's own,
+    // so a mark is also underlined in the text's colour (M11c).
+    meta: 'text-fg-muted',
+    activeMeta: 'text-action-ink',
+    mark: cn(MARK, 'underline decoration-2 underline-offset-2'),
     retry: cn(textAction, 'hover:bg-action hover:text-action-ink'),
   },
 } as const;
@@ -146,7 +157,7 @@ export function HistoryResults({
                 if (!opens) {
                   return (
                     <div key={h} data-history-hit-closed="" className="px-3 py-2">
-                      <HitText hit={hit} />
+                      <HitText hit={hit} meta={style.meta} mark={style.mark} />
                       <p className="text-2xs text-fg-muted">
                         {links ? SEARCH_LINES.cannotOpen : SEARCH_LINES.needsNewerHost}
                       </p>
@@ -169,7 +180,11 @@ export function HistoryResults({
                     onClick={() => onOpen(entry.destination)}
                     onPointerMove={look === 'menu' && onPoint ? () => onPoint(index) : undefined}
                   >
-                    <HitText hit={hit} />
+                    <HitText
+                      hit={hit}
+                      meta={isActive ? style.activeMeta : style.meta}
+                      mark={style.mark}
+                    />
                   </div>
                 );
               })}
@@ -191,10 +206,10 @@ export function HistoryResults({
   );
 }
 
-function HitText({ hit }: { hit: HistorySearchHit }) {
+function HitText({ hit, meta, mark }: { hit: HistorySearchHit; meta: string; mark: string }) {
   return (
     <>
-      <span className="flex items-baseline gap-2 text-2xs text-fg-muted">
+      <span className={cn('flex items-baseline gap-2 text-2xs', meta)}>
         <span>{SEARCH_LINES.roles[hit.role]}</span>
         {hit.at && <span>{formatDate(hit.at)}</span>}
       </span>
@@ -202,7 +217,7 @@ function HitText({ hit }: { hit: HistorySearchHit }) {
         <bdi>
           {snippetParts(hit.snippet, hit.marks).map((part, index) =>
             part.mark ? (
-              <mark key={index} className="rounded-none bg-selection text-inherit">
+              <mark key={index} className={mark}>
                 {part.text}
               </mark>
             ) : (
