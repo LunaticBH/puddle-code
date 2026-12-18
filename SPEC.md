@@ -4701,8 +4701,15 @@ at any level is refused.
   Escape clears it. A session hit opens its chat at the entry (M10a), an archive hit opens the
   archived chat at its message, and a conversation hit needs 28.80 (M10b), else it says the
   host needs a newer Puddle. Opening a hit keeps the search text on the archive page's own
-  history entry, so Back returns to the same search (never a title filter, as in M7). M11b adds
-  the chat project home's "In messages" and the palette's "Search past chats".
+  history entry, so Back returns to the same search (never a title filter, as in M7). On the
+  same hosts the chat project home's field (M11b) keeps its title filter in the keystroke's own
+  render and, from 2 characters, adds a muted "In messages" heading under the title rows (or "No
+  chat title matches.") with that project's message matches (`scope=chats` and `project`), whose
+  coverage line uses the project's words ("Still indexing."). A project with no live chats has
+  no field, so no message search: its hook holds no controller. Arrow keys move an active hit,
+  Enter opens it, Escape clears the hit first and the field second. The field names the results
+  list and the active hit (`aria-controls`, `aria-activedescendant`) only while they show. The
+  palette's "Search past chats" follows (M11b).
 
 ### Workspace and inline motion
 

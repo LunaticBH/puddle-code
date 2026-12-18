@@ -21,6 +21,7 @@ import { useAccounts, useAllSessions } from '../../src/lib/queries/queries';
 import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
+import { PreviewSocket } from '../../src/dev/preview/socket';
 import { profile } from '../../src/dev/preview/data';
 import {
   chatProject,
@@ -32,21 +33,31 @@ import '../../src/styles/app.css';
 
 /**
  * A chat project's home and the creation dialogues (chat-mode C32) against
- * fixture routes. Synthetic data only, no daemon and no socket. `requests`
- * lists every write in order. `openChatProject` opens "New chat project" and
+ * fixture routes. Synthetic data only and no daemon. The preview's socket
+ * carries history events (memory and history M11b). `requests` lists every
+ * write in order. `searches` lists every past-chat search's path and query
+ * string, apart, so `requests` stays a list of writes. `openChatProject` opens "New chat project" and
  * `openNewChat` the new-session dialogue seeded with the chat project.
  * `?root=<path>` stands for a profile whose `chatProjectsRoot` is set.
  */
 
 type Logged = { method: string; path: string; body?: unknown };
 const requests: Logged[] = [];
+const searches: string[] = [];
 let sessions: Session[] = chatProjectSessions();
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
 function Location() {
   const location = useLocation();
-  return <p data-location={location.pathname} className="sr-only" />;
+  const state = location.state as { chatReveal?: { session?: string } } | null;
+  return (
+    <p
+      data-location={location.pathname}
+      data-reveal={state?.chatReveal?.session}
+      className="sr-only"
+    />
+  );
 }
 
 function Home({ onNewChat }: { onNewChat: () => void }) {
@@ -74,6 +85,7 @@ function ChatProjectsFixture() {
       openChatProject: () => setCreatingProject(true),
       openNewChat: () => setCreatingChat(true),
       requests: () => requests.map((request) => ({ ...request })),
+      searches: () => [...searches],
     },
   });
   return (
@@ -113,6 +125,8 @@ export function mountChatProjectsFixture() {
     request: async (method, path, body) => {
       const url = new URL(path, 'http://fixture');
       const route = url.pathname;
+      if (method === 'GET' && route.endsWith('/history/search'))
+        searches.push(url.pathname + url.search);
       if (method !== 'GET')
         requests.push({ method, path: route, ...(body === undefined ? {} : { body }) });
       const sessionRoute = /^\/api\/sessions\/([^/]+)(\/archive)?$/.exec(route);
@@ -166,9 +180,7 @@ export function mountChatProjectsFixture() {
         });
       return previewRequest(method, path, body);
     },
-    socket: () => {
-      throw new Error('Chat projects fixture has no socket');
-    },
+    socket: () => new PreviewSocket(),
     input: async () => undefined,
   });
   tokenStore.set('synthetic-only');

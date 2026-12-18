@@ -23,7 +23,7 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M9b link resolver and the transcript of a conversation no chat holds | done, application 28.80. No UI calls the routes yet (M10, M11). Unverified against real transcripts and a real export | lookup, builder priority, route, cursor, byte-for-byte, synchronous-call, access, policy and schema tests on synthetic transcripts through a real worker thread, mutation checks, on Windows and Linux, see Automated coverage | `packages/daemon/src/history/resolve.ts`, `history/index/lookup.ts`, `history/search-service.ts`, `http/routes/history/links.ts`, `sessions/transcript/service.ts`, `packages/shared/src/api/history/resolve.ts` |
 | M10 opening a chat at a message | not built | | |
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
-| M11b search on the chat project home and in the palette | not built | | |
+| M11b search on the chat project home and in the palette | the chat project home's "In messages" built, no wire change (application 28.80 still). The palette follows. Unverified against a running daemon and a real index | a headless browser check in both themes at 1440 and 390 px, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/dev/preview/socket.ts` |
 | M12 history grant, route file and agent routes | not built | | |
 | M13 the puddle-history skill | not built | | |
 | M14 installing the skill | not built | | |
@@ -968,6 +968,31 @@ Gates on the final tree:
 - Headless in WSL: `past-chats-archive-search.mjs` (all four variants), `past-chats-archive.mjs`, `shutdown`, `perf-focus`, `perf-dialogs` and, last, `perf-popups` pass. Its medians: Settings mount 58 ms and settle 103 ms, New agent 30 and 99 ms, Layouts 14 and 97 ms, the host menu 20 and 92 ms.
 
 Not run again: `pnpm build` and the production build search, the rest of `test:preview` and `test:windows:headless`. The change is one ref in the archive page's listener and no preview-only code. No new screenshots: the restored page looks as before once it has chats.
+
+### M11b (2026-12-18)
+
+Past-chat search in the chat project home, on M11a's core with no rule of it changed. Web only, no wire change, no migration: application protocol 28.80, runtime protocol 1.3, no dependency.
+
+What was built:
+
+- `features/chat/projects/ChatProjectHome.tsx`: `useHistorySearch` with scope `chats` and the project, enabled only when search is offered and the project has live chats. The title filter stays in the keystroke's render. From 2 characters a muted "In messages" heading (`SEARCH_LINES.inMessages`) names M11a's `HistoryResults` (`look` page) under the title rows or "No chat title matches.". Keys go through `searchKeyAction`, with a count and an active hit only while message results show, and are skipped during IME composition. Escape clears the hit first, the field second, and the field's clear also clears the controller. The field gains `aria-controls` and `aria-activedescendant` only while the results list and an active hit show. Its layout effect on a new controller sets the shown text and forces one more render in the same commit, as the archive page does.
+- `dev/preview/socket.ts`: `PreviewSocket` moved unchanged out of `dev/preview/start.tsx`, with the `live` set and `__previewSocketDrop` that M11a added beside it. `start.tsx` imports them.
+- `test/dev/chat-projects-fixture.tsx`: the fixture page now has the preview's socket, `data-reveal` on its `Location` element (the router state's `chatReveal.session`), and `chatProjects.searches()`, every search GET's path and query string, kept apart from `requests`.
+- `test/dev/chat-projects.mjs` is now in `test:preview`, after `past-chats-conversation.mjs`.
+
+`HistoryResults` already put `data-history-hit` on every openable hit, so nothing was added to it.
+
+Before any change, `chat-projects.mjs` passed unchanged ("chat-projects: ok"). With the fixture's socket and search list in place and the home unchanged, the extended check failed first with `locator.waitFor: Timeout 10000ms exceeded` waiting for the "In messages" heading. Its existing title cases and the same-task title read had passed by then. After the change, in light and dark at 1440 px and at 390 px:
+
+- From an empty field, setting "novels" through the native value setter and an `input` event, then reading the DOM in the same task: the title rows were already `[Summer novels]` and no `[data-history-hit]` existed. The heading then showed below the title rows, it names the results listbox, and no hit carries `data-chat-project-row`.
+- One search was sent, with `q=novels`, `scope=chats` and `project=00000000c2`. The field's `aria-controls` names the list only once it shows.
+- ArrowDown made a hit active with `aria-selected` true and the field's `aria-activedescendant` naming it. Escape cleared only the hit, a second Escape cleared the field and the heading, and no search was sent in the next second.
+- "projectcut" showed exactly "No messages match in this project's newest chats." with the note "This project has more chats than one search covers, so only its newest chats were searched.", and never "No messages match.". This is the only browser check of that line.
+- Enter on the active session hit reached `/project/00000000c2/session/<id>` with `data-reveal` naming the session.
+
+Screenshots in `.reconcile/shots/M11b/`, looked at: the home with title and message results in light and dark at 1440 px, a home hit active in both themes (the page look's outline and elevated fill), and the home at 390 px in both themes, where the hits fit the width and the marks show in both themes.
+
+A chat project with no live chats has no field, so it has no message search, and its hook holds no controller.
 
 ## Not tested
 

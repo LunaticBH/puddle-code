@@ -1,4 +1,4 @@
-/* global window, getComputedStyle */
+/* global window, document, getComputedStyle, HTMLInputElement, Event */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -8,6 +8,8 @@ import { chromium } from '@playwright/test';
 // agent title, rename and archive go through the existing session routes, a row opens its chat,
 // New chat sends a session that shares the folder (no branch, base branch or directory), and
 // "New chat project" shows the real default folder and sends no parent unless it was edited.
+// It also searches past chats from the home (memory and history M11b): title rows in the
+// keystroke's render, "In messages" below them, keys and the project cut line.
 // Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and dark at desktop and phone
 // widths.
 const browser = await chromium.launch({ headless: true });
@@ -184,6 +186,126 @@ async function menuAction(page, n, action) {
   await create.waitFor({ state: 'hidden' });
   const posted = (await call('requests')).filter((r) => r.path === '/api/projects/chat');
   assert.equal(posted[0].body.parent, '/srv/other');
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+// Past-chat search in the home (memory and history M11b): "In messages" under the title rows,
+// asked with scope `chats` and the project, through the preview's synthetic replies.
+const searchbox = (page) => page.getByRole('searchbox', { name: 'Search chat titles' });
+const hits = (page) => page.locator('[data-history-hit]');
+/** From an empty field, set the text as typing does and read the DOM in the same task. */
+const typeAndRead = (page, text) =>
+  page.evaluate((value) => {
+    const input = document.querySelector('input[aria-label="Search chat titles"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const home = document.querySelector('[data-chat-project-home]');
+    return {
+      value: input.value,
+      rows: [...document.querySelectorAll('[data-chat-project-row]')].map((row) =>
+        row.getAttribute('data-chat-project-row'),
+      ),
+      noTitle: home.textContent.includes('No chat title matches.'),
+      hits: document.querySelectorAll('[data-history-hit]').length,
+    };
+  }, text);
+for (const theme of ['dark', 'light']) {
+  const { context, page, errors, call } = await open({ viewport: { width: 1440, height: 900 } });
+  await call('theme', theme);
+  const field = searchbox(page);
+  assert.equal(await field.getAttribute('aria-controls'), null, 'no results list yet');
+
+  // Title rows come in the keystroke's own render, before any message result.
+  const first = await typeAndRead(page, 'novels');
+  assert.equal(first.value, 'novels');
+  assert.deepEqual(first.rows, [id(1)], 'the title rows already match the text');
+  assert.equal(first.noTitle, false);
+  assert.equal(first.hits, 0, 'no message result in the keystroke render');
+  const heading = page.getByRole('heading', { name: 'In messages', exact: true });
+  await heading.waitFor();
+  await hits(page).first().waitFor();
+  assert.equal(await hits(page).count(), 2);
+  const titleBox = await page.locator(`[data-chat-project-row="${id(1)}"]`).boundingBox();
+  const headingBox = await heading.boundingBox();
+  assert.ok(headingBox.y > titleBox.y, 'In messages sits below the title rows');
+  assert.equal(
+    await page.getByRole('listbox', { name: 'In messages' }).count(),
+    1,
+    'the heading names the results',
+  );
+  assert.equal(
+    await page.locator('[data-history-hit][data-chat-project-row]').count(),
+    0,
+    'a hit is never a chat row',
+  );
+  const asked = await call('searches');
+  assert.equal(asked.length, 1, `one search: ${JSON.stringify(asked)}`);
+  const query = new URL(asked[0], 'http://fixture').searchParams;
+  assert.equal(query.get('q'), 'novels');
+  assert.equal(query.get('scope'), 'chats');
+  assert.equal(query.get('project'), PROJECT);
+  const listId = await page.getByRole('listbox', { name: 'In messages' }).getAttribute('id');
+  assert.equal(await field.getAttribute('aria-controls'), listId);
+  await shot(page, `chat-projects-search-${theme}-desktop`);
+
+  // ArrowDown makes a hit active, Escape clears only the hit, a second Escape the field.
+  await field.press('ArrowDown');
+  const active = page.locator('[data-history-hit][data-active]');
+  await active.waitFor();
+  assert.equal(await active.getAttribute('aria-selected'), 'true');
+  assert.equal(await field.getAttribute('aria-activedescendant'), await active.getAttribute('id'));
+  await shot(page, `chat-projects-search-active-${theme}-desktop`);
+  await field.press('Escape');
+  await active.waitFor({ state: 'detached' });
+  assert.equal(await field.inputValue(), 'novels', 'the first Escape clears only the hit');
+  assert.equal(await field.getAttribute('aria-activedescendant'), null);
+  await field.press('Escape');
+  assert.equal(await field.inputValue(), '', 'the second Escape clears the field');
+  assert.equal((await rowIds(page)).length, 5);
+  await heading.waitFor({ state: 'detached' });
+  const before = (await call('searches')).length;
+  await page.waitForTimeout(1000);
+  assert.equal((await call('searches')).length, before, 'no search follows a cleared field');
+
+  // A project whose search covered only its newest chats says so, never "No messages match.".
+  await field.fill('projectcut');
+  const status = page.locator('[data-history-search-status]');
+  await status.locator('[data-history-search-note]').waitFor();
+  assert.equal(
+    await status.locator('[data-history-search-line]').textContent(),
+    "No messages match in this project's newest chats.",
+  );
+  assert.deepEqual(await status.locator('[data-history-search-note]').allTextContents(), [
+    'This project has more chats than one search covers, so only its newest chats were searched.',
+  ]);
+  assert.equal((await status.textContent()).includes('No messages match.'), false);
+  assert.match(await page.locator('[data-chat-project-home]').textContent(), /No chat title/);
+
+  // Enter opens the active session hit with the chat reveal in router state.
+  await field.fill('novels');
+  await hits(page).first().waitFor();
+  await field.press('ArrowDown');
+  await active.waitFor();
+  await field.press('Enter');
+  await reached(page, `/project/${PROJECT}/session/${id(1)}`);
+  assert.equal(await page.locator('[data-location]').getAttribute('data-reveal'), id(1));
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+for (const theme of ['dark', 'light']) {
+  // Phone width: title rows, the heading and message results fit.
+  const { context, page, errors, call } = await open({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  await call('theme', theme);
+  await searchbox(page).fill('novels');
+  await hits(page).first().waitFor();
+  const box = await hits(page).first().boundingBox();
+  assert.ok(box.x + box.width <= 390, `a hit fits the phone width (${JSON.stringify(box)})`);
+  await shot(page, `chat-projects-search-${theme}-phone`);
   assert.deepEqual(errors, []);
   await context.close();
 }

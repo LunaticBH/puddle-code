@@ -1,7 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { FileText, MessageSquarePlus, Search } from 'lucide-react';
-import type { Account, Project, Session } from '@puddle/shared';
+import {
+  HISTORY_SEARCH_LIMITS,
+  normaliseHistorySearchQuery,
+  type Account,
+  type Project,
+  type Session,
+} from '@puddle/shared';
 import { ControlTray } from '../../../components/ui/control-tray';
 import { fieldSurface } from '../../../components/ui/recipes';
 import { cn } from '../../../lib/utils';
@@ -14,6 +20,13 @@ import {
 } from '../../workspace/sessions/SessionActions';
 import { chatList, chatMatches } from './chat-projects';
 import { shownStatus } from '../../workspace/sessions/shown-status';
+import { useCurrentProfileId } from '../../profile/profile-store';
+import { usePastChatsOffered } from '../../past-chats/archive/use-availability';
+import { HistoryResults } from '../../past-chats/search/HistoryResults';
+import { openableHits, type HitDestination } from '../../past-chats/search/open-hit';
+import { searchKeyAction } from '../../past-chats/search/search-keys';
+import { SEARCH_LINES } from '../../past-chats/search/search-text';
+import { useHistorySearch } from '../../past-chats/search/use-history-search';
 
 /**
  * A chat project's home (chat-mode C32), shown in an empty pane of the
@@ -21,6 +34,11 @@ import { shownStatus } from '../../workspace/sessions/shown-status';
  * instructions. Rename and archive are the session menu every other session
  * surface offers, so they call the existing routes. Opening a chat navigates
  * to it like a sidebar click.
+ *
+ * Past-chat search (memory and history M11b): from two characters, "In
+ * messages" lists this project's message matches under the title rows, which
+ * stay in the keystroke's own render. A project with no live chats has no
+ * field, so its hook is disabled and holds no controller.
  */
 export function ChatProjectHome({
   project,
@@ -40,9 +58,44 @@ export function ChatProjectHome({
   onArchived?: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const profileId = useCurrentProfileId();
+  const offered = usePastChatsOffered();
+  const navigate = useNavigate();
+  const idPrefix = useId();
+  const headingId = `${idPrefix}-in-messages`;
+  const [, rendered] = useReducer((count: number) => count + 1, 0);
   const chats = useMemo(() => chatList(sessions, project.id), [sessions, project.id]);
+  const { controller, snapshot } = useHistorySearch({
+    profileId,
+    scope: 'chats',
+    project: project.id,
+    enabled: offered.search && chats.length > 0,
+  });
+  // A new controller continues the shown text. Keyed on the controller only:
+  // with the text it would search on every keystroke.
+  useLayoutEffect(() => {
+    if (!controller) return;
+    controller.setQuery(queryRef.current);
+    // One more render in this commit, so its state is on screen before the browser paints.
+    rendered();
+  }, [controller]);
   const shown = chats.filter((session) => chatMatches(session, query));
   const accountLabel = new Map(accounts.map((account) => [account.id, account.label]));
+
+  const messages =
+    controller !== null &&
+    normaliseHistorySearchQuery(query).length >= HISTORY_SEARCH_LIMITS.queryMinChars;
+  const open = messages ? openableHits(snapshot.reply, offered.links) : [];
+  const active = messages ? snapshot.active : null;
+  const listShown = messages && snapshot.reply !== null && snapshot.reply.conversations.length > 0;
+  const go = (destination: HitDestination) =>
+    void navigate(destination.path, destination.state ? { state: destination.state } : undefined);
+  const change = (text: string) => {
+    setQuery(text);
+    controller?.setQuery(text);
+  };
 
   return (
     <section
@@ -83,11 +136,28 @@ export function ChatProjectHome({
               aria-label="Search chat titles"
               placeholder="Search chat titles…"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              {...(listShown ? { 'aria-controls': `${idPrefix}-list` } : {})}
+              {...(active ? { 'aria-activedescendant': `${idPrefix}-hit-${active.index}` } : {})}
+              onChange={(event) => change(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                const action = searchKeyAction(event.key, {
+                  active: active?.index ?? null,
+                  count: open.length,
+                });
+                if (action) {
+                  event.preventDefault();
+                  if (action.kind === 'move') controller?.moveActive(action.delta, open.length);
+                  else if (action.kind === 'clear-active') controller?.clearActive();
+                  else if (active) {
+                    const entry = open[active.index];
+                    if (entry) go(entry.destination);
+                  }
+                  return;
+                }
                 if (event.key === 'Escape' && query !== '') {
                   event.preventDefault();
-                  setQuery('');
+                  change('');
                 }
               }}
               className="h-[var(--ui-control-height)] min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-muted"
@@ -113,6 +183,24 @@ export function ChatProjectHome({
               </li>
             ))}
           </ul>
+        )}
+
+        {messages && (
+          <div className="flex flex-col gap-2">
+            <h3 id={headingId} className="px-3 text-xs font-medium text-fg-muted">
+              {SEARCH_LINES.inMessages}
+            </h3>
+            <HistoryResults
+              snapshot={snapshot}
+              links={offered.links}
+              idPrefix={idPrefix}
+              look="page"
+              inListbox={false}
+              label={{ labelledBy: headingId }}
+              onRetry={() => controller?.retry()}
+              onOpen={go}
+            />
+          </div>
         )}
       </div>
     </section>
