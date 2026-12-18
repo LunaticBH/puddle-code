@@ -251,6 +251,44 @@ try {
   }
   assert.equal(await hover(LINK_COL, rows.refused), false, 'no pointer on a refused form');
 
+  // M10e review: another link clicked while one is looked up keeps its own
+  // toast. The held lookup is aborted, its toast dismissed, and the new one
+  // must not take that dismissal, which sonner applies frames later.
+  for (const [name, line] of [
+    ['other', LINES.otherProfile],
+    ['broken', LINES.failed],
+  ]) {
+    await click(LINK_COL, rows.hold);
+    await settle();
+    assert.deepEqual(await toasts(), [{ title: LINES.looking, buttons: [] }], `held, ${name}`);
+    await click(LINK_COL, rows[name]);
+    await settle();
+    await page.clock.runFor(1000);
+    assert.deepEqual(await toasts(), [{ title: line, buttons: [] }], `${name} after a held link`);
+  }
+  // A toast the toaster closes by itself takes its last frames to go. A link
+  // clicked then shows its looking toast, which must not go with the old one.
+  await click(LINK_COL, rows.busy);
+  await settle();
+  assert.deepEqual(await toasts(), [{ title: LINES.busy, buttons: [] }], 'busy before it closes');
+  await hover(LINK_COL, rows.hold);
+  for (let i = 0; i < 200 && (await toasts()).length > 0; i++) await page.clock.runFor(20);
+  assert.deepEqual(await toasts(), [], 'the busy toast closed by itself');
+  await page.mouse.down();
+  await page.mouse.up();
+  await settle();
+  await page.clock.runFor(1000);
+  assert.deepEqual(
+    await toasts(),
+    [{ title: LINES.looking, buttons: [] }],
+    'looking after a toast that closed by itself',
+  );
+  assert.equal(await page.evaluate(() => window.release()), true);
+  await settle();
+  assert.deepEqual(await toasts(), [], 'the toast goes with the navigation');
+  await page.evaluate(() => window.go('/'));
+  await settle();
+
   // Held, then the entry navigates elsewhere: nothing navigates on release.
   await page.evaluate(() => window.go('/'));
   await settle();

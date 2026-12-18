@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { usePastChatsOffered } from '../archive/use-availability';
-import { TERMINAL_LINK_TOAST_ID, terminalLinkToast } from './terminal-toast';
+import { createTerminalLinkToasts } from './terminal-toast';
 import { usePastChatLinkOpener } from './use-opener';
 
 /** The terminals' one owner in their opener. */
@@ -10,9 +10,9 @@ const OWNER = 'terminal';
 /**
  * The one opener of links to past chats in the workspace's terminals (memory
  * and history M10e): a second instance of M10c's opener, owned by `Workspace`,
- * apart from the chat prose's. Each status shows as one toast with the id
- * `past-chat-link`, so each replaces the last. It goes with the workspace: its
- * lookup is aborted and its toast dismissed.
+ * apart from the chat prose's. Each status shows as one toast, which replaces
+ * the last (`createTerminalLinkToasts`). It goes with the workspace: its lookup
+ * is aborted and its toast dismissed.
  *
  * `projectOf` names a session's project, or null. A click's `home()` is the
  * clicked terminal's own session route, so a pane that pushes its route on the
@@ -29,25 +29,26 @@ export function useTerminalPastChatLinks(
   const { links } = usePastChatsOffered();
 
   useEffect(() => {
-    const unsubscribe = opener.subscribe(OWNER, () => {
-      const shown = terminalLinkToast(opener.statusOf(OWNER));
-      if (shown === null) {
-        toast.dismiss(TERMINAL_LINK_TOAST_ID);
-        return;
-      }
-      toast(shown.message, {
-        id: TERMINAL_LINK_TOAST_ID,
-        duration: shown.duration,
-        action:
-          shown.action === null
-            ? undefined
-            : { label: shown.action, onClick: () => opener.openConversation(OWNER) },
-      });
+    const toasts = createTerminalLinkToasts({
+      show(id, shown, closed) {
+        toast(shown.message, {
+          id,
+          duration: shown.duration,
+          action:
+            shown.action === null
+              ? undefined
+              : { label: shown.action, onClick: () => opener.openConversation(OWNER) },
+          onAutoClose: closed,
+          onDismiss: closed,
+        });
+      },
+      dismiss: (id) => toast.dismiss(id),
     });
+    const unsubscribe = opener.subscribe(OWNER, () => toasts.update(opener.statusOf(OWNER)));
     return () => {
       unsubscribe();
       opener.release(OWNER);
-      toast.dismiss(TERMINAL_LINK_TOAST_ID);
+      toasts.close();
     };
   }, [opener]);
 
