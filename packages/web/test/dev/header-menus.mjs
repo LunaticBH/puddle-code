@@ -10,6 +10,8 @@ try {
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
   await closeReleaseNotes(page);
   const host = page.getByTitle('All projects', { exact: true });
+  // The preview opens its project from /, so read the route only once the workspace shows.
+  await page.getByRole('group', { name: 'Workspace controls' }).waitFor();
   const route = page.url();
   await host.click({ button: 'right' });
   assert.equal(page.url(), route, 'right-click does not navigate');

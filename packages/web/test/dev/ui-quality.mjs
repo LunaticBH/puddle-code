@@ -37,6 +37,17 @@ try {
         },
         { theme, density },
       );
+      // The tray's buttons animate their colour (transition-colors) when the theme changes
+      // in place, so read the colours only once those transitions have finished.
+      await settings
+        .locator('.settings-navigation')
+        .evaluate((tray) =>
+          Promise.all(
+            tray
+              .getAnimations({ subtree: true })
+              .map((animation) => animation.finished.catch(() => {})),
+          ),
+        );
       const colours = await settings.locator('.settings-navigation').evaluate((tray) => ({
         ink: getComputedStyle(tray.querySelector('[aria-current="page"]')).color,
         fill: getComputedStyle(tray.querySelector('.control-tray-selection')).backgroundColor,
