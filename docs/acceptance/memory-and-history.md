@@ -1083,6 +1083,17 @@ Not tested in M11c:
 - The `page` look's closed hit is held by a unit test only, because the archive scope has no hit that cannot open.
 - The header's Layouts, Scratchpad and profile triggers show no open fill, because the tooltip's `data-state` wins on the button. Whether they should is not decided here.
 
+### M11c review fixes (2026-12-18)
+
+Two findings, both real, both in the browser scripts only. No product code changed.
+
+- `tray-open-hover.mjs` could pass without measuring anything: it skipped every row that was not both open and under the pointer. It now requires all ten rows (five triggers in each theme) to report open, and every one except More notebook actions to be under the pointer. That one is the named exception because its modal menu turns off pointer events on the page. Shown failing first by making the script read open from `data-state` alone, as if the triggers stopped reporting `aria-expanded`: "light Layouts: the trigger did not report open", where the old loop would have skipped the row and passed. Restored, it passes with the same numbers as M11c (Outline 14.19 to 1 light, 10.13 dark).
+- `palette-search.mjs` slept 500 ms to show that cmdk does not rewrite `aria-activedescendant` later. The sleep is gone. A `MutationObserver` on the input records every value the attribute takes while a character is typed and deleted (cmdk renders again on its search change), ArrowUp moves the active hit to the third and the pointer brings it back to the fourth. Two animation frames then settle it, the attribute must name the selected hit, and every recorded value must name a hit. Both passes recorded `["…-hit-2","…-hit-3"]` and nothing else. A first version that only typed and deleted recorded no write at all, so the case now moves the hit to prove the observer is live.
+
+Runs on the final tree: `pnpm lint` and `pnpm typecheck` pass on Windows 11 x64 and in WSL Ubuntu 24.04 (gate lists unchanged: daemon 517, cli 75, connector 12, cli e2e 4). Headless in WSL: `tray-open-hover.mjs`, `palette-search.mjs`, `perf-focus.mjs`, `perf-dialogs.mjs` and `shutdown.mjs` pass, then `perf-popups.mjs` last. Its medians (mount and settle, ms): Settings 54 and 105, New agent 31 and 95, Layouts 12 and 98, host menu 18 and 94. The palette opens at a median 32 ms mount and 98 ms settle, and search mode by a click or by Enter mounts at 8 ms.
+
+Not tested in the review fixes: the new observer was not shown catching a foreign value, because no change to the product reproduces cmdk rewriting the attribute. The web unit tests were not run again, as no file they import changed.
+
 ## Not tested
 
 - M11c's readable hits, one left edge, announcements and open tray control ran headless in WSL against the UI preview, with no screen reader, never in Electron or against a running `puddled`.
