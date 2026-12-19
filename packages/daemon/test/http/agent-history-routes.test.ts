@@ -373,6 +373,8 @@ describe('the agent history codes and the reply header (M12b)', () => {
     ['history_busy', () => new HistoryError('history_busy')],
     ['history_busy', () => new TranscriptServiceError('transcript_busy')],
     ['history_busy', () => new TranscriptServiceError('transcript_cursor_stale')],
+    // A withdrawal while the client is still connected.
+    ['history_busy', () => new HistoryError('history_worker_cancelled')],
     ['history_slow', () => new HistoryError('history_slow')],
     ['history_unavailable', () => new HistoryError('history_unavailable')],
     ['history_unavailable', () => new HistoryError('history_archive_changed')],
@@ -411,6 +413,33 @@ describe('the agent history codes and the reply header (M12b)', () => {
     );
     expect([context.status, context.header]).toEqual([200, key]);
     expect(context.body).toEqual(EMPTY_CONTEXT);
+  });
+
+  it('sends no body and no reply key to a client that left', async () => {
+    let fail!: (error: unknown) => void;
+    let reached!: () => void;
+    const started = new Promise<void>((resolve) => (reached = resolve));
+    const s = stub({
+      search: () =>
+        new Promise((_, reject) => {
+          fail = reject;
+          reached();
+        }),
+    });
+    const { token } = await s.world.runtime('aaaaaaaaaa');
+    const controller = new AbortController();
+    const pending = s.app.request(SEARCH, {
+      headers: { host: HOST, ...bearer(token) },
+      signal: controller.signal,
+    });
+    await started;
+    controller.abort();
+    fail(new HistoryError('history_worker_cancelled'));
+    const response = await pending;
+    expect(response.status).toBe(499);
+    expect(await response.text()).toBe('');
+    expect(response.headers.get(AGENT_HISTORY_REPLY_HEADER)).toBeNull();
+    expect(logged).toEqual([]);
   });
 
   it('answers each token of a rotation with its own reply key (T15)', async () => {

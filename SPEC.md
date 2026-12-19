@@ -3127,7 +3127,8 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # With an accepted token and no query the answer is 400 invalid_query with the header,
                 # before admission, limits or work: the skill's probe (contract T28). Shapes, bounds and
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
-                # JSON with `cache-control: no-store`, at most 64 KiB
+                # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
+                # the work settled is written no body and no reply key
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir

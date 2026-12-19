@@ -21,7 +21,8 @@
  * 7. The request limits, 429 with `Retry-After`.
  * 8. The work, with the request's signal.
  * 9. The grant still current, else the fixed 401, and the work's reply is
- *    dropped unsent.
+ *    dropped unsent. A client that left before the work settled gets no
+ *    body and no reply key.
  *
  * Every reply is JSON with `cache-control: no-store`, answered here through
  * `answer`, so nothing is thrown to `app.onError`. Nothing logs a token, a
@@ -84,6 +85,14 @@ function answer(
   if (grant !== null) headers.set(AGENT_HISTORY_REPLY_HEADER, grant.reply);
   if (retryAfter !== undefined) headers.set('retry-after', String(retryAfter));
   return new Response(JSON.stringify(body), { status, headers });
+}
+
+/**
+ * What a request whose client left gets: no body and no reply key. 499 is
+ * the usual "client closed request" status. Nobody receives it.
+ */
+function gone(): Response {
+  return new Response(null, { status: 499, headers: { 'cache-control': 'no-store' } });
 }
 
 function refuse(code: AgentHistoryErrorCode, grant: HistoryGrant | null): Response {
@@ -228,6 +237,9 @@ export function agentHistoryRoutes(deps: AgentHistoryRouteDeps): Hono {
       } finally {
         ticket.release();
       }
+      // The client left: nobody reads a reply, so none is written, the reply
+      // key included. The adapter only closes the request it holds.
+      if (c.req.raw.signal.aborted) return gone();
       if (!deps.grants.isCurrent(grant)) return refuse('history_grant_refused', null);
       if (code !== null) return refuse(code, grant);
       const text = JSON.stringify(body);
