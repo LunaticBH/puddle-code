@@ -30,20 +30,22 @@ const source = z
  * themselves are checked by the builder, so a bad seed answers its own typed
  * error rather than a refused message.
  */
+export const continueBuildInputSchema = z
+  .object({
+    source,
+    folder: absolute,
+    seedFiles: z
+      .array(z.object({ path: z.string().max(4096), text: z.string() }).strict())
+      .max(CONTINUE_SEED_FILES),
+    artifactIndexHeader: z.string(),
+    now: z.string().datetime(),
+  })
+  .strict();
+
 export const continueBuildContract = defineContract({
   name: 'continue-build',
   long: true,
-  input: z
-    .object({
-      source,
-      folder: absolute,
-      seedFiles: z
-        .array(z.object({ path: z.string().max(4096), text: z.string() }).strict())
-        .max(CONTINUE_SEED_FILES),
-      artifactIndexHeader: z.string(),
-      now: z.string().datetime(),
-    })
-    .strict(),
+  input: continueBuildInputSchema,
   output: z
     .object({
       messages: count,

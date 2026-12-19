@@ -6,6 +6,8 @@
  * test needs.
  */
 import { threadId } from 'node:worker_threads';
+import { getHeapStatistics, setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as yieldNow, setTimeout as sleep } from 'node:timers/promises';
@@ -19,6 +21,10 @@ import { openEntry, rawName } from '../../src/history/import/zip.js';
 import { defineContract, defineTask, type HistoryTask } from '../../src/history/worker/contract.js';
 import { HISTORY_PROGRESS_INTERVAL_MS } from '../../src/history/worker/protocol.js';
 import { importContract, importInputSchema } from '../../src/history/worker/tasks/contracts.js';
+import {
+  continueBuildContract,
+  continueBuildInputSchema,
+} from '../../src/history/worker/tasks/continue-contracts.js';
 
 const none = z.object({}).strict();
 
@@ -184,7 +190,64 @@ export const listCacheLogContract = defineContract({
   progress: z.never(),
 });
 
+/**
+ * The continue build with injected faults (M15a): an `EIO` on the first
+ * outline file or a storage probe that answers critical, and the build's
+ * own live heap growth, read after a full collection at every progress call.
+ */
+export const testContinueBuildContract = defineContract({
+  name: 'test-continue-build',
+  long: true,
+  input: continueBuildInputSchema.extend({
+    faults: z
+      .object({ eio: z.boolean().optional(), probe: z.enum(['critical']).optional() })
+      .strict()
+      .optional(),
+  }),
+  output: z.object({ liveBase: z.number(), liveGrowth: z.number(), messages: z.number() }).strict(),
+  progress: continueBuildContract.progress,
+});
+
 export const TEST_TASKS: readonly HistoryTask[] = [
+  defineTask({
+    contract: testContinueBuildContract,
+    run: async ({ faults, ...input }, context) => {
+      const { buildContinue } = await import('../../src/history/continue/builder.js');
+      const { nodeArchiveFs } = await import('../../src/history/files.js');
+      // A full collection before each reading, so the numbers are what the
+      // thread keeps alive, not garbage waiting for the collector. The
+      // baseline is the thread with every module the build uses loaded.
+      setFlagsFromString('--expose-gc');
+      const collect = runInNewContext('gc') as () => void;
+      const live = () => {
+        collect();
+        return getHeapStatistics().used_heap_size;
+      };
+      const liveBase = live();
+      let livePeak = liveBase;
+      const fs = {
+        ...nodeArchiveFs,
+        open: async (...args: Parameters<typeof nodeArchiveFs.open>) => {
+          if (faults?.eio && String(args[0]).endsWith('OUTLINE.md')) {
+            const error = new Error('injected EIO') as NodeJS.ErrnoException;
+            error.code = 'EIO';
+            throw error;
+          }
+          return nodeArchiveFs.open(...args);
+        },
+      };
+      const result = await buildContinue(input, {
+        fs,
+        ...(faults?.probe ? { probe: async () => ({ level: 'critical' as const }) } : {}),
+        cancelled: () => context.cancelled,
+        progress: (value) => {
+          livePeak = Math.max(livePeak, live());
+          context.progress(value);
+        },
+      });
+      return { liveBase, liveGrowth: livePeak - liveBase, messages: result.messages };
+    },
+  }),
   defineTask({ contract: listCacheLogContract, run: async () => [...listCacheLog] }),
   defineTask({
     contract: testImportContract,

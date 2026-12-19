@@ -220,6 +220,7 @@ Past releases: see docs/changelogs/.
 - Add the puddle-history skill's files and the script that searches past chats through the agent history routes.
 - Install Puddle's `puddle-history` skill into each Claude Code account while the profile's `historySkill` setting is on, and remove Puddle's own unchanged copy when it is off. An edited copy and a skill of that name the owner made are never changed. While the setting is on, interactive Claude sessions the owner starts from Puddle now receive their private history search address. Headless, programme and huddle-spawned sessions do not.
 - Add a read-only report of the history skill in each Claude account of a profile (local and SSH only).
+- Lay out a continued chat's record files from its archive, in the history worker.
 
 #### Changed
 

@@ -4737,6 +4737,34 @@ at any level is refused.
   30 requests a minute per grant, 60 per profile and two running per grant, computed from stored
   times at request time over at most 1,024 entries, with no timer. A pause, shutdown or profile
   deletion ends agent work as it ends the owner's.
+- **Continue builder (M15a, no wire change).** The agent-neutral `history/continue/` lays out a
+  continued chat's record in a folder its caller made, as the history worker task
+  `continue-build`. Nothing reaches it yet: M16 adds the route. It streams the chat file once,
+  64 KiB at a time, through the archive's own line classifier, and never through the page reader.
+  It reads the whole artifact table and the recovered contents' notes, and applies the held rule
+  of the archive's reads. Every file is created exclusively, with no temporary file and no rename,
+  and synced before it is closed. In order: the seed files the caller gives (at most 8, 64 KiB each,
+  `history/CONTINUE.md` among them), `artifacts/INDEX.md` from the caller's header, then
+  `history/transcript.md` (the archive file byte for byte), the parts
+  `history/parts/part-0001.md` and on, `history/OUTLINE.md` and `OUTLINE-2.md` and on,
+  `history/artifacts.md` and `artifacts-2.md` and on, and each recovered artifact's copy under
+  `artifacts/` with one `INDEX.md` row, all written as the stream goes. Then `history/progress.md`,
+  a sync of every folder written to (opened with `'r+'` on Windows, a refused flush skipped), and
+  last `history/source.json`. That file, complete and valid, is the only completion mark: a folder
+  without it is never used. The builder removes nothing, even after a failure. A part starts at a
+  message boundary and holds at most 60,000 bytes and 1,500 lines, and no line in a part or an
+  outline file passes 1,000 code points (a longer line is split, each piece but the last ending in
+  ` ↩`). Parts hold no thinking and cut attachments, tool calls, tool results and unknown blocks
+  with a line naming the message. Tokens are an estimate (ASCII bytes over four, one for each
+  other code point) and bind nothing. The task `continue-estimate` runs the same planner with no
+  writes and a 2 second clock, and answers `complete: false` with what it counted when the clock
+  ends first. Errors: `history_continue_exists` (`history/` or a given path exists),
+  `history_continue_storage_full`, `history_continue_cancelled`, `history_continue_seed_invalid`
+  with the seed's `part` and a reason (`seed_path`, `seed_size`, `seed_text`, `seed_duplicate`,
+  `seed_owned`, `seed_required`, `seed_parent`, `index_header`), `history_path_unsafe` (a link or
+  junction, or `path_too_long`), `history_archive_changed` (the chat or its artifacts folder
+  changed or is malformed), `history_archive_newer` and `history_unavailable` with reason `io`. No
+  error carries a path, a title or chat text, and the builder logs nothing.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

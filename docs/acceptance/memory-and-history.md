@@ -1618,6 +1618,40 @@ Gates after the fix. Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass (gate
 
 Not tested: the race against a running daemon. It was driven by a held hook in the installer test and by a stub in the route test.
 
+### M15a: continue builder (2026-12-19)
+
+M15a adds the agent-neutral continue builder under `daemon/src/history/continue/`: the planner (`plan.ts` over `walker.ts`, `header.ts`, `body.ts`, `blocks.ts`, `split.ts`, `packer.ts`, `outline.ts` and `table.ts`), the writer (`builder.ts`), the count-only estimate (`estimate.ts`), `history/source.json` (`source.ts`) and the first message constant (`first-message.ts`). It runs as the history worker tasks `continue-build` and `continue-estimate` (`worker/tasks/continue.ts`). It also adds `archive/header-stream.ts`, the whole artifact table past the page header's 1,000 rows, and `worktrees/seed-paths.ts`, the seed path rules shared with `chat-project.ts`. No route reaches the builder yet (M16). No wire shape, protocol minor, migration or dependency changed.
+
+Automated coverage:
+
+- `daemon/test/history/continue/plan.test.ts`: every message in exactly one part or one consecutive split run, nothing lost (prose in order, each fence one thinking line or a byte prefix with its cut line), every file within 60,000 bytes and 1,500 lines, the caps and their cut lines, one outline entry per message, the zero-message forms, a 5 MiB message cut into runs, forged pieces escaped, the line split rule and its UTF-8 cases, the same pieces whatever the chunking, and the token count.
+- `daemon/test/history/continue/lines.test.ts`: every fixed line pinned in full, the file names, and every builder path but copies inside the path reserve.
+- `daemon/test/history/continue/builder.test.ts`: the transcript equals the archive file byte for byte, a second build and an existing `INDEX.md` or seed path refused with nothing changed, each seed refusal before any write, a dangling link at a seed path and a folder that is a link or a junction refused, a full volume at the third part closing every handle, a disk fault typed, every folder opened and synced before the completion mark with a refused flush skipped, the write order, a cancel within one chunk of a 5 MiB message, the empty forms, and no title or chat text in any error, reply, progress value or log.
+- `daemon/test/history/continue/artifacts.test.ts`: current, held, missing and too large rows with their Here forms, 1,200 rows across artifacts files and progress runs, the long link form, a link placed in `artifacts/` refused, the `<n>.txt` copy name, a folder mark changed during the build, and every part and outline file in exactly one progress item.
+- `daemon/test/history/continue/forgery.test.ts`: a chat forging every fixed line, marker, heading and table cell keeps each forged line escaped or inside a fence, with only the predicted fixed lines.
+- `daemon/test/history/continue/estimate.test.ts`, `source.test.ts`, `first-message.test.ts` and `grep.test.ts`: the estimate counts what the build makes and changes nothing, answers incomplete past its clock and cancelled when cancelled. `readContinueSource` answers none, part-way or whole and never takes a fault for an answer. The first message is short printable ASCII that `cmd` passes as one argument. No file under `history/continue/` names an agent, an agent tool or an agent file.
+- `daemon/test/history/continue/memory.test.ts`: the build in a real history worker on a 5 MiB message, 3,000 messages and a 300,000-row table, with the loop-delay gate, and the typed errors across the thread with the thread kept.
+- `daemon/test/history/continue/timing.test.ts`: the 3,000-message build timed with every sync and with none.
+- `daemon/test/history/archive/header-stream.test.ts` and `daemon/test/worktrees/seed-paths.test.ts`: the streamed rows equal the page header's under 1,000 rows and go past it, the whole title is skipped, over-long lines are refused, and the seed path rules hold.
+- Regression guards that passed before any M15a code: `daemon/test/history/archive/artifact-binding.test.ts` (the archive's artifact reads answer as before for held, missing and current marks) and `daemon/test/worktrees/chat-project-seed.test.ts`.
+
+Failing first: the `continue/` tests were written beside the code, so their failing run was taken by moving `src/history/continue/` aside: every continue test file failed, each with its module not found, and `grep.test.ts` with the folder missing. `header-stream.test.ts` and `seed-paths.test.ts` failed the same way with their modules moved aside.
+
+Measured, Windows 11 x64 and WSL Ubuntu 24.04:
+
+- The 3,000-message chat (150 parts), in process: 1,488 ms with every sync and 1,037 ms with none on Windows, 1,862 ms and 379 ms on Linux. So the syncs cost about 0.45 s on Windows and 1.5 s on Linux for this chat.
+- In the worker, each reading taken after a full collection: the modules every history task loads keep 57.7 to 61.2 MiB alive (the shared protocol package's schemas and assets), and the build's own growth over that peaked at 1.1 MiB on Windows and 1.0 MiB on Linux for the 5 MiB message, 0.8 and 0.7 MiB for 3,000 messages, and 0.8 and 0.7 MiB for the 300,000-row table. The worker ran with 128 MiB of old generation, 64 for the build and 64 for those modules (roadmap Deviations, 2026-12-19, M15a). The collections make those runs slow (9 to 27 s), so their times are not the build's.
+- The loop-delay gate held on the daemon side in every worker run on both systems.
+
+Gates. Windows 11 x64: `pnpm --filter @puddle/daemon typecheck`, `pnpm lint` (gate lists daemon 547) and `pnpm build` pass, and the files above with the two history worker test files pass: 17 files, 169 tests, none skipped. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass, and the same 17 files pass with 169 tests, none skipped.
+
+Not tested in M15a:
+
+- No real Claude ran, and no real export or config folder was read. Facts H5, H7, H9, H10 and H11 stay unchecked: whether Claude Code's Read tool cuts long lines, and whether a session reads the parts as `CONTINUE.md` asks, are not known.
+- Nothing calls the builder through a route or a running daemon. The worker tasks ran only through the test harness.
+- A real full volume was not reached. The storage stop was driven by a probe answering critical.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.

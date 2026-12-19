@@ -6,9 +6,9 @@
  * the count-only estimate are two sinks over this one planner, so they cannot
  * disagree about a file's layout.
  *
- * Every chunk goes to the transcript first and then through the walker. The
- * lines a chunk makes are queued and written before the next chunk is read,
- * and `checkpoint` runs after every chunk, so cancel, storage and clock
+ * Every chunk goes to the transcript first and then through the walker, 4 KiB
+ * at a time. The lines each slice makes are queued and written before the
+ * next slice is pushed, and `checkpoint` runs after every chunk, so cancel, storage and clock
  * checks run at least every 64 KiB of input, never once per message.
  */
 import { HistoryError } from '../errors.js';
@@ -193,8 +193,12 @@ export async function planContinue(
     for await (const chunk of input.file.chunks(window, Math.min(TEXT_CALL_BYTES, size - window))) {
       await sink.transcript(chunk);
       read += chunk.length;
-      walker.push(chunk);
-      for (const op of ops.splice(0)) await op();
+      // Pushed in slices, each slice's output written before the next, so few
+      // output lines wait at once and little survives into the old generation.
+      for (let at = 0; at < chunk.length; at += PUSH_BYTES) {
+        walker.push(chunk.subarray(at, at + PUSH_BYTES));
+        for (const op of ops.splice(0)) await op();
+      }
       await sink.checkpoint(read);
     }
   }
@@ -217,3 +221,5 @@ export async function planContinue(
 }
 
 const NEWLINE = new Uint8Array([0x0a]);
+/** Bytes of a chunk the walker takes before the output it made is written. */
+const PUSH_BYTES = 4096;

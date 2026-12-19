@@ -128,6 +128,17 @@ packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
 packages/daemon/test/history/archive/store.test.ts
 packages/daemon/test/history/archive/text-reader.test.ts
+packages/daemon/test/history/continue/artifacts.test.ts
+packages/daemon/test/history/continue/builder.test.ts
+packages/daemon/test/history/continue/estimate.test.ts
+packages/daemon/test/history/continue/first-message.test.ts
+packages/daemon/test/history/continue/forgery.test.ts
+packages/daemon/test/history/continue/grep.test.ts
+packages/daemon/test/history/continue/lines.test.ts
+packages/daemon/test/history/continue/memory.test.ts
+packages/daemon/test/history/continue/plan.test.ts
+packages/daemon/test/history/continue/source.test.ts
+packages/daemon/test/history/continue/timing.test.ts
 packages/daemon/test/history/import/drain.test.ts
 packages/daemon/test/history/import/events.test.ts
 packages/daemon/test/history/import/reader.test.ts

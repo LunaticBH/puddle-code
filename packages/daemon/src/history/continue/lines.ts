@@ -149,8 +149,16 @@ export function cutCodePoints(text: string, max: number): string {
 
 /** Code points of `text`. */
 export function codePoints(text: string): number {
+  // As string iteration counts: a surrogate pair is one, a lone surrogate one.
   let count = 0;
-  for (const _ of text) count++;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    count++;
+  }
   return count;
 }
 
