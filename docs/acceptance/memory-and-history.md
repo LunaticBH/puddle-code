@@ -53,7 +53,7 @@ The ids match section 12 of the roadmap. A fact moves to "confirmed" only with t
 | H8 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15) | the other account | nothing | what the Artifact tool does with the other account's private artifact |
 | H9 | not run | either | M17 (manual step 9) | whether a compacted continue resumes from `progress.md` without rereading parts |
 | H10 | not run | both | M18 | where auto memory lands for a chat project with shared config off and on |
-| H11 | not run | either | M16 (manual step 9) | whether the continue seed's rules stop the write questions and allow `Artifact` |
+| H11 | not run | either | M16 (manual step 9) | which permission mode a continued session starts in, whether the continue seed's four `Edit` rules stop the write questions for `HANDOFF.md`, `history/progress.md`, `docs/` and `artifacts/` in a folder trusted moments before, whether an Artifact read asks, and whether the rules match case-insensitively on Windows |
 
 ### Running the export script (H1 to H3)
 
@@ -1666,6 +1666,34 @@ Gates after the fixes. Windows 11 x64: `pnpm --filter @puddle/daemon typecheck`,
 
 Not tested in the review fixes: macOS, where the helper's real path matters. A file link at `artifacts/INDEX.md` needs the Windows developer setting, which this machine has: elsewhere that case skips itself.
 
+### M15b (2026-12-19)
+
+M15b gives the adapter contract the optional `continueSeed()` hook (`ContinueSeed`, `ContinueSeedFile` in `daemon/src/agents/adapter.ts`), the agent-neutral digest `continueSeedDigest` (`daemon/src/agents/continue-seed.ts`) and Claude Code's seed (`daemon/src/agents/claude-code/continue.ts`): the continued project's `CLAUDE.md` text, `history/CONTINUE.md` and `.claude/settings.local.json` with four `Edit` rules. The fake agent gains a seed (`daemon/test/helpers/fake-continue-seed.ts`, the `continueSeed` option of `fakeAdapter` and `fixture`). No route calls the hook yet (M16). No wire shape, protocol minor, migration, dependency or environment variable changed. Puddle writes no file from this package: the builder writes the seed files it is given.
+
+Pinned values, from the texts as the brief wrote them and unchanged:
+
+- `CLAUDE_CONTINUE_INSTRUCTIONS`: sha256 `d9b67439687adc2a50a05e0a86ce3a3d69c26851eee09ad54f327d40d44028a2`, 1,026 bytes.
+- `CLAUDE_CONTINUE_GUIDE`: sha256 `5d75a1a051d6a30184e63d630170a362eb5b90adf90ef72cc3e3a772aa87bfab`, 15,850 bytes.
+- `CLAUDE_CONTINUE_SETTINGS`: sha256 `8a6ddf6f2ada301c9f8b0d56d4d94034066b8c73b9c23f8aa656ff3b18c36a89`, 163 bytes.
+- `CLAUDE_CONTINUE_DIGEST`: `sha256:cc34e280e6bfb45fb05fd0c34533b5c0ee5a8d498381361983a42b700ed2e584`.
+
+The rule forms come from Claude Code's public permissions page, read on 2026-12-17, and its permission modes page, read on 2026-12-18. No installed Claude Code version was checked against them.
+
+Automated coverage:
+
+- `daemon/test/agents/claude-code/continue.test.ts`: the four pinned values, the frozen seed returned the same on every call with the guide first, its fit with M15a's seed rules (`checkContinueSeeds`, `seedPathProblem`, the 8 file and 64 KiB bounds), the text rules (no CR, tab, NUL, em dash or `;`, valid UTF-8, one final newline, no line over 1,000 code points), the instructions' heading, comment line and standing instruction, the guide's twelve sections in order, its phrases by rule, M15a's layout names and Here forms taken from M15a's own constants and `hereText`, the phrases it must not hold, the settings' one key and four anchored `Edit` rules, the edit paths mapped one for one to the rules, and that the two modules import only the contract and the digest helper and read no environment when called.
+- `daemon/test/agents/continue-seed.test.ts`: the digest is stable, `sha256:` and 64 hex characters, and changes with one character of any field or with the order of the files. `fakeAdapter({ continueSeed: true })` gives `FAKE_CONTINUE_SEED` on the running platform (through `withNodeFakeAgent` on Windows), no option gives no hook, and `fixture({ continueSeed: true, secondAgent: true })` gives the hook to `fake` and not to `fake2`.
+- `daemon/test/agents/claude-code/continue-build.test.ts`: Claude's seed through M15a's real builder on a synthetic chat. With `.claude/` made first, `history/CONTINUE.md` and `.claude/settings.local.json` equal the texts byte for byte and `readContinueSource` answers `whole`. Without `.claude/`, the build is refused with `history_continue_seed_invalid`, `{ part: 2, reason: 'seed_parent' }`.
+- `daemon/test/agents/continue-neutral.test.ts`: every `.ts` file under `history/continue/`, the two continue worker task files, `worktrees/chat-project.ts` and `worktrees/seed-paths.ts` (26 files) import no agent folder and hold no tool rule form, no `mcp__`, `settings.local`, `.claude/`, `CLAUDE_CONTINUE` or `claudeContinueSeed`, no `CLAUDE.md` outside `chat-project.ts`, and no line of 40 characters or more of the guide or the instructions.
+
+Failing first: the four files were written before any code and run on Windows. Each failed on its import (`src/agents/claude-code/continue.js` or `src/agents/continue-seed.js` not found), so no test ran. With the code in place all 118 tests passed on the first run, and the four pinned values matched the brief's at once. The `seed_parent` case of the build test, the M15a layout and Here form checks, and the neutral checks over the core files are guards: they test code M15a built, and would have passed against it once the import resolved.
+
+Not tested in M15b:
+
+- No real Claude ran, and no real export, config folder or credential file was read. Facts H5, H7, H9 and H11 stay open: whether a part is read whole, whether a launch prompt survives the trust question, whether a compacted session resumes from `progress.md`, and whether Claude honours the edit rules or the standing instruction are not known.
+- The rule forms were taken from the documentation only. Whether `Edit` path matching ignores case on Windows is not documented there and was not checked.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
@@ -1734,6 +1762,7 @@ Not tested in the review fixes: macOS, where the helper's real path matters. A f
 - The dialog staying open while a deletion is pending was not driven in the browser check, which answers at once. It was checked by the code path and the hook test.
 - An older client receiving 200 `{files_left: true}` was not run. It reads a 2xx as success by status, which the web's `api` helper does.
 - H1 to H11 have not run.
+- The documentation makes auto mode the built-in starting mode for interactive sessions from Claude Code v2.1.283, and the H4 run was in auto mode, so a continue may run with no permission question at all. Which mode the owner's accounts start in, whether the continue seed's rules then change anything, and whether an Artifact read asks are part of H11. Whether Claude's search tools skip `history/` is not known, and `CONTINUE.md` does not depend on it.
 - M7 never ran against a running daemon or a real upload. Its requests, events and the multipart form were checked against the shared schemas, the unit tests and the UI preview's fixture, which follows the routes' contract by hand.
 - A second profile's import waiting for a history thread shows the phase the daemon reports (`reading`) as it is. No browser check waits behind another profile's import.
 - The import dialog's upload of a multi-GiB export, its progress over SSH and a reload during a real upload were not run. A reload ends the browser's upload, which the daemon sees as an ended request, and the preview fixture models only what the dialog shows after it.

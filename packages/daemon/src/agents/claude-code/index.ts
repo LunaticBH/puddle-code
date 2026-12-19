@@ -52,6 +52,7 @@ import { lastJsonlOutput } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
 import { claudePromptAnswer } from './prompt-dialog.js';
 import { claudeChatProjectSeed } from './chat-project.js';
+import { claudeContinueSeed } from './continue.js';
 import { CLAUDE_LAUNCH_OPTIONS, claudeLaunchOptionArgs } from './launch-options.js';
 import {
   cachedTranscriptPath,
@@ -329,6 +330,9 @@ export const claudeCode: AgentAdapter = {
 
   // Whether Claude activates the project style is fact R28 and unconfirmed: see chat-project.ts.
   chatProjectSeed: claudeChatProjectSeed,
+
+  // Fixed text pinned by digest. Whether Claude honours the edit rules is fact H11, open: see continue.ts.
+  continueSeed: claudeContinueSeed,
 
   async exportTranscript(ref, account) {
     const projectsDir = join(account.config_dir, 'projects');

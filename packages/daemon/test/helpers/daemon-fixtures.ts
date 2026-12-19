@@ -12,7 +12,7 @@ import { cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Account } from '@puddle/shared';
-import type { AgentAdapter } from '../../src/agents/adapter.js';
+import type { AgentAdapter, ContinueSeed } from '../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { AccountPreLaunch } from '../../src/sessions/pre-launch.js';
@@ -38,6 +38,7 @@ import { MarkerFileSync } from '../../src/sessions/onboarding.js';
 import { SessionService, type SessionServiceDeps } from '../../src/sessions/service.js';
 import { WorktreeManager } from '../../src/worktrees/manager.js';
 import { initRepo } from './git-fixtures.js';
+import { FAKE_CONTINUE_SEED } from './fake-continue-seed.js';
 import { fakeStoreKey, withNodeFakeAgent } from './node-fake-agent.js';
 
 /**
@@ -70,10 +71,13 @@ export interface FakeAdapterOptions {
   id?: string;
   /** Renders a transcript; absent exercises the hand-off's PTY-log fallback. */
   exportTranscript?: AgentAdapter['exportTranscript'];
+  /** Declares continueSeed: true for FAKE_CONTINUE_SEED, or a given seed (refusal tests). Absent → no hook. */
+  continueSeed?: true | ContinueSeed;
 }
 
 /** The POSIX fake: bash scripts echoing their arguments. */
 function bashFakeAdapter(opts: FakeAdapterOptions): AgentAdapter {
+  const seed = opts.continueSeed === true ? FAKE_CONTINUE_SEED : opts.continueSeed;
   const base: AgentAdapter = {
     id: opts.id ?? 'fake',
     displayName: opts.id === undefined ? 'Fake Agent' : `Fake Agent ${opts.id}`,
@@ -139,6 +143,7 @@ function bashFakeAdapter(opts: FakeAdapterOptions): AgentAdapter {
     },
     statusPatterns: { waitingInput: [/READY/], busy: [/BUSY-MARKER/] },
     ...(opts.exportTranscript ? { exportTranscript: opts.exportTranscript } : {}),
+    ...(seed ? { continueSeed: () => seed } : {}),
   };
   if (!opts.share) return base;
 
@@ -272,6 +277,8 @@ export function fixture(
     runtimeRivalSnapshot?: SessionServiceDeps['runtimeRivalSnapshot'];
     /** Shorter capture delays for an agent its launch snapshot identifies (K23 review). */
     snapshotCaptureDelays?: SessionServiceDeps['snapshotCaptureDelays'];
+    /** The primary fake agent's continueSeed (M16b, M16d). Absent → none. */
+    continueSeed?: FakeAdapterOptions['continueSeed'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -312,6 +319,7 @@ export function fixture(
         share: opts.share,
         binary: opts.agentBinary,
         startDelayMs: opts.agentStartDelayMs,
+        continueSeed: opts.continueSeed,
       }),
     ...(opts.secondAgent
       ? [

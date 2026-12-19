@@ -23,6 +23,8 @@ packages/daemon/test/agents/antigravity/login.test.ts
 packages/daemon/test/agents/antigravity/unsupported.test.ts
 packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
+packages/daemon/test/agents/claude-code/continue-build.test.ts
+packages/daemon/test/agents/claude-code/continue.test.ts
 packages/daemon/test/agents/claude-code/folder-trust.test.ts
 packages/daemon/test/agents/claude-code/history-search-script.test.ts
 packages/daemon/test/agents/claude-code/history-search-shells.test.ts
@@ -59,6 +61,8 @@ packages/daemon/test/agents/codex/native-turns.test.ts
 packages/daemon/test/agents/codex/permissions.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts
+packages/daemon/test/agents/continue-neutral.test.ts
+packages/daemon/test/agents/continue-seed.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
 packages/daemon/test/agents/gemini-isolation.test.ts

@@ -572,6 +572,30 @@ export interface ChatProjectSeedFile {
   content: string;
 }
 
+/** One file of a continue seed: a relative path with `/` separators, and its whole text. */
+export interface ContinueSeedFile {
+  readonly path: string;
+  readonly text: string;
+}
+
+/**
+ * What an agent gives a continued chat project (memory and history C6). Fixed
+ * text only: nothing in it comes from a chat, so the hook takes no argument.
+ */
+export interface ContinueSeed {
+  /** The continued project's whole `CLAUDE.md`, written by prepare (M16a). */
+  readonly instructions: string;
+  /** Files the history worker writes, `history/CONTINUE.md` first. At most 8, 64 KiB each. */
+  readonly files: readonly ContinueSeedFile[];
+  /**
+   * The edits the seed's own rules are meant to pre-approve, for the dialog's
+   * line: a file path, or a folder path ending in `/` for every file under it.
+   */
+  readonly editPaths: readonly string[];
+  /** `continueSeedDigest` over the three fields above. */
+  readonly digest: string;
+}
+
 /** What a login screen shows, from `AgentAdapter.loginScreen` (K21). */
 export type LoginVerdict = 'signed_in' | 'refused' | 'pending';
 
@@ -869,6 +893,14 @@ export interface AgentAdapter {
    * folder. Absent → the agent adds nothing to chat projects.
    */
   chatProjectSeed?(): readonly ChatProjectSeedFile[];
+  /**
+   * The fixed text a continued chat project starts with (memory and history
+   * C6): its instructions file, the files the history worker writes into it,
+   * and the edits its permission seed is meant to allow. Called on the daemon's
+   * thread. It reads no file and no environment and takes no argument, so no
+   * chat text can reach it. Absent → the agent offers no "Continue this chat".
+   */
+  continueSeed?(): ContinueSeed;
   /**
    * When the agent last recorded real work for conversation `ref` — for
    * Claude Code, the transcript's mtime (a cached stat). Distinct from PTY
