@@ -48,6 +48,13 @@ export const HISTORY_ERROR_CODES = [
   'history_slow',
   'history_superseded',
   'history_query_empty',
+  // The continue builder (M15a): the folder already holds a build, not enough
+  // space was proven, the build was cancelled, or a seed file or the index
+  // header given by the caller is not valid.
+  'history_continue_exists',
+  'history_continue_storage_full',
+  'history_continue_cancelled',
+  'history_continue_seed_invalid',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];
@@ -56,7 +63,24 @@ export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];
  * Why a worker failed (`crashed`, `exited`, `out_of_memory`), or `spool` when
  * the reader could not create a spool file.
  */
-export const HISTORY_ERROR_REASONS = ['crashed', 'exited', 'out_of_memory', 'spool'] as const;
+export const HISTORY_ERROR_REASONS = [
+  'crashed',
+  'exited',
+  'out_of_memory',
+  'spool',
+  // The continue builder (M15a).
+  'path_too_long',
+  'artifact_folder',
+  'seed_path',
+  'seed_size',
+  'seed_text',
+  'seed_duplicate',
+  'seed_owned',
+  'seed_required',
+  'seed_parent',
+  'index_header',
+  'io',
+] as const;
 
 export type HistoryErrorReason = (typeof HISTORY_ERROR_REASONS)[number];
 

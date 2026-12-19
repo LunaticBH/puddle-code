@@ -6,6 +6,7 @@ import { dropListCache } from '../../archive/list-cache.js';
 import type { HistoryTask } from '../contract.js';
 import { archiveListTask, archiveOffsetsTask } from './archive.js';
 import { archiveListContract } from './contracts.js';
+import { continueBuildTask, continueEstimateTask } from './continue.js';
 import {
   indexArchiveSourcesTask,
   indexCatchUpTask,
@@ -32,6 +33,8 @@ export const HISTORY_TASKS: readonly HistoryTask[] = [
   indexSearchTask as HistoryTask,
   indexLookupTask as HistoryTask,
   indexCloseTask as HistoryTask,
+  continueBuildTask as HistoryTask,
+  continueEstimateTask as HistoryTask,
 ];
 
 const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
