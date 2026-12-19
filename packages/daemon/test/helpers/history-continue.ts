@@ -3,7 +3,7 @@
  * chat is synthetic, written by the archive's own import from an export ZIP
  * the test makes, and every build goes into a fresh temporary folder.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonValue } from '../../src/history/archive/model.js';
@@ -31,9 +31,13 @@ export const INDEX_HEADER =
 export const GUIDE_SEED = { path: 'history/CONTINUE.md', text: 'The guide.\n' };
 export const BUILT_AT = '2026-12-19T12:00:00.000Z';
 
-/** A fresh empty build folder. */
+/**
+ * A fresh empty build folder, at its real path: the builder refuses a folder
+ * reached through a link, and the temporary folder sits under one on macOS
+ * (`/var` is `/private/var`).
+ */
 export function buildFolder(): { folder: string; dispose(): void } {
-  const top = mkdtempSync(join(tmpdir(), 'puddle-continue-'));
+  const top = realpathSync.native(mkdtempSync(join(tmpdir(), 'puddle-continue-')));
   return { folder: top, dispose: () => rmSync(top, { recursive: true, force: true }) };
 }
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -294,6 +295,18 @@ describe('continue builder', () => {
     const error = await failure(build(world, 2, link));
     expect(error.code).toBe('history_path_unsafe');
     expect(readdirSync(real)).toEqual([]);
+  });
+
+  it('refuses a folder reached through a linked or junctioned parent', async () => {
+    const real = fresh();
+    mkdirSync(join(real, 'sub'));
+    const link = join(fresh(), 'link');
+    symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir');
+    // The folder itself is a real directory: only its real path tells.
+    expect(lstatSync(join(link, 'sub')).isDirectory()).toBe(true);
+    const error = await failure(build(world, 2, join(link, 'sub')));
+    expect(error.code).toBe('history_path_unsafe');
+    expect(readdirSync(join(real, 'sub'))).toEqual([]);
   });
 
   it('stops on a full volume at the third part, closing every handle', async () => {

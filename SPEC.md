@@ -4762,7 +4762,7 @@ at any level is refused.
   `history_continue_storage_full`, `history_continue_cancelled`, `history_continue_seed_invalid`
   with the seed's `part` and a reason (`seed_path`, `seed_size`, `seed_text`, `seed_duplicate`,
   `seed_owned`, `seed_required`, `seed_parent`, `index_header`), `history_path_unsafe` (a link or
-  junction, or `path_too_long`), `history_archive_changed` (the chat or its artifacts folder
+  junction, a folder not given at its real path, or `path_too_long`), `history_archive_changed` (the chat or its artifacts folder
   changed or is malformed), `history_archive_newer` and `history_unavailable` with reason `io`. No
   error carries a path, a title or chat text, and the builder logs nothing.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of

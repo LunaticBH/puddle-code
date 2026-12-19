@@ -7,6 +7,11 @@
  * is written last, after every file and folder is synced, and is the only
  * completion mark. It returns counts only, and logs nothing.
  *
+ * The folder must be given at its real path: one reached through a link or
+ * junction anywhere above it is refused with `history_path_unsafe`, so M16a
+ * and M16c pass the folder's real path (a chat projects root under a linked
+ * parent, such as `/home` linked to `/var/home`, is resolved first).
+ *
  * Race order for M16c: a cancelled build still queued settles at once, a
  * running one only when the worker replies. So the caller removes the
  * folder only after the `run` promise has settled, never on cancel alone.
