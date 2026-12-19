@@ -3113,21 +3113,21 @@ Signal     POST /agent-signal {nonce, state} | {nonce,event,agent_session_ref?,c
 History    GET  /agent-history/search?q=&limit=            # 28.83, local only: an agent's past-chat search
            GET  /agent-history/context?link=&before=&after= # 28.83: the text around a link's message
                 # OUTSIDE /api, read with a history grant's token only (§2 Local security). One handler
-                # checks, in order: Host is localhost, 127.0.0.1 or [::1] with the daemon's port (403
-                # forbidden_host); no Origin header at all, `null` and empty included (403
-                # forbidden_origin); GET /search or /context only (404 not_found); `Authorization:
-                # Bearer <token>` only, any refusal the same fixed 401 history_grant_refused; the query,
-                # a repeated, unknown or refused key 400 invalid_query; maintenance admission (503
-                # host_maintenance); the request limits (429 history_agent_limited with Retry-After
-                # 1 to 60); the work; then the grant still current, else the fixed 401 and the reply
-                # dropped. Work codes: 400 history_query_empty, 404 history_link_gone (another
+                # checks, in order: 1. Host is localhost, 127.0.0.1 or [::1] with the daemon's port, else
+                # 403 forbidden_host. 2. No Origin header at all, `null` and empty included, else 403
+                # forbidden_origin. 3. GET /search or /context only, else 404 not_found. 4. `Authorization:
+                # Bearer <token>` only, any refusal the same fixed 401 history_grant_refused. 5. The query:
+                # a repeated, unknown or refused key is 400 invalid_query. 6. Maintenance admission, else
+                # 503 host_maintenance. 7. The request limits, else 429 history_agent_limited with
+                # Retry-After 1 to 60. 8. The work. 9. The grant still current, else the fixed 401 and the
+                # reply is dropped. Work codes: 400 history_query_empty, 404 history_link_gone (another
                 # profile's link, a gone chat or message, a record not indexed now), 503 history_busy,
-                # history_slow, history_unavailable, 500 internal. Every reply after an accepted token,
-                # success or error, carries `Puddle-History-Reply: <reply key>`, and none before it.
-                # With an accepted token and no query, the answer is 400 invalid_query with the
-                # header, before admission, limits or work: the skill's probe (contract T28). Shapes,
-                # bounds and statuses: `api/history/agent.ts`, fixed under reply version `v: 1`.
-                # Every reply is JSON with `cache-control: no-store`, at most 64 KiB
+                # history_slow and history_unavailable, 500 internal. Every reply after an accepted token,
+                # success or error, carries `Puddle-History-Reply: <reply key>`, and none before it does.
+                # With an accepted token and no query the answer is 400 invalid_query with the header,
+                # before admission, limits or work: the skill's probe (contract T28). Shapes, bounds and
+                # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
+                # JSON with `cache-control: no-store`, at most 64 KiB
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
