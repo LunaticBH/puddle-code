@@ -1709,6 +1709,42 @@ Gates after the fixes. Windows 11 x64: `pnpm --filter @puddle/daemon typecheck`,
 
 Not tested in the review fixes: macOS. The other 23 importers of `daemon-fixtures.ts` outside the Windows gate list were not run on Windows. Facts H5, H7, H9 and H11 stay open.
 
+### M16a (2026-12-19)
+
+M16a builds the seams in existing code that a continue needs. No route, shared schema, feature constant, WS event, migration, dependency or environment variable was added, and no application minor was taken.
+
+- `worktrees/chat-project-service.ts`: `planChatProject` (every check with no write), `prepareChatProject` (the folder and the project id, no row), `registerChatProject` (the repository and project rows in one transaction, the only commit point) and `createChatProject`, with `ChatProjectServiceDeps` and its test-only `removal` member. The chat project route calls `createChatProject`, and `ChatProjectRouteDeps` is now an alias of the service's deps.
+- `worktrees/chat-project.ts`: `createChatFolder` takes `ChatFolderOptions` (`instructions`, `artifactIndex: false`, `exclude`), checked first by `checkChatFolderOptions`, and returns the folder's `identity`. `appendExcludeLines` writes exclude lines right after `git init`.
+- `db/stores/projects.ts`: `newProjectId()` and an optional checked id on `ProjectStore.create`.
+- `sessions/launch-preflight.ts` and `SessionService.preflightLaunch`, which `create` calls with `recordLogin` true. The 409 `account_logged_out` carries `details.login`, `unanswered` or `logged_out`.
+- `sessions/migration/folder-trust.ts`: `ownFolderTrust` with `OWN_FOLDER_TRUST_MAX_BYTES` (4 MiB), through the new optional `readWithin` hook, and Claude's `readClaudeFolderTrustWithin`.
+- `storage/monitor.ts`: `roomFor` and `assertRoomFor`, with `StorageRoom`.
+- `worktrees/chat-folder-removal.ts`: `removeFolderBounded` with `CHAT_FOLDER_REMOVAL_MS` (10 s), `FolderRemoval`, `FolderRemovalCause` and `FolderIdentity`.
+
+Refusals moved or left. The launch refusals of `create` that need no write were rows 8 to 19 of the brief's table, as written, and all of them now run inside `preflightLaunch` in that order. No refusal added by M10a to M14b sits before the session row, so none was moved. `retention_unconfirmed` stays in `create`, because its check writes first.
+
+Failing first, each run on Windows before its code:
+
+- `worktrees/chat-folder-removal.test.ts` failed on its import. The case that ends a retry's pauses, run against a plain `removeTree` sleep, failed with 1,545 ms against a bound of 300 ms.
+- `storage/room.test.ts`: 10 tests failed with `monitor.roomFor is not a function`.
+- `agents/claude-code/folder-trust.test.ts` (3 new) and `sessions/migration/folder-trust.test.ts` (7 new): 10 failed, the new functions and constant undefined.
+- `sessions/launch-preflight.test.ts` and the new login detail cases in `login-guard.test.ts` and `login-guard-refusal.test.ts`: 22 failed with `preflightLaunch is not a function` or `details` undefined. The case that an `AgentLaunchError` gives no `details` is a guard and passed before.
+- `worktrees/chat-project-service.test.ts` failed on its import.
+- `http/chat-projects-routes.test.ts`: the five refusal bodies and the 201 body's keys are guards and passed before and after. The 201 after a failed catalogue refresh failed first with 500.
+
+Regression guards. Before any change, the existing files for chat project creation and `SessionService.create` passed: 11 files with 157 tests on Windows and 7 files with 140 on Linux. After it they pass unchanged, with the existing case "removes only the folder it created when a later step fails" now going through `remove()`. The existing claim that a trust file past the size bound reads as unreadable passes unchanged.
+
+Windows held-file result. A file Node holds open through a `FileHandle` inside the folder answered `{ removed: true }` on Windows 11, as Node opens with delete sharing.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 555, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The gate set's files in the Windows gate list with every gated importer of a changed module, 142 files in three runs: 1,891 passed and 19 skipped. Outside the gate list, `chat-archive`, `chat-project-access`, `launch-options` and `chat-project-seed` pass. `login-guard.test.ts` fails 4 existing cases on Windows because its shim is a `/bin/sh` script, and its new case passes. `chat-folder-location.test.ts` fails 3 existing POSIX path cases on Windows, and M16a did not change the code they test. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `test/sessions` whole: 79 files, 1,064 passed and 17 skipped. `test/http`, `test/worktrees` and `test/storage` whole with `default-launch.test.ts` and `e2e.test.ts`: 83 files, 949 passed and 36 skipped. The other files of the gate set and every importer of a changed module: 69 files, 730 passed and 4 skipped. The four new test files joined the Windows gate list.
+
+Not tested in M16a:
+
+- No real Claude ran. `claude auth status` was never called, and no real `.claude.json`, config folder or credential file was read. Every login answer came from the fake agent or an injected check, and every trust file was synthetic.
+- A file held by another programme without delete sharing was not tried: `busy` was shown with an injected `EBUSY` only.
+- A network share, and a file system without a birth time, were not tried. The guard against a remade folder ran on NTFS and on ext4 in WSL.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
