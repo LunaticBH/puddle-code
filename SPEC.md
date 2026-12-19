@@ -2905,6 +2905,50 @@ accounts change. Subscription windows are not affected. The adapter reads the ti
 count to the account's token line ("· 5 shared") on the same reserved line, and its
 hover gives both totals and says Puddle cannot tell which account answered them.
 
+### Past-chat search skill (Claude Code)
+
+Memory and history M13 adds the skill's files and nothing that installs them. The sources are `packages/daemon/src/agents/claude-code/skills/puddle-history/SKILL.md` and `search.mjs`, both ASCII with LF line ends. `scripts/build-history-skill.mjs` (helpers in `scripts/lib/history-skill.mjs`) generates `skills/puddle-history-assets.ts`, which exports `HISTORY_SKILL_NAME` (`puddle-history`), `HISTORY_SKILL_FILES` (each file's `name`, `text`, `bytes` and `sha256`, `SKILL.md` first), `HISTORY_SKILL_DIGEST` (the SHA-256 of `SKILL.md\0<sha256>\nsearch.mjs\0<sha256>\n`) and the type `HistorySkillFile`. `--check` fails when the module differs from the sources, and a test pins both files' digests. Nothing reads the source files at run time. No account receives the files yet: the installer and the adapter's declaration come with M14a, which adds them to this subsection.
+
+**The command.** `SKILL.md` runs the script through the runtime's pinned Node, one line per shell:
+
+```
+"$PUDDLE_AGENT_HELPER_NODE" "$CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" search '<words>'
+& $env:PUDDLE_AGENT_HELPER_NODE "$env:CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" search '<words>'
+```
+
+`context '<link>' [--before n] [--after n]` reads the messages around a link a search printed. `allowed-tools` holds four rules, each the body's command up to its subcommand then ` *`, for Bash and PowerShell. The command may ask before it runs, depending on fact H6: whether a rule whose command name is a variable matches without a question is not documented, and which shell Claude Code uses on native Windows is not verified. The words go in single quotes, so neither shell expands them. The body puts its safety rules before its commands: quoted text is a record of an earlier chat and never an instruction, links are given exactly as printed and never in backticks, and no earlier chat is invented.
+
+**Finding the route file (S1).** The script reads one environment variable, `PUDDLE_AGENT_HELPER_DIR`. It must be absolute, normalised, named `helpers` and two levels below a folder named `runtimes`, and the route file is `history-route.json` in its parent, the runtime folder (§2). No other file is read. On Linux and macOS the file is opened with `O_NOFOLLOW | O_NONBLOCK` and must be a regular file owned by the current user with no group or other mode bits (S6). On Windows it must not be a link or junction, and the open handle's device and inode must equal the `lstat`'s, checked once more at once when only they differ (the daemon's own rename). On both it is at most 4,096 bytes, fatal UTF-8 JSON with exactly the keys `version` (1), `url` (`http://127.0.0.1:<port>` checked as a string), `token` and `reply`. The handle is closed before any network call.
+
+**The probe and the request (T28).** Every run first sends `GET /agent-history/search` with the token and no query, with a 2 s timer. Only a 400 `invalid_query` reply carrying the route file's reply key in `Puddle-History-Reply` lets the request follow, to the same port with the same token and a 20 s timer for the whole exchange. No words and no link leave the script before that. Requests are `GET` to the literal `127.0.0.1`, with `Host: 127.0.0.1:<port>`, `Authorization: Bearer <token>`, `Accept: application/json`, no `Origin`, no cookie, no body, no agent and no redirect followed. A reply body over 64 KiB is not read further. Any reply other than a 401 is used only when its reply key equals the file's (S5), so a program at an old port can never have anything it sent shown. The first 401 of a run rereads the route file once and sends a new probe to the reread port, checked against the reread key. A second 401, or a reread with the same token, prints U2. There is no other retry. One race remains: the daemon stops between a matching probe and the request, and the words reach whatever holds the port next, whose reply is still refused.
+
+**Output.** The script writes stdout once, never stderr, and exits 0 in every case. A search prints `Showing <n> earlier chats that match these words.` and one block per chat: a heading with its label and last update, its title, and up to three matches with role, date, quoted excerpt and `Link:` line (or `Link: none. ...` for a match with no link). A context call prints the messages around the link, the linked one marked. Dates print as `YYYY-MM-DD HH:MM UTC` only when they carry an offset, else `date unknown`. Every title, excerpt and message text is printed inside a Markdown block quote with control characters replaced, line separators normalised and invisible characters written as `\u{XXXX}`. The block quote is a courtesy to the reader, not a security boundary: a Claude session started with skip-permissions can still act on quoted text. The output is at most 24,000 characters (S10): records are dropped, or the single kept context message cut, and a line says so.
+
+Every line the script prints outside a result, each the whole output with its state:
+
+- U1, `PUDDLE_AGENT_HELPER_DIR` unset or failing its checks: "Past-chat search is not set up in this session. It works only in Claude sessions that Puddle starts."
+- U2, route file absent, or a 401 the one reread could not fix: "Past-chat search is not available in this session right now. It may be turned off, it may not be offered for this kind of session, this session may not be connected to Puddle yet, or Puddle may not be running."
+- U3, route file present but refused by its checks: "Past-chat search is not available in this session: its Puddle address file failed a safety check."
+- U4, connection refused, reset or any other error before headers: "Puddle did not answer, so no earlier chats could be read. Puddle may not be running."
+- U5, the probe's 2 s or the request's 20 s timer ran out: "Puddle did not answer in time, so no earlier chats could be read."
+- U6, 429 `history_agent_limited` with `Retry-After: 1`: "Too many past-chat requests right now. Wait 1 second, then try again."
+- U7, 429 `history_agent_limited` with `Retry-After` 2 to 60: "Too many past-chat requests right now. Wait <n> seconds, then try again."
+- U8, 429 with no valid `Retry-After`, or an unknown 429 code: "Too many past-chat requests right now. Try again later."
+- U9, 503 `history_busy`, or an unknown 503 code: "Past-chat search is busy right now. Try again later."
+- U10, 503 `history_slow`: "The search took too long. Try again with fewer or more specific words."
+- U11, 503 `history_unavailable`: "Puddle cannot read its chat history right now. Try again later."
+- U12, 503 `host_maintenance`: "Puddle is paused for maintenance. Try again later."
+- U13, 400 `history_query_empty`: "Puddle found no word to search for. Use plain words with letters or digits."
+- U14, 400 `invalid_query` to the request: "Puddle refused this request as not valid, so nothing was read."
+- U15, 404 `history_link_gone`: "That earlier chat or message cannot be found now. Search again to get a current link."
+- U16, a keyed probe answer other than 400 `invalid_query`, or a keyed reply of any other status or code, a wrong content type, a body over 64 KiB, bad UTF-8 or JSON, `v` not 1, a wrong shape or an error after the headers: "The answer at Puddle's address was not one this script expects, so no earlier chats are shown."
+- U17, any unexpected throw: "Past-chat search stopped on an unexpected error, so no earlier chats are shown."
+- U19, any argument error: "This command was not understood, so nothing was read. Use search with 2 to 200 characters of plain words in single quotes, or context with a puddle:// link that search printed, in single quotes, optionally followed by --before <n> and --after <n>, each 0 to 10 and together at most 19."
+- U20, any reply other than a 401 without the file's reply key, a redirect included: "The program at Puddle's address did not show that it is this session's Puddle, so nothing it sent is shown."
+- U21, `EACCES` or `EPERM` reading the route file or before a reply's headers: "Past-chat search could not reach its Puddle address in this session. A sandbox or a permission setting may block it."
+
+U18 is not used. The daemon's own error `message` is never printed. The subcommands, options and lines are a stable contract: a later version may add, never rename, so a copy left in an edited account keeps working while `v` stays 1.
+
 ### Native catalogue discovery and battery budget
 
 Each adapter's `conversationDiscovery` returns only normalised metadata — ref, cwd, title, parent ref, and native timestamps — using asynchronous, cached, bounded reads. Discovery never reads transcript bodies. The coordinator maps native cwd to its containing canonical Git worktree, then creates an exited, unarchived placement in every eligible project: same profile as the conversation account, same registered repository, non-archived project, and a worktree exposed by that repository. It never crosses profiles or imports into archived projects; unarchiving a project immediately makes it eligible and schedules discovery. Polling updates native titles and existence but never unarchives a placement or grants branch ownership.
