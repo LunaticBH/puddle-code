@@ -303,7 +303,7 @@ export function unescapeProse(text: string): string {
 }
 
 /** Bytes kept from the start of a line, after its leading backticks, to classify it. */
-const LINE_PREFIX_BYTES = 1024;
+export const LINE_PREFIX_BYTES = 1024;
 
 /** A Puddle fence's info string read back: its kind and the name after it, if any. */
 export interface FenceInfo {

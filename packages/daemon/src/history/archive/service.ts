@@ -33,6 +33,7 @@ import {
   ARTIFACT_SOURCE_BYTES,
   MARKED_ARCHIVE_FORMAT,
   parseArtifactSource,
+  recoveredArtifactState,
 } from './artifact-source.js';
 import { FRONT_MATTER_BYTES, parseFrontMatter, type ArchiveFrontMatter } from './front-matter.js';
 import {
@@ -262,15 +263,22 @@ export class HistoryArchive {
         (await listArtifactFolder(paths, uuid, text))
           .filter((entry) => entry.startsWith(prefix))
           .sort()[0];
-      if ((await this.artifactMark(paths, uuid, text)) !== digest) {
+      const mark = await this.artifactMark(paths, uuid, text);
+      if (mark !== digest) {
         // A chat that says it has artifact files is held. So is one written
         // before marks existed (format 1), when its folder has the file: the
-        // next import writes it again in the current format (X1 review).
-        const held =
-          (front.artifact_files ?? 0) > 0 ||
-          (front.puddle_archive < MARKED_ARCHIVE_FORMAT && (await named()) !== undefined);
-        throw new HistoryError(held ? 'history_artifacts_held' : 'history_archive_missing');
+        // next import writes it again in the current format (X1 review). The
+        // folder is listed only when the rule needs it, as before.
+        const listed =
+          (front.artifact_files ?? 0) === 0 && front.puddle_archive < MARKED_ARCHIVE_FORMAT
+            ? (await named()) !== undefined
+            : false;
+        const state = recoveredArtifactState(front, mark, listed);
+        throw new HistoryError(
+          state === 'held' ? 'history_artifacts_held' : 'history_archive_missing',
+        );
       }
+      // With the chat's own mark, the artifact is current exactly when its file is named.
       const name = await named();
       if (name === undefined) throw new HistoryError('history_archive_missing');
       const file = await openArchiveText(paths, { kind: 'artifact', uuid, name }, text);

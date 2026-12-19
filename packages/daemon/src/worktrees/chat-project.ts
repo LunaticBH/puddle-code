@@ -6,6 +6,7 @@ import { isPathWithin } from '../agents/accounts/owned-dir.js';
 import type { AgentAdapter, ChatProjectSeedFile } from '../agents/adapter.js';
 import { git } from '../git/exec.js';
 import { ApiError } from '../http/errors.js';
+import { DEVICE_NAME, seedPathProblem } from './seed-paths.js';
 
 /**
  * The folder of a chat project (SPEC §11, "Chat projects"; roadmap chat-mode
@@ -26,20 +27,6 @@ export function chatProjectInstructions(name: string): string {
     `# ${name}\n\n` +
     '<!-- Instructions for every chat in this project. Claude reads this file at the start of each chat. -->\n'
   );
-}
-
-/** Windows device names, lowercased. A slug never holds `$` or superscripts, a seed path may. */
-const DEVICE_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/;
-
-/**
- * Whether Windows would create a path segment under another name or not as
- * a file: a trailing dot or space is stripped, and a device name (before the
- * first dot, trailing spaces ignored) opens the device.
- */
-function windowsUnsafeSegment(part: string): boolean {
-  if (/[. ]$/.test(part)) return true;
-  const stem = part.toLowerCase().split('.')[0]!.replace(/ +$/, '');
-  return DEVICE_NAME.test(stem);
 }
 
 /**
@@ -137,11 +124,9 @@ const SEED_FILE_BYTES = 64 * 1024;
 
 /**
  * Collects every adapter's chat project seed (roadmap chat-mode C31) and
- * checks it before anything is created: each path is relative, uses `/`,
- * has no empty, `.` or `..` segment, no `.git` segment in any case, no
- * segment Windows would rename or open as a device (`windowsUnsafeSegment`),
- * no `:`, backslash or control character, and no two paths (folded for case) are the
- * same or sit one inside the other. A bad seed is an adapter bug, so the error
+ * checks it before anything is created: each path passes `seedPathProblem`
+ * (`seed-paths.ts`), and no two paths (folded for case) are the same or sit
+ * one inside the other. A bad seed is an adapter bug, so the error
  * is fixed wording and the request fails before the folder exists.
  */
 export function chatSeedFiles(
@@ -151,14 +136,10 @@ export function chatSeedFiles(
   const folded = new Set<string>();
   const dirs = new Set<string>();
   for (const file of files) {
-    const parts = file.path.split('/');
     const valid =
       typeof file.content === 'string' &&
       Buffer.byteLength(file.content, 'utf8') <= SEED_FILE_BYTES &&
-      file.path.length <= 255 &&
-      !/[\\:\p{Cc}]/u.test(file.path) &&
-      parts.every((part) => part !== '' && part !== '.' && part !== '..') &&
-      parts.every((part) => part.toLowerCase() !== '.git' && !windowsUnsafeSegment(part));
+      seedPathProblem(file.path) === undefined;
     if (!valid) throw new Error('chat project seed holds a path outside the folder');
     const key = file.path.normalize('NFC').toLowerCase();
     if (folded.has(key) || dirs.has(key)) throw new Error('chat project seed paths overlap');

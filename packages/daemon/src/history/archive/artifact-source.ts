@@ -36,6 +36,28 @@ export function parseArtifactSource(bytes: Buffer): string | null {
 }
 
 /**
+ * The held rule for one recovered artifact. `mark` is the digest the chat's
+ * artifacts folder is marked with (null without a mark), `named` whether a
+ * file whose name starts `<n>-` exists for its row. A folder marked for
+ * another version holds files that are not this chat's: the artifact is held
+ * when the chat says it has files, or when it was written before marks
+ * existed and the file is there (the next import writes it again). Otherwise
+ * it is missing. With the chat's own mark it is current exactly when named.
+ */
+export function recoveredArtifactState(
+  front: { source_digest: string; puddle_archive: number; artifact_files?: number },
+  mark: string | null,
+  named: boolean,
+): 'current' | 'held' | 'missing' {
+  if (mark !== front.source_digest) {
+    const held =
+      (front.artifact_files ?? 0) > 0 || (front.puddle_archive < MARKED_ARCHIVE_FORMAT && named);
+    return held ? 'held' : 'missing';
+  }
+  return named ? 'current' : 'missing';
+}
+
+/**
  * The digest the folder `dir` is marked with: null when it has no mark, or
  * one that is not a regular file or does not parse.
  */

@@ -182,7 +182,7 @@ async function foldersSafe(fs: TextReaderFs, paths: HistoryPaths, dir: string): 
 }
 
 /** Whether two real paths name the same file, as `platform` compares them. */
-function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
+export function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
   if (platform !== 'win32') return a === b;
   const norm = (value: string) => win32.resolve(stripLongPathPrefix(value)).toLowerCase();
   return norm(a) === norm(b);

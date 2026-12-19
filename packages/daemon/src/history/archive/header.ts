@@ -23,10 +23,27 @@ const TABLE_HEADING = '\n## Artifacts and claude.ai links\n';
 const MESSAGES_HEADING = '\n## Messages\n';
 /** Written after the table when the title was cut (format 2): the table ends there. */
 const FULL_TITLE_HEADING = '\n## Full title\n';
-const ROW = /^\| ([1-9][0-9]{0,8}) \|/;
+/** A line that starts like a table row. The continue builder's header stream uses it too. */
+export const ROW = /^\| ([1-9][0-9]{0,8}) \|/;
 const MENTION = /^message ([1-9][0-9]{0,8})$/;
 
 type Entry = HistoryArchiveHeader['entries'][number];
+
+/**
+ * One row of the artifact table, read strictly: seven cells, a row number, a
+ * known kind and an empty or `message <n>` first mention. `url` is null for an
+ * empty Link cell, so a link row is exactly one whose `url` is not null.
+ * `copy` is the Local copy cell as written.
+ */
+export interface ArchiveTableRow {
+  number: number;
+  kind: (typeof HISTORY_ARCHIVE_ENTRY_KINDS)[number];
+  type: string;
+  title: string;
+  url: string | null;
+  message: number | null;
+  copy: string;
+}
 
 /** The cells of one table row, split on `|` not written as `\|`, each unescaped. */
 export function rowCells(line: string): string[] | null {
@@ -50,9 +67,10 @@ export function rowCells(line: string): string[] | null {
   });
 }
 
-function entryOf(line: string): Entry | null {
+/** The strict seven-cell parse of one table row line, or undefined. */
+export function parseTableRow(line: string): ArchiveTableRow | undefined {
   const cells = rowCells(line);
-  if (!cells || cells.length !== 7 || cells.includes('\u0000')) return null;
+  if (!cells || cells.length !== 7 || cells.includes('\u0000')) return undefined;
   const [number, kind, type, title, url, mentioned, copy] = cells as [
     string,
     string,
@@ -62,19 +80,26 @@ function entryOf(line: string): Entry | null {
     string,
     string,
   ];
-  if (!/^[1-9][0-9]{0,8}$/.test(number)) return null;
-  if (!(HISTORY_ARCHIVE_ENTRY_KINDS as readonly string[]).includes(kind)) return null;
+  if (!/^[1-9][0-9]{0,8}$/.test(number)) return undefined;
+  if (!(HISTORY_ARCHIVE_ENTRY_KINDS as readonly string[]).includes(kind)) return undefined;
   const mention = MENTION.exec(mentioned);
-  if (mentioned !== '' && !mention) return null;
+  if (mentioned !== '' && !mention) return undefined;
   return {
     number: Number(number),
-    kind: kind as Entry['kind'],
+    kind: kind as ArchiveTableRow['kind'],
     type,
     title,
     url: url === '' ? null : url,
     message: mention ? Number(mention[1]) : null,
-    recovered: copy === 'recovered from the chat',
+    copy,
   };
+}
+
+function entryOf(line: string): Entry | null {
+  const row = parseTableRow(line);
+  if (!row) return null;
+  const { copy, ...entry } = row;
+  return { ...entry, recovered: copy === 'recovered from the chat' };
 }
 
 /**
