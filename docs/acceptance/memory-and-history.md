@@ -1745,6 +1745,20 @@ Not tested in M16a:
 - A network share, and a file system without a birth time, were not tried. The guard against a remade folder ran on NTFS and on ext4 in WSL.
 - macOS was not run.
 
+### M16a review fixes (2026-12-19)
+
+One finding, real, fixed in `d0be7f1f`. Without `statx`, libuv on Linux fills a stat's birth time from its change time. `createChatFolder` took the folder's identity straight after `mkdir`, so every entry it then made moved that birth time, `removeFolderBounded` answered `not_a_folder` for the folder its maker made, and a failed register left the folder behind with no row. `createChatFolder` now looks at the folder again once it is filled and keeps a birth time of 0 when it moved. `removeFolderBounded` compares only `dev` and `ino` when the birth time is 0. The reviewer's other choice, skipping the birth time whenever it equalled the change time at capture, was not taken, as the roadmap's dated Deviation explains.
+
+Failing first, on Windows with the two source files put back as they were before the fix: `chat-folder-removal.test.ts` "compares only dev and ino when its maker saw no birth time" answered `{ removed: false, cause: 'not_a_folder' }` where `{ removed: true }` was expected, and `chat-project-seed.test.ts` "keeps no birth time when it moved while the folder was filled" got the moved birth time where 0 was expected. Both use an injected `lstat` whose birth time moves. "Still leaves a folder of another dev or ino" and "keeps the birth time where the file system has a real one" are guards and passed before. `chat-project-seed.test.ts` joined the Windows gate list.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 556, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The gated files of `test/worktrees`, `continue-build`, `continue`, `continue-neutral` and `chat-projects-routes`: 19 files, 303 passed and 1 skipped. Outside the gate list, `chat-archive`, `chat-project-access` and `agents/claude-code/chat-project`: 3 files, 11 passed. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `test/worktrees` whole with the same importers: 23 files, 311 passed and 9 skipped (two win32-only files skipped).
+
+Not tested in the review fixes:
+
+- A real Linux host without `statx` was not run. The change-time fallback was shown with an injected `lstat` only.
+- On such a host, a folder filled within one tick of a coarse change-time clock would keep its birth time, which a later entry could move. Removal would then refuse and leave the folder, the safe side. It was not reproduced.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
