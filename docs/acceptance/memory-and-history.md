@@ -1977,6 +1977,8 @@ Three findings, checked against the code. All three held and all are fixed.
 
 Both plan corrections are dated Deviations in the roadmap.
 
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 572, cli 75, connector 13, cli e2e 4, unchanged) and `pnpm build` pass. The memory files `agents/claude-code/memory.test.ts`, `agents/memory-places.test.ts`, `http/projects-memory-routes.test.ts`, `project-memory/service.test.ts` and `security/project-memory-access.test.ts`, with `agents/claude-code.test.ts`: 85 passed and 4 skipped (the POSIX-only cases, each with its reason in the file). `connector/test/project-memory-policy.test.ts`: 2 passed. `packages/shared/test`: 762 passed and 17 skipped. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass, the same six daemon files 89 passed, and `packages/shared/test` with the connector policy file 716 passed and 65 skipped. On Linux the daemon case for a time before 1970 failed with the schema change held aside (`too_small` from `projectMemoryListSchema`) and passed with it. No process was left on Windows or in WSL.
+
 Not tested in these fixes: a real ACL refusal or delete-pending folder (the errors were injected), and a file with a time before 1970 on Windows.
 
 ## Not tested
