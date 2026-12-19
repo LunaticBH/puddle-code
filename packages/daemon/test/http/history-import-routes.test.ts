@@ -230,6 +230,33 @@ describe('an upload that ends early', () => {
     expect(w.staging()).toEqual([]);
   });
 
+  it('answers 409 history_continue_running before reading a byte while a continue of the profile runs (M16c)', async () => {
+    const asked: string[] = [];
+    const w = world({
+      coordinator: {
+        continueRunning: (profile) => {
+          asked.push(profile);
+          return true;
+        },
+      },
+    });
+    const { body, pulled } = streamedBody(fieldHead('account_id', '3') + fileHead('a.zip'), 1024, {
+      first: Buffer.from('PK\u0003\u0004'),
+    });
+    const reply = await w.post(body, { length: 1024 * 1024 });
+    expect(reply.status).toBe(409);
+    expect(await reply.json()).toEqual({
+      error: {
+        code: 'history_continue_running',
+        message: 'A continue of this profile is running',
+      },
+    });
+    expect(asked).toEqual([P1]);
+    expect(pulled.bytes).toBeLessThan(1024);
+    expect(w.staging()).toEqual([]);
+    expect(w.imports.busy(P1)).toBe(false);
+  });
+
   it('stops a running import at a pause and removes its staging', async () => {
     const w = world({ faults: { waitAfter: 1 } });
     const started = historyImportSchema.parse(

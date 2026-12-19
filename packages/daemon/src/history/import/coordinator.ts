@@ -64,6 +64,12 @@ export interface HistoryImportsOptions {
   uploadTimers?: EventTimers;
   /** Bytes between two free-space probes of an upload, `UPLOAD_CHECK_BYTES` when absent. */
   uploadCheckBytes?: number;
+  /**
+   * Whether a continue of the profile is running (memory and history M16c,
+   * contract C2). An upload is then refused at once: a continue and an import
+   * of one profile never run together.
+   */
+  continueRunning?: (profile: string) => boolean;
   /** Test seams passed to the import service. */
   service?: Pick<HistoryImportServiceOptions, 'contract' | 'taskInput' | 'fs' | 'randomId'>;
 }
@@ -133,6 +139,9 @@ export class HistoryImports {
     if (this.service.status(profile).state !== 'idle' || this.current.has(profile)) {
       throw new HistoryError('history_import_running');
     }
+    // No details: the import does not know the continue's chat.
+    if (this.options.continueRunning?.(profile))
+      throw new ApiError(409, 'history_continue_running', 'A continue of this profile is running');
     const length = request.headers.get('content-length');
     const declared = length === null || !/^[0-9]{1,16}$/.test(length) ? NaN : Number(length);
     if (!Number.isSafeInteger(declared)) {

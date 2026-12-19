@@ -141,10 +141,15 @@ export function importWorld(
     product?: boolean;
     limits?: HistoryImportsOptions['limits'];
     freeBytes?: HistoryImportsOptions['freeBytes'];
-    /** The clock, upload timers and storage check (X2). */
+    /** The clock, upload timers and storage check (X2), and a running continue (M16c). */
     coordinator?: Pick<
       HistoryImportsOptions,
-      'clock' | 'uploadTimers' | 'uploadIdleMs' | 'floorBytes' | 'uploadCheckBytes'
+      | 'clock'
+      | 'uploadTimers'
+      | 'uploadIdleMs'
+      | 'floorBytes'
+      | 'uploadCheckBytes'
+      | 'continueRunning'
     >;
   } = {},
 ): ImportWorld {
