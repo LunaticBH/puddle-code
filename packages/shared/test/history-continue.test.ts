@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentTypeSchema,
+  HISTORY_CONTINUE_END_CODES,
+  HISTORY_CONTINUE_LAUNCH_CODES,
   HISTORY_CONTINUE_PREFLIGHT_FEATURE,
+  HISTORY_CONTINUE_STATES,
+  HISTORY_CONTINUE_STEPS,
   HISTORY_CONTINUE_UNKNOWN,
   historyArchiveHeaderSchema,
   historyContinuePreflightQuerySchema,
@@ -223,5 +227,79 @@ describe('the continue preflight schemas (28.85)', () => {
     expect(
       parses({ ...full(), folder_trust: { state: 'unknown', reason: 'trust_too_large' } }),
     ).toBe(true);
+  });
+});
+
+describe('the continue operation names (M16c, no wire shape)', () => {
+  it('names the states and the steps in order', () => {
+    expect(HISTORY_CONTINUE_STATES).toEqual(['running', 'done', 'failed', 'cancelled']);
+    expect(HISTORY_CONTINUE_STEPS).toEqual([
+      'checking',
+      'building',
+      'registering',
+      'recording',
+      'starting',
+      'removing',
+    ]);
+  });
+
+  it('closes the end codes of a failed continue', () => {
+    expect(HISTORY_CONTINUE_END_CODES).toEqual([
+      'chat_folder_exists',
+      'project_exists',
+      'repo_exists',
+      'invalid_parent',
+      'parent_missing',
+      'chat_folder_forbidden',
+      'history_continue_exists',
+      'storage_full',
+      'storage_unavailable',
+      'history_path_unsafe',
+      'history_archive_changed',
+      'history_archive_newer',
+      'not_found',
+      'history_busy',
+      'history_unavailable',
+      'host_maintenance',
+      'continue_failed',
+    ]);
+    expect(new Set(HISTORY_CONTINUE_END_CODES).size).toBe(HISTORY_CONTINUE_END_CODES.length);
+    expect(HISTORY_CONTINUE_END_CODES).not.toContain('history_import_running');
+    expect(HISTORY_CONTINUE_END_CODES).not.toContain('history_continue_unrecorded');
+  });
+
+  it('closes the launch codes of a started continue, without the fallback', () => {
+    const walked = [
+      'agent_mode',
+      'launch_options_unsupported',
+      'account_env_unsupported',
+      'agent_runtime_unsupported',
+      'agent_not_installed',
+      'account_logged_out',
+      'agent_launch_failed',
+      'skip_permissions_denied',
+      'prompt_too_long',
+      'not_found',
+      'storage_full',
+      'storage_unavailable',
+      'foreign_account',
+      'unknown_agent_type',
+      'chat_project_shared',
+      'account_required',
+      'retention_unconfirmed',
+      'host_maintenance',
+      'host_shutting_down',
+      'runtime_busy',
+      'runtime_owned',
+      'runtime_supervisor_unavailable',
+      'runtime_boot_unknown',
+      'runtime_memory_unavailable',
+      'runtime_launch_failed',
+      'runtime_launch_unconfirmed',
+    ];
+    for (const code of walked) expect(HISTORY_CONTINUE_LAUNCH_CODES).toContain(code);
+    expect(HISTORY_CONTINUE_LAUNCH_CODES).toHaveLength(walked.length);
+    expect(new Set(HISTORY_CONTINUE_LAUNCH_CODES).size).toBe(HISTORY_CONTINUE_LAUNCH_CODES.length);
+    expect(HISTORY_CONTINUE_LAUNCH_CODES).not.toContain('launch_failed');
   });
 });

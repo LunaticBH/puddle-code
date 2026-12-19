@@ -209,5 +209,82 @@ export const historyContinuePreflightSchema = z
   .strict();
 export type HistoryContinuePreflight = z.infer<typeof historyContinuePreflightSchema>;
 
+// M16c: plain constants with no schema and no wire shape. M16d builds the schemas over them.
+
+/** A continue operation's states (memory and history M16c). */
+export const HISTORY_CONTINUE_STATES = ['running', 'done', 'failed', 'cancelled'] as const;
+
+/**
+ * A continue operation's steps, in order. `removing` is the last step of
+ * every end other than `done` (contract V21).
+ */
+export const HISTORY_CONTINUE_STEPS = [
+  'checking',
+  'building',
+  'registering',
+  'recording',
+  'starting',
+  'removing',
+] as const;
+
+/**
+ * Every `error.code` of a failed continue, met after the start answered and
+ * before the commit point. `continue_failed` stands for anything unlisted.
+ * `storage_full` can mean that free space was not proven.
+ */
+export const HISTORY_CONTINUE_END_CODES = [
+  'chat_folder_exists',
+  'project_exists',
+  'repo_exists',
+  'invalid_parent',
+  'parent_missing',
+  'chat_folder_forbidden',
+  'history_continue_exists',
+  'storage_full',
+  'storage_unavailable',
+  'history_path_unsafe',
+  'history_archive_changed',
+  'history_archive_newer',
+  'not_found',
+  'history_busy',
+  'history_unavailable',
+  'host_maintenance',
+  'continue_failed',
+] as const;
+
+/**
+ * Every `launch.code` of a continue whose session did not start, after the
+ * commit point. A code outside the list is sent as `launch_failed`, which
+ * M16d's schema adds beside it.
+ */
+export const HISTORY_CONTINUE_LAUNCH_CODES = [
+  'agent_mode',
+  'launch_options_unsupported',
+  'account_env_unsupported',
+  'agent_runtime_unsupported',
+  'agent_not_installed',
+  'account_logged_out',
+  'agent_launch_failed',
+  'skip_permissions_denied',
+  'prompt_too_long',
+  'not_found',
+  'storage_full',
+  'storage_unavailable',
+  'foreign_account',
+  'unknown_agent_type',
+  'chat_project_shared',
+  'account_required',
+  'retention_unconfirmed',
+  'host_maintenance',
+  'host_shutting_down',
+  'runtime_busy',
+  'runtime_owned',
+  'runtime_supervisor_unavailable',
+  'runtime_boot_unknown',
+  'runtime_memory_unavailable',
+  'runtime_launch_failed',
+  'runtime_launch_unconfirmed',
+] as const;
+
 // M16d adds below: HISTORY_CONTINUE_FEATURE, historyContinueStartRequestSchema,
 // historyContinueSchema, HISTORY_CONTINUE_REFUSALS and the `history-continue` WS message.
