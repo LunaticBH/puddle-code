@@ -10,11 +10,19 @@
  * line is parsed. The 500 ms deadline bounds a cold disk. It is checked before
  * each read, never armed: there is no timer.
  *
- * Why it cannot fail an import: the caller opens the manifest only while the
- * profile has no import staged or running. A manifest rename that meets this
- * handle on Windows is retried for about 1.5 s by `renameRetrying`, and the
- * handle is closed within 500 ms of the first `lstat` plus at most one 1 MiB
- * line read. On POSIX a rename over an open file always succeeds.
+ * Why it should not fail an import: the caller opens the manifest only while
+ * the profile has no import staged or running. A manifest rename that meets
+ * this handle on Windows is retried for about 1.5 s by `renameRetrying`. No
+ * read starts after 500 ms, but one read already in flight cannot be cut
+ * short, so the handle is held for 500 ms plus that read: one 64 KiB read, or
+ * at most one 1 MiB line. On a stalled disk that read can outlast the retry.
+ * An import is busy from its upload's start, long before its first manifest
+ * write, so the writers a stalled read can meet are the archive list's and
+ * the index's reconcile (`archive/view.ts`), which are not gated: their
+ * rename answers busy, the reconcile keeps what it read and writes again on
+ * the next read, and only a rebuild answers a retryable `history_busy`. This
+ * is a known limit, recorded in SPEC and the acceptance record. On POSIX a
+ * rename over an open file always succeeds.
  *
  * It never throws a file fault. Every answer that opened the file closes it.
  * It logs nothing, and its messages never hold a path or a uuid.

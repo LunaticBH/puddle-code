@@ -4786,7 +4786,14 @@ at any level is refused.
   profile), an agent without a continue seed and a chat it cannot read. Every later field is read,
   or `{ state: 'unknown', reason }`: a check that failed, timed out or was stopped is never `ok`,
   never `trusted` and never zero. The manifest is read on the daemon's thread for one record only,
-  never while an import runs, and closed within 500 ms. The launch check runs without recording
+  never while an import runs. No read of it starts after 500 ms, and the handle is closed once the
+  read in flight then ends. The archive page route makes the same lookup for its header's
+  `account_id` on each chat not yet cached, and again after any manifest rewrite. Known limit: a
+  read that stalls past Windows' rename retry of about 1.5 s makes a concurrent reconcile of the
+  archive list or the index answer busy for its manifest write. The reconcile then answers from
+  what it read and writes again on the next read, and a rebuild answers a retryable
+  `history_busy`. Imports are not met, since an import is busy from its upload's start. The launch
+  check runs without recording
   the login answer and its refusal is sent as code, status and `login` only, never its message.
   Folder trust is the account's own outlook for the chat projects root. The room is twice the chat
   file, the recovered artifact files and 64 MiB against the root's volume. A root the start would
