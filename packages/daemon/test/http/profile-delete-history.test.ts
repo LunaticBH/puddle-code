@@ -892,6 +892,13 @@ describe("a profile's end and its continue (M16c, V9)", () => {
     releaseBuild();
   });
 
+  it("leaves the worker to the import's end when no continue is current", async () => {
+    const { history, order } = world();
+    const release = await history.end(fx.ids.profile);
+    expect(order).toEqual(['end:continue', 'continue-ended', 'end:archive']);
+    release();
+  });
+
   it('lets a committed continue end done with no record and no session start', async () => {
     let ending: Promise<() => void> | null = null;
     const box: { history?: ReturnType<typeof profileDeletionHistory> } = {};

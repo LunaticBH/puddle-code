@@ -360,17 +360,24 @@ export class HistoryContinues {
   }
 
   /**
-   * A profile's end cancels its continue (V9): the build stops, its folder
-   * goes within the pause bound, and the profile's worker is drained.
+   * A profile's end cancels its continue (V9): the build stops and its folder
+   * goes within the pause bound. The profile's worker is drained here only
+   * while this continue may have a task in it. Otherwise the worker is left
+   * to the import's end, after its own cancel, as before continues existed.
    */
   async endProfile(profile: string): Promise<() => void> {
     const release = this.hold(profile);
     try {
       const current = this.current.get(profile);
+      // Read before the stop: a build or prepare not yet committed, or a
+      // record task already running. A reserved start never reaches the
+      // worker, and one inside its session start has left it.
+      const inWorker =
+        current?.admitted === true && (!current.committed || current.state.step === 'recording');
       if (current) this.stopForPause(current);
       // Started with the stop, so the worker's terminate deadline bounds a
-      // build that does not reach its next checkpoint.
-      const drained = this.options.workers.drainProfile(profile);
+      // task that does not reach its next checkpoint.
+      const drained = inWorker ? this.options.workers.drainProfile(profile) : undefined;
       if (current) await current.settled;
       await drained;
       this.last.delete(profile);
