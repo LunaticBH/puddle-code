@@ -74,6 +74,15 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Unversioned, on 28.84 (memory and history M16a): the 409 `account_logged_out` of
+`POST /api/sessions`, `POST /api/sessions/:id/resume`, `POST /api/sessions/:id/runtime/restart`,
+`POST /api/sessions/:id/migrate` and `POST /api/sessions/:id/handoff` gains
+`details: { login }`, `unanswered` when the sign-in check did not answer and `logged_out`
+when the agent answered that the account is logged out. The code, status and message are
+unchanged, and `errorResponseSchema` already allows any `details`. No client reads the
+detail before the continue feature, which comes later. No application, runtime or database
+version changes.
+
 Application **28.84** (memory and history M14b) adds `GET /api/profiles/:id/history-skill`,
 the history skill report: for each Claude account of the profile, in list order, one state of
 `installed`, `off`, `install_due`, `removal_due`, `edited`, `owner_skill`, `link_refused`,

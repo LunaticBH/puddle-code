@@ -70,6 +70,12 @@ import type { OwnerActivity } from './migration/owner-activity.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
+import {
+  launchRefusal,
+  type LaunchLoginDetail,
+  type LaunchPreflight,
+  type LaunchPreflightInput,
+} from './launch-preflight.js';
 import { skipPermitted } from './skip-permissions.js';
 import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
@@ -805,55 +811,34 @@ export class SessionService extends EventEmitter {
     if (input.account_id === undefined) {
       throw ApiError.badRequest('account_required', 'an agent session needs an account_id');
     }
-    const account = this.deps.accounts.get(input.account_id);
-    await this.deps.storage?.assertAdmission([account.config_dir]);
-    if (account.profile_id !== project.profile_id) {
-      throw ApiError.badRequest(
-        'foreign_account',
-        'the account does not belong to this project’s profile',
-      );
-    }
-    const adapter = this.deps.adapters.get(account.agent_type);
-    // Only a programme asks a headless session, so an agent without exact
-    // programme control (Antigravity, K24) cannot open one either.
-    if (agentMode === 'headless' && (!adapter.prepareHeadlessLaunch || !adapter.scriptedTurns))
-      throw ApiError.badRequest(
-        'agent_mode',
-        `${adapter.displayName} does not support headless mode`,
-      );
-    // Before anything is written, like every refusal on this path.
-    const launchChoice = checkLaunchOptions(adapter, input, () => this.launchOptionsSupported());
-    this.assertAccountEnv(adapter);
-    this.assertRuntimeProvider(adapter);
-    assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
-    await this.assertLoggedIn(account, adapter);
-
-    // Permissions gate (SPEC §11): create REJECTS a denied request outright.
-    const skip = this.evaluateSkip(project.profile_id, account, adapter, input.skip_permissions);
-    if (input.skip_permissions === true && !skip) {
-      throw ApiError.badRequest(
-        'skip_permissions_denied',
-        'skip_permissions requires the profile gate and the account opt-in',
-      );
-    }
-
     // Agents get their own branch and directory by default, except in a chat project.
     const separateBranch = !chat && input.separate_branch !== false;
     const separateWorktree = !chat && input.separate_worktree !== false;
-    // Windows: an interactive agent's first prompt goes on its command line
-    // (headless turns send it on stdin), so one too long is refused here,
-    // before any worktree, session row or launch intent exists. It is measured
-    // with each launch text the worktree it lands in may give it, onboarding
-    // notes too. A chat's first message goes alone. POSIX hosts compose
-    // nothing here.
-    if (agentMode === 'interactive')
-      assertWindowsPromptFits(() => {
+    // Every launch refusal that needs no write, in its order (memory and
+    // history M16a). Windows: an interactive agent's first prompt goes on its
+    // command line (headless turns send it on stdin), so one too long is
+    // refused there, before any worktree, session row or launch intent exists.
+    // It is measured with each launch text the worktree it lands in may give
+    // it, onboarding notes too. A chat's first message goes alone.
+    const preflight = await this.preflightLaunch({
+      profileId: project.profile_id,
+      accountId: input.account_id,
+      agentMode,
+      model: input.model,
+      effort: input.effort,
+      skipPermissions: input.skip_permissions,
+      prompts: () => {
         if (chat) return [input.prompt ?? ''];
         const settings = this.deps.profiles.getSettings(project.profile_id);
         return worktreeFreshness(input, separateBranch, separateWorktree).map((fresh) =>
           launchPrompt(settings, repo.onboarding_notes, input.prompt, fresh),
         );
-      }, this.deps.platform ?? process.platform);
+      },
+      recordLogin: true,
+    });
+    if (!preflight.ok)
+      throw new ApiError(preflight.status, preflight.code, preflight.message, preflight.details);
+    const { account, adapter, skip, launchChoice } = preflight;
     const sessionId = randomUUID();
     // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
     // The notice waits for the row: a create that fails later raises none.
@@ -2307,6 +2292,65 @@ export class SessionService extends EventEmitter {
   }
 
   /**
+   * Every launch refusal that needs no write, in the order `create` meets them
+   * (memory and history M16a, contract C9): the account and its folder's
+   * storage, the profile, the agent, headless support, the launch options, the
+   * account environment, the runtime provider, the binary, the sign-in check,
+   * the permission gate and, for an interactive launch on a Windows host, the
+   * first prompt's length. `create` calls it, so a new refusal of this kind
+   * goes here. An `ApiError` becomes a refusal. Anything else is thrown.
+   *
+   * With `recordLogin` false (a check from a read, V2) it writes no row, no
+   * file and no account setting. It may probe one volume (kept in memory), look
+   * the binary up (cached 30 s) and start the agent's own sign-in check once,
+   * which `LoginAnswers` shares, and whose positive answer it keeps 60 s.
+   */
+  async preflightLaunch(input: LaunchPreflightInput): Promise<LaunchPreflight> {
+    try {
+      const account = this.deps.accounts.get(input.accountId);
+      await this.deps.storage?.assertAdmission([account.config_dir]);
+      if (account.profile_id !== input.profileId) {
+        throw ApiError.badRequest(
+          'foreign_account',
+          'the account does not belong to this project’s profile',
+        );
+      }
+      const adapter = this.deps.adapters.get(account.agent_type);
+      const agentMode = input.agentMode ?? 'interactive';
+      // Only a programme asks a headless session, so an agent without exact
+      // programme control (Antigravity, K24) cannot open one either.
+      if (agentMode === 'headless' && (!adapter.prepareHeadlessLaunch || !adapter.scriptedTurns))
+        throw ApiError.badRequest(
+          'agent_mode',
+          `${adapter.displayName} does not support headless mode`,
+        );
+      const launchChoice = checkLaunchOptions(
+        adapter,
+        { model: input.model, effort: input.effort },
+        () => this.launchOptionsSupported(),
+      );
+      this.assertAccountEnv(adapter);
+      this.assertRuntimeProvider(adapter);
+      assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
+      await this.assertLoggedIn(account, adapter, { record: input.recordLogin === true });
+      // Permissions gate (SPEC §11): create REJECTS a denied request outright.
+      const skip = this.evaluateSkip(input.profileId, account, adapter, input.skipPermissions);
+      if (input.skipPermissions === true && !skip) {
+        throw ApiError.badRequest(
+          'skip_permissions_denied',
+          'skip_permissions requires the profile gate and the account opt-in',
+        );
+      }
+      if (agentMode === 'interactive')
+        assertWindowsPromptFits(input.prompts, this.deps.platform ?? process.platform);
+      return { ok: true, account, adapter, skip, launchChoice };
+    } catch (error) {
+      if (error instanceof ApiError) return launchRefusal(error);
+      throw error;
+    }
+  }
+
+  /**
    * Stored logged-in flags go stale (keychain-bound credentials die with a
    * path change) — ask the agent before anything spawns, and keep the flag
    * truthful. A logged-out account would otherwise show its login screen
@@ -2322,7 +2366,11 @@ export class SessionService extends EventEmitter {
    * Without one the check runs, and its refusal still comes before anything
    * is stopped, created or written.
    */
-  private async assertLoggedIn(account: Account, adapter: AgentAdapter): Promise<void> {
+  private async assertLoggedIn(
+    account: Account,
+    adapter: AgentAdapter,
+    opts: { record?: boolean } = {},
+  ): Promise<void> {
     const check = adapter.checkLoggedIn?.bind(adapter);
     if (!check) return;
     const answers = this.deps.loginAnswers;
@@ -2339,19 +2387,25 @@ export class SessionService extends EventEmitter {
         throw ApiError.conflict('agent_launch_failed', error.message);
       // The check did not answer (K21 review): nothing launches on a guess,
       // and the stored flag stays as it was. The error may hold no output.
+      // The detail says which (memory and history M16a): never logged out on no answer.
       throw ApiError.conflict(
         'account_logged_out',
         `could not confirm that account '${account.label}' is logged in: its sign-in check did not answer. Try again, or log in via Settings → Accounts`,
+        { login: 'unanswered' satisfies LaunchLoginDetail },
       );
     }
     // A presence-only "yes" never sets the flag: only a watched login may (K21).
-    const stored = trustedLoginAnswer(adapter, loggedIn);
-    if (stored !== null && stored !== account.logged_in)
-      this.deps.accounts.setLoggedIn(account.id, stored);
+    // A check from a read (`record: false`) writes no account row at all.
+    if (opts.record !== false) {
+      const stored = trustedLoginAnswer(adapter, loggedIn);
+      if (stored !== null && stored !== account.logged_in)
+        this.deps.accounts.setLoggedIn(account.id, stored);
+    }
     if (!loggedIn) {
       throw ApiError.conflict(
         'account_logged_out',
         `account '${account.label}' is not logged in — log in via Settings → Accounts first`,
+        { login: 'logged_out' satisfies LaunchLoginDetail },
       );
     }
   }

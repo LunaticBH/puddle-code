@@ -629,6 +629,9 @@ describe('daemon end-to-end (Phase 1 acceptance)', () => {
       account_id: loggedOut.id,
     });
     expect(refused.status).toBe(409);
+    // Memory and history M16a: the agent answered, so the detail says logged out.
+    const refusedBody = (await refused.clone().json()) as { error: { details?: unknown } };
+    expect(refusedBody.error.details).toEqual({ login: 'logged_out' });
     expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
       'account_logged_out',
     );
@@ -1092,6 +1095,8 @@ describe('tier-1 migration end-to-end (Workstream S / SPEC §5)', () => {
 
     const out = await c.req('POST', `/api/sessions/${s.id}/migrate`, { account_id: accD.id });
     expect(out.status).toBe(409);
+    const outBody = (await out.clone().json()) as { error: { details?: unknown } };
+    expect(outBody.error.details).toEqual({ login: 'logged_out' });
     expect(((await out.json()) as { error: { code: string } }).error.code).toBe(
       'account_logged_out',
     );

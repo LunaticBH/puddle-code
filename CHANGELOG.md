@@ -225,6 +225,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
+- Say in a refused launch's 409 `account_logged_out` whether the sign-in check did not answer or the account is logged out, as `details.login`.
 - Shared agent config no longer links, lists or reports a skill named `puddle-history`.
 - Refuse to delete a profile that holds agent conversations, archived Claude app chats or a history import that is staged, uploading or running with 409 `profile_has_history` and its counts, unless the request adds `history=delete` (protocol 28.77). An older client cannot delete such a profile. The confirmed deletion first ends the profile's archive reads and downloads, cancels its import and drains its history worker. The host purge review also names how many conversations and archived chats it deletes.
 - Stop a daemon no service manager supervises when a shut down asks it to: the host helper records the stop, the frontend sends `exit-daemon` once on the attempt's own channel, the daemon replies and closes as it does on SIGTERM, and the helper proves the stop by the released controller claim. `--start-daemon` starts such a daemon detached, as the installer does, and records its pid only once it holds control, keeping a second start out until then.

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LoginAnswers } from '../../src/agents/accounts/login-answers.js';
 import { clearBinaryCache } from '../../src/agents/binary.js';
 import { AgentLaunchError } from '../../src/agents/launch-error.js';
+import type { ApiError } from '../../src/http/errors.js';
 import { fakeAdapter, fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 
 /**
@@ -59,5 +60,50 @@ describe('the guard before a launch, when the sign-in check could not ask', () =
     expect(error?.code).toBe('account_logged_out');
     expect(error?.message).toMatch(/did not answer/);
     expect(error?.message).not.toContain('OUTPUT-MARKER');
+  });
+});
+
+/**
+ * Memory and history M16a: the 409 `account_logged_out` says which of the two
+ * it is in `details.login`, so a check that did not answer is never shown as
+ * logged out. A launch error carries no details.
+ */
+describe('the login detail on a refused launch', () => {
+  async function refusal(create: () => Promise<unknown>) {
+    return create().then(
+      () => null,
+      (e: unknown) => e as ApiError,
+    );
+  }
+
+  it('says unanswered for a check that did not answer, and leaves the flag', async () => {
+    const { f, create } = setup(new Error('no answer'));
+    const error = await refusal(create);
+    expect(error).toMatchObject({ status: 409, code: 'account_logged_out' });
+    expect(error?.details).toEqual({ login: 'unanswered' });
+    expect(f.stores.accounts.get(f.ids.account).logged_in).toBe(true);
+  });
+
+  it('says logged_out for a false answer, and clears the flag', async () => {
+    clearBinaryCache();
+    const f = fixture({
+      adapter: { ...fakeAdapter(), checkLoggedIn: async () => false },
+      loginAnswers: new LoginAnswers(),
+    });
+    open.push(f);
+    f.stores.accounts.setLoggedIn(f.ids.account, true);
+    const error = await refusal(() =>
+      f.service.create({ project_id: f.ids.project, account_id: f.ids.account }),
+    );
+    expect(error).toMatchObject({ status: 409, code: 'account_logged_out' });
+    expect(error?.details).toEqual({ login: 'logged_out' });
+    expect(f.stores.accounts.get(f.ids.account).logged_in).toBe(false);
+  });
+
+  it('gives a launch error no details', async () => {
+    const { create } = setup(new AgentLaunchError('too old'));
+    const error = await refusal(create);
+    expect(error).toMatchObject({ status: 409, code: 'agent_launch_failed' });
+    expect(error?.details).toBeUndefined();
   });
 });

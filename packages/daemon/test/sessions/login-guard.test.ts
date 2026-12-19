@@ -166,6 +166,18 @@ describe('the login check before a launch', () => {
     expect(f.stores.accounts.get(f.ids.account).logged_in).toBe(true);
   });
 
+  it('says logged_out in the refusal of a false answer (memory and history M16a)', async () => {
+    const t = setup();
+    t.logOut();
+    const error = await t.create().then(
+      () => null,
+      (e: unknown) => e as ApiError,
+    );
+    expect(error).toMatchObject({ status: 409, code: 'account_logged_out' });
+    expect(error?.details).toEqual({ login: 'logged_out' });
+    expect(t.f.stores.accounts.get(t.account.id).logged_in).toBe(false);
+  });
+
   it('asks again after a negative answer', async () => {
     const t = setup();
     t.logOut();
