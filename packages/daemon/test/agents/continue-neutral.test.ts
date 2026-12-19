@@ -32,6 +32,9 @@ const CORE_FILES = [
   ...tsUnder('src/history/continue'),
   'src/history/worker/tasks/continue-contracts.ts',
   'src/history/worker/tasks/continue.ts',
+  // M16b: the preflight composer and its route.
+  'src/history/continue-preflight.ts',
+  'src/http/routes/history/continue.ts',
   'src/worktrees/chat-project-service.ts',
   'src/worktrees/chat-project.ts',
   'src/worktrees/seed-paths.ts',
