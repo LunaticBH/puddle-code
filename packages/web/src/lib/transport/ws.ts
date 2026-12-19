@@ -2,8 +2,6 @@ import { toast } from 'sonner';
 import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
-  type HistoryContinue,
-  type HistoryContinueProgress,
   type HistoryImport,
   type HistoryIndexCoverage,
   type LoginState,
@@ -82,14 +80,10 @@ export type HistoryEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
   | { t: 'history-changed'; profile_id: string }
   | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage }
-  | {
-      t: 'history-continue';
-      profile_id: string;
-      id: string;
-      state: HistoryContinue['state'];
-      step: HistoryContinue['step'];
-      progress: HistoryContinueProgress | null;
-    };
+  | HistoryContinueEvent;
+
+/** A continue's `history-continue` message, as the shared WS schema infers it. */
+export type HistoryContinueEvent = Extract<WsServerMessage, { t: 'history-continue' }>;
 
 /** A Shut down announced its services step (`stopping`), or withdrew it. */
 export interface HostStoppingEvent {
