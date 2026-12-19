@@ -1916,6 +1916,17 @@ Not tested in M16d:
 - The web: no view reads these routes yet (M17a).
 - macOS was not run.
 
+### M16d review fixes (2026-12-19)
+
+Two findings, checked against the code. Both held and both are fixed.
+
+- A start refusal outside `HISTORY_CONTINUE_REFUSALS` reached the wire. The launch check forwards whatever `SessionService.preflightLaunch` refuses with, code and status as they are. The POST now passes a refusal on only when its code is listed with the same status. Any other becomes 409 `agent_launch_failed` with a fixed message, and only its code and status are logged. 500 `internal` passes as it is. Failing first on Windows, `http/history-continue-routes.test.ts` "keeps the start inside the closed list": an unlisted `brand_new_code` (418) answered `[418, 'brand_new_code']`, and the listed `agent_not_installed` with 400 answered `[400, 'agent_not_installed']`. Both now answer 409 `agent_launch_failed`, with no details, no project row and no event. The optional source scan over `preflightLaunch`'s codes was not added: the route test fails for any unlisted code, whichever module throws it.
+- The 28.86 PROTOCOL.md entry named a `profile_id` the strict state does not have and left out `name`. It now lists `id`, `uuid`, `name`, `account_id` and the rest, and says only the WS message carries `profile_id`. SPEC and PROTOCOL.md also say how an unlisted refusal is sent. No wire shape changed, so no protocol bump.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 567, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. The routes file, `agents/continue-neutral.test.ts`, `integration/history-continue.test.ts` and `security/history-access.test.ts`, the only daemon files importing the changed route besides `http/app.ts`: 4 files, 97 passed. `connector/test/history-policy.test.ts`: 8 passed. `packages/shared/test` whole: 752 passed and 17 skipped. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass, the same four daemon files 97 passed, `history-policy` 8 passed, and `packages/shared/test` 704 passed and 65 skipped.
+
+Not tested in these fixes: a real `preflightLaunch` refusal outside the list, since none exists today. The case used a stub.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
