@@ -1759,6 +1759,52 @@ Not tested in the review fixes:
 - On such a host, a folder filled within one tick of a coarse change-time clock would keep its birth time, which a later entry could move. Removal would then refuse and leave the folder, the safe side. It was not reproduced.
 - macOS was not run.
 
+### M16b (2026-12-19)
+
+M16b adds the continue preflight, read-only, as application 28.85 (`HISTORY_CONTINUE_PREFLIGHT_FEATURE`). No migration, runtime protocol, dependency or environment variable changed, and `RELEASE_PROTOCOLS` is untouched.
+
+- `shared/src/api/history/continue.ts`: `HISTORY_CONTINUE_LIMITS`, `HISTORY_CONTINUE_UNKNOWN` (16 reasons), `accountLoginDetailSchema`, `historyContinueArtifactsSchema`, `historyContinuePreflightQuerySchema` and `historyContinuePreflightSchema`. The archive page header gains optional nullable `account_id`, and an agent entry optional `history_continue: true`.
+- `daemon/src/history/continue/room.ts`: `continueRoomBytes`, twice the chat file plus the recovered artifact files plus `CONTINUE_ROOM_MARGIN_BYTES` (64 MiB).
+- `daemon/src/history/archive/manifest-entry.ts`: `lookupManifestEntry`, one record by a positional scan, 500 ms deadline, handle closed in `finally`.
+- `daemon/src/history/archive/continue-reads.ts` and four `HistoryArchive` reads: `continueFacts`, `importRecord`, `continueEstimate` and `artifactBytes`, with bounded caches of 256 lookups and 64 estimates.
+- `daemon/src/history/continue-preflight.ts`: `continuePreflight`, and the route in `http/routes/history/continue.ts`.
+
+Failing first, each run on Windows before its code:
+
+- `shared/test/history-continue.test.ts` (12) and the protocol pin in `api.test.ts`: all 13 failed, the module missing and the pin at 28.84.
+- `daemon/test/history/continue/room.test.ts` failed on its import (`room.js` not found).
+- `daemon/test/history/archive/continue-reads.test.ts`: all 19 failed with `continueFacts is not a function` and its like.
+- `daemon/test/http/agents-routes.test.ts`, the new case: `history_continue` was undefined where true was expected.
+- `daemon/test/history/continue-preflight.test.ts` (24) failed on its import (`continue-preflight.js` not found).
+- `daemon/test/history/archive/manifest-entry.test.ts` (13) was written after its module, so no failing-first run was seen. Instead, with the scan's carry set to zero and the `finally` close removed, three cases failed (a needle across two reads, a manifest changed between `lstat` and open, and the close), and the file was put back.
+- `daemon/test/http/history-continue-routes.test.ts` (7) was written after the route. With the page route's `importAccount` turned off and the composer's profile check removed, two cases failed (the header's `account_id` and the order of refusals), and both files were put back.
+
+Guards, passing before any code: the denial of the preflight path to a remote lease in `security/history-access.test.ts`, its refusal in every method in the connector's `history-policy.test.ts`, `GET /api/agents` still allowed by the connector, and the neutral core rule in `continue-neutral.test.ts` for the two new files.
+
+Loop delay, 100,000 manifest entries (55 MB) under `LOOP_DELAY_GATE` (p99 under 16 ms, max under 50 ms): on Windows 11 the last entry took 112.1 ms and an absent uuid 111.5 ms, with the loop's p99 10.3 ms and max 10.3 ms during the scan over a timer floor of 10.7 ms. On WSL Ubuntu 24.04 the last entry took 69.8 ms and an absent one 71.5 ms, p99 0.6 ms and max 0.6 ms. A first form that allocated and joined a buffer on every read took 250 to 336 ms on Windows. The scan now reuses one buffer.
+
+Windows rename race. A manifest rename beside a lookup that held the file open succeeded on its 4th attempt on Windows 11 (`renameRetrying`'s delays), and on the first in WSL. This confirms why the lookup never runs while an import does and closes within 500 ms.
+
+Facts moved since `46637de8`: the chat projects root is now resolved in `worktrees/chat-project-service.ts` (`planChatProject`, M16a), not in `http/routes/chat-projects.ts`. The steps are the same. The scan cost is higher than the brief's 93.7 ms on Windows (112 ms), because the test machine and manifest differ. The other facts held.
+
+Findings the brief asked for:
+
+- M16a gives an over-size trust record its own answer: `readWithin` answers `too_large`, `ownFolderTrust` gives `unknown` with `too_large`, and the preflight sends `trust_too_large`.
+- M15a's artifact counts are whole when its clock stops: the estimate reads the artifact table before it first checks the clock, so `artifacts` follows the estimate's own state and never carries partial counts.
+- The label match: `import_account_id` names an account only while an account of that id in this profile still carries the recorded label. A renamed or replaced account gives null, and the owner picks it again. That is the safe side.
+- The search limit: the estimate holds the profile's history worker for up to about 2 s of counting, so a search of the same profile made then waits its own 2 s and can answer `history_busy`. Nothing is lost.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 561, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. `test/history/archive` and `test/history/continue` whole with the composer's test: 32 files, 315 passed. The route, access, launch preflight and neutral core tests with every importer of `http/app.ts` among `test/http`: 15 files, 169 passed. `packages/shared/test` whole: 87 files, 740 passed and 17 skipped. The connector's history and launch options policies: 2 files, 10 passed. The other importers of `daemon.ts` and `http/app.ts`, none in the Windows gate list: 10 files, 30 passed and 6 failed. Two are the known `updates/maintenance/daemon.test.ts` cases. The other four fail on Windows-only facts in files this package did not change (`host/releases/notes` a symlink, `host/shutdown/daemon` a `nohup` installer marker, `updates/catalogue/control` a host authority fixture, `updates/checkpoints/store` a file mode of 0o666 against 0o600), and the same ten files pass on Linux. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `test/http` and `test/history` whole with the access, launch preflight and neutral core tests: 112 files, 1,276 passed, 26 skipped and 1 failed. The failure, `history/archive/reconcile.test.ts` "when its worker ran out of memory", drives the worker pool directly and reaches no file of this package. It passed alone and with `test/history/archive` whole (19 files, 201 passed). The ten importers above: 36 passed. `packages/shared/test` and the connector's two policies: 90 files, 702 passed and 65 skipped. No resolve test file matching `test/history/resolve*.test.ts` exists. The two new daemon test files joined the Windows gate list.
+
+Not tested in M16b:
+
+- A real `claude auth status` and a real `.claude.json`: every launch check and trust record was a stub or synthetic.
+- A cold-disk manifest scan: every scan ran on a warm cache.
+- A network share as the chat projects root.
+- A remote client reading `history_continue`.
+- The failures outside this package were not run at the commit before it, because that needs another checkout.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
