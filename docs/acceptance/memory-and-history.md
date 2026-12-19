@@ -1359,6 +1359,22 @@ Gates, on the tree of the docs commit:
 
 Not tested in M12a: a real Claude runtime (no real adapter declares the skill), any request carrying a token (M12b), the script reading the file (M13), the daemon's own start through a service manager, native macOS, Electron and the e2e suites. A rename refused for the whole 1,030 ms by a real reader on Windows was injected, not reproduced with a held handle. Fact H6 stays open.
 
+### M12a review fixes (2026-12-18)
+
+Four findings, all real. Daemon only, no wire change, no new name.
+
+- The home was not checked before a route write. SPEC §2 and section 12 above say three private folders are checked before each write, and `writeHistoryRoute` checked two. Fixed in `8efcc084`: it runs `privatePath` on the home first, one more synchronous `lstat`. Two new cases in `test/history/route-file.test.ts`: a home reached through a link (a junction on Windows, a symbolic link elsewhere) gives `'failed'` and writes nothing, and on POSIX a home widened to `0o755` gives `'failed'` until it is `0o700` again. The link case failed first on Windows with "expected 'written' to be 'failed'". The mode case is skipped on Windows, which has no mode bits, and was not run against the old code on Linux. 15 pass and 2 skip on Windows, 17 pass on Linux.
+- The launch guard could not fail for a change made to every launch. Fixed in `e6577e11`: `test/history/launch-unchanged.test.ts` now pins the launch record's keys, its `environment` keys (`HOME`, `PATH`) and the agent command's `main.env` keys (`HOME`, `PATH`, `PS1`) to fixed lists, and the second launch runs while the fixture's own runtime holds a live grant (its route file's token found by `lookup` before and after that launch). Shown able to fail: with empty lists it failed on Linux listing the ten real keys. The code it guards was already right, so it passes. The launcher half stays Linux only, as before.
+- The daemon setting-off case slept 2 s and could pass without the check running. Fixed in `e6577e11`: it plants a stale route file with a synthetic dead token before the daemon starts and waits (`vi.waitFor`, 5 s) for the file to go. Only a check that refuses removes it, and one that grants replaces it, so its absence shows the daemon adopted the owner and refused. No fixed sleep is left.
+- The grant store's negative checks used wall-clock sleeps. Fixed in `e6577e11`: orders 4 and 7 flush three `setImmediate` turns while the rename is held on its deferred, and order 8 drops the sleep after `settled()`. No `setTimeout` is left in `test/security/history-grants.test.ts`.
+
+Runs on the final tree:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 524, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. `route-file.test.ts` 15 pass and 2 skip, `history-grants.test.ts` and `launch-unchanged.test.ts` 32 pass and 1 skip, `route-file-daemon.test.ts` 2 pass.
+- WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The same four files: 52 tests pass.
+
+Not tested in the review fixes: the other M12a test files (the changed source is `route-file.ts` only, and its other importers are the grant store and the storage classification, which take its constants and functions unchanged), the mode case against the old code, native macOS and the e2e suites.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
