@@ -83,7 +83,7 @@ export interface HistorySearchOptions {
   profilesDir: string;
   workers: Pick<HistoryWorkers, 'run'>;
   index: {
-    demand(profile: string, options?: { now?: boolean }): boolean;
+    demand(profile: string, options?: { now?: boolean; repass?: boolean }): boolean;
     coverage(profile: string): IndexCoverage;
   };
   sessions: {

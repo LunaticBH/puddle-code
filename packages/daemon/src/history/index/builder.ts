@@ -202,9 +202,11 @@ export class IndexBuilder {
   /**
    * Opens the window or moves its end, and starts a pass when none ran lately.
    * With `now` (a search that reset a source, M9a) a pass starts whatever
-   * `INDEX_REPASS_MS` says, or runs again after the one running.
+   * `INDEX_REPASS_MS` says, or runs again after the one running. With `repass`
+   * false (an agent's demand, M12b) a pass starts only when this window never
+   * ran one: opening the window is not a repass.
    */
-  demand(now = false): void {
+  demand(now = false, repass = true): void {
     if (this.closing !== null) {
       this.reopen = true;
       return;
@@ -212,7 +214,11 @@ export class IndexBuilder {
     const at = this.deps.clock.now();
     this.deadline = at + INDEX_WINDOW_MS;
     if (this.timer === null) this.arm(INDEX_WINDOW_MS);
-    const due = now || at - this.passStarted >= INDEX_REPASS_MS;
+    const due =
+      now ||
+      (repass
+        ? at - this.passStarted >= INDEX_REPASS_MS
+        : this.passStarted === Number.NEGATIVE_INFINITY);
     if (due) this.kick(true);
   }
 

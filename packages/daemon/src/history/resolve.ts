@@ -43,7 +43,7 @@ export interface HistoryResolverOptions {
   profilesDir: string;
   workers: Pick<HistoryWorkers, 'run'>;
   index: {
-    demand(profile: string): boolean;
+    demand(profile: string, options?: { now?: boolean; repass?: boolean }): boolean;
     prioritise(
       profile: string,
       conversationId: number,

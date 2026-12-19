@@ -112,14 +112,16 @@ export class HistoryIndexService {
    * True when the profile has a window that is open and not closing after the
    * call: only then may a search open its index (M9a). `now` starts a pass
    * whatever `INDEX_REPASS_MS` says, or runs one more after the running one.
+   * `repass: false` (an agent's search or link lookup, M12b) opens or extends
+   * the window and starts a pass only when this window never ran one.
    */
-  demand(profile: string, options: { now?: boolean } = {}): boolean {
+  demand(profile: string, options: { now?: boolean; repass?: boolean } = {}): boolean {
     if (!PROFILE.test(profile) || this.paused || this.closed || this.ending.has(profile))
       return false;
     if (this.options.draining?.().aborted) return false;
     const open = this.windows.get(profile);
     if (open) {
-      open.demand(options.now === true);
+      open.demand(options.now === true, options.repass !== false);
       return !open.isEnding;
     }
     if (!this.options.profileExists(profile)) return false;
@@ -130,7 +132,7 @@ export class HistoryIndexService {
       this.last.get(profile),
     );
     this.windows.set(profile, builder);
-    builder.demand(options.now === true);
+    builder.demand(options.now === true, options.repass !== false);
     return !builder.isEnding;
   }
 

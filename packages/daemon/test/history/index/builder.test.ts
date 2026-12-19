@@ -631,6 +631,28 @@ describe('coverage and demand (M9a)', () => {
     expect(s.catchUps()).toBe(passes + 1);
   });
 
+  it('opens a window with one pass on an agent demand, then never repasses for one (M12b)', async () => {
+    const s = standIn(() => catchUpReply({}));
+    expect(s.service.demand(P, { repass: false })).toBe(true);
+    await s.service.settled();
+    // Opening the window is not a repass: its first pass runs.
+    expect(s.catchUps()).toBe(1);
+    // Thirty more over 60 s start none and keep the window open past its first end.
+    for (let i = 0; i < 30; i++) {
+      s.clock.advance(2_000);
+      expect(s.service.demand(P, { repass: false })).toBe(true);
+      await s.service.settled();
+    }
+    expect(s.catchUps()).toBe(1);
+    s.clock.advance(INDEX_WINDOW_MS - 1);
+    expect(s.service.inspect().windows).toBe(1);
+    expect(s.catchUps()).toBe(1);
+    // The window was extended, never let go: an owner demand 10 s after the last pass starts one.
+    expect(s.service.demand(P)).toBe(true);
+    await s.service.settled();
+    expect(s.catchUps()).toBe(2);
+  });
+
   it('keeps parked sources through the end of a window', async () => {
     const s = standIn(() => catchUpReply({ known: 5, waiting: 0, parked: 2 }));
     s.service.demand(P);
