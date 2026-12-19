@@ -375,6 +375,46 @@ describe.each(PLATFORMS)('ConversationShare manager (%s)', (platform) => {
     expect(adoptEvents()).toBe(1);
     expect(isSymlink(join(a.config_dir, 'projects', 'k1'))).toBe(true);
   });
+
+  it('holds adoption of the same profile and agent while runUnderStoreLock runs, and no other', async () => {
+    const f = fixture({ share: true });
+    const manager = share(f);
+    const a = f.stores.accounts.get(f.ids.account);
+    writeConv(a.config_dir, 'k1', 'refA');
+    const session = makeSession(f, a.id, 'refA');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Another profile's lock does not hold this adoption back.
+    const other = manager.runUnderStoreLock('ffffffffff', 'fake', () => held);
+    expect(await manager.adoptIfNeeded(session)).toBe(true);
+    release();
+    await other;
+
+    writeConv(a.config_dir, 'k2', 'refB');
+    const second = makeSession(f, a.id, 'refB');
+    let release2!: () => void;
+    const held2 = new Promise<void>((resolve) => {
+      release2 = resolve;
+    });
+    const locked = manager.runUnderStoreLock(f.ids.profile, 'fake', async () => {
+      await held2;
+      return 'done';
+    });
+    let adopted = false;
+    const adoption = manager.adoptIfNeeded(second).then((outcome) => {
+      adopted = true;
+      return outcome;
+    });
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(adopted).toBe(false);
+    expect(isSymlink(join(a.config_dir, 'projects', 'k2'))).toBe(false);
+    release2();
+    expect(await locked).toBe('done');
+    expect(await adoption).toBe(true);
+    expect(isSymlink(join(a.config_dir, 'projects', 'k2'))).toBe(true);
+  });
 });
 
 /** Write `content` at `<configDir>/projects/<key>/<rel>`, creating parents. */

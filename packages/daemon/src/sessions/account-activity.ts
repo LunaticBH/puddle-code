@@ -2,7 +2,12 @@ import type { SessionStatus } from '@puddle/shared';
 import type { RuntimeStore } from '../db/stores/runtimes.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 
-const LIVE_STATUSES: SessionStatus[] = ['starting', 'running', 'waiting_input'];
+/** Session statuses that count as live. Exported for project memory's busy rule (M18a). */
+export const LIVE_STATUSES: readonly SessionStatus[] = Object.freeze([
+  'starting',
+  'running',
+  'waiting_input',
+]);
 
 export interface AccountActivityDeps {
   sessions: Pick<SessionStore, 'listByStatus'>;
@@ -28,6 +33,6 @@ export function accountHasLiveSession(
   const owners = deps.runtimes?.live() ?? [];
   if (owners.some((owner) => owner.account_id === accountId)) return true;
   return deps.sessions
-    .listByStatus(LIVE_STATUSES)
+    .listByStatus([...LIVE_STATUSES])
     .some((session) => session.account_id === accountId && session.id !== exceptRow);
 }

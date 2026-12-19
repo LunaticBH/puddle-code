@@ -85,6 +85,16 @@ export class ConversationShare {
   }
 
   /**
+   * Runs `fn` under the same lock as adoption, mirroring and reconcile for
+   * (profile, agent). A project memory write holds it so an adoption never
+   * moves the folder it is renaming into (memory and history M18a). Not
+   * reentrant: `fn` must not call another method of this class.
+   */
+  runUnderStoreLock<T>(profileId: string, agentType: string, fn: () => Promise<T>): Promise<T> {
+    return this.deps.mutex.run(`${this.key(agentType)}:${profileId}`, fn);
+  }
+
+  /**
    * Where a real dir waits while it is merged into the canonical store, after
    * its account already links to the canonical dir. It sits beside the store
    * root, so key scans never see it, and reconcile finishes anything left there.
