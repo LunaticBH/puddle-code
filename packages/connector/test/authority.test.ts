@@ -157,6 +157,10 @@ describe('remote surface', () => {
     '/proxy/a/3000',
     '/frontend/refresh',
     '/agent-signal',
+    // The agent history routes (28.83) are local only: outside /api, never forwarded.
+    '/agent-history/search?q=ab',
+    '/agent-history/context?link=x',
+    '/api/agent-history/search?q=ab',
     '/api/config/../accounts',
     // Account usage, with its ages and state since 28.56, stays local/SSH.
     '/api/accounts/1/usage',

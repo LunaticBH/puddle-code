@@ -152,7 +152,7 @@ Self-hosted mobile access uses an outbound connector and a separately served tru
 
 Service login uses Google and/or GitHub OAuth only; at least one complete provider configuration is required. Better Auth owns the OAuth state, callback and cookie flows. A current provider-verified email is required at every sign-in; account registration is open to everyone through the configured providers, with no signup allowlist or registration switch. New accounts have no access to another account's hosts, and host access still requires exact browser approval. The example Caddy deployment manages HTTPS without an email contact setting. Puddle has no email/password login, email delivery or password recovery. The public authentication surface allowlists social sign-in, provider callbacks, session inspection/sign-out and optional authenticator MFA enrolment/verification/recovery codes. Passwordless MFA still gates host registration and relay admission. Different provider identities are never linked implicitly by matching email; account recovery belongs to the original provider. Startup retires legacy password credentials and all existing service sessions/challenges when such credentials are present, preserving provider bindings and host ownership. Email-only accounts require fresh service registration through local/SSH host control. Removing email login and changing the frontend pairing invitation contract bumps remote protocol to 2 and daemon/frontend protocol to 19.0; the host lease semantics are unchanged.
 
-**History grants (memory and history M12a).** A history grant lets one agent runtime search its own profile's past chats. The grant store (`security/history-grants.ts`) mints one after the reconciler attaches a session owner, and only for an independent owner with the agent role, launched interactive, whose adapter declares the skill (`declaresHistorySkill`, §5) and whose profile has `historySkill` on (§11). A runtime that a puddlang programme or a huddle spawned, every later runtime of such a placement (auto-resume and the owner's Resume included), and a runtime a huddle lifecycle node resumed or restarted get none (`RuntimeStore.automatedLaunch`). No real adapter declares the skill yet, so no session holds a grant, and a token opens nothing until the search routes land (M12b). A grant is a random 256-bit token (`ph_` and 64 hex characters) and its own reply key (`phr_` and 64 hex characters). The daemon keeps only the token's SHA-256 digest, with the reply key, in memory, bound to one profile and one runtime. Nothing goes in SQLite, logs, events, launch records or environments. The plaintext token and the reply key are written only to the runtime's route file (§2 Persistent runtimes). On Linux and macOS that file is `0600` in three `0700` folders checked before each write. On Windows it inherits the runtime folder's ACL from the home. Each attach rotates the grant: the new file is written before the old token stops. A token works until the next attach of its runtime, its retirement, the setting turning off, the profile's deletion or the daemon stopping, whichever comes first, with no timer. Revocation is synchronous, so a token is dead before the route file is removed. A stopped or crashed daemon leaves route files whose tokens are dead. A reply key never opens anything: the lookup refuses its shape. One exception is accepted (contract T17): terminals and extra shells inherit the daemon's own process environment, so a daemon started with `PUDDLE_AGENT_HELPER_DIR` set (a `nohup` or `none` installation started from inside a Puddle agent's shell, or a developer's run) hands that value to them, and a script run there would read another runtime's route file. Production services start with a clean environment.
+**History grants (memory and history M12a).** A history grant lets one agent runtime search its own profile's past chats. The grant store (`security/history-grants.ts`) mints one after the reconciler attaches a session owner, and only for an independent owner with the agent role, launched interactive, whose adapter declares the skill (`declaresHistorySkill`, §5) and whose profile has `historySkill` on (§11). A runtime that a puddlang programme or a huddle spawned, every later runtime of such a placement (auto-resume and the owner's Resume included), and a runtime a huddle lifecycle node resumed or restarted get none (`RuntimeStore.automatedLaunch`). No real adapter declares the skill yet, so no session holds a grant. A token opens only the two agent history routes (§6, M12b): a fourth audience beside connection tokens, browser credentials and agent signal nonces, which never accepts any of them and which none of them accepts. Those routes refuse every `Origin` and any `Host` but loopback with the daemon's port, so a browser page reaches nothing, and no frontend gateway or connector forwards them. A grant is a random 256-bit token (`ph_` and 64 hex characters) and its own reply key (`phr_` and 64 hex characters). The daemon keeps only the token's SHA-256 digest, with the reply key, in memory, bound to one profile and one runtime. Nothing goes in SQLite, logs, events, launch records or environments. The plaintext token and the reply key are written only to the runtime's route file (§2 Persistent runtimes). On Linux and macOS that file is `0600` in three `0700` folders checked before each write. On Windows it inherits the runtime folder's ACL from the home. Each attach rotates the grant: the new file is written before the old token stops. A token works until the next attach of its runtime, its retirement, the setting turning off, the profile's deletion or the daemon stopping, whichever comes first, with no timer. Revocation is synchronous, so a token is dead before the route file is removed. A stopped or crashed daemon leaves route files whose tokens are dead. A reply key never opens anything: the lookup refuses its shape. One exception is accepted (contract T17): terminals and extra shells inherit the daemon's own process environment, so a daemon started with `PUDDLE_AGENT_HELPER_DIR` set (a `nohup` or `none` installation started from inside a Puddle agent's shell, or a developer's run) hands that value to them, and a script run there would read another runtime's route file. Production services start with a clean environment.
 
 ### Why no tmux
 
@@ -3110,6 +3110,24 @@ Signal     POST /agent-signal {nonce, state} | {nonce,event,agent_session_ref?,c
                 # status, lifecycle, bounded turn or prompt side-channel (§4), OUTSIDE /api: no bearer;
                 # per-runtime nonce is auth (held by every agent process, not only hooks),
                 # 404 on unknown/stale; never proxied by frontends
+History    GET  /agent-history/search?q=&limit=            # 28.83, local only: an agent's past-chat search
+           GET  /agent-history/context?link=&before=&after= # 28.83: the text around a link's message
+                # OUTSIDE /api, read with a history grant's token only (§2 Local security). One handler
+                # checks, in order: Host is localhost, 127.0.0.1 or [::1] with the daemon's port (403
+                # forbidden_host); no Origin header at all, `null` and empty included (403
+                # forbidden_origin); GET /search or /context only (404 not_found); `Authorization:
+                # Bearer <token>` only, any refusal the same fixed 401 history_grant_refused; the query,
+                # a repeated, unknown or refused key 400 invalid_query; maintenance admission (503
+                # host_maintenance); the request limits (429 history_agent_limited with Retry-After
+                # 1 to 60); the work; then the grant still current, else the fixed 401 and the reply
+                # dropped. Work codes: 400 history_query_empty, 404 history_link_gone (another
+                # profile's link, a gone chat or message, a record not indexed now), 503 history_busy,
+                # history_slow, history_unavailable, 500 internal. Every reply after an accepted token,
+                # success or error, carries `Puddle-History-Reply: <reply key>`, and none before it.
+                # With an accepted token and no query, the answer is 400 invalid_query with the
+                # header, before admission, limits or work: the skill's probe (contract T28). Shapes,
+                # bounds and statuses: `api/history/agent.ts`, fixed under reply version `v: 1`.
+                # Every reply is JSON with `cache-control: no-store`, at most 64 KiB
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
@@ -3692,6 +3710,8 @@ acceptance. There is no browser acknowledgement window or terminal delta replay.
 Shared schemas in `api/connection-auth.ts` define host control (`open`, explicit-resource `renew`, `close`, and from application 28.62 the Windows-only `shutdown`), delegated authority/inspection replies, browser bootstrap, proxy grants/exchange, launcher invitations and shutdown, frontend status and authentication errors. Windows clients send a `challenge` with host control and launcher requests and believe a reply only when its `proof` is the home's `ipcProof` (scope `host`, or `launcher-pipe:<path>` for the launcher); POSIX frames carry neither field. A Windows daemon accepts `shutdown` once ready, stops as SIGTERM would while runtime owners keep running, closes its control pipe last and exits 0. One that finds the pipe already served exits 75. `api/frontend.ts` defines refresh correlation. Browser APIs include `POST /frontend/remote/registration` (protocol 20.0, authenticated read-only service polling), `POST /frontend/bootstrap`, `POST /frontend/logout`, `GET /frontend/status`, `POST /frontend/proxy-grant`, `POST /frontend/refresh` and `GET/PUT /frontend/local-sync`. Proxy invitation exchange is `POST /proxy/:sid/:port/_puddle/exchange` on the isolated application origin. Error codes distinguish `browser_rejected`, `upstream_expired`, `upstream_unavailable` and `protocol_mismatch`.
 
 The daemon WebSocket first receives `{t:'auth', token, resource}` and acknowledges `{t:'authenticated'}`. Browser WebSockets send their frontend credential without a resource id; the bridge supplies a fresh resource and current connection token upstream. HTTP uses the connection bearer and `X-Puddle-Resource` for renewable streams. Neither browser credentials nor data tokens admit host-control requests.
+
+History grant tokens (memory and history M12a, application 28.83) are a separate audience. They open only `/agent-history/search` and `/agent-history/context`, read from `Authorization` alone, and never a lease, a WebSocket or an `/api` route. Connection tokens, remote lease tokens, browser credentials and agent signal nonces are refused there with the same fixed 401 as an unknown token, and the routes are outside `/api`, so `bearerAuth` and the profile access check never run for them.
 
 ### Host Shut down (protocol 28.57)
 
@@ -4631,6 +4651,27 @@ at any level is refused.
   checks, on the daemon's thread with asynchronous calls only, and needs no worker. Both join the
   search service's pause, close and profile deletion: a deleted profile's resolves end with
   `host_maintenance`, a pause's with `history_busy`.
+- **Agent past-chat search (M12b, application 28.83).** The two `/agent-history` routes (§6)
+  run in the search service's agent lane (`history/agent/`), so an agent never slows the owner.
+  Each agent operation (a search, or a whole context call) holds one agent slot per profile, one
+  running and three waiting (`AGENT_LANE`), never a slot of the owner's search or resolve. Agent
+  work goes to the worker only when no owner search of the profile waits unstarted and no owner
+  resolve is in flight (`AgentGate`, no timer of its own). An owner search or resolve that arrives
+  sends a queued agent search back to the gate, keeping its clock, and cancels a started one at its
+  next check. Every wait has the owner's 2 s clock and answers 503 `history_busy` past it. Agent
+  demands open or extend the window but never start a repass, only the first pass of a window that
+  ran none (contract S9). An agent's cursor lookup never prioritises a source, so a record not
+  indexed yet is `history_link_gone`. Context pages use transcript slots of their own (two running,
+  eight waiting) and archive pages wait at the gate first, since an offsets rebuild may use the
+  worker. A search reads every chat and archive of the profile and leaves out the conversation the
+  caller's runtime holds now. It returns up to ten conversations with three excerpts each and a
+  link built only by `formatHistoryLink`, and drops whole hits from the end to stay within 64 KiB
+  (`trimmed`). A context read shows only user and assistant text, at most 20 messages and 20 KiB of
+  escaped text shared smallest first, never tool input or output, thinking, commands, attachments
+  or images. The request limits (`agent/limits.ts`), keyed by runtime so a rotation keeps them, are
+  30 requests a minute per grant, 60 per profile and two running per grant, computed from stored
+  times at request time over at most 1,024 entries, with no timer. A pause, shutdown or profile
+  deletion ends agent work as it ends the owner's.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

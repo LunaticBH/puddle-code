@@ -115,3 +115,23 @@ it('refuses the link resolve and conversation page routes in every method (M9b)'
         `${method} ${path}`,
       ).toThrow();
 });
+
+it('refuses both agent history routes in every method (M12b)', () => {
+  // The agent history routes (application 28.83) are local only: the
+  // connector forwards nothing outside /api, and has no /api row for them.
+  for (const path of [
+    '/agent-history/search',
+    '/agent-history/search?q=ab',
+    '/agent-history/context',
+    '/agent-history/context?link=x',
+    '/api/agent-history/search?q=ab',
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+  // The neighbouring profile reads it allows still pass.
+  for (const path of ['/api/profiles', '/api/profiles/a1b2c3d4e5/settings'])
+    expect(request('GET', path).path).toBe(path);
+});

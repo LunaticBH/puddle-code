@@ -75,6 +75,7 @@ import type { HistoryIndexService } from '../history/index/service.js';
 import type { HistorySearch } from '../history/search-service.js';
 import { historySearchRoutes } from './routes/history/search.js';
 import { historyLinkRoutes } from './routes/history/links.js';
+import { agentHistoryRoutes } from './routes/agent-history.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -269,6 +270,20 @@ export function buildApp(deps: AppDeps): Hono {
         release?.();
       }
     });
+
+    // Agent past-chat search (M12b, SPEC §6): outside /api like /agent-signal.
+    // The caller is a skill script holding a history grant's token. The routes
+    // run their own Host, Origin, token and query checks, refuse every Origin
+    // and answer every reply themselves; no frontend or connector forwards them.
+    if (api.historySearch && api.historyGrants)
+      app.route(
+        '/agent-history',
+        agentHistoryRoutes({
+          grants: api.historyGrants,
+          ...(deps.admission ? { admission: deps.admission } : {}),
+          historySearch: api.historySearch,
+        }),
+      );
 
     // Tier-2 reverse proxy (SPEC §2/§9). Host/Origin guard, then the /proxy auth
     // (bearer/cookie/one-shot query param), then the router — all BEFORE the

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, expect, it } from 'vitest';
+import { agentHistoryRoutes } from '../../src/http/routes/agent-history.js';
 import { openDatabase } from '../../src/db/db.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { ProfileStore } from '../../src/db/stores/profiles.js';
@@ -10,6 +11,7 @@ import { ApiError } from '../../src/http/errors.js';
 import { LeaseRegistry } from '../../src/security/leases.js';
 import { bearerAuth } from '../../src/security/middleware.js';
 import { ProfileAccess, profileAccessMiddleware } from '../../src/security/profile-access.js';
+import { grantWorld } from '../helpers/history-grants.js';
 
 /**
  * History imports (application 28.77, memory and history M5) are local/SSH
@@ -163,4 +165,61 @@ it('denies the link resolve and conversation page routes in every method for a r
   const local = f.authority.create().token;
   expect((await f.request('GET', paths[1]!, local)).status).toBe(200);
   expect((await f.request('GET', paths[2]!, local)).status).toBe(200);
+});
+
+it('refuses lease and connection tokens on the agent history routes, past every profile check (M12b)', async () => {
+  // The agent history routes (application 28.83) read history grant tokens
+  // only. A remote lease or a local connection token is the same fixed 401,
+  // and no profile access check runs for these paths.
+  const f = fixture();
+  const world = grantWorld(41_235);
+  cleanup.push(() => void world.dispose());
+  const { token } = await world.runtime(f.profile.id);
+  const checked: string[] = [];
+  const access = profileAccessMiddleware({
+    ...f.stores,
+    service: { list: (filter) => f.stores.sessions.list(filter) },
+  });
+  const app = new Hono();
+  app.use('/api/*', bearerAuth(f.authority));
+  app.use('/api/*', (c, next) => {
+    checked.push(c.req.path);
+    return access(c, next);
+  });
+  const searched: string[] = [];
+  app.route(
+    '/agent-history',
+    agentHistoryRoutes({
+      grants: world.grants,
+      historySearch: {
+        agentAdmit: () => ({ release: () => undefined }),
+        agentSearch: (profile) => {
+          searched.push(profile);
+          return Promise.resolve({
+            v: 1,
+            conversations: [],
+            coverage: { known: 0, searched: 0, building: false },
+            incomplete: false,
+            trimmed: false,
+          });
+        },
+        agentContext: () => Promise.reject(new Error('not used')),
+      },
+    }),
+  );
+  const ask = (credential: string) =>
+    app.request('/agent-history/search?q=ab', {
+      headers: { host: '127.0.0.1:41235', authorization: `Bearer ${credential}` },
+    });
+  const remote = await ask(f.authority.create(f.profile.id).token);
+  const local = await ask(f.authority.create().token);
+  const unknown = await ask(`ph_${'0'.repeat(64)}`);
+  for (const reply of [remote, local, unknown]) expect(reply.status).toBe(401);
+  const bodies = await Promise.all([remote.text(), local.text(), unknown.text()]);
+  expect(new Set(bodies).size).toBe(1);
+  expect(searched).toEqual([]);
+  // The grant's own token is accepted, and still no profile access check ran.
+  expect((await ask(token)).status).toBe(200);
+  expect(searched).toEqual([f.profile.id]);
+  expect(checked).toEqual([]);
 });

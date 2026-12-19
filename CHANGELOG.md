@@ -215,6 +215,7 @@ Past releases: see docs/changelogs/.
 
 - Add local/SSH past-chat links (protocol 28.80): `GET /api/profiles/:id/history/resolve` says where a `puddle://chat` or `puddle://archive` link opens now, the session that holds the chat, the conversation itself or the archived message, catching that one transcript up first when the message is not indexed yet, and answers `moved` only when the message is positively not there. `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript` pages a conversation no session holds in the session transcript's shape, serving only a transcript search may read and checking its file as the search index does. Remote leases and the connector reach neither.
 - Add the `historySkill` profile setting (protocol 28.82), on by default and synced, with no control yet. Nothing uses it until the past-chat search skill lands: no session is given a search key yet, and a key opens nothing until the search routes land.
+- Add the local `/agent-history` search and context routes for agent skills, with their own lane and limits so the owner's search is never slowed.
 
 #### Changed
 

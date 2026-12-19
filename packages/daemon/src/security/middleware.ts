@@ -22,6 +22,20 @@ export function isLocalHostHeader(host: string | undefined): boolean {
 }
 
 /**
+ * Whether the `Host` header is exactly a loopback name and the daemon's own
+ * port (memory and history M12b): `localhost`, `127.0.0.1` or `[::1]`, then
+ * `:` and `port` in decimal. A missing header, another port, a missing port
+ * and a null `port` (not listening yet) are all refused, on every system.
+ */
+export function isLoopbackHostWithPort(host: string | undefined, port: number | null): boolean {
+  if (host === undefined || port === null) return false;
+  const suffix = `:${String(port)}`;
+  if (!host.endsWith(suffix)) return false;
+  const name = host.slice(0, -suffix.length);
+  return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
+}
+
+/**
  * Whether an `Origin` header is acceptable: absent or a localhost origin.
  * Opaque null origins are rejected. Same rule the middleware applies, extracted so the raw WS
  * upgrade handler can call it directly.
