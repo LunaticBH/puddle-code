@@ -8,8 +8,9 @@
  *
  * Every chunk goes to the transcript first and then through the walker, 4 KiB
  * at a time. The lines each slice makes are queued and written before the
- * next slice is pushed, and `checkpoint` runs after every chunk, so cancel, storage and clock
- * checks run at least every 64 KiB of input, never once per message.
+ * next slice is pushed, and `checkpoint` runs after every `CONTINUE_CANCEL_BYTES`
+ * (64 KiB) walked and at every chunk's end, so cancel, storage and clock checks
+ * run at least every 64 KiB of input, never once per message.
  */
 import { HistoryError } from '../errors.js';
 import type { ArchiveFrontMatter } from '../archive/front-matter.js';
@@ -21,7 +22,7 @@ import {
   type ContinueArtifactCounts,
   type ContinueRow,
 } from './artifacts.js';
-import { CONTINUE_PART_LIMITS, CONTINUE_TITLE_CELL } from './limits.js';
+import { CONTINUE_CANCEL_BYTES, CONTINUE_PART_LIMITS, CONTINUE_TITLE_CELL } from './limits.js';
 import { artifactRowLine, codePoints, hereText } from './lines.js';
 import { BodyReader } from './body.js';
 import { HeaderReader } from './header.js';
@@ -189,17 +190,28 @@ export async function planContinue(
 
   const size = input.file.size;
   let read = 0;
+  let checked = 0;
   for (let window = 0; window < size; window += TEXT_CALL_BYTES) {
     for await (const chunk of input.file.chunks(window, Math.min(TEXT_CALL_BYTES, size - window))) {
       await sink.transcript(chunk);
-      read += chunk.length;
       // Pushed in slices, each slice's output written before the next, so few
       // output lines wait at once and little survives into the old generation.
+      // A check runs once per `CONTINUE_CANCEL_BYTES` walked and at each
+      // chunk's end, so a larger chunk cannot stretch the time between checks.
       for (let at = 0; at < chunk.length; at += PUSH_BYTES) {
-        walker.push(chunk.subarray(at, at + PUSH_BYTES));
+        const slice = chunk.subarray(at, at + PUSH_BYTES);
+        walker.push(slice);
         for (const op of ops.splice(0)) await op();
+        read += slice.length;
+        if (read - checked >= CONTINUE_CANCEL_BYTES) {
+          checked = read;
+          await sink.checkpoint(read);
+        }
       }
-      await sink.checkpoint(read);
+      if (read > checked) {
+        checked = read;
+        await sink.checkpoint(read);
+      }
     }
   }
   if (read !== size) throw changed();

@@ -1,12 +1,24 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CONTINUE_LINE_MARK,
   CONTINUE_PART_LIMITS,
   LineSplitter,
   estimateTokens,
+  planContinue,
   splitLongLine,
+  type ContinueSink,
 } from '../../../src/history/continue/plan.js';
-import { CONTINUE_PIECE_CODE_POINTS } from '../../../src/history/continue/limits.js';
+import {
+  CONTINUE_CANCEL_BYTES,
+  CONTINUE_PIECE_CODE_POINTS,
+} from '../../../src/history/continue/limits.js';
+import { FRONT_MATTER_BYTES, parseFrontMatter } from '../../../src/history/archive/front-matter.js';
+import {
+  TEXT_CALL_BYTES,
+  TEXT_CHUNK_BYTES,
+  type ArchiveTextFile,
+} from '../../../src/history/archive/text-reader.js';
 import { archiveWorld, type ArchiveWorld } from '../../helpers/history-archive.js';
 import {
   antArtifactTag,
@@ -271,6 +283,60 @@ describe('continue planner: small chats', () => {
     expect(messages[2]!.parts[0]).toBe(messages[1]!.parts.at(-1)! + 1);
     checkBounds(folder, partFiles(folder));
   }, 60_000);
+
+  it('checks for a cancel at least once per CONTINUE_CANCEL_BYTES, however large a chunk', async () => {
+    await world.importExport({
+      conversations: [chatOf(7, [human(700_000, [textBlock('word '.repeat(400_000))])])],
+    });
+    const bytes = readFileSync(world.chatPath(7));
+    expect(bytes.length).toBeGreaterThan(16 * CONTINUE_CANCEL_BYTES);
+    // One chunk per read window, far larger than the reader's own pieces.
+    const file: ArchiveTextFile = {
+      size: bytes.length,
+      read: async (position, length) => bytes.subarray(position, position + length),
+      async *chunks(position, length) {
+        yield bytes.subarray(position, position + length);
+      },
+      close: async () => {},
+    };
+    const checks: number[] = [];
+    const none = async () => {};
+    const sink: ContinueSink = {
+      transcript: none,
+      partLine: none,
+      partEnd: none,
+      outlineLine: none,
+      outlineEnd: none,
+      artifactRow: none,
+      artifactLine: none,
+      artifactEnd: none,
+      headerEnd: none,
+      checkpoint: async (read) => {
+        checks.push(read);
+      },
+    };
+    const front = parseFrontMatter(bytes.subarray(0, FRONT_MATTER_BYTES))!;
+    await planContinue(
+      {
+        file,
+        front,
+        classify: () => {
+          throw new Error('no rows expected');
+        },
+      },
+      sink,
+    );
+    expect(checks.at(-1)).toBe(bytes.length);
+    let last = 0;
+    for (const read of checks) {
+      expect(read - last).toBeGreaterThan(0);
+      expect(read - last).toBeLessThanOrEqual(CONTINUE_CANCEL_BYTES);
+      last = read;
+    }
+    // The builder's copy loop checks once per reader piece, which is never larger.
+    expect(TEXT_CHUNK_BYTES).toBeLessThanOrEqual(CONTINUE_CANCEL_BYTES);
+    expect(TEXT_CALL_BYTES).toBeGreaterThan(bytes.length);
+  });
 
   it('stops a kept fence after 200 archive lines', async () => {
     const lines = Array.from({ length: 300 }, (_, i) => `r${i}`);
