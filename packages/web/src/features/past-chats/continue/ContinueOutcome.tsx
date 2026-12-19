@@ -125,18 +125,22 @@ export function ContinueOutcome({
         <Button type="button" variant="ghost" onClick={onClose}>
           {TEXT['form.close']}
         </Button>
-        {actions.map((action, index) => (
-          <Button
-            key={action.key}
-            type="button"
-            variant={index === 0 ? 'default' : 'ghost'}
-            data-continue-first={index === 0 ? '' : undefined}
-            data-continue-act={action.key}
-            onClick={action.act}
-          >
-            {action.label}
-          </Button>
-        ))}
+        {/* The view's first action is the filled one, last in the row as Continue is. */}
+        {[...actions.slice(1), ...actions.slice(0, 1)].map((action) => {
+          const first = action === actions[0];
+          return (
+            <Button
+              key={action.key}
+              type="button"
+              variant={first ? 'default' : 'ghost'}
+              data-continue-first={first ? '' : undefined}
+              data-continue-act={action.key}
+              onClick={action.act}
+            >
+              {action.label}
+            </Button>
+          );
+        })}
       </DialogFooter>
     </div>
   );

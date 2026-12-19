@@ -44,23 +44,17 @@ function OfferedAction({
   const choices = continueAccounts(accounts.data, agents.data);
   if (choices.length === 0) return null;
   return (
-    <>
-      <button
-        type="button"
-        data-continue-action=""
-        className={textAction}
-        onClick={() => setOpen(true)}
-      >
+    <ContinueDialog
+      profileId={profileId}
+      uuid={uuid}
+      header={header}
+      choices={choices}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <button type="button" data-continue-action="" className={textAction}>
         {TEXT.action}
       </button>
-      <ContinueDialog
-        profileId={profileId}
-        uuid={uuid}
-        header={header}
-        choices={choices}
-        open={open}
-        onOpenChange={setOpen}
-      />
-    </>
+    </ContinueDialog>
   );
 }

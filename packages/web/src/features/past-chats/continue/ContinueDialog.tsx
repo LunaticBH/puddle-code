@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Account, HistoryArchiveHeader, HistoryContinue, Project } from '@puddle/shared';
@@ -8,6 +8,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from '../../../components/ui/dialog';
 import { projectCacheScope } from '../../../lib/queries/project-scope';
 import { useAccounts, useProfileSettings } from '../../../lib/queries/queries';
@@ -36,6 +37,7 @@ export function ContinueDialog({
   choices,
   open,
   onOpenChange,
+  children,
 }: {
   profileId: string;
   uuid: string;
@@ -43,12 +45,16 @@ export function ContinueDialog({
   choices: readonly Account[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The action that opens it, which takes the focus back on close. */
+  children: ReactElement;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
         data-continue-dialog=""
-        className="sm:max-w-lg"
+        // Anchored at the top, so the fields stay put when the lines answer (section 7).
+        className="top-[max(1rem,8vh)] translate-y-0 sm:max-w-lg"
         onOpenAutoFocus={(event) => {
           const field = document.getElementById(NAME_FIELD_ID);
           if (!(field instanceof HTMLInputElement)) return;
