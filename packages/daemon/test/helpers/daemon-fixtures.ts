@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { cp } from 'node:fs/promises';
@@ -417,7 +418,7 @@ export function fixture(
     repo_id: repo.id,
     name: 'demo',
   });
-  return {
+  const made: Fixture = {
     paths,
     stores,
     logs,
@@ -432,6 +433,26 @@ export function fixture(
     repoPath,
     ids: { profile: profile.id, account: account.id, repo: repo.id, project: project.id, account2 },
   };
+  openFixtures.set(made, db);
+  return made;
+}
+
+/** The database each fixture opened, for `disposeFixture`. */
+const openFixtures = new WeakMap<Fixture, { close(): unknown }>();
+
+/**
+ * Ends a fixture that started no PTY: shuts the session service down, closes
+ * its database and removes the temporary home and repository it made. A second
+ * call does nothing harmful.
+ */
+export function disposeFixture(f: Fixture): void {
+  f.service.beginShutdown();
+  f.onboarding.dispose();
+  const db = openFixtures.get(f);
+  openFixtures.delete(f);
+  db?.close();
+  rmSync(f.paths.home, { recursive: true, force: true });
+  rmSync(f.repoPath, { recursive: true, force: true });
 }
 
 export async function waitFor(cond: () => boolean, ms = 30000): Promise<void> {

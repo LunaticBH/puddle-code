@@ -1,7 +1,8 @@
+import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ContinueSeed } from '../../src/agents/adapter.js';
 import { continueSeedDigest } from '../../src/agents/continue-seed.js';
-import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
+import { disposeFixture, fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 import { FAKE_CONTINUE_SEED, fakeContinueSeed } from '../helpers/fake-continue-seed.js';
 
 /** The agent-neutral continue seed digest and the fake agent's seed (memory and history M15b). */
@@ -45,10 +46,17 @@ describe('continueSeedDigest', () => {
 describe("the fake agent's seed", () => {
   const fixtures: Array<ReturnType<typeof fixture>> = [];
   afterEach(() => {
-    for (const f of fixtures.splice(0)) {
-      f.service.beginShutdown();
-      f.onboarding.dispose();
-    }
+    for (const f of fixtures.splice(0)) disposeFixture(f);
+  });
+
+  it('leaves no temporary home or repository behind', () => {
+    const f = fixture({ continueSeed: true });
+    expect(existsSync(f.paths.home)).toBe(true);
+    expect(existsSync(f.repoPath)).toBe(true);
+    disposeFixture(f);
+    expect(existsSync(f.paths.home)).toBe(false);
+    expect(existsSync(f.repoPath)).toBe(false);
+    expect(() => disposeFixture(f)).not.toThrow();
   });
 
   it('carries its own digest', () => {
