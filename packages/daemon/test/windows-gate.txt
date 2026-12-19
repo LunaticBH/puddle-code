@@ -117,6 +117,7 @@ packages/daemon/test/history/agent-lane.test.ts
 packages/daemon/test/history/agent-limits.test.ts
 packages/daemon/test/history/archive/artifact-binding.test.ts
 packages/daemon/test/history/archive/artifacts.test.ts
+packages/daemon/test/history/archive/continue-reads.test.ts
 packages/daemon/test/history/archive/digest.test.ts
 packages/daemon/test/history/archive/fences.test.ts
 packages/daemon/test/history/archive/forgery.test.ts

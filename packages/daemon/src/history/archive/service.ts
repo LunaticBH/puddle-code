@@ -24,18 +24,40 @@ import {
   type HistoryArchivePage,
 } from '@puddle/shared';
 import { HistoryError } from '../errors.js';
+import type { ArchiveFs } from '../files.js';
 import { historyPaths, type HistoryPaths } from '../paths.js';
 import type { HistoryTaskContract } from '../worker/contract.js';
 import { realHistoryClock, type HistoryClock } from '../worker/host.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import { archiveListContract, archiveOffsetsContract } from '../worker/tasks/contracts.js';
+import { continueEstimateContract } from '../worker/tasks/continue-contracts.js';
 import {
   ARTIFACT_SOURCE_BYTES,
   MARKED_ARCHIVE_FORMAT,
   parseArtifactSource,
   recoveredArtifactState,
 } from './artifact-source.js';
+import {
+  BoundedCache,
+  CONTINUE_ESTIMATE_CACHE,
+  CONTINUE_RECORDS_KEPT,
+  estimateReason,
+  importRecordOf,
+  measureArtifactFolder,
+  parseEstimate,
+  readContinueFacts,
+  type ArtifactBytes,
+  type ContinueEstimate,
+  type ContinueFacts,
+  type ImportRecord,
+} from './continue-reads.js';
 import { FRONT_MATTER_BYTES, parseFrontMatter, type ArchiveFrontMatter } from './front-matter.js';
+import {
+  currentManifestSignature,
+  lookupManifestEntry,
+  MANIFEST_LOOKUP_CACHE,
+  type ManifestLookup,
+} from './manifest-entry.js';
 import {
   readBlock,
   readPage,
@@ -63,6 +85,23 @@ export interface HistoryArchiveOptions {
   clock?: HistoryClock;
   waitMs?: number;
   now?: () => number;
+  /**
+   * True while the profile has an import staged or running (memory and
+   * history M16b). The manifest is not opened then: a handle held open can
+   * make an import's manifest rename wait on Windows. Absent reads as false.
+   */
+  importBusy?: (profile: string) => boolean;
+  /** The manifest lookup's file calls. Tests count and fault them. */
+  archiveFs?: Pick<ArchiveFs, 'lstat' | 'open'>;
+  /** Monotonic milliseconds for the continue reads' deadlines, `performance.now` by default. */
+  elapsed?: () => number;
+}
+
+/** A cached manifest lookup: its file's signature, and its record with at most 51 continued. */
+interface CachedLookup {
+  signature: string;
+  lookup: ManifestLookup;
+  continuedTotal: number;
 }
 
 export interface ArtifactBody {
@@ -82,6 +121,13 @@ export class HistoryArchive {
   private readonly reads = new Map<string, ProfileReads>();
   /** Profiles being deleted: their reads are refused until the release. */
   private readonly ending = new Set<string>();
+  /** Manifest lookups by `profile/uuid` (M16b). Filled only by owner-caused reads. */
+  private readonly lookups = new BoundedCache<CachedLookup>(MANIFEST_LOOKUP_CACHE);
+  /** Estimates by `profile/uuid/digest/identity`, and the ones in flight. */
+  private readonly estimates = new BoundedCache<Extract<ContinueEstimate, { state: 'known' }>>(
+    CONTINUE_ESTIMATE_CACHE,
+  );
+  private readonly estimating = new Map<string, Promise<ContinueEstimate>>();
 
   constructor(private readonly options: HistoryArchiveOptions) {
     this.clock = options.clock ?? realHistoryClock;
@@ -129,12 +175,20 @@ export class HistoryArchive {
    */
   async end(profile: string): Promise<() => void> {
     this.ending.add(profile);
+    this.forget(profile);
     const reads = this.reads.get(profile);
     if (reads) {
       for (const stop of [...reads.stops]) stop();
       await Promise.allSettled([...reads.pending]);
     }
+    // Again: a read that settled while this waited leaves nothing behind.
+    this.forget(profile);
     return () => this.ending.delete(profile);
+  }
+
+  private forget(profile: string): void {
+    this.lookups.deletePrefix(`${profile}/`);
+    this.estimates.deletePrefix(`${profile}/`);
   }
 
   /** Runs a worker task, withdrawing it with `history_busy` if it waits too long to start. */
@@ -227,8 +281,167 @@ export class HistoryArchive {
     });
   }
 
-  page(profile: string, uuid: string, query: PageQuery): Promise<HistoryArchivePage> {
-    return this.admit(profile, () => readPage(this.readDeps(profile), uuid, query));
+  /**
+   * A page of chat `uuid`. With `importAccount`, its header also carries the
+   * import account's id from the manifest (M16b), or null. A failed lookup
+   * never fails the page, and the page settles only once the lookup has, so
+   * no manifest handle outlives the request.
+   */
+  page(
+    profile: string,
+    uuid: string,
+    query: PageQuery,
+    options: { importAccount?: boolean } = {},
+  ): Promise<HistoryArchivePage> {
+    if (!options.importAccount)
+      return this.admit(profile, () => readPage(this.readDeps(profile), uuid, query));
+    return this.admit(profile, async () => {
+      const [page, account] = await Promise.allSettled([
+        readPage(this.readDeps(profile), uuid, query),
+        this.headerAccount(profile, uuid),
+      ]);
+      if (page.status === 'rejected') throw page.reason;
+      return {
+        ...page.value,
+        chat: {
+          ...page.value.chat,
+          account_id: account.status === 'fulfilled' ? account.value : null,
+        },
+      };
+    });
+  }
+
+  /** The import account's id for the page header, or null for any unknown and any failure. */
+  private async headerAccount(profile: string, uuid: string): Promise<number | null> {
+    try {
+      const facts = await this.factsOf(profile, uuid);
+      const record = await this.recordOf(profile, uuid, facts.source_digest);
+      return record.state === 'known' ? record.account_id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private busy(profile: string): boolean {
+    return this.options.importBusy?.(profile) ?? false;
+  }
+
+  /** Chat `uuid`'s size, source digest and file identity (M16b). */
+  continueFacts(profile: string, uuid: string): Promise<ContinueFacts> {
+    return this.admit(profile, () => this.factsOf(profile, uuid));
+  }
+
+  private factsOf(profile: string, uuid: string): Promise<ContinueFacts> {
+    return readContinueFacts(this.paths(profile), uuid, this.options.text ?? {});
+  }
+
+  /**
+   * The manifest's record of chat `uuid` at source digest `digest` (M16b).
+   * Never opened while the profile has an import. A cached lookup whose file
+   * signature still holds costs one `lstat`.
+   */
+  importRecord(profile: string, uuid: string, digest: string): Promise<ImportRecord> {
+    return this.admit(profile, () => this.recordOf(profile, uuid, digest));
+  }
+
+  private async recordOf(profile: string, uuid: string, digest: string): Promise<ImportRecord> {
+    if (this.busy(profile)) return { state: 'unknown', reason: 'import_running' };
+    const dir = this.paths(profile).claudeApp;
+    const fs = this.options.archiveFs;
+    const key = `${profile}/${uuid}`;
+    const cached = this.lookups.get(key);
+    if (cached && cached.signature === (await currentManifestSignature(dir, fs))) {
+      return importRecordOf(cached.lookup, digest, cached.continuedTotal);
+    }
+    const { lookup, signature } = await lookupManifestEntry(dir, uuid, {
+      ...(fs ? { fs } : {}),
+      ...(this.options.elapsed ? { clock: this.options.elapsed } : {}),
+    });
+    const continuedTotal = lookup.state === 'found' ? lookup.entry.continued.length : 0;
+    if (lookup.state !== 'unknown' && signature !== null && !this.ending.has(profile)) {
+      // One long record is never kept whole.
+      const kept: ManifestLookup =
+        lookup.state === 'found'
+          ? {
+              state: 'found',
+              entry: {
+                ...lookup.entry,
+                continued: lookup.entry.continued.slice(0, CONTINUE_RECORDS_KEPT),
+              },
+            }
+          : lookup;
+      this.lookups.set(key, { signature, lookup: kept, continuedTotal });
+    }
+    return importRecordOf(lookup, digest, continuedTotal);
+  }
+
+  /**
+   * The counted cost of continuing chat `uuid` (M16b, C8), from the history
+   * worker within its 2 s count, kept by chat, digest and file identity.
+   * Never asked while the profile has an import: the wait would only be
+   * withdrawn. Failures are reasons, and are never kept.
+   */
+  continueEstimate(profile: string, uuid: string, facts: ContinueFacts): Promise<ContinueEstimate> {
+    return this.admit(profile, async () => {
+      if (this.busy(profile)) return { state: 'unknown', reason: 'import_running' };
+      const key = `${profile}/${uuid}/${facts.source_digest}/${facts.identity}`;
+      const cached = this.estimates.get(key);
+      if (cached) return cached;
+      const running = this.estimating.get(key);
+      if (running) return running;
+      const estimate = this.estimate(profile, uuid, facts, key);
+      this.estimating.set(key, estimate);
+      const done = () => this.estimating.delete(key);
+      estimate.then(done, done);
+      return estimate;
+    });
+  }
+
+  private async estimate(
+    profile: string,
+    uuid: string,
+    facts: ContinueFacts,
+    key: string,
+  ): Promise<ContinueEstimate> {
+    let result: Extract<ContinueEstimate, { state: 'known' }>;
+    let after: ContinueFacts;
+    try {
+      result = parseEstimate(
+        await this.queued(profile, continueEstimateContract, {
+          profilesDir: this.options.profilesDir,
+          profile,
+          uuid,
+        }),
+      );
+      after = await this.factsOf(profile, uuid);
+    } catch (error) {
+      return { state: 'unknown', reason: estimateReason(error) };
+    }
+    // The worker may have read another version of the chat or of its artifacts.
+    if (after.source_digest !== facts.source_digest || after.identity !== facts.identity)
+      return { state: 'unknown', reason: 'archive_changed' };
+    if (!this.ending.has(profile)) {
+      // The chat's older versions are dead.
+      this.estimates.deletePrefix(`${profile}/${uuid}/`);
+      this.estimates.set(key, result);
+    }
+    return result;
+  }
+
+  /**
+   * Bytes of every regular file in chat `uuid`'s artifact folder (M16b), for
+   * the room a continue needs. Never read while the profile has an import.
+   */
+  artifactBytes(profile: string, uuid: string): Promise<ArtifactBytes> {
+    return this.admit(profile, async () => {
+      if (this.busy(profile)) return { state: 'unknown', reason: 'import_running' };
+      return measureArtifactFolder(
+        this.paths(profile),
+        uuid,
+        this.options.text ?? {},
+        this.options.elapsed ?? (() => performance.now()),
+      );
+    });
   }
 
   block(profile: string, uuid: string, offset: number, length: number): Promise<ArchiveBlock> {

@@ -885,6 +885,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
       removeStale: (profile) => historyImports.service.removeStale(profile),
+      // The continue preflight never opens the manifest while an import runs (M16b).
+      importBusy: (profile) => historyImports.busy(profile),
     });
     // The search index (M8b). Nothing starts here either: a demand opens a
     // window, and its work, thread and timer end two minutes after the last.
