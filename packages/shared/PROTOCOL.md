@@ -74,6 +74,35 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.83** (memory and history M12b) adds the local agent history routes.
+Purely additive. Feature constant `HISTORY_AGENT_FEATURE` (28.83), schemas in
+`api/history/agent.ts`.
+
+- `GET /agent-history/search?q=&limit=` answers `agentHistorySearchResponseSchema`: up to
+  10 conversations, up to three hits each, an excerpt, a time and a `puddle://` link per
+  hit (null when the record has no uuid a link can name), coverage, `incomplete` and
+  `trimmed`. The caller's own current conversation is left out.
+- `GET /agent-history/context?link=&before=&after=` answers
+  `agentHistoryContextResponseSchema`: at most 20 user and assistant messages around the
+  message the link names, at most 20 KiB of escaped text in all, with `more_before`,
+  `more_after`, `left_out` and `trimmed`.
+- Both read only a history grant's token from `Authorization: Bearer`. They refuse every
+  `Origin` header, any host but loopback with the daemon's port, any method but GET, and
+  repeated or unknown query keys. They are outside `/api`, so no lease, connection token or
+  remote route reaches them, and the connector has no row for them.
+- Every reply sent after the token was accepted, success or error, carries the grant's reply
+  key in `Puddle-History-Reply`. No earlier reply does.
+- Errors are `agentHistoryErrorSchema`, `{v: 1, error: {code, message}}`, with each code's
+  status in `AGENT_HISTORY_ERRORS`. A 429 carries `Retry-After`.
+- A request with an accepted token and no query answers 400 `invalid_query` with the reply
+  header, before maintenance admission, the limits or any search. A skill uses it as a
+  probe, and it counts against no limit.
+
+`v: 1` fixes every bound in `AGENT_HISTORY_LIMITS`, every enum value, every error code and
+its status, and the probe answer above. A later minor may add fields. Widening a bound,
+adding a value or changing a status needs `v: 2`. The owner's search, link, transcript and
+archive replies do not change. No runtime, database or remote-framing version changes.
+
 Application **28.82** (memory and history M12a) adds the profile setting `historySkill`,
 a boolean that defaults to `true`. GET now always returns it, and PATCH refuses a value
 that is not a boolean with 400. Older clients ignore the key. An older daemon keeps it as

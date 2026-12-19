@@ -19,6 +19,7 @@ export * from './api/history/imports.js';
 export * from './api/history/links.js';
 export * from './api/history/resolve.js';
 export * from './api/history/search.js';
+export * from './api/history/agent.js';
 export * from './api/agents/accounts.js';
 export * from './api/agents/agents.js';
 export * from './api/agents/launch-options.js';
