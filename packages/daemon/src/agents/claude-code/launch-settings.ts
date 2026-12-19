@@ -87,9 +87,17 @@ const GAP_MESSAGES: Readonly<Record<StoreKeyGap, string>> = {
     'it is a linked worktree whose main working tree Puddle cannot locate (a bare repository, a submodule or a separate git dir)',
 };
 
-/** git's messages in English, so its "not a git repository" answer can be recognised. */
-function gitOptions(cwd: string) {
-  return { cwd, timeoutMs: 10_000, env: { ...process.env, LC_ALL: 'C' } };
+/**
+ * git's messages in English, so its "not a git repository" answer can be
+ * recognised. `signal` ends the git process early (project memory, M18a).
+ */
+function gitOptions(cwd: string, signal?: AbortSignal) {
+  return {
+    cwd,
+    timeoutMs: 10_000,
+    env: { ...process.env, LC_ALL: 'C' },
+    ...(signal ? { signal } : {}),
+  };
 }
 
 /**
@@ -105,8 +113,14 @@ function gitOptions(cwd: string) {
  * Any other failure (a timeout, no git binary, a lock or ownership error) is
  * rethrown: falling back to `cwd` for a linked worktree would name a new,
  * empty memory folder and fork the repository's memory without notice.
+ *
+ * `options.signal` is passed to both git calls, so an aborted call rejects.
+ * Launches pass none (project memory's live folders do, M18a).
  */
-export async function claudeStoreKey(cwd: string): Promise<StoreKey> {
+export async function claudeStoreKey(
+  cwd: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<StoreKey> {
   let root: string;
   let lines: string[];
   try {
@@ -118,7 +132,7 @@ export async function claudeStoreKey(cwd: string): Promise<StoreKey> {
         '--git-dir',
         '--git-common-dir',
       ],
-      gitOptions(cwd),
+      gitOptions(cwd, options.signal),
     );
     lines = output.split('\n');
   } catch (error) {
@@ -135,7 +149,7 @@ export async function claudeStoreKey(cwd: string): Promise<StoreKey> {
     }
     if (resolve(cwd, gitDir) === resolve(cwd, common)) {
       // The main working tree itself, wherever its git dir lives.
-      root = await git(['rev-parse', '--show-toplevel'], gitOptions(cwd));
+      root = await git(['rev-parse', '--show-toplevel'], gitOptions(cwd, options.signal));
     } else {
       const absolute = resolve(cwd, common);
       if (basename(absolute) !== '.git') return { key: null, reason: 'no-main-worktree' };

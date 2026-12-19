@@ -606,6 +606,66 @@ export interface ContinueSeed {
   readonly digest: string;
 }
 
+/** Where one project's auto memory can be on disk (memory and history M18a). */
+export interface MemoryPlacesInput {
+  /** `repos.path` of the project's repository. */
+  readonly repoPath: string;
+  /** `paths.profilesDir`. Every place must lie under its real path. */
+  readonly profilesDir: string;
+  /** `paths.profileSharedDir(profile, adapter.id)`, which may not exist. */
+  readonly sharedDir: string;
+  /** The profile's `sharedAgentConfig` now. */
+  readonly sharedConfigOn: boolean;
+  /** `paths.profileSessionsDir(profile, adapter.id)`, which may not exist. */
+  readonly storeRoot: string;
+  /** This agent's accounts of the profile, in `AccountStore.list` order. */
+  readonly accounts: readonly Pick<Account, 'id' | 'config_dir'>[];
+  /**
+   * The distinct folders live processes of this agent were launched in, at
+   * most 32. The hook tells for each whether its key is the project's.
+   */
+  readonly liveFolders: readonly string[];
+  /** Ends the work on `liveFolders` (the request's 2 second clock). */
+  readonly signal: AbortSignal;
+  /** The host's by default. */
+  readonly platform?: NodeJS.Platform;
+}
+
+/** Whether a live folder's key is the project's: `unknown` when it could not be told. */
+export type MemoryLiveKey = 'same' | 'other' | 'unknown';
+
+export type MemoryPlaceKind = 'shared' | 'store' | 'account';
+
+export interface MemoryPlace {
+  readonly kind: MemoryPlaceKind;
+  /** The account for `account`, else null. */
+  readonly accountId: number | null;
+  /** The folder as built from the input. */
+  readonly dir: string;
+  /** Its real path, checked under the real profiles folder. */
+  readonly real: string;
+  /** True only for `shared` while shared config is on. */
+  readonly namedByPuddle: boolean;
+  /** Every account whose own candidate resolved to this folder. Empty for `shared` and `store`. */
+  readonly accountIds: readonly number[];
+}
+
+export type MemoryUnavailableReason =
+  'hashed' | 'bare' | 'no_main_worktree' | 'git_failed' | 'repository_missing';
+
+export type MemoryPlaces =
+  | {
+      readonly state: 'found';
+      /** Internal: feeds the place id. Never on the wire, in a log or in an error. */
+      readonly key: string;
+      readonly places: readonly MemoryPlace[];
+      /** Folders that exist but failed the guard. */
+      readonly refused: number;
+      /** One answer per `liveFolders` entry, in the same order. */
+      readonly liveKeys: readonly MemoryLiveKey[];
+    }
+  | { readonly state: 'unavailable'; readonly reason: MemoryUnavailableReason };
+
 /** What a login screen shows, from `AgentAdapter.loginScreen` (K21). */
 export type LoginVerdict = 'signed_in' | 'refused' | 'pending';
 
@@ -911,6 +971,14 @@ export interface AgentAdapter {
    * chat text can reach it. Absent → the agent offers no "Continue this chat".
    */
   continueSeed?(): ContinueSeed;
+  /**
+   * The folders that hold a project's auto memory now (memory and history
+   * M18a). Lists only folders that exist, never creates one, and checks each
+   * lies under the real profiles folder with no link on the way
+   * (`realMemoryFolder`). Also tells, for each live folder, whether its key is
+   * the project's. Absent → the agent has no memory view.
+   */
+  memoryPlaces?(input: MemoryPlacesInput): Promise<MemoryPlaces>;
   /**
    * When the agent last recorded real work for conversation `ref` — for
    * Claude Code, the transcript's mtime (a cached stat). Distinct from PTY
