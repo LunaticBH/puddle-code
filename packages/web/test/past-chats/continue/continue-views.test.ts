@@ -243,6 +243,21 @@ describe('the form (5.2) and Continue (D11)', () => {
     expect(leftover).toContain('An earlier continue stopped part-way and left a folder for Plans');
   });
 
+  it('names the login state of a start refused as logged out', () => {
+    const refused = (details: Record<string, unknown> | null) =>
+      form(formView({ refusal: { code: 'account_logged_out', details } }), answered);
+    expect(refused({ login: 'logged_out' })).toContain(
+      'Work is logged out. Log in from Settings, then check again.',
+    );
+    expect(refused({ login: 'unanswered' })).toContain(
+      "Work's login check did not answer. Check again in a moment.",
+    );
+    expect(refused(null)).toContain('Work could not be confirmed as logged in.');
+    expect(refused({ login: 'not_a_state' })).toContain(
+      'Work could not be confirmed as logged in.',
+    );
+  });
+
   it('shows the failed look with Check again', () => {
     const html = form(formView({ lookFailed: true }), answered);
     expect(html).toContain(TEXT['state.failed']);

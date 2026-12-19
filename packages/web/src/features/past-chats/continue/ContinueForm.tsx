@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Account } from '@puddle/shared';
+import { accountLoginDetailSchema, type Account } from '@puddle/shared';
 import { Button } from '../../../components/ui/button';
 import { DialogFooter } from '../../../components/ui/dialog';
 import { Input } from '../../../components/ui/input';
@@ -69,6 +69,12 @@ export function ContinueForm({
 }) {
   const refusal = view.refusal;
   const leftover = refusal?.code === 'chat_folder_exists' && refusal.details?.leftover === true;
+  // A start refused as logged out names its login state (`details.login`), as the preflight does.
+  const login =
+    refusal?.code === 'account_logged_out'
+      ? accountLoginDetailSchema.safeParse(refusal.details?.login)
+      : null;
+  const refusalCtx = login?.success ? { ...ctx, login: login.data } : ctx;
   const fieldNote =
     accounts === 'failed'
       ? TEXT['account.failed']
@@ -137,7 +143,7 @@ export function ContinueForm({
           {leftover ? (
             <LineView line={refusalLeftover(name, root)} />
           ) : (
-            refusalLine(refusal.code, ctx)
+            refusalLine(refusal.code, refusalCtx)
           )}
         </p>
       )}
