@@ -172,8 +172,12 @@ export class ContinueStore {
     });
   }
 
-  /** Sends one start for the attached chat. Resolves to the 202's id, else null. */
-  start(name: string, accountId: number): Promise<string | null> {
+  /**
+   * Sends one start for the attached chat. Resolves to the 202's id, else
+   * null. `onSent` gets the same id before the settle notifies, so a view
+   * that moves straight to this continue's outcome already knows it (E1).
+   */
+  start(name: string, accountId: number, onSent?: (id: string) => void): Promise<string | null> {
     const s = this.snapshot;
     if (s.starting || s.chat === null) return Promise.resolve(null);
     const uuid = s.chat;
@@ -192,6 +196,7 @@ export class ContinueStore {
           read?.state ?? 'running',
         );
         if (current.chat !== null && read === null) next = { ...next, running: reply };
+        onSent?.(reply.id);
         this.set(next);
         return reply.id;
       },

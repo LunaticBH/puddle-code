@@ -244,7 +244,9 @@ function ContinueBody({
         blocker={gate.blocker}
         onSubmit={() => {
           if (accountId === null) return;
-          void store.start(name.trim(), accountId).then((id) => {
+          // The id is recorded before the settle notifies React, so E1 sees it
+          // even when a look already read this continue done.
+          void store.start(name.trim(), accountId, (id) => {
             if (mounted.current) sentId.current = id;
           });
         }}

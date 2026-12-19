@@ -390,6 +390,39 @@ describe('the effects (D9)', () => {
     expect(continueView(lost.store.getSnapshot(), null).row).toBe('Q2');
   });
 
+  it('E1 has the sent id before the settle notifies, when a look already read it done', async () => {
+    const h = host();
+    h.store.attach(A);
+    await h.answer(null, null);
+    let sent: string | null = null;
+    const opened: Array<string | null> = [];
+    // A subscriber stands for React: it renders and runs E1 as soon as it is notified.
+    h.store.subscribe(() => {
+      const s = h.store.getSnapshot();
+      if (!s.starting) opened.push(openOnDone(sent, continueView(s, null)));
+    });
+    const start = h.store.start('n', 1, (id) => {
+      sent = id;
+    });
+    // The continue ends, and a look reads it done, before the 202 is handled.
+    h.emit(ID.a1, 'done', 'starting');
+    await h.answer(null, done(ID.a1, A));
+    expect(continueView(h.store.getSnapshot(), null).row).toBe('Q3');
+    h.starts[0]!.resolve(a1);
+    await expect(start).resolves.toBe(ID.a1);
+    expect(opened).toEqual([`/project/cccccccccc/session/${SESSION}`]);
+
+    // A refused or lost start records nothing.
+    const refusedStart = host();
+    refusedStart.store.attach(A);
+    await refusedStart.answer(null, null);
+    const onSent = vi.fn();
+    const refusedPromise = refusedStart.store.start('n', 1, onSent);
+    refusedStart.starts[0]!.reject(refused('project_exists'));
+    await expect(refusedPromise).resolves.toBeNull();
+    expect(onSent).not.toHaveBeenCalled();
+  });
+
   it('E2 clears the held continue only by the clear rule and forget', async () => {
     const h = host();
     h.store.attach(A);
