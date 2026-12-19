@@ -377,6 +377,47 @@ describe('HistorySearch (memory and history M9a)', () => {
     expect(demands.at(-1)).toEqual({ profile: 'p', now: true });
   });
 
+  it("never puts a chat hit's record uuid into the owner's reply (M12b)", async () => {
+    const record = '20000000-0000-4000-8000-000000000001';
+    const { search, calls } = setup();
+    const answer = search.search('p', query());
+    await flush();
+    calls[0]!.start();
+    calls[0]!.finish(
+      reply({
+        conversations: [
+          {
+            source: {
+              kind: 'chat',
+              key: '8',
+              agent: 'claude-code',
+              ref: 'r2',
+              title: null,
+              updated: null,
+            },
+            hits: [
+              {
+                role: 'user',
+                at: null,
+                snippet: 'a needle',
+                marks: [],
+                target: { kind: 'chat', cursor: 'c'.repeat(16), record },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const response = await answer;
+    expect(response.conversations[0]!.hits[0]!.target).toEqual({
+      kind: 'conversation',
+      agent: 'claude-code',
+      ref: 'r2',
+      cursor: 'c'.repeat(16),
+    });
+    expect(JSON.stringify(response)).not.toContain(record);
+  });
+
   it('narrows to a project by its conversations and says when they were cut', async () => {
     const { search, calls } = setup({ projectIds: Array.from({ length: 2_001 }, (_, i) => i + 1) });
     const answer = search.search('p', query({ project: PROJECT }));

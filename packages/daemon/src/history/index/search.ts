@@ -39,6 +39,8 @@ export interface SearchInput {
   conversations: string[] | null;
   limit: number;
   hits: number;
+  /** Catalogue ids as decimal strings whose chat rows are left out (M12b). */
+  exclude?: string[] | undefined;
 }
 
 export interface SearchOutput {
@@ -120,6 +122,7 @@ export async function searchIndex(
       {
         scope: input.scope,
         conversations: input.conversations === null ? null : new Set(input.conversations),
+        exclude: input.exclude && input.exclude.length > 0 ? new Set(input.exclude) : null,
       },
       clock,
       deps.observe,

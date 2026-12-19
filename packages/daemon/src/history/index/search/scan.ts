@@ -82,6 +82,8 @@ export interface ProbeFilter {
   scope: HistorySearchScope;
   /** Catalogue conversation ids as decimal strings, or null for every conversation. */
   conversations: ReadonlySet<string> | null;
+  /** Catalogue ids as decimal strings whose chat rows are left out, or null (M12b). */
+  exclude: ReadonlySet<string> | null;
 }
 
 const JOINED = `SELECT message_text.rowid AS id, m.source AS source, s.kind AS kind, s.key AS key,
@@ -93,6 +95,7 @@ const JOINED = `SELECT message_text.rowid AS id, m.source AS source, s.kind AS k
       WHERE message_text MATCH ?`;
 
 function keep(row: ProbeRow, filter: ProbeFilter): boolean {
+  if (row.kind === 'chat' && filter.exclude?.has(row.key)) return false;
   if (row.state !== 'live') return false;
   if (filter.scope === 'chats' && row.kind !== 'chat') return false;
   if (filter.scope === 'archive' && row.kind !== 'archive') return false;

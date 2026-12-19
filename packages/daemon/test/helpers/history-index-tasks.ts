@@ -499,6 +499,7 @@ const testIndexSearchTask = defineTask({
         conversations: input.conversations,
         limit: input.limit,
         hits: input.hits,
+        ...(input.exclude ? { exclude: input.exclude } : {}),
       },
       context,
       {

@@ -460,6 +460,69 @@ describe('the read-back', () => {
   });
 });
 
+describe('the record and exclude an agent search needs (M12b)', () => {
+  const RECORD = (n: number) => `2000abcd-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  /** Conversation n holds one user line `kiwi <n>` with record uuid `uuids[n - 1]`. */
+  async function recorded(uuids: Array<string | undefined>): Promise<IndexWorld> {
+    const w = world();
+    const sources = [];
+    for (const [at, uuid] of uuids.entries()) {
+      const n = at + 1;
+      const builder = new ClaudeTranscriptBuilder(refFor(n));
+      builder.user(`kiwi ${n}`, uuid === undefined ? {} : { uuid });
+      await w.write(refFor(n), builder);
+      sources.push({
+        id: n,
+        ref: refFor(n),
+        title: `title ${n}`,
+        updated: new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString(),
+      });
+    }
+    await w.sources(sources);
+    await w.catchUpAll(uuids.length + 8);
+    return w;
+  }
+
+  const records = (reply: Awaited<ReturnType<typeof search>>) =>
+    Object.fromEntries(
+      reply.conversations.map((conversation) => {
+        const target = conversation.hits[0]!.target;
+        return [conversation.source.key, target.kind === 'chat' ? target.record : 'archive'];
+      }),
+    );
+
+  it("carries a chat hit's lower-case record uuid, and null for a null, upper-case or malformed one", async () => {
+    const w = await recorded([RECORD(1), RECORD(2).toUpperCase(), undefined, RECORD(4)]);
+    // A row whose record uuid the index never got.
+    await w.run(testIndexExecContract, {
+      profilesDir: w.profilesDir,
+      profile: w.profile,
+      sql: `UPDATE messages SET record_uuid = NULL WHERE source = (SELECT id FROM sources WHERE key = '4')`,
+    });
+    const reply = await search(w, 'kiwi');
+    expect(found(reply)).toEqual([1, 2, 3, 4]);
+    // Conversation 3 has the builder's own `uuid-…` record, which is no uuid.
+    expect(records(reply)).toEqual({ '1': RECORD(1), '2': null, '3': null, '4': null });
+  });
+
+  it('leaves the excluded conversation out and keeps the others, and changes nothing without exclude', async () => {
+    const w = await recorded([RECORD(1), RECORD(2), RECORD(3)]);
+    const before = await search(w, 'kiwi');
+    expect(found(before)).toEqual([1, 2, 3]);
+    expect(found(await search(w, 'kiwi', { exclude: ['2'] }))).toEqual([1, 3]);
+    expect(found(await search(w, 'kiwi', { exclude: [] }))).toEqual([1, 2, 3]);
+    const again = await search(w, 'kiwi');
+    expect(again.conversations).toEqual(before.conversations);
+  });
+
+  it('refuses more than one excluded conversation and one that is not a catalogue id', async () => {
+    const w = await recorded([RECORD(1)]);
+    for (const exclude of [['1', '2'], ['0'], ['x']])
+      await expect(search(w, 'kiwi', { exclude })).rejects.toBeTruthy();
+  });
+});
+
 describe('archive chats', () => {
   async function archived() {
     const a = archiveWorld();

@@ -42,6 +42,7 @@ import { readPage, type ArchiveReadDeps } from '../../archive/reader.js';
 import { isHistoryError } from '../../errors.js';
 import { openRegular } from '../../files.js';
 import { historyPaths } from '../../paths.js';
+import { RECORD_UUID } from '../../worker/tasks/index-contracts.js';
 import { refusedOrDeferred } from '../archive-slice.js';
 import { locateChat } from '../chat-slice.js';
 import type { HistoryIndex } from '../db.js';
@@ -79,7 +80,8 @@ export interface SourceInfo extends SourceRow {
 }
 
 export type FoundTarget =
-  { kind: 'chat'; cursor: string } | { kind: 'archive'; message: number | null };
+  | { kind: 'chat'; cursor: string; record: string | null }
+  | { kind: 'archive'; message: number | null };
 
 export interface FoundHit extends Snippet {
   role: Candidate['role'];
@@ -273,7 +275,9 @@ export async function readBack(input: ReadBackInput): Promise<ReadBackResult> {
       wanted: null,
       hash: line.hash,
     });
-    return { kind: 'hit', hit: { ...verdict.hit, target: { kind: 'chat', cursor } } };
+    // A bad record uuid never fails the search: the hit only has no link (M12b).
+    const record = row.uuid !== null && RECORD_UUID.test(row.uuid) ? row.uuid : null;
+    return { kind: 'hit', hit: { ...verdict.hit, target: { kind: 'chat', cursor, record } } };
   };
 
   const verifyArchive = async (

@@ -228,6 +228,8 @@ export const INDEX_SEARCH_WIRE = {
 const HISTORY_SEARCH_LIMITS = INDEX_SEARCH_WIRE.limits;
 const HISTORY_SEARCH_SCOPES = INDEX_SEARCH_WIRE.scopes;
 const role = z.enum(INDEX_SEARCH_WIRE.roles);
+/** A record uuid as a chat link's `m` takes it (`api/history/links.ts`). */
+export const RECORD_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * One search (M9a). `q` is already free of control characters and trimmed on
@@ -249,6 +251,15 @@ export const indexSearchContract = defineContract({
         .nullable(),
       limit: z.number().int().min(1).max(HISTORY_SEARCH_LIMITS.conversations),
       hits: z.number().int().min(1).max(HISTORY_SEARCH_LIMITS.hits),
+      /**
+       * Catalogue ids, as decimal strings, whose chat rows are left out (M12b):
+       * an agent's search leaves out its runtime's own conversation. Absent for
+       * the owner's search.
+       */
+      exclude: z
+        .array(z.string().regex(/^[1-9][0-9]{0,15}$/))
+        .max(1)
+        .optional(),
     })
     .strict(),
   output: z
@@ -279,7 +290,16 @@ export const indexSearchContract = defineContract({
                         .max(HISTORY_SEARCH_LIMITS.marks),
                       target: z.discriminatedUnion('kind', [
                         z
-                          .object({ kind: z.literal('chat'), cursor: z.string().max(1024) })
+                          .object({
+                            kind: z.literal('chat'),
+                            cursor: z.string().max(1024),
+                            /**
+                             * The line's record uuid when it is a lower-case uuid,
+                             * else null (M12b). Only the agent lane reads it, for a
+                             * link: the owner's reply never carries it.
+                             */
+                            record: z.string().regex(RECORD_UUID).nullable(),
+                          })
                           .strict(),
                         z
                           .object({
