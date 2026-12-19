@@ -18,6 +18,7 @@ import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
 import { pastChats } from './past-chats';
+import { previewContinueAnswer, previewContinueVersion } from './history-continue';
 import { chatLinksAnswer } from './chat-links';
 import {
   previewConversationAgents,
@@ -75,6 +76,8 @@ export async function previewRequest(
   if (links) return links;
   const conversation = await previewConversationAnswer(method, url);
   if (conversation) return conversation;
+  const continued = previewContinueAnswer(method, url, body);
+  if (continued) return continued;
   const archive = pastChats.answer(method, url, body);
   if (archive) return archive;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
@@ -202,7 +205,7 @@ export async function previewRequest(
     case '/api/repos':
       return json([repo]);
     case '/api/version':
-      return previewConversationVersion() ?? json(version);
+      return previewContinueVersion() ?? previewConversationVersion() ?? json(version);
     case '/api/host':
       return json({
         username: 'preview',

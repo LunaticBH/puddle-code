@@ -10,6 +10,7 @@ import {
 } from '@puddle/shared';
 import { chatProjectAccounts } from './chat-projects';
 import { profile } from './data';
+import { continueHeaderAccount } from './history-continue';
 import { answerHistorySearch } from './history-search';
 
 /**
@@ -296,6 +297,7 @@ function header(uuid: string): HistoryArchiveHeader | null {
     messages: row.messages,
     artifacts: row.artifacts,
     account: row.account?.label ?? null,
+    account_id: continueHeaderAccount(row.account?.id ?? null),
     archive_format: 1,
     entries:
       uuid === TABLE_CHAT

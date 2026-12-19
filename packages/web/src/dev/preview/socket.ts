@@ -1,4 +1,5 @@
 import type { FrontendSocket } from '../../lib/transport/browser-transport';
+import { onContinueEvent } from './history-continue';
 import { pastChats } from './past-chats';
 
 /**
@@ -21,9 +22,15 @@ export class PreviewSocket implements FrontendSocket {
         if (this.readyState !== WebSocket.OPEN) return;
         this.events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
       });
+      // The continue's events (M17a), kept apart from the archive's.
+      this.stopContinueEvents = onContinueEvent((event) => {
+        if (this.readyState !== WebSocket.OPEN) return;
+        this.events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
+      });
     });
   }
   private stopEvents: (() => void) | null = null;
+  private stopContinueEvents: (() => void) | null = null;
   addEventListener<K extends 'open' | 'message' | 'close'>(
     type: K,
     listener: (event: WebSocketEventMap[K]) => void,
@@ -35,6 +42,7 @@ export class PreviewSocket implements FrontendSocket {
   }
   close() {
     this.stopEvents?.();
+    this.stopContinueEvents?.();
     this.readyState = WebSocket.CLOSED;
     live.delete(this);
   }
