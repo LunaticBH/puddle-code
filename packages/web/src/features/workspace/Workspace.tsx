@@ -853,6 +853,8 @@ function WorkspaceInner() {
       ? {
           project,
           sessions,
+          // The detail lists every session of the project (M17b): the fallback list may not yet.
+          sessionsKnown: projectDetail !== undefined,
           accounts,
           onNewChat: () => openCreate('agent'),
           onOpenInstructions: projectDirectory

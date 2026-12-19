@@ -22,6 +22,9 @@ import { chatList, chatMatches } from './chat-projects';
 import { shownStatus } from '../../workspace/sessions/shown-status';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { usePastChatsOffered } from '../../past-chats/archive/use-availability';
+import { homeNeedsContinuedRead } from '../../past-chats/continue/empty-chat';
+import { EmptyContinuedChatLine } from '../../past-chats/continue/EmptyContinuedChatLine';
+import { useProjectContinued } from '../../past-chats/continue/queries';
 import { HistoryResults } from '../../past-chats/search/HistoryResults';
 import { openableHits, type HitDestination } from '../../past-chats/search/open-hit';
 import { searchKeyAction } from '../../past-chats/search/search-keys';
@@ -47,10 +50,16 @@ export function ChatProjectHome({
   onNewChat,
   onOpenInstructions,
   onArchived,
+  sessionsKnown = false,
 }: {
   project: Pick<Project, 'id' | 'name'>;
   /** Any sessions: the home keeps this project's own. */
   sessions: readonly Session[];
+  /**
+   * The project's whole session list has loaded (memory and history M17b).
+   * Only then can the home tell that the project has no session at all.
+   */
+  sessionsKnown?: boolean;
   accounts: readonly Pick<Account, 'id' | 'label'>[];
   onNewChat: () => void;
   /** Absent when the instructions cannot be opened here. */
@@ -73,6 +82,12 @@ export function ChatProjectHome({
     project: project.id,
     enabled: offered.search && chats.length > 0,
   });
+  // A continued project with no session at all (memory and history M17b).
+  const asksContinued =
+    offered.continue && homeNeedsContinuedRead(sessions, project.id, sessionsKnown);
+  const continued = useProjectContinued(project.id, asksContinued);
+  // The kept answer shows only while the project still has no session.
+  const continuedShown = asksContinued && continued.isSuccess && continued.data.continued !== null;
   // A new controller continues the shown text. Keyed on the controller only:
   // with the text it would search on every keystroke.
   useLayoutEffect(() => {
@@ -166,7 +181,10 @@ export function ChatProjectHome({
         )}
 
         {chats.length === 0 ? (
-          <p className="text-sm text-fg-muted">No chats yet. Start one with New chat.</p>
+          <>
+            <p className="text-sm text-fg-muted">No chats yet. Start one with New chat.</p>
+            {continuedShown && <EmptyContinuedChatLine variant="home" />}
+          </>
         ) : shown.length === 0 ? (
           <p className="text-sm text-fg-muted">No chat title matches.</p>
         ) : (
