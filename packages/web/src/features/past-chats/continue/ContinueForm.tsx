@@ -140,11 +140,9 @@ export function ContinueForm({
       )}
       {refusal && (
         <p data-continue-refusal={refusal.code} role="alert" className="text-xs text-danger">
-          {leftover ? (
-            <LineView line={refusalLeftover(name, root)} />
-          ) : (
-            refusalLine(refusal.code, refusalCtx)
-          )}
+          <LineView
+            line={leftover ? refusalLeftover(name, root) : refusalLine(refusal.code, refusalCtx)}
+          />
         </p>
       )}
       {view.lookFailed && (

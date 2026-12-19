@@ -241,6 +241,13 @@ describe('the form (5.2) and Continue (D11)', () => {
       answered,
     );
     expect(leftover).toContain('An earlier continue stopped part-way and left a folder for Plans');
+    const folder = form(
+      formView({ refusal: { code: 'chat_folder_exists', details: null } }),
+      answered,
+    );
+    expect(folder).toContain(
+      `A folder with this project's name exists in <span class="font-mono [overflow-wrap:anywhere]">${ROOT}</span>. Choose another name.`,
+    );
   });
 
   it('names the login state of a start refused as logged out', () => {
@@ -414,6 +421,18 @@ describe('the ended views (5.5)', () => {
     expect(failed).toContain('Other history work is running. Try again when it ends.');
     expect(failed).toContain('It left a folder for Plans in');
     expect(first(failed)).toBe(TEXT.continue_again);
+    const folder = outcome(
+      endedView(
+        ended({
+          state: 'failed',
+          step: 'removing',
+          error: { code: 'chat_folder_exists', status: 409 },
+        }),
+      ),
+    );
+    expect(folder).toContain(
+      `A folder with this project's name exists in <span class="font-mono [overflow-wrap:anywhere]">${ROOT}</span>. Choose another name.`,
+    );
     const cancelled = outcome(endedView(ended({ state: 'cancelled', step: 'removing' })));
     expect(cancelled).toContain(TEXT['cancelled.lead']);
     expect(cancelled).not.toContain('left a folder');

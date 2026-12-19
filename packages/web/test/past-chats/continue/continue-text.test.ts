@@ -40,6 +40,7 @@ import {
   roomFull,
   roomFullNoFigure,
   unknownLine,
+  type Line,
   type LineContext,
 } from '../../../src/features/past-chats/continue/continue-text';
 
@@ -52,7 +53,7 @@ const launchKeys = [...HISTORY_CONTINUE_LAUNCH_CODES, 'launch_failed'];
 /** Every line the dialog can say, with sample values. */
 function everyLine(): Array<[string, string]> {
   const lines: Array<[string, string]> = Object.entries(TEXT);
-  const add = (key: string, value: string) => lines.push([key, value]);
+  const add = (key: string, value: string | Line) => lines.push([key, lineText(value)]);
   for (const c of contexts) {
     for (const code of Object.keys(REFUSAL_LINES)) add(`refusal.${code}`, refusalLine(code, c));
     for (const code of Object.keys(END_LINES)) add(`end.${code}`, endLine(code, c));
@@ -123,12 +124,12 @@ describe('the closed lists', () => {
         const line = refusalLine(code, c);
         expect(line, code).not.toBe(REFUSAL_OTHER);
         expect(line, code).not.toBe(LAUNCH_OTHER);
-        expect(line.length, code).toBeGreaterThan(0);
+        expect(lineText(line).length, code).toBeGreaterThan(0);
       }
       for (const code of HISTORY_CONTINUE_END_CODES) {
         if (code !== 'continue_failed')
-          expect(endLine(code, c), code).not.toBe(endLine('continue_failed', c));
-        expect(endLine(code, c).length, code).toBeGreaterThan(0);
+          expect(endLine(code, c), code).not.toEqual(endLine('continue_failed', c));
+        expect(lineText(endLine(code, c)).length, code).toBeGreaterThan(0);
       }
       for (const code of launchKeys) expect(launchLine(code, c), code).not.toBe(LAUNCH_OTHER);
     }
@@ -150,7 +151,17 @@ describe('the closed lists', () => {
   it('reuses the refusal sentence for an end code of the same name', () => {
     for (const code of HISTORY_CONTINUE_END_CODES)
       if (Object.hasOwn(HISTORY_CONTINUE_REFUSALS, code))
-        expect(endLine(code, ctx), code).toBe(refusalLine(code, ctx));
+        expect(endLine(code, ctx), code).toEqual(refusalLine(code, ctx));
+  });
+
+  it('shows the chat projects folder of a folder refusal as a path', () => {
+    const line = [
+      "A folder with this project's name exists in ",
+      { path: '/chats' },
+      '. Choose another name.',
+    ];
+    expect(refusalLine('chat_folder_exists', ctx)).toEqual(line);
+    expect(endLine('chat_folder_exists', ctx)).toEqual(line);
   });
 
   it('names the login detail of a logged out account', () => {

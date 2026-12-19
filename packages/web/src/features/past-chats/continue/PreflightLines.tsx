@@ -106,7 +106,7 @@ export function PreflightLines({
     return (
       <div data-continue-lines="failed" className="flex flex-col items-start gap-1">
         <p id={LINE_IDS.failed} role="alert" className={cn(lineClass, 'text-danger')}>
-          {preflightFailure(state.error, ctx)}
+          <LineView line={preflightFailure(state.error, ctx)} />
         </p>
         {checkAgain}
       </div>

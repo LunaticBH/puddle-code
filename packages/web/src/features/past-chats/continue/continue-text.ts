@@ -211,14 +211,15 @@ export interface LineContext {
   login?: AccountLoginDetail;
 }
 
-type Sentence = (ctx: LineContext) => string;
+/** A sentence of a code. Most are plain text. A line that names a host path is a `Line`. */
+type Sentence = (ctx: LineContext) => string | Line;
 const fixed =
-  (text: string): Sentence =>
+  (text: string): ((ctx: LineContext) => string) =>
   () =>
     text;
 
 /** Sentences for `launch.code`, every entry of `HISTORY_CONTINUE_LAUNCH_CODES` and `launch_failed`. */
-export const LAUNCH_LINES: Readonly<Record<string, Sentence>> = Object.freeze({
+export const LAUNCH_LINES: Readonly<Record<string, (ctx: LineContext) => string>> = Object.freeze({
   account_logged_out: ({ label, login }) =>
     login === 'logged_out'
       ? `${label} is logged out. Log in from Settings, then check again.`
@@ -290,8 +291,11 @@ export const REFUSAL_LINES: Readonly<Record<string, Sentence>> = Object.freeze({
   continue_too_many_artifacts: fixed('This chat has more artifacts than a continue can copy.'),
   project_exists: fixed('A project with this name exists. Choose another name.'),
   repo_exists: fixed('A project folder was registered at this path before. Choose another name.'),
-  chat_folder_exists: ({ root }) =>
-    `A folder with this project's name exists in ${root}. Choose another name.`,
+  chat_folder_exists: ({ root }) => [
+    "A folder with this project's name exists in ",
+    { path: root },
+    '. Choose another name.',
+  ],
   invalid_parent: fixed('The chat projects folder is not usable. Check it in Settings.'),
   chat_folder_forbidden: fixed('The chat projects folder is not allowed. Check it in Settings.'),
   chat_folder_too_long: fixed('The folder path would be too long. Choose a shorter name.'),
@@ -314,7 +318,7 @@ export const REFUSAL_LINES: Readonly<Record<string, Sentence>> = Object.freeze({
 /** An enveloped refusal whose code is outside `HISTORY_CONTINUE_REFUSALS`. */
 export const REFUSAL_OTHER = 'The host could not answer this request.';
 
-export function refusalLine(code: string, ctx: LineContext): string {
+export function refusalLine(code: string, ctx: LineContext): string | Line {
   const sentence = Object.hasOwn(REFUSAL_LINES, code) ? REFUSAL_LINES[code] : undefined;
   return sentence ? sentence(ctx) : REFUSAL_OTHER;
 }
@@ -324,7 +328,7 @@ export function refusalLine(code: string, ctx: LineContext): string {
  * `preflight.lost` when nothing readable came back, `unknown_reply` when the
  * reply did not parse.
  */
-export function preflightFailure(error: unknown, ctx: LineContext): string {
+export function preflightFailure(error: unknown, ctx: LineContext): string | Line {
   if (error instanceof ApiError) {
     return error.code === 'unknown' ? TEXT['preflight.lost']! : refusalLine(error.code, ctx);
   }
@@ -358,7 +362,7 @@ export const END_LINES: Readonly<Record<string, Sentence>> = Object.freeze({
   continue_failed: fixed('Something went wrong while the chat was built.'),
 });
 
-export function endLine(code: string, ctx: LineContext): string {
+export function endLine(code: string, ctx: LineContext): string | Line {
   const sentence = Object.hasOwn(END_LINES, code) ? END_LINES[code] : undefined;
   return (sentence ?? END_LINES.continue_failed!)(ctx);
 }

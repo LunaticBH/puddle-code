@@ -102,7 +102,7 @@ export function ContinueOutcome({
     } else {
       lead = operation.state === 'failed' ? TEXT['failed.lead']! : TEXT['cancelled.lead']!;
       if (operation.state === 'failed' && operation.error) {
-        more.push(endLine(operation.error.code, context));
+        more.push(<LineView key="end" line={endLine(operation.error.code, context)} />);
       }
       if (operation.folder_left) {
         more.push(<LineView key="left" line={folderLeft(operation.name, context.root)} />);
