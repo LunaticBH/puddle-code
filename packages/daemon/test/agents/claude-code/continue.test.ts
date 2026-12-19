@@ -31,7 +31,19 @@ import {
   CONTINUE_SEED_FILE_BYTES,
   CONTINUE_SEED_FILES,
 } from '../../../src/history/continue/limits.js';
-import { hereText } from '../../../src/history/continue/lines.js';
+import {
+  continuesFrom,
+  continuesIn,
+  cutNote,
+  hereText,
+  messageHeading,
+  outlineEntry,
+  outlineRows,
+  partStartLines,
+  thinkingNote,
+  whenOf,
+  whoOf,
+} from '../../../src/history/continue/lines.js';
 import { CONTINUE_LINE_MARK } from '../../../src/history/continue/plan.js';
 import { checkContinueSeeds } from '../../../src/history/continue/seeds.js';
 import { CONTINUE_SOURCE_FILE } from '../../../src/history/continue/source.js';
@@ -315,6 +327,103 @@ describe('the guide', () => {
       expect(hereText(state as keyof typeof forms, null, 7).startsWith(entry), state).toBe(true);
       expect(text).toContain(`\`${entry}\``);
     }
+  });
+
+  // The guide quotes M15a's fixed lines. These check both ways: the guide
+  // holds the quoted form, and M15a's lines.ts still writes it.
+  it('quotes the part start lines M15a writes', () => {
+    const start = partStartLines(7);
+    expect(start[0]).toBe('<!-- puddle:part 7 -->');
+    expect(text).toContain(`\`${start[0]!.replace('7', 'N')}\``);
+    expect(text).toContain(`\`${start[1]!.replace('7', 'N')}\``);
+    expect(start[2]).toBe('');
+    expect(start[3]).toContain('This file holds part of the record');
+    expect(said).toContain('a blank line, and a sentence saying the file is a record');
+  });
+
+  it('quotes the message heading and its who and when words', () => {
+    expect(messageHeading(3, 9, 'human', undefined)).toBe(
+      '### Message 3 of 9: User, time not recorded',
+    );
+    expect(text).toContain('`### Message N of T: <who>, <when>`');
+    expect(whoOf('human')).toBe('User');
+    expect(whoOf('assistant')).toBe('Assistant');
+    expect(whoOf(undefined)).toBe('Unknown sender');
+    expect(whoOf('someone').startsWith('Sender ')).toBe(true);
+    expect(whenOf(undefined)).toBe('time not recorded');
+    expect(whenOf('2026-01-02T03:04:05Z')).toBe('2026-01-02 03:04 UTC');
+    for (const word of ['User', 'Assistant', 'Sender', 'Unknown sender', 'time not recorded']) {
+      expect(said, word).toContain(`"${word}"`);
+    }
+    expect(said).toContain('The time is in UTC');
+  });
+
+  it('quotes the note words M15a writes', () => {
+    const kinds = {
+      'tool-call': 'Tool call cut',
+      'tool-result': 'Tool result cut',
+      attachment: 'Attachment text cut',
+      unknown: 'Unrecognised block cut',
+    } as const;
+    for (const [kind, words] of Object.entries(kinds)) {
+      const note = cutNote(kind as keyof typeof kinds, 1, 2, 3);
+      expect(note.startsWith(`<!-- puddle:note ${words}: `), kind).toBe(true);
+      expect(note.endsWith(' -->'), kind).toBe(true);
+      expect(note, kind).toContain('history/transcript.md, message 3');
+      expect(said, kind).toContain(`"${words}"`);
+    }
+    expect(thinkingNote(5, 3).startsWith('<!-- puddle:note Thinking left out')).toBe(true);
+    expect(said).toContain('"Thinking left out"');
+    expect(continuesIn(4, 5)).toBe('<!-- puddle:note Message 4 continues in part 5. -->');
+    expect(continuesFrom(4, 3)).toBe('<!-- puddle:note Message 4 continues from part 3. -->');
+    expect(said).toContain('"Message N continues in part Q"');
+    expect(said).toContain('"Message N continues from part P"');
+    expect(text).toContain('`<!-- puddle:note ... -->`');
+  });
+
+  it("matches M15a's outline entries to the form the guide quotes", () => {
+    const quoted =
+      /`(- N\. <who>, <when>\. Part P\. Artifacts: <rows>\. "<start of the message>")`/.exec(text);
+    expect(quoted).not.toBeNull();
+    const body = quoted![1]!
+      .replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+      .replace(/\bN\b|\bP\b/g, '[1-9][0-9]*')
+      .replace('<start of the message>', '.*')
+      .replace(/<(who|when|rows)>/g, '.+');
+    const pattern = new RegExp(`^${body}$`);
+    const entry = (rows: string, first = 2, last = 2) =>
+      outlineEntry({ m: 4, sender: 'human', time: undefined, first, last, rows, text: 'hi' });
+    expect(entry(outlineRows([1, 2], 0))).toBe(
+      '- 4. User, time not recorded. Part 2. Artifacts: 1, 2. "hi"',
+    );
+    expect(entry(outlineRows([1, 2], 0))).toMatch(pattern);
+    expect(entry(outlineRows(null, 0))).toMatch(pattern);
+    expect(outlineRows(null, 0)).toBe('not listed');
+    expect(said).toContain('"not listed"');
+    expect(entry('1', 2, 3)).toContain('Parts 2-3.');
+    expect(text).toContain('`Parts P-Q`');
+  });
+
+  // The guide does not yet explain these three forms (roadmap Deviation
+  // 2026-12-19). The texts are final for M15b. The next re-pin of the guide
+  // must explain them and change this case.
+  it('does not yet explain the outline forms none, and <k> more, and (no text)', () => {
+    expect(outlineRows([], 0)).toBe('none');
+    expect(outlineRows([1, 2], 5)).toBe('1, 2 and 5 more');
+    expect(
+      outlineEntry({
+        m: 1,
+        sender: 'human',
+        time: undefined,
+        first: 1,
+        last: 1,
+        rows: 'none',
+        text: null,
+      }),
+    ).toBe('- 1. User, time not recorded. Part 1. Artifacts: none. (no text)');
+    expect(said).not.toContain('"none"');
+    expect(said).not.toContain('more"');
+    expect(said).not.toContain('(no text)');
   });
 
   it('says nothing it must not', () => {

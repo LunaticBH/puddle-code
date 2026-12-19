@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -56,7 +56,11 @@ describe("Claude's continue seed in a real build", () => {
     expect((await readContinueSource(folder)).state).toBe('whole');
   });
 
-  it('is refused before any write without the .claude folder', async () => {
+  // The refusal comes at the settings seed, part 2, after M15a's builder has
+  // made its folders and written the guide, part 1. A refused build is not
+  // empty: M16a must make `.claude/` before the build, and M16c removes a
+  // failed build's folder (roadmap Deviation 2026-12-19).
+  it('is refused at the settings seed without the .claude folder, after the guide is written', async () => {
     const folder = fresh();
     const error = await build(
       world,
@@ -71,5 +75,13 @@ describe("Claude's continue seed in a real build", () => {
     expect(error).toBeInstanceOf(HistoryError);
     expect((error as HistoryError).code).toBe('history_continue_seed_invalid');
     expect((error as HistoryError).details).toEqual({ part: 2, reason: 'seed_parent' });
+    const listed = (path: string) => readdirSync(join(folder, path)).sort();
+    expect(listed('.')).toEqual(['artifacts', 'history']);
+    expect(listed('history')).toEqual(['CONTINUE.md', 'parts']);
+    expect(listed('history/parts')).toEqual([]);
+    expect(listed('artifacts')).toEqual([]);
+    expect(readFileSync(join(folder, 'history/CONTINUE.md'), 'utf8')).toBe(CLAUDE_CONTINUE_GUIDE);
+    expect(existsSync(join(folder, '.claude'))).toBe(false);
+    expect((await readContinueSource(folder)).state).toBe('part-way');
   });
 });
