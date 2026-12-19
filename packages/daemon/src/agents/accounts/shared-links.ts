@@ -25,7 +25,7 @@ export interface LinkedFolder {
   category: SharedConfigCategory;
   /** The folder's name in both the shared folder and the account. */
   folder: string;
-  /** Names the agent itself writes inside the folder. Never listed, linked or touched. */
+  /** Names the agent or Puddle itself writes inside the folder. Never listed, linked or touched. */
   reserved?: readonly string[];
 }
 

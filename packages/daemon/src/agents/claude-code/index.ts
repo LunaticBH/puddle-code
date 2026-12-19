@@ -30,6 +30,7 @@ import { claudeConversationShare } from './share.js';
 import { carryClaudeAccountState } from './carry.js';
 import { claudeFolderTrust } from './folder-trust.js';
 import { claudeSharedConfig } from './shared-config.js';
+import { reconcileClaudeHistorySkill } from './history-skill.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
@@ -362,6 +363,12 @@ export const claudeCode: AgentAdapter = {
   // The folder trust question; the record's shape is unverified (folder-trust.ts).
   folderTrust: claudeFolderTrust,
   sharedConfig: claudeSharedConfig,
+  // The past-chat search skill (SPEC §5, "History skill"): declaring it makes
+  // interactive Claude runtimes eligible for a history grant (M12a), and the
+  // hook keeps Puddle's copy in each Puddle-owned account (M14a).
+  declaresHistorySkill: true,
+  reconcileHistorySkill: (account, enabled, context) =>
+    reconcileClaudeHistorySkill(account.config_dir, enabled, context),
 
   conversationDiscovery: {
     watchRoots: (account) => [

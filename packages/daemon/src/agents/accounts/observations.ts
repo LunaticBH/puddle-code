@@ -22,6 +22,7 @@ import {
   type LoginClock,
 } from './login-watch.js';
 import { applyRetentionFloor } from './retention.js';
+import type { HistorySkillInstaller } from './history-skill-installer.js';
 import type { ProfileSharedConfig } from './shared-config.js';
 
 /** Settings' re-check runs at most this often per account (K21). */
@@ -77,6 +78,8 @@ export class AccountObservations {
       fingerprint?: (paths: readonly string[]) => Promise<string>;
       /** The host platform; `process.platform` unless a test injects one. */
       platform?: NodeJS.Platform;
+      /** Puddle's history skill copy (M14a), brought up to date at startup only. */
+      historySkill?: Pick<HistorySkillInstaller, 'account'>;
     },
   ) {
     this.clock = deps.clock ?? systemLoginClock;
@@ -314,6 +317,10 @@ export class AccountObservations {
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`account ${id}: shared config not applied: ${reason}`);
           }
+          // Puddle's history skill copy (SPEC §5, "History skill"). Its own lock
+          // is another key, and nothing waits for this one while holding it.
+          // Never throws.
+          await this.deps.historySkill?.account(account);
           // Per-launch files of sessions that will not launch on this account
           // again: deleted, archived or migrated away. A resume rewrites its file.
           try {

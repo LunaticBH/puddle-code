@@ -22,6 +22,7 @@ import type { Account } from '@puddle/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileSharedConfig } from '../../../src/agents/accounts/shared-config.js';
 import { LEDGER_FILE } from '../../../src/agents/accounts/shared-files.js';
+import { reconcileClaudeHistorySkill } from '../../../src/agents/claude-code/history-skill.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { claudeProjectKey } from '../../../src/agents/claude-code/launch-settings.js';
 import { CLAUDE_STANDING_RULES } from '../../../src/agents/claude-code/shared/standing-rules.js';
@@ -34,6 +35,7 @@ import { KeyedMutex } from '../../../src/git/mutex.js';
 import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 import { initRepo } from '../../helpers/git-fixtures.js';
+import { treeSnapshot } from '../../helpers/history-skill-io.js';
 
 /**
  * Shared profile config (SPEC §5): one CLAUDE.md for every Claude account of a
@@ -1017,5 +1019,28 @@ describe('per-launch memory settings', () => {
     await expect(
       manager.collectLaunchSettings({ ...work, config_dir: outside }, () => false),
     ).rejects.toThrow(/outside the Puddle profiles directory/);
+  });
+});
+
+describe("Puddle's history skill copy (M14a)", () => {
+  it('stays byte-identical, with its ledger, while shared config is turned on, applied, off and on', async () => {
+    const work = account('work');
+    expect((await reconcileClaudeHistorySkill(work.config_dir, true)).state).toBe('installed');
+    const copyDir = join(work.config_dir, 'skills', 'puddle-history');
+    const skillLedger = join(work.config_dir, 'puddle-skills.json');
+    const snap = () => ({ copy: treeSnapshot(copyDir), ledger: readFileSync(skillLedger, 'utf8') });
+    const before = snap();
+    turnOn();
+    await manager.enable(profileId);
+    mkdirSync(join(sharedDir(), 'skills', 'review'), { recursive: true });
+    await manager.applyAccount(work);
+    profiles.patchSettings(profileId, { sharedAgentConfig: false });
+    await manager.applyAccount(work);
+    turnOn();
+    await manager.enable(profileId);
+    const report = await manager.applyAccount(work);
+    expect(snap()).toEqual(before);
+    expect(lstatSync(copyDir).isSymbolicLink()).toBe(false);
+    expect((report?.items ?? []).map((item) => item.name)).not.toContain('skills/puddle-history');
   });
 });

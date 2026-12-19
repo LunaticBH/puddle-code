@@ -351,6 +351,60 @@ describe('pre-launch apply', () => {
   });
 });
 
+describe('the history skill before a launch (M14a)', () => {
+  /** A pre-launch step whose history skill call is recorded in the same step list. */
+  function withSkill(options: { shared?: boolean; floor?: () => void } = {}) {
+    const { f, steps, account } = setup(options.floor ? { floor: options.floor } : {});
+    const order = steps as unknown as unknown[][];
+    const account_ = vi.fn(async (target: { id: number }, opts?: { beforeLaunch?: boolean }) => {
+      order.push(['skill', target.id, opts]);
+    });
+    const preLaunch = new AccountPreLaunch({
+      paths: f.paths,
+      profiles: f.stores.profiles,
+      sessions: f.stores.sessions,
+      ...(options.shared === false ? {} : { sharedConfig: f.sharedConfig }),
+      historySkill: { account: account_ },
+    });
+    return { f, order, account, account_, preLaunch };
+  }
+
+  it('runs once with beforeLaunch, after the floor and before the shared config apply', async () => {
+    const { f, order, account, account_, preLaunch } = withSkill();
+    await preLaunch.prepare('session', account, f.adapters.get('fake'));
+    expect(account_).toHaveBeenCalledExactlyOnceWith(account, { beforeLaunch: true });
+    expect(order).toEqual([
+      ['floor', account.config_dir, 4000],
+      ['skill', account.id, { beforeLaunch: true }],
+      ['apply', account.config_dir, true],
+    ]);
+  });
+
+  it('still runs on a host with no shared config', async () => {
+    const { f, order, account, account_, preLaunch } = withSkill({ shared: false });
+    expect(await preLaunch.prepare('session', account, f.adapters.get('fake'))).toEqual({
+      sharedConfigError: null,
+    });
+    expect(account_).toHaveBeenCalledExactlyOnceWith(account, { beforeLaunch: true });
+    expect(order).toEqual([
+      ['floor', account.config_dir, 4000],
+      ['skill', account.id, { beforeLaunch: true }],
+    ]);
+  });
+
+  it('runs nothing when the floor refuses the launch', async () => {
+    const { f, account, account_, preLaunch } = withSkill({
+      floor: () => {
+        throw new Error('settings.json: corrupt');
+      },
+    });
+    await expect(
+      preLaunch.prepare('session', account, f.adapters.get('fake')),
+    ).rejects.toMatchObject({ status: 409, code: 'retention_unconfirmed' });
+    expect(account_).not.toHaveBeenCalled();
+  });
+});
+
 describe('pre-launch apply with the Claude adapter', () => {
   /** A Claude account in the fixture's profile, with the real shared config manager. */
   function claude() {

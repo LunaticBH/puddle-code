@@ -1,6 +1,7 @@
 import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import { applyRetentionFloor } from '../agents/accounts/retention.js';
+import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
 import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
 import type { RuntimeStore } from '../db/stores/runtimes.js';
@@ -15,6 +16,8 @@ export interface AccountPreLaunchDeps {
   sessions: Pick<SessionStore, 'listByStatus'>;
   runtimes?: Pick<RuntimeStore, 'live'>;
   sharedConfig?: Pick<ProfileSharedConfig, 'applyAccount' | 'prepareLaunch'>;
+  /** Puddle's history skill copy (M14a). Absent in tests that do not need it. */
+  historySkill?: Pick<HistorySkillInstaller, 'account'>;
 }
 
 /** What the pre-launch step left for the caller to report. */
@@ -33,7 +36,9 @@ export interface PreLaunchOutcome {
  * cannot be confirmed on disk refuses the launch with 409
  * `retention_unconfirmed`, because the first agent run would start the
  * agent's own transcript sweep with whatever value the account holds. Then it
- * applies the profile's shared config. That failure never blocks the launch:
+ * brings Puddle's history skill copy up to date (SPEC §5, "History skill"):
+ * one small ledger read on the common path, each rename tried once with no
+ * pause, and never a refusal. Then it applies the profile's shared config. That failure never blocks the launch:
  * it is logged by account and returned for the caller to raise as a notice.
  * Last, given the directory the agent starts in, it lets the adapter write
  * the session's per-launch files (Claude's per-repository memory settings),
@@ -62,6 +67,8 @@ export class AccountPreLaunch {
         `Puddle could not confirm the transcript retention floor in the settings of account '${account.label}', so the session did not start. The daemon log names the file.`,
       );
     }
+    // Never throws. A busy copy is left due for a later run (contract T23).
+    await this.deps.historySkill?.account(account, { beforeLaunch: true });
     const sharedConfig = this.deps.sharedConfig;
     if (!sharedConfig) return { sharedConfigError: null };
     let sharedConfigError: string | null = null;

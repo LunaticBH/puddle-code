@@ -19,6 +19,7 @@ import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js
 import { collectLaunchSettings, writeClaudeLaunchSettings } from './launch-settings.js';
 import { claudeMcpOverlay } from './shared-mcp.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
+import { HISTORY_SKILL_NAME } from './skills/puddle-history-assets.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
 /**
@@ -76,7 +77,17 @@ const MANAGED_FOLDERS = [
   { category: 'output_styles', folder: 'output-styles' },
 ] as const;
 
-const SKILLS: LinkedFolder = { category: 'skills', folder: 'skills', reserved: ['synced'] };
+/**
+ * Claude's linked skills folder. `synced` is Claude's own. `puddle-history` is
+ * Puddle's history skill copy, kept under its own ledger (SPEC §5, "History
+ * skill"), so shared config never lists, links, reports or removes it.
+ */
+export const CLAUDE_SKILLS_FOLDER: LinkedFolder = {
+  category: 'skills',
+  folder: 'skills',
+  reserved: ['synced', HISTORY_SKILL_NAME],
+};
+const SKILLS = CLAUDE_SKILLS_FOLDER;
 
 /** The folders the owner fills in the shared folder. */
 const SHARED_FOLDERS = [...MANAGED_FOLDERS.map((f) => f.folder), SKILLS.folder];

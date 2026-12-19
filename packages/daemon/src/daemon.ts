@@ -15,6 +15,7 @@ import type { AgentAdapter } from './agents/adapter.js';
 import { LoginAnswers } from './agents/accounts/login-answers.js';
 import { AccountObservations } from './agents/accounts/observations.js';
 import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
+import { HistorySkillInstaller } from './agents/accounts/history-skill-installer.js';
 import { loginChanged } from './agents/accounts/usage-reads.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
@@ -471,6 +472,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       mutex: new KeyedMutex(),
       isAccountIdle: (accountId) => !accountHasLiveSession({ sessions, runtimes }, accountId),
     });
+    // Puddle's history skill copy in each account (SPEC §5, "History skill"):
+    // creation, boot reconcile, pre-launch and a changed setting only.
+    const historySkill = new HistorySkillInstaller({
+      accounts,
+      adapters,
+      profiles,
+      paths,
+      sharedConfig,
+      mutex: new KeyedMutex(),
+    });
     // One login answer per account (D4), shared by parity, the connectors
     // check and the guard before a launch, and cleared where its doc says.
     const loginAnswers = new LoginAnswers();
@@ -481,6 +492,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       profiles,
       paths,
       sharedConfig,
+      historySkill,
       sessions,
       ptys,
       background: upkeep,
@@ -549,7 +561,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       logs,
       onboarding,
       share,
-      preLaunch: new AccountPreLaunch({ paths, profiles, sessions, runtimes, sharedConfig }),
+      preLaunch: new AccountPreLaunch({
+        paths,
+        profiles,
+        sessions,
+        runtimes,
+        sharedConfig,
+        historySkill,
+      }),
       accountPaths: paths,
       loginAnswers,
       // A switch by hand reads the conversation's last turn (SPEC §5). The
@@ -944,6 +963,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       admission,
       api: {
         historyGrants,
+        historySkill,
         historyImports,
         historyArchive,
         historyIndex,

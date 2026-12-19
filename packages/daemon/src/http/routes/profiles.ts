@@ -34,6 +34,7 @@ import type { ProfileStateStore } from '../../db/stores/profile-states.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RemovalStore } from '../../db/stores/removals.js';
 import type { PuddlePaths } from '../../paths.js';
+import type { HistorySkillInstaller } from '../../agents/accounts/history-skill-installer.js';
 import type { HistoryGrants } from '../../security/history-grants.js';
 import { templateRefusal } from '../../sessions/migration/windows-continue.js';
 import { isStorageFull } from '../../storage/errors.js';
@@ -103,6 +104,11 @@ export function profileRoutes(deps: {
    * re-checks the profile's grants before the reply.
    */
   historyGrants?: Pick<HistoryGrants, 'settingChanged'>;
+  /**
+   * Puddle's history skill copies (M14a): a changed `historySkill` installs
+   * or removes them in every account of the profile, after the grants.
+   */
+  historySkill?: Pick<HistorySkillInstaller, 'profileChanged'>;
   /** The folder steps of a deletion (`profile-folder.ts`). Tests inject them. */
   folderOps?: FolderOps;
   /** The host's platform, `process.platform` by default. */
@@ -465,10 +471,13 @@ export function profileRoutes(deps: {
         }
         const wasOpen = previous.allowSkipPermissions === true;
         const settings = deps.profiles.patchSettings(id, patch);
-        // Before every other changed-value action: turned off, the profile's tokens
-        // are dead and their route files gone before anything else runs (M12a).
-        if (previous.historySkill !== settings.historySkill)
+        // The history skill setting (SPEC §5): tokens and route files first (M12a), then the copies,
+        // so with the setting off no token outlives its skill. Only a changed value: Settings sync
+        // resends unchanged keys with every patch. Before every other changed-value action.
+        if (previous.historySkill !== settings.historySkill) {
           await deps.historyGrants?.settingChanged(id, settings.historySkill);
+          await deps.historySkill?.profileChanged(id);
+        }
         // A changed retention floor protects the shared store now, not at the next boot.
         if (settings.transcriptRetentionDays !== previous.transcriptRetentionDays) {
           for (const account of deps.accounts.list(id)) {

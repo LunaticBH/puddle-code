@@ -1,5 +1,6 @@
 packages/daemon/test/agents/accounts/account-checks.test.ts
 packages/daemon/test/agents/accounts/carry-files.test.ts
+packages/daemon/test/agents/accounts/history-skill-installer.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
 packages/daemon/test/agents/accounts/login-folder.test.ts
 packages/daemon/test/agents/accounts/login-outcome.test.ts
@@ -26,6 +27,7 @@ packages/daemon/test/agents/claude-code/folder-trust.test.ts
 packages/daemon/test/agents/claude-code/history-search-script.test.ts
 packages/daemon/test/agents/claude-code/history-search-shells.test.ts
 packages/daemon/test/agents/claude-code/history-skill-assets.test.ts
+packages/daemon/test/agents/claude-code/history-skill-install.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/shell-wrapper.test.ts

@@ -15,6 +15,7 @@ import {
 import type { LoginAnswers } from '../../agents/accounts/login-answers.js';
 import { prepareLoginFolder } from '../../agents/accounts/login-folder.js';
 import { trustedLoginAnswer } from '../../agents/accounts/login-outcome.js';
+import type { HistorySkillInstaller } from '../../agents/accounts/history-skill-installer.js';
 import type { AccountObservations } from '../../agents/accounts/observations.js';
 import { ForeignPathError } from '../../agents/accounts/owned-dir.js';
 import { applyRetentionFloor } from '../../agents/accounts/retention.js';
@@ -69,6 +70,11 @@ export interface AccountRouteDeps {
    * the stored flags.
    */
   logins?: Pick<AccountObservations, 'opened' | 'closeLogin' | 'forget' | 'verify'>;
+  /**
+   * Puddle's history skill copy (M14a): installed for a new or imported
+   * account, and settled before a deleted account's folder is removed.
+   */
+  historySkill?: Pick<HistorySkillInstaller, 'account' | 'settled'>;
 }
 
 /**
@@ -311,6 +317,9 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       // The profile's shared config, when it is on (SPEC §5). Best-effort for
       // the same reason: a failure is logged and the next boot applies it.
       await deps.sharedConfig.applyAccountLogged(account);
+      // Puddle's history skill copy (SPEC §5, "History skill"). Never throws:
+      // a failure is logged and the account stays created.
+      await deps.historySkill?.account(account);
       deps.catalogue.reconcileWatchers();
       for (const project of deps.projects.list(account.profile_id)) {
         if (!project.archived) deps.catalogue.refreshProject(project.id);
@@ -363,6 +372,9 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       deps.logins?.forget(id);
       deps.ptys.killAll(`login-${id}`); // an in-flight login PTY dies with the account
       deps.ptys.forget(`login-${id}`); // …and the stream is retired: no size to keep
+      // No history skill run holds a file in the folder while it is removed.
+      // The row is gone, so a run waiting behind this one returns at its row check.
+      await deps.historySkill?.settled(id);
       // A Windows directory still held after the retries is logged and left:
       // the account is gone, and creating its label again removes it then.
       const removal = removeDirWithin(deps.paths.profilesDir, removed.config_dir);

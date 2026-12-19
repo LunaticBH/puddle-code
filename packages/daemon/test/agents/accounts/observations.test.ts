@@ -33,6 +33,8 @@ function fixture(
     keyring?: boolean;
     /** The host the observations decide by; the real one by default. */
     platform?: NodeJS.Platform;
+    /** Stands in for HistorySkillInstaller.account (M14a). */
+    skill?: (account: Account, options?: { beforeLaunch?: boolean }) => Promise<void>;
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-observations-'));
@@ -97,6 +99,7 @@ function fixture(
     loginRenewed: renewed,
     loginAnswers: answers,
     ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.skill ? { historySkill: { account: options.skill } } : {}),
   });
   return {
     account,
@@ -501,6 +504,60 @@ describe('account authentication observations', () => {
       f.observer.refresh();
       await f.close();
       expect(order).toEqual(['reconcile', 'floor', 'shared 1', 'check']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('brings the history skill up to date at startup, after shared config, inside the account check', async () => {
+    const order: string[] = [];
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => (open = resolve));
+    const skill = vi.fn(async (account: Account, options?: { beforeLaunch?: boolean }) => {
+      order.push(`skill ${account.id} ${JSON.stringify(options ?? null)}`);
+      await held;
+    });
+    const f = fixture({
+      owned: true,
+      shared: async () => {
+        order.push('shared');
+        return null;
+      },
+      collect: async () => {
+        order.push('collect');
+        return 0;
+      },
+      skill,
+    });
+    f.check.mockImplementation(async () => {
+      order.push('check');
+      return true;
+    });
+    try {
+      f.observer.refresh();
+      await vi.waitFor(() => expect(skill).toHaveBeenCalledOnce());
+      // A login ending waits on the same account check, so it cannot run yet.
+      f.exit();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(order).toEqual(['shared', 'skill 1 null']);
+      open();
+      await f.close();
+      expect(order.slice(0, 4)).toEqual(['shared', 'skill 1 null', 'collect', 'check']);
+      expect(skill).toHaveBeenCalledExactlyOnceWith(f.account);
+    } finally {
+      open();
+      await f.close();
+    }
+  });
+
+  it('leaves the history skill to startup: a verify check does not run it', async () => {
+    const skill = vi.fn(async () => {});
+    const f = fixture({ owned: true, skill });
+    try {
+      expect(f.observer.verify('fixture')).toBe(1);
+      await f.close();
+      expect(f.check).toHaveBeenCalled();
+      expect(skill).not.toHaveBeenCalled();
     } finally {
       await f.close();
     }

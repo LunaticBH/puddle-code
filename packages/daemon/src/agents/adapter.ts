@@ -578,6 +578,52 @@ export type LoginVerdict = 'signed_in' | 'refused' | 'pending';
 /** Why a conversation cannot resume, from `AgentAdapter.unstartedConversation` (K22). */
 export type UnstartedConversation = 'empty' | 'absent';
 
+/**
+ * The states of one account's history skill copy (SPEC §5, "History skill").
+ * An apply run returns one for the daemon log and tests. An inspection
+ * returns the one the owner's report shows (M14b puts these on the wire).
+ */
+export const HISTORY_SKILL_STATES = [
+  'installed',
+  'off',
+  'install_due',
+  'removal_due',
+  'edited',
+  'owner_skill',
+  'link_refused',
+  'blocked',
+  'ledger_unreadable',
+  'foreign',
+  'failed',
+] as const;
+export type HistorySkillState = (typeof HISTORY_SKILL_STATES)[number];
+/** Whether the profile's shared folder also holds a skill of that name. */
+export type HistorySkillSharedCheck = 'off' | 'clear' | 'conflict' | 'failed';
+
+export interface HistorySkillContext {
+  /** True: read only. No write, no recovery, no rename. The report (S16). */
+  readonly inspect: boolean;
+  /**
+   * The agent's shared config folder while the profile's sharedAgentConfig
+   * is on, for the shared check. Null otherwise, and always null when
+   * inspect is false.
+   */
+  readonly sharedDir: string | null;
+  /**
+   * True only for the run just before a launch: every rename is tried once,
+   * with no pause (contract T23). Always false when inspect is true.
+   */
+  readonly beforeLaunch: boolean;
+}
+
+export interface HistorySkillOutcome {
+  readonly state: HistorySkillState;
+  /** 'off' unless inspect is true and sharedDir is set. */
+  readonly shared: HistorySkillSharedCheck;
+  /** For the daemon log only, when state is 'failed'. Never sent to a client. Names a path at most. */
+  readonly logDetail: string | null;
+}
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -697,7 +743,18 @@ export interface AgentAdapter {
    * this can make a runtime eligible for a history grant (SPEC §2).
    */
   declaresHistorySkill?: true;
-  // M14a adds reconcileHistorySkill?(account, enabled, context?). Do not use this name for anything else.
+  /**
+   * Installs, updates or removes the agent's history skill copy in the
+   * account's Puddle-owned config folder, or with context.inspect only reads
+   * it (SPEC §5, "History skill"). The core calls it only after
+   * assertPuddleOwnedConfigDir, under the account's history-skill lock, with
+   * the profile's historySkill value. Never called for an adapter without it.
+   */
+  reconcileHistorySkill?(
+    account: Account,
+    enabled: boolean,
+    context?: HistorySkillContext,
+  ): Promise<HistorySkillOutcome>;
   /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with

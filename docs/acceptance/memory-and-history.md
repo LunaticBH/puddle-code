@@ -28,7 +28,8 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M12a the `historySkill` setting, the grant store and the route file | built: application 28.82. A token opens nothing until M12b. No real adapter declares the skill yet | unit, fixture daemon and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/daemon/src/history/route-file.ts`, `packages/daemon/src/security/history-grants.ts`, `packages/daemon/src/security/history-token.ts`, `packages/daemon/src/db/stores/runtimes.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
 | M12b the agent history routes | not built | | |
 | M13 the puddle-history skill | not built | | |
-| M14 installing the skill | not built | | |
+| M14a installing the skill | built, no wire change (application 28.83 still). Claude Code declares the skill. Unverified with a real Claude (H6) | unit, fault-injection, crash and route tests on fake accounts, see M14a | `packages/daemon/src/agents/accounts/history-skill-installer.ts`, `packages/daemon/src/agents/claude-code/history-skill.ts` |
+| M14b the skill report route and settings line | not built | | |
 | M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
 | M16 continue route and session start | not built | | |
 | M17 continue UI | not built | | |
@@ -1497,6 +1498,59 @@ Not verified (fact H6 stays open, S18):
 - Whether non-ASCII excerpts arrive intact through the PowerShell tool on a console with an OEM code page.
 - Whether non-ASCII search words reach the script intact through either tool on native Windows. Git Bash and `powershell.exe` started by a test pass them, but how Claude Code hands a command to its tool is not known.
 - A real Claude running the script. No real `claude`, signed-in account or real config folder was used.
+
+### M14a (2026-12-19)
+
+M14a installs the puddle-history skill into Claude Code accounts and makes Claude's adapter declare it, so from this package interactive Claude runtimes the owner starts from Puddle receive M12a's history grant while the profile's `historySkill` is on. No wire shape, application protocol (it stays 28.83), migration, runtime protocol, environment variable, route or dependency changes. The report route, its wire shapes and any UI are M14b.
+
+What landed:
+
+- `packages/daemon/src/agents/accounts/history-skill-installer.ts`: `HistorySkillInstaller` (`account(account, { beforeLaunch? })`, `profileChanged(profileId)`, `inspectProfile(profileId, { limit? })`, `settled(accountId)`, `endProfile(profileId)` returning its release), `HistorySkillInstallerDeps`, `HistorySkillProfileInspection` and `HistorySkillEndingError`. One `KeyedMutex` key per account, `history-skill:<id>`. Its log line is `account <id>: history skill not updated: <detail>`, only for a `failed` outcome or a thrown hook.
+- `packages/daemon/src/agents/claude-code/history-skill.ts`: `reconcileClaudeHistorySkill(configDir, enabled, context?, io?)`, which never rejects, over `history-skill/io.ts` (`HistorySkillIo`, `nodeHistorySkillIo`), `history-skill/ledger.ts` (the ledger's schemas and its read and write), `history-skill/copy.ts` (the layout, the full check, the staging copy and `renameFolder`), `history-skill/run.ts` (the run's shared state) and `history-skill/recover.ts` (the recovery table).
+- `agents/adapter.ts`: `HISTORY_SKILL_STATES`, `HistorySkillState`, `HistorySkillSharedCheck`, `HistorySkillContext`, `HistorySkillOutcome` and the optional hook `reconcileHistorySkill(account, enabled, context?)`. Claude's adapter sets `declaresHistorySkill: true` and the hook.
+- Shared config reserves `puddle-history` beside `synced` (`CLAUDE_SKILLS_FOLDER` in `claude-code/shared-config.ts`).
+- The seams: account creation and import, each account's startup reconcile, the pre-launch step (`beforeLaunch: true`), a settings PATCH that changes `historySkill` (after the grants, before the reply), account deletion (waits on `settled`) and profile deletion (`endProfile` after the grants', released just before them).
+- `packages/daemon/test/helpers/history-skill-io.ts`: `recordingIo`, a counting, fault-injecting and crashing `HistorySkillIo`, and `treeSnapshot` and `treeContents`.
+
+The common path before a launch (setting on, ledger current) makes exactly eight calls: `lstat`, `open`, `stat`, two reads and `close` of the ledger, then `lstat` of `skills/` and of the copy. It writes and hashes nothing. The test asserts the list exactly, and the three-call and two-call lists for the setting off with no ledger. Measured over 200 runs on the real file system: Windows 11 x64, median 1.327 ms and 95th percentile 2.589 ms (an earlier run gave 1.600 ms and 3.577 ms).
+
+Crash coverage: for install, update and removal, a crash before each mutating call in turn, from the first to the last the clean swap makes, then one plain run. Each ends in the clean run's final tree, and a planted `puddle-skills-staging/owner-note.txt` survives every case. The states that hold a changed set-aside copy are covered by the recovery table's cases built by hand, not by the generated crash points.
+
+Known limits:
+
+- A launch tries each rename once with no pause (T23). A busy Windows copy stays as it was and is `install_due` or `removal_due` until a later boot, PATCH or launch swaps it.
+- An update or removal whose set-aside copy the owner changed while another copy took the name (T24) stays `failed`, keeps both copies and is logged at each run until the owner removes one. Inspection reports it as `install_due` or `removal_due`.
+- A launch may wait while `inspectProfile` holds the account's lock to hash up to 4 MiB.
+- An unreadable ledger (a newer version included) blocks every write until the owner repairs or removes it. A removed ledger leaves Puddle's copy as the owner's own (`owner_skill`), never updated or removed again.
+- On Linux a `Puddle-History` folder is another folder, and the copy is installed beside it.
+- On POSIX a rename onto an empty folder the owner made just after the check would replace that empty folder. Nothing with content can be replaced.
+- An owner's edit of a current copy is not noticed at a launch, only before an update or removal and by inspection.
+
+Tests, and how each failed first:
+
+- `test/agents/claude-code/history-skill-install.test.ts`, 80 tests. With `history-skill.ts` moved aside the file failed to load ("Cannot find module"). With the module back, three failed: the declaration was undefined until Claude's adapter set it, and two busy-install cases whose expected tree lacked the `skills/` folder an install makes (fixed in the test). The shipped-files bounds case is a guard of M13's module.
+- `test/agents/accounts/history-skill-installer.test.ts`, 16 tests. Failed to load before the core existed.
+- `shared-links.test.ts`: the three new cases failed first, reporting `puddle-history` as `extra` or linking it as `in_sync`.
+- `shared-config.test.ts`: the new case is a guard. Shared config never removed a real folder, so it passed before the reservation too.
+- `parity-routes.test.ts`: the new case runs on POSIX only (the file uses a `/bin/sh` shim).
+- `pre-launch.test.ts`: two of the three new cases failed first (the installer was not called). The floor refusal case is a guard.
+- `observations.test.ts`: the startup case failed first (not called). The verify case is a guard.
+- `accounts-routes.test.ts`: both new cases failed first (not called, and `settled` not awaited).
+- `profile-settings-routes.test.ts`: the new case and the changed order case failed first (`profileChanged` not called).
+- `profile-delete-history.test.ts`: the three new cases failed first.
+
+The two new files joined `packages/daemon/test/windows-gate.txt` (now 533 entries).
+
+Gates on Windows 11 x64: `pnpm typecheck` and `pnpm lint` (gate lists daemon 533, cli 75, connector 12, cli e2e 4) pass. The two new files and every changed test file: 8 files, 246 tests pass and 5 skip. Every file under `test/agents/claude-code`: 492 pass, 10 skip and 3 fail, the three `usage-refresh.test.ts` cases M13 also saw. Every file under `test/agents/accounts` with `claude-parity.test.ts`: 330 pass, 3 skip and 8 fail: six `claude-parity.test.ts` cases (a `/bin/sh` shim), `json-file.test.ts` "creates a missing file with private permissions" and `shared-config.test.ts` "keeps the shared skill and its files when the account is deleted", which M13 also saw. None of those files is in the Windows gate list. The 40 gated files that import a changed module: 609 pass and 1 skips.
+
+Not verified:
+
+- Fact H6 stays open: whether Claude Code lists the installed skill, runs its command without a permission question, and which shell runs it on Windows.
+- Whether a running Claude lists a skill added during its session.
+- No real `claude`, signed-in account or real config folder was used. Every account was a fake folder in a temporary home.
+- A Windows rename held busy by a real open file. Busy renames were injected (`EPERM`) only.
+- The Linux case-variant folder ran only on Linux, and the Windows and macOS case cases only where the file system folds case. macOS was not run.
+- The POSIX empty-folder window was not raced.
 
 ## Not tested
 

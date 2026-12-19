@@ -12,6 +12,7 @@ import type { HistoryImports } from './import/coordinator.js';
 import type { HistoryIndexService } from './index/service.js';
 import type { HistorySearch } from './search-service.js';
 import type { HistoryGrants } from '../security/history-grants.js';
+import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
 
 export interface ProfileDeletionHistory {
   /**
@@ -22,7 +23,8 @@ export interface ProfileDeletionHistory {
   /** The counts, with `importing` when an import is staged, uploading or running (X3). */
   counts(profile: string): Promise<ProfileHistoryCounts>;
   /**
-   * Ends the profile's search grants (M12a), then archive reads, then
+   * Ends the profile's search grants (M12a), then its history skill runs
+   * (M14a), then archive reads, then
    * searches (M9a), then the index's window, then the import, then the
    * worker. Resolves with the release of the refusal of new grants, reads,
    * demands and uploads.
@@ -46,6 +48,12 @@ export function profileDeletionHistory(options: {
    * profile leaves no live token, and released last.
    */
   historyGrants?: Pick<HistoryGrants, 'endProfile'>;
+  /**
+   * Absent when the history skill installer is not wired (M14a). Ended after
+   * the grants, so no skill run holds a file in the profile's folders when
+   * they are renamed aside, and released just before them.
+   */
+  historySkill?: Pick<HistorySkillInstaller, 'endProfile'>;
   /** The counts' walk bounds. Tests shrink them. */
   limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
@@ -66,10 +74,13 @@ export function profileDeletionHistory(options: {
       const grants = options.historyGrants
         ? await options.historyGrants.endProfile(profile)
         : () => {};
+      let skill = () => {};
       let archive = () => {};
       let search = () => {};
       let index = () => {};
       try {
+        // The skill copies next: no run is left, and none starts, in the profile's accounts.
+        if (options.historySkill) skill = await options.historySkill.endProfile(profile);
         // Reads next: a rebuild they start needs the worker the import ending then drains.
         if (options.historyArchive) archive = await options.historyArchive.end(profile);
         // Searches before the index's window: none is left to open the index
@@ -89,12 +100,14 @@ export function profileDeletionHistory(options: {
           index();
           search();
           archive();
+          skill();
           grants();
         };
       } catch (error) {
         index();
         search();
         archive();
+        skill();
         grants();
         throw error;
       }

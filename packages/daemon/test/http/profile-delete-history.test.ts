@@ -697,3 +697,45 @@ describe('ending the past-chat search grants (M12a)', () => {
     },
   );
 });
+
+describe('ending the history skill copies (M14a)', () => {
+  function ordered(failAt?: 'archive' | 'search') {
+    const order: string[] = [];
+    const step = (name: string) => async () => {
+      order.push(`end:${name}`);
+      if (failAt === name) throw new Error(`synthetic ${name} failure`);
+      return () => order.push(`release:${name}`);
+    };
+    const history = profileDeletionHistory({
+      profilesDir: tmpdir(),
+      removals: { countConversations: () => 0 },
+      historyGrants: { endProfile: step('grants') },
+      historySkill: { endProfile: step('skill') },
+      historyArchive: { end: step('archive') },
+      historySearch: { end: step('search') },
+    });
+    return { order, history };
+  }
+
+  it('ends the skill after the grants and before the archive, and releases it just before the grants', async () => {
+    const { order, history } = ordered();
+    const release = await history.end('aaaaaaaaaa');
+    expect(order).toEqual(['end:grants', 'end:skill', 'end:archive', 'end:search']);
+    release();
+    expect(order.slice(4)).toEqual([
+      'release:search',
+      'release:archive',
+      'release:skill',
+      'release:grants',
+    ]);
+  });
+
+  it.each(['archive', 'search'] as const)(
+    'still releases the skill and then the grants when the %s step throws',
+    async (failAt) => {
+      const { order, history } = ordered(failAt);
+      await expect(history.end('aaaaaaaaaa')).rejects.toThrow(`synthetic ${failAt} failure`);
+      expect(order.slice(-2)).toEqual(['release:skill', 'release:grants']);
+    },
+  );
+});

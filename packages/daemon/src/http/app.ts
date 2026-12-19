@@ -27,6 +27,7 @@ import type { ProxySocketTracker } from '../proxy/sockets.js';
 import type { ConversationShare } from '../sessions/conversation-share.js';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
+import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
 import type { ConversationCatalogue } from '../sessions/conversation-catalogue.js';
 import type { HistoryGrants } from '../security/history-grants.js';
 import type { SessionService } from '../sessions/service.js';
@@ -127,6 +128,11 @@ export interface AppDeps {
      * profile's tokens, and the search routes (M12b) look tokens up here.
      */
     historyGrants?: HistoryGrants;
+    /**
+     * Puddle's history skill copies (M14a): account creation and deletion, the
+     * settings PATCH and profile deletion bring them up to date or settle them.
+     */
+    historySkill?: HistorySkillInstaller;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
@@ -191,6 +197,7 @@ export function buildApp(deps: AppDeps): Hono {
           ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
           ...(api.historySearch ? { historySearch: api.historySearch } : {}),
           ...(api.historyGrants ? { historyGrants: api.historyGrants } : {}),
+          ...(api.historySkill ? { historySkill: api.historySkill } : {}),
         }),
       }),
     );

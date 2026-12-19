@@ -217,9 +217,11 @@ Past releases: see docs/changelogs/.
 - Add the `historySkill` profile setting (protocol 28.82), on by default and synced, with no control yet. Nothing uses it until the past-chat search skill lands: no session is given a search key yet, and a key opens nothing until the search routes land.
 - Add the local `/agent-history` search and context routes for agent skills, with their own lane and limits so the owner's search is never slowed.
 - Add the puddle-history skill's files and the script that searches past chats through the agent history routes. No account receives them yet.
+- Install Puddle's `puddle-history` skill into each Claude Code account while the profile's `historySkill` setting is on, and remove Puddle's own unchanged copy when it is off. An edited copy and a skill of that name the owner made are never changed. While the setting is on, interactive Claude sessions the owner starts from Puddle now receive their private history search address. Headless, programme and huddle-spawned sessions do not.
 
 #### Changed
 
+- Shared agent config no longer links, lists or reports a skill named `puddle-history`.
 - Refuse to delete a profile that holds agent conversations, archived Claude app chats or a history import that is staged, uploading or running with 409 `profile_has_history` and its counts, unless the request adds `history=delete` (protocol 28.77). An older client cannot delete such a profile. The confirmed deletion first ends the profile's archive reads and downloads, cancels its import and drains its history worker. The host purge review also names how many conversations and archived chats it deletes.
 - Stop a daemon no service manager supervises when a shut down asks it to: the host helper records the stop, the frontend sends `exit-daemon` once on the attempt's own channel, the daemon replies and closes as it does on SIGTERM, and the helper proves the stop by the released controller claim. `--start-daemon` starts such a daemon detached, as the installer does, and records its pid only once it holds control, keeping a second start out until then.
 - Answer an account's usage at once on hosts with application 28.56 or later, from the windows and token totals the daemon last read, each with the time it was read. A stale value starts one background read per account, never on a timer, and the account change event tells the browser when it ends. A failed `claude -p /usage` is kept for five minutes instead of one. A login, even one that leaves the account logged in, drops the windows the old login read. Before, the reply waited for `claude -p /usage` (up to 30 seconds) and then the history scan.
@@ -342,6 +344,7 @@ Past releases: see docs/changelogs/.
 
 - Rename a Windows home's pipes away from a squatter only after asking each served runtime pipe for its proof, instead of reading the process table.
 - Run every Windows terminal (in a runtime owner and in the daemon) through one ConPTY lifecycle: stopping a terminal ends what is attached to its console and nothing that left it (a `Start-Process` child, a detached process or a GUI programme run on), reports the exit within 4.5 s of a stop and 250 ms of a forced kill, never passes a signal to node-pty, and never re-applies a size the pseudoconsole already has. A Windows runtime owner refuses terminals when its ConPTY helper cannot start, records its live consoles, each until its teardown has ended, with its own identity in a private `pty-roots.json`, and does not report the executable-path title ConPTY gives every new console as a terminal title.
+- The runtime owner's bundle now carries the history skill's two files with Claude's adapter. The owner never installs them.
 
 #### Fixed
 

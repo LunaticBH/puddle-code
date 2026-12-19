@@ -352,6 +352,11 @@ describe('the past-chat search skill setting (M12a)', () => {
       order.push(`grants:${profileId}:${enabled}`);
       if (gate) await gate;
     });
+    let skillGate: Promise<void> | null = null;
+    const profileChanged = vi.fn(async (profileId: string) => {
+      order.push(`skill:${profileId}`);
+      if (skillGate) await skillGate;
+    });
     const adapters = new AdapterRegistry([claudeCode]);
     const sharedConfig = new ProfileSharedConfig({
       ...fx.stores,
@@ -378,6 +383,7 @@ describe('the past-chat search skill setting (M12a)', () => {
         adapters,
         sharedConfig,
         historyGrants: { settingChanged },
+        historySkill: { profileChanged },
       }),
     );
     const send = (body: unknown) =>
@@ -389,8 +395,17 @@ describe('the past-chat search skill setting (M12a)', () => {
     return {
       order,
       settingChanged,
+      profileChanged,
       send,
       routes,
+      holdSkill: () => {
+        let open!: () => void;
+        skillGate = new Promise((resolve) => (open = resolve));
+        return () => {
+          skillGate = null;
+          open();
+        };
+      },
       hold: () => {
         let open!: () => void;
         gate = new Promise((resolve) => (open = resolve));
@@ -447,6 +462,33 @@ describe('the past-chat search skill setting (M12a)', () => {
     const { order, send } = grantsApp();
     claudeAccount(fx.ids.profile, 'work');
     expect((await send({ historySkill: false, sharedAgentConfig: true })).status).toBe(200);
-    expect(order).toEqual([`grants:${fx.ids.profile}:false`, `shared:${fx.ids.profile}`]);
+    expect(order).toEqual([
+      `grants:${fx.ids.profile}:false`,
+      `skill:${fx.ids.profile}`,
+      `shared:${fx.ids.profile}`,
+    ]);
+  });
+
+  it('updates the skill copies after the grants, before the reply, on a changed value only (M14a)', async () => {
+    const { order, send, hold, holdSkill, profileChanged } = grantsApp();
+    const openGrants = hold();
+    const openSkill = holdSkill();
+    let replied = false;
+    const reply = send({ historySkill: false }).then((response) => {
+      replied = true;
+      return response;
+    });
+    await vi.waitFor(() => expect(order).toEqual([`grants:${fx.ids.profile}:false`]));
+    expect(profileChanged).not.toHaveBeenCalled();
+    openGrants();
+    await vi.waitFor(() => expect(profileChanged).toHaveBeenCalledExactlyOnceWith(fx.ids.profile));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(replied).toBe(false);
+    openSkill();
+    expect((await reply).status).toBe(200);
+    expect((await send({ historySkill: false })).status).toBe(200);
+    expect((await send({ captureSessionEnv: false })).status).toBe(200);
+    expect(profileChanged).toHaveBeenCalledOnce();
+    expect(order).toEqual([`grants:${fx.ids.profile}:false`, `skill:${fx.ids.profile}`]);
   });
 });

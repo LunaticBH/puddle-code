@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEDGER_FILE } from '../../../src/agents/accounts/shared-files.js';
 import { syncLinkedFolder, type LinkedFolder } from '../../../src/agents/accounts/shared-links.js';
+import { CLAUDE_SKILLS_FOLDER } from '../../../src/agents/claude-code/shared-config.js';
 import { linkDirectory } from '../../helpers/links.js';
 
 /**
@@ -295,5 +296,37 @@ describe('ledger', () => {
     rmSync(sharedSkill('review'), { recursive: true });
     expect(apply()).toEqual([]);
     expect(readlinkSync(join(configDir, 'escape'))).toBe(outside);
+  });
+});
+
+/**
+ * Puddle's own history skill copy (memory and history M14a) lives in the
+ * account's real skills/ folder under a ledger of its own. Shared config
+ * never lists, links, reports or removes that name on either side (S14).
+ */
+describe("Puddle's history skill name", () => {
+  const claude = (platform: NodeJS.Platform = process.platform) =>
+    syncLinkedFolder(CLAUDE_SKILLS_FOLDER, sharedDir, configDir, true, platform).items;
+  const review = { category: 'skills', name: 'skills/review', state: 'in_sync', changed: true };
+
+  it("gives no item for the account's real puddle-history folder", () => {
+    mkdirSync(accountSkill('puddle-history'), { recursive: true });
+    writeFileSync(join(accountSkill('puddle-history'), 'SKILL.md'), 'Puddle copy');
+    expect(claude()).toEqual([review]);
+    expect(readFileSync(join(accountSkill('puddle-history'), 'SKILL.md'), 'utf8')).toBe(
+      'Puddle copy',
+    );
+  });
+
+  it('never links a shared puddle-history folder and gives no item for it', () => {
+    mkdirSync(sharedSkill('puddle-history'));
+    expect(claude()).toEqual([review]);
+    expect(existsSync(accountSkill('puddle-history'))).toBe(false);
+  });
+
+  it('never links a shared Puddle-History on win32 either', () => {
+    mkdirSync(sharedSkill('Puddle-History'));
+    expect(claude('win32')).toEqual([review]);
+    expect(readdirSync(join(configDir, 'skills'))).toEqual(['review']);
   });
 });

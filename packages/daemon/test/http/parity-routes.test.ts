@@ -21,6 +21,7 @@ import {
 import { clearBinaryCache } from '../../src/agents/binary.js';
 import { LoginAnswers } from '../../src/agents/accounts/login-answers.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
+import { reconcileClaudeHistorySkill } from '../../src/agents/claude-code/history-skill.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { openDatabase, type Db } from '../../src/db/db.js';
@@ -370,6 +371,22 @@ describe('GET /api/profiles/:id/parity', () => {
     // A GET compares only: the account copy that differs is left as it was.
     expect(readFileSync(join(edited.config_dir, 'CLAUDE.md'), 'utf8')).toContain('MARKER-local');
     expect(readFileSync(join(edited.config_dir, '.claude.json'), 'utf8')).toBe(claudeJson);
+  });
+
+  it("names no skills/puddle-history while Puddle's history skill copy is installed (M14a)", async () => {
+    const p = profile();
+    profiles.patchSettings(p, { sharedAgentConfig: true });
+    mkdirSync(join(paths.profileSharedDir(p, 'claude-code'), 'skills'), { recursive: true });
+    const work = account(p, 'skilled');
+    expect((await reconcileClaudeHistorySkill(work.config_dir, true)).state).toBe('installed');
+
+    const [entry] = (await parity(p)).accounts;
+
+    expect(entry!.config.categories.skills.checked).toBe(true);
+    const names = Object.values(entry!.config.categories).flatMap((c) =>
+      c.items.map((i) => i.name),
+    );
+    expect(names.filter((name) => name.toLowerCase().includes('puddle-history'))).toEqual([]);
   });
 
   it('marks no category checked while shared config is off', async () => {

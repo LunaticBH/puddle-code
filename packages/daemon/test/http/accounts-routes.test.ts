@@ -399,6 +399,81 @@ describe('shared profile config at account creation', () => {
   });
 });
 
+describe('the history skill at account creation and deletion (M14a)', () => {
+  function skillApp(order: string[], settledGate?: Promise<void>) {
+    const account = vi.fn(async (target: Account, options?: { beforeLaunch?: boolean }) => {
+      order.push(`skill ${target.id} ${JSON.stringify(options ?? null)}`);
+    });
+    const settled = vi.fn(async (id: number) => {
+      order.push(`settled ${id}`);
+      await settledGate;
+    });
+    const routes = new Hono();
+    routes.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        catalogue: {
+          reconcileWatchers: () => order.push('watchers'),
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        share: { backfillAccount: async () => {} } as unknown as ConversationShare,
+        sharedConfig: {
+          applyAccountLogged: async () => {
+            order.push('shared-config');
+            return null;
+          },
+        },
+        historySkill: { account, settled },
+      }),
+    );
+    const post = (body: Record<string, unknown>) =>
+      routes.request('/api/accounts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ profile_id: fx.ids.profile, agent_type: 'fake', ...body }),
+      });
+    return { account, settled, routes, post };
+  }
+
+  it('runs once for a created and an imported account, after shared config, with the stored row', async () => {
+    const source = mkdtempSync(join(tmpdir(), 'puddle-import-skill-'));
+    try {
+      for (const body of [
+        { label: 'skill-made' },
+        { label: 'skill-imported', import_dir: source },
+      ]) {
+        const order: string[] = [];
+        const { account, post } = skillApp(order);
+        const response = await post(body);
+        expect(response.status).toBe(201);
+        const created = accountSchema.parse(await response.json());
+        expect(account).toHaveBeenCalledOnce();
+        expect(account.mock.calls[0]).toEqual([fx.stores.accounts.get(created.id)]);
+        expect(order).toEqual(['shared-config', `skill ${created.id} null`, 'watchers']);
+      }
+    } finally {
+      rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  it('waits for the account lock to settle before removing the folder', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const order: string[] = [];
+    const { settled, post, routes } = skillApp(order, gate);
+    const created = accountSchema.parse(await (await post({ label: 'skill-deleted' })).json());
+    const removal = routes.request(`/api/accounts/${created.id}`, { method: 'DELETE' });
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledExactlyOnceWith(created.id));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(existsSync(created.config_dir)).toBe(true);
+    open();
+    expect((await removal).status).toBe(204);
+    expect(existsSync(created.config_dir)).toBe(false);
+  });
+});
+
 describe('kept login answers on an account change', () => {
   it('clears the answer when the account is changed or removed', async () => {
     const answers = new LoginAnswers({ now: () => 1_000_000 });
