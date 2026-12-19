@@ -1,4 +1,6 @@
 import type {
+  HistoryContinue,
+  HistoryContinueProgress,
   HistoryImport,
   HistoryImportReport,
   HistoryImportResponse,
@@ -11,7 +13,15 @@ import { ApiError } from '../../../lib/transport/api';
 export type ImportEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
   | { t: 'history-changed'; profile_id: string }
-  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage };
+  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage }
+  | {
+      t: 'history-continue';
+      profile_id: string;
+      id: string;
+      state: HistoryContinue['state'];
+      step: HistoryContinue['step'];
+      progress: HistoryContinueProgress | null;
+    };
 
 export interface ImportDeps {
   /** The one multipart POST. Resolves with the 202 reply. */

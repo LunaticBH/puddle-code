@@ -61,7 +61,10 @@ export function useProfileSettings(profileId: string | undefined) {
   });
 }
 
-export function useAccounts(profileId: string | undefined) {
+export function useAccounts(
+  profileId: string | undefined,
+  options: { refetchOnWindowFocus?: boolean; refetchOnReconnect?: boolean } = {},
+) {
   return useQuery({
     queryKey: ['accounts', profileId],
     queryFn: ({ signal }) =>
@@ -69,7 +72,11 @@ export function useAccounts(profileId: string | undefined) {
     enabled: profileId !== undefined,
     // D5 opt-in: another frontend or client may change this list, and no event says so. Other
     // windows on this origin hear of this window's own changes at once (window-invalidation.ts).
-    refetchOnWindowFocus: true,
+    // An observer that must not read on a return or a reconnect passes false (M17a).
+    refetchOnWindowFocus: options.refetchOnWindowFocus ?? true,
+    ...(options.refetchOnReconnect === undefined
+      ? {}
+      : { refetchOnReconnect: options.refetchOnReconnect }),
   });
 }
 

@@ -2,6 +2,8 @@ import { toast } from 'sonner';
 import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
+  type HistoryContinue,
+  type HistoryContinueProgress,
   type HistoryImport,
   type HistoryIndexCoverage,
   type LoginState,
@@ -73,12 +75,21 @@ export interface SessionsChangedEvent {
 /**
  * A Claude app export import moved (`history-import`, 28.77), an import that
  * ended changed a profile's archive (`history-changed`), or the profile's
- * search index coverage moved (`history-index`, 28.79). Local/SSH only.
+ * search index coverage moved (`history-index`, 28.79), or a continue's
+ * state, step or progress changed (`history-continue`, 28.86). Local/SSH only.
  */
 export type HistoryEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
   | { t: 'history-changed'; profile_id: string }
-  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage };
+  | { t: 'history-index'; profile_id: string; coverage: HistoryIndexCoverage }
+  | {
+      t: 'history-continue';
+      profile_id: string;
+      id: string;
+      state: HistoryContinue['state'];
+      step: HistoryContinue['step'];
+      progress: HistoryContinueProgress | null;
+    };
 
 /** A Shut down announced its services step (`stopping`), or withdrew it. */
 export interface HostStoppingEvent {
@@ -770,6 +781,17 @@ export class WsManager {
       case 'history-index':
         for (const listener of this.historyListeners)
           listener({ t: msg.t, profile_id: msg.profile_id, coverage: msg.coverage });
+        break;
+      case 'history-continue':
+        for (const listener of this.historyListeners)
+          listener({
+            t: msg.t,
+            profile_id: msg.profile_id,
+            id: msg.id,
+            state: msg.state,
+            step: msg.step,
+            progress: msg.progress,
+          });
         break;
       case 'transcript-changed':
         for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
