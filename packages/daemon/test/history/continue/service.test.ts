@@ -988,25 +988,68 @@ describe('folder left', () => {
     expect(again).toMatchObject({ code: 'chat_folder_exists', details: { leftover: true } });
   });
 
-  it('claims a leftover after a held history file only while the mark is still there', async () => {
-    // The walk may remove `.git` before it reaches the held file (M16a's
-    // order): then the folder is left without the mark and is never called a
-    // leftover. The state still says `folder_left`.
-    deps.removal = {
-      fs: busyFs((path) => path.endsWith('source.json')),
-      sleep: async () => undefined,
-    };
+  /**
+   * `busyFs` holding the history file, with the walk's listing of the chat
+   * folder put in a fixed order: `first` is listed before every other entry.
+   * The walk itself lists in the file system's order, so without this the
+   * outcome would depend on the platform.
+   */
+  let orderedListings = 0;
+  function orderedBusyFs(first: string): TreeFs {
+    const held = busyFs((path) => path.endsWith('source.json'));
+    orderedListings = 0;
+    return {
+      ...held,
+      opendir: (async (path: Parameters<typeof fsp.opendir>[0], options) => {
+        const dir = await fsp.opendir(path, options);
+        if (String(path) !== target()) return dir;
+        orderedListings += 1;
+        const entries = [];
+        for await (const entry of dir) entries.push(entry);
+        entries.sort((a, b) => Number(b.name === first) - Number(a.name === first));
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield* entries;
+          },
+          close: async () => undefined,
+        };
+      }) as TreeFs['opendir'],
+    } as TreeFs;
+  }
+
+  it('keeps the mark when the walk meets the held history file before `.git`', async () => {
+    deps.removal = { fs: orderedBusyFs('history'), sleep: async () => undefined };
     config.buildError = new HistoryError('history_busy');
     const done = ended();
     await start(service());
     expect(await done).toMatchObject({ state: 'failed', folder_left: true });
+    expect(orderedListings).toBeGreaterThan(0);
     expect(existsSync(join(target(), 'history', 'source.json'))).toBe(true);
+    expect(existsSync(join(target(), '.git', 'info', 'exclude'))).toBe(true);
     deps.removal = undefined;
     config.buildError = null;
-    const marked = existsSync(join(target(), '.git', 'info', 'exclude'));
+    const again = await refusal(start(service()));
+    expect(again).toMatchObject({ code: 'chat_folder_exists', details: { leftover: true } });
+  });
+
+  it('loses the mark when the walk takes `.git` before the held history file (M16a residue)', async () => {
+    // M16a's removal walk takes entries in listing order. When `.git` goes
+    // first, the folder is left without its mark, so a later start cannot
+    // call it a leftover. The operation still reports `folder_left`. Keeping
+    // `.git` for last is M16a's change (roadmap Deviations, M16c review).
+    deps.removal = { fs: orderedBusyFs('.git'), sleep: async () => undefined };
+    config.buildError = new HistoryError('history_busy');
+    const done = ended();
+    await start(service());
+    expect(await done).toMatchObject({ state: 'failed', folder_left: true });
+    expect(orderedListings).toBeGreaterThan(0);
+    expect(existsSync(join(target(), 'history', 'source.json'))).toBe(true);
+    expect(existsSync(join(target(), '.git'))).toBe(false);
+    deps.removal = undefined;
+    config.buildError = null;
     const again = await refusal(start(service()));
     expect(again.code).toBe('chat_folder_exists');
-    expect(again.details).toEqual(marked ? { leftover: true } : undefined);
+    expect(again.details).toBeUndefined();
   });
 
   it('logs a replaced folder and does not call it left', async () => {
