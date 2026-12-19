@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { rowCells } from '../../../src/history/archive/header.js';
 import {
   continueArtifactsPath,
   continueOutlinePath,
@@ -133,6 +134,39 @@ describe('continue fixed lines', () => {
     const long = { ...row, url: `https://x/${'p'.repeat(2048)}` };
     expect(artifactRowLine(long, 'to pull', 200, 1000)).toBe(
       '| 2 | other |  |  | too long for this table: see history/transcript.md, message 4 | 4 | to pull |',
+    );
+    // Pipes double in a cell. With the shipped bounds, Title and Type of 200 pipes
+    // each and nine-digit numbers still fit in 1,000 code points (982 at most).
+    const pipes = {
+      number: 999_999_999,
+      kind: 'app artifact' as const,
+      type: '|'.repeat(300),
+      title: '|'.repeat(300),
+      url: null,
+      message: 999_999_999,
+    };
+    for (const state of ['held', 'too_large', 'missing'] as const) {
+      const line = artifactRowLine(pipes, hereText(state, null, 999_999_999), 200, 1000);
+      expect([...line].length).toBeLessThanOrEqual(1000);
+      expect(rowCells(line)![3]).toBe(`${'|'.repeat(200)}...`);
+    }
+    // At a tighter bound the row is cut further, never thrown, never given a link,
+    // and no `\|` pair is cut in two.
+    for (const state of ['held', 'too_large', 'missing', 'recovered'] as const) {
+      const line = artifactRowLine(pipes, hereText(state, '7.txt', 999_999_999), 200, 700);
+      expect([...line].length).toBeLessThanOrEqual(700);
+      const cells = rowCells(line)!;
+      expect(cells.length).toBe(7);
+      expect(cells[4]).toBe('');
+      expect(cells[2]).toMatch(/^\|*\.\.\.$/);
+      expect(cells[3]).toMatch(/^\|*\.\.\.$/);
+      expect(stateOfHere(cells[6]!)).toBe(state);
+    }
+    const linked = { ...pipes, kind: 'other' as const, url: `https://x/${'p'.repeat(2048)}` };
+    const line = artifactRowLine(linked, 'to pull', 200, 700);
+    expect([...line].length).toBeLessThanOrEqual(700);
+    expect(rowCells(line)![4]).toBe(
+      'too long for this table: see history/transcript.md, message 999999999',
     );
     expect(noteLine(3, 'from a | b')).toBe('- Row 3: from a \\| b');
     expect(indexRow('', 5, '5.txt', 200)).toBe('| Artifact 5 | artifacts/5.txt |  |  |');

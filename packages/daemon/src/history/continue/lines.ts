@@ -223,7 +223,11 @@ export function stateOfHere(here: string): ContinueArtifactState | undefined {
 /**
  * One row of `artifacts.md`. M15a choice: a link that would make the line
  * pass `lineCodePoints` is replaced by the long link form, and the Type cell
- * is cut like the title.
+ * is cut like the title. A row without a link never gains one. When the line
+ * still passes the bound (a cell's `|` doubles as `\|`), Title and Type are
+ * cut to half as many code points again until it fits. They are cut before
+ * the cell rule, so no `\|` pair is ever split. With the shipped bounds a row
+ * reaches at most 982 code points and is never cut this way.
  */
 export function artifactRowLine(
   row: Pick<ArchiveTableRow, 'number' | 'kind' | 'type' | 'title' | 'url' | 'message'>,
@@ -232,12 +236,18 @@ export function artifactRowLine(
   lineCodePoints: number,
 ): string {
   const m = row.message === null ? '' : String(row.message);
-  const line = (link: string) =>
-    `| ${row.number} | ${continueCell(row.kind)} | ${continueCell(cutCodePoints(row.type, titleCell))} | ` +
-    `${continueCell(cutCodePoints(row.title, titleCell))} | ${link} | ${m} | ${continueCell(here)} |`;
-  const whole = line(continueCell(row.url ?? ''));
+  const line = (link: string, cut: number) =>
+    `| ${row.number} | ${continueCell(row.kind)} | ${continueCell(cutCodePoints(row.type, cut))} | ` +
+    `${continueCell(cutCodePoints(row.title, cut))} | ${link} | ${m} | ${continueCell(here)} |`;
+  const link = continueCell(row.url ?? '');
+  const whole = line(link, titleCell);
   if (codePoints(whole) <= lineCodePoints) return whole;
-  return line(`too long for this table: see history/transcript.md, message ${m}`);
+  const shown =
+    link === '' ? '' : `too long for this table: see history/transcript.md, message ${m}`;
+  for (let cut = titleCell; ; cut = Math.floor(cut / 2)) {
+    const text = line(shown, cut);
+    if (codePoints(text) <= lineCodePoints || cut === 0) return text;
+  }
 }
 
 /** The `INDEX.md` row of a recovered copy: four cells, Link and Publishing account empty. */
