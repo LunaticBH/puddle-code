@@ -73,3 +73,24 @@ export const continueEstimateContract = defineContract({
     .strict(),
   progress: z.never(),
 });
+
+/**
+ * Adds one `continued` record to the chat's manifest entry after the
+ * continue's commit point (M16c, contract V19). Not long: it reads and
+ * writes the manifest once, about 2 s at 100,000 entries on Windows.
+ */
+export const continueRecordContract = defineContract({
+  name: 'continue-record',
+  input: z
+    .object({
+      profilesDir: absolute,
+      profile: z.string().regex(/^[0-9a-f]{10}$/),
+      uuid: source.shape.uuid,
+      source_digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      project_id: z.string().regex(/^[0-9a-f]{10}$/),
+      created: z.string().datetime(),
+    })
+    .strict(),
+  output: z.object({ outcome: z.literal('added') }).strict(),
+  progress: z.never(),
+});

@@ -55,6 +55,13 @@ export const HISTORY_ERROR_CODES = [
   'history_continue_storage_full',
   'history_continue_cancelled',
   'history_continue_seed_invalid',
+  // The continue operation (M16c): the host is pausing, closing or deleting
+  // the profile; no such continue; the continue passed its commit point; the
+  // chat has no manifest entry to add a record to.
+  'history_continue_draining',
+  'history_continue_unknown',
+  'history_continue_committed',
+  'history_continue_unrecorded',
 ] as const;
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];

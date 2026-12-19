@@ -73,6 +73,31 @@ const MAPPED: Partial<Record<HistoryErrorCode, [number, string, string]>> = {
   history_slow: [503, 'history_slow', 'The search took too long. Try more words.'],
   history_superseded: [409, 'history_superseded', 'A newer search replaced this one'],
   history_query_empty: [400, 'history_query_empty', 'The search has no word to look for'],
+  // The continue operation (M16c).
+  history_continue_draining: [503, 'host_maintenance', MAINTENANCE],
+  history_continue_unknown: [404, 'not_found', 'No such continue of this profile'],
+  history_continue_committed: [
+    409,
+    'history_continue_committed',
+    'The continue has made its project and can no longer be cancelled',
+  ],
+  history_continue_unrecorded: [
+    409,
+    'history_continue_unrecorded',
+    'This chat has no import record to add a continue to. Import the export again.',
+  ],
+  history_continue_storage_full: [
+    507,
+    'storage_full',
+    'Puddle could not confirm enough free storage on that drive for this. Free some space and try again.',
+  ],
+  history_continue_exists: [
+    409,
+    'history_continue_exists',
+    'The chat folder already holds a history folder',
+  ],
+  history_continue_cancelled: [409, 'history_continue_cancelled', 'The continue was cancelled'],
+  history_continue_seed_invalid: [500, 'continue_failed', 'The continue could not be built.'],
 };
 
 /** An `ApiError` for a history error. Anything else passes unchanged. */

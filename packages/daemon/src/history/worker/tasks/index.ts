@@ -6,7 +6,7 @@ import { dropListCache } from '../../archive/list-cache.js';
 import type { HistoryTask } from '../contract.js';
 import { archiveListTask, archiveOffsetsTask } from './archive.js';
 import { archiveListContract } from './contracts.js';
-import { continueBuildTask, continueEstimateTask } from './continue.js';
+import { continueBuildTask, continueEstimateTask, continueRecordTask } from './continue.js';
 import {
   indexArchiveSourcesTask,
   indexCatchUpTask,
@@ -35,6 +35,8 @@ export const HISTORY_TASKS: readonly HistoryTask[] = [
   indexCloseTask as HistoryTask,
   continueBuildTask as HistoryTask,
   continueEstimateTask as HistoryTask,
+  // Not in KEEPS_LIST_CACHE: it writes the manifest, so the list's copy goes first (M16c).
+  continueRecordTask as HistoryTask,
 ];
 
 const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([

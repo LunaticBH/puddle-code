@@ -144,6 +144,7 @@ packages/daemon/test/history/continue/grep.test.ts
 packages/daemon/test/history/continue/lines.test.ts
 packages/daemon/test/history/continue/memory.test.ts
 packages/daemon/test/history/continue/plan.test.ts
+packages/daemon/test/history/continue/record.test.ts
 packages/daemon/test/history/continue/room.test.ts
 packages/daemon/test/history/continue/source.test.ts
 packages/daemon/test/history/continue/timing.test.ts
