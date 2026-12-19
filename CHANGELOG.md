@@ -226,6 +226,7 @@ Past releases: see docs/changelogs/.
 - Give Claude Code fixed instructions and four narrow edit rules for a continued chat, pinned by digest.
 - Answer a read-only preflight for continuing an archived chat: artifact counts, a counted cost, folder trust, the launch check, free space and earlier continued projects.
 - Mark agents that can continue an archived chat, and give the archive page header the import account's id.
+- Add project memory routes that list each folder holding a project's Claude Code memory, read a file, and replace an existing file's text while no session could be using it (local and SSH only, no view yet).
 
 #### Changed
 

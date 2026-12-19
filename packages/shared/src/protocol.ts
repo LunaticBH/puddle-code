@@ -472,7 +472,9 @@
 // the agents' `history_continue` mark and the archive page header's `account_id` (M16b, 2026-12-19).
 // 28.86: local/SSH continue operation: start, state, cancel, the `history-continue` event and
 // `GET /api/projects/:id/continued` (M16d, 2026-12-19).
-export const PROTOCOL_VERSION = { major: 28, minor: 86 } as const;
+// 28.87: local/SSH project memory, `GET /api/projects/:id/memory` and `GET`/`PUT
+// /api/projects/:id/memory/:place/:name` (M18a, 2026-12-19).
+export const PROTOCOL_VERSION = { major: 28, minor: 87 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

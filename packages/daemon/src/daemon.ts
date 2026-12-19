@@ -43,6 +43,7 @@ import { SessionStore } from './db/stores/sessions.js';
 import { ConversationStore } from './db/stores/conversations.js';
 import { CompilationSettingsStore } from './db/stores/compilation-settings.js';
 import { KeyedMutex } from './git/mutex.js';
+import { ProjectMemory } from './project-memory/service.js';
 import { buildApp } from './http/app.js';
 import { closeRefusedBodies, type RefusedBodyTimers } from './http/refused-bodies.js';
 import { LogStore } from './logs/log-store.js';
@@ -984,6 +985,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       },
     });
     failedStartup.push(() => historySearch.close());
+    // Project memory (28.87, M18a): made again for each request, nothing kept.
+    const projectMemory = new ProjectMemory({
+      paths,
+      projects,
+      repos,
+      accounts,
+      adapters,
+      sharedConfig,
+      activity: { sessions, runtimes },
+      share,
+      loginRunning: (id) => ptys.has(`login-${id}`, 'agent'),
+    });
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
@@ -1026,6 +1039,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         huddleExecution,
         transcripts,
         onboarding,
+        projectMemory,
       },
       ws: { gateway, upgradeWebSocket },
     });

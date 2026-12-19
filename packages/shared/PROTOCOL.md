@@ -83,6 +83,52 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.87** (memory and history M18a) adds project memory. Purely additive.
+Local/SSH only: the profile access middleware refuses the paths for a remote lease and the
+connector has no row for them. Schemas are in `api/workspace/memory.ts`. Feature constant
+`PROJECT_MEMORY_FEATURE` (28.87). No UI calls these routes yet.
+
+- `GET /api/projects/:id/memory` answers `projectMemoryListSchema`: `project_id`,
+  `shared_config` and one entry per agent whose adapter has the `memoryPlaces` hook. An entry
+  is `found` with its places, or `unavailable` with a reason (`hashed`, `bare`,
+  `no_main_worktree`, `git_failed`, `repository_missing`) and no places, always with status 200. `refused` counts folders that exist but failed the guard. A place carries `id`, `kind`
+  (`shared`, `store`, `account`), `account_id`, `path`, `named_by_puddle`, `busy`, at most 256
+  `files` (`name`, `size`, `mtime_ms`), at most 64 `not_shown` entries (`link`, `folder`,
+  `other`), `not_shown_more` and `cut`. Only places that exist now are listed.
+- `GET /api/projects/:id/memory/:place/:name` answers `projectMemoryFileReplySchema`: `text`,
+  `shown_bytes`, `sha256` (of the whole file, null when cut), `read_only` and `editable`.
+  `read_only` holds `cut`, `not_utf8`, `bom`, `cr`, `link`, `not_md`, `not_file` and `busy`, in
+  that order, each at most once. `editable` is true exactly when it is empty.
+- `PUT /api/projects/:id/memory/:place/:name` takes `projectMemoryWriteRequestSchema`,
+  `{ text, expected_sha256 }` and nothing else, and answers `projectMemoryWriteReplySchema`,
+  `{ size, mtime_ms, sha256 }`. It replaces the text of one existing editable `.md` file. The
+  text is at most 256 KiB of UTF-8, with no lone surrogate, no carriage return and no leading
+  byte order mark. Nothing is ever created or deleted.
+- A place id is the first 22 base64url characters of a SHA-256 of the profile, the agent, the
+  kind, the account and the project's store key. It holds no path, and it changes when the key
+  changes.
+- A file name is matched to a folder entry byte for byte, as UTF-8, among the first 4,096
+  entries. The client sends it with `encodeURIComponent`. A name that is not valid UTF-8, holds
+  U+FFFD, is longer than 1,024 UTF-16 units or (on Windows) is not a valid Windows name is never
+  sent and cannot be read.
+- Limits: `PROJECT_MEMORY_LIMITS` (`files` 256, `readBytes` 262,144),
+  `PROJECT_MEMORY_SCAN_ENTRIES` 4,096, `PROJECT_MEMORY_NOT_SHOWN_NAMES` 64,
+  `PROJECT_MEMORY_NAME_UNITS` 1,024. The PUT body may be at most six times `readBytes` plus
+  16 KiB.
+
+| Status | Code                 | When                                                                                           |
+| ------ | -------------------- | ---------------------------------------------------------------------------------------------- |
+| 400    | `invalid_id`         | the project id is not 10 hex digits                                                            |
+| 400    | `invalid_request`    | a place id out of shape, an empty or too long name, a body out of shape                        |
+| 413    | `invalid_request`    | a body past the byte limit                                                                     |
+| 404    | `not_found`          | no such project, place or file now, or not found in the first 4,096 entries (`details.cut`)    |
+| 409    | `memory_changed`     | the file's bytes no longer hash to `expected_sha256`                                           |
+| 409    | `memory_busy`        | `details.cause` `live` by the live session rule, or `file_in_use` for a Windows rename refusal |
+| 409    | `memory_read_only`   | the file cannot be changed in Puddle, `details.reasons`                                        |
+| 503    | `memory_unavailable` | git did not answer, or a file system failure other than the above                              |
+| 507    | `storage_full`       | the volume is full                                                                             |
+| 403    | `profile_scope`      | a remote lease                                                                                 |
+
 Application **28.86** (memory and history M16c and M16d) adds the continue operation. Purely
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote
 lease, the daemon drops the event for remote leases and the connector has no row for any of

@@ -33,7 +33,8 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
 | M16 continue route and session start | not built | | |
 | M17 continue UI | not built | | |
-| M18 memory view and imported memory | not built | | |
+| M18a memory places and routes | done, application 28.87. No UI calls the routes yet (M18b). Unverified on a real Claude (H10) | guard, places, store lock, shape, service, route and denial tests on Windows and Linux, see M18a | `packages/daemon/src/agents/memory-places.ts`, `packages/daemon/src/agents/claude-code/memory.ts`, `packages/daemon/src/project-memory/`, `packages/daemon/src/http/routes/projects-memory.ts`, `packages/shared/src/api/workspace/memory.ts` |
+| M18b memory view | not built | | |
 | M19 Claude app projects as chat projects (optional) | not built | | |
 | M20 acceptance, screenshots and manual script | not built | | |
 
@@ -1927,6 +1928,45 @@ Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 567, cli
 
 Not tested in these fixes: a real `preflightLaunch` refusal outside the list, since none exists today. The case used a stub.
 
+### M18a (2026-12-19)
+
+M18a lists, reads and replaces a project's memory files, as application 28.87 (`PROJECT_MEMORY_FEATURE`), one additive minor. No migration, runtime protocol, dependency, environment variable or connector row changed, `puddle.db` is unchanged, and `RELEASE_PROTOCOLS` is untouched. `security/profile-access.ts` and `connector/src/policy.ts` are unchanged. Every route is local and SSH only. No file under `packages/web` changed: no view calls the routes yet (M18b).
+
+- `daemon/src/agents/adapter.ts`: the optional `memoryPlaces` hook, with `MemoryPlacesInput`, `MemoryPlace`, `MemoryPlaces`, `MemoryLiveKey`, `MemoryPlaceKind` and `MemoryUnavailableReason`.
+- `daemon/src/agents/memory-places.ts`: `realMemoryFolder`, the guard every place passes.
+- `daemon/src/agents/claude-code/memory.ts`: `claudeMemoryPlaces`, Claude's three kinds of place keyed by `claudeStoreKey`, and the live folder keys at most 4 at a time (`LIVE_KEY_CONCURRENCY`). `claudeStoreKey` takes an optional `signal`.
+- `daemon/src/sessions/conversation-share.ts`: `runUnderStoreLock`. `sessions/account-activity.ts` exports `LIVE_STATUSES`.
+- `daemon/src/project-memory/`: `place-id.ts`, `errors.ts`, `live.ts` (the live session rule), `places.ts`, `entries.ts` (names byte for byte), `listing.ts`, `read.ts`, `write.ts` and `service.ts` (`ProjectMemory`).
+- `daemon/src/http/routes/projects-memory.ts`, mounted in `http/app.ts` and built in `daemon.ts`.
+- `shared/src/api/workspace/memory.ts`: the shapes, limits, error codes and the five unavailable lines.
+
+Failing first, each run on Windows before its code:
+
+- `agents/memory-places.test.ts`: the module missing, then 9 passed.
+- `agents/claude-code/memory.test.ts`: the module missing, then 17 passed.
+- `sessions/conversation-share.test.ts`, the store lock case: `manager.runUnderStoreLock is not a function`, then 41 passed and 5 skipped.
+- `shared/test/project-memory.test.ts` and the pin in `api.test.ts`: all 10 new cases failed, then 49 passed in the two files.
+- `project-memory/service.test.ts`: the service module held aside, the file failed to import, then 33 passed and 3 skipped (the three POSIX-only name cases). A mutation check put one `await` between the last busy check and the rename, and the order test failed.
+- `http/projects-memory-routes.test.ts`: the routes module held aside, the file failed to import, then 6 passed.
+- `security/project-memory-access.test.ts`: the file imports the routes, so it failed to import with them held aside, then 2 passed. Its remote case is a guard: the middleware refuses before routing and nothing in `profile-access.ts` changed.
+- `connector/test/project-memory-policy.test.ts`: a guard, 2 passed before and after.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 572, cli 75, connector 13, cli e2e 4) and `pnpm build` pass. The nine named files: 159 passed and 8 skipped. `test/agents`: 1,721 passed, 23 skipped and 34 failed, all in files not in the Windows gate list (`claude-parity`, `claude-prompt-hook`, `claude-settings-link`) or known (`json-file`, `shared-config`, three of `usage-refresh`). `test/security`, `conversation-share` and `test/project-memory`: 191 passed, 8 skipped and 2 failed, `host-control` and `remote/maintenance`, neither in the gate list. `test/http`: 690 passed, 9 skipped and 23 failed, in `account-usage-route`, `parity-routes`, `session-transcript-route` and `session-transcript-subagent`, none in the gate list. The other daemon importers of the changed modules, 56 files: 747 passed, 9 skipped and 35 failed, all in files not in the gate list (`host/releases/notes`, `host/shutdown/daemon`, `runtime/execution/launch-options`, `runtime/execution/prompt-signal`, `sessions/transcript/service`, `updates/catalogue/control`, `updates/checkpoints/store`) or the two known `updates/maintenance/daemon` failures. `packages/shared/test`: 761 passed and 17 skipped. `packages/connector/test`: 100 passed and 29 failed, all in files not in the gate list. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `test/agents`, `test/security`, `conversation-share` and `test/project-memory`: 1,930 passed and 60 skipped. `test/http`: 696 passed and 26 skipped. The same importers: 783 passed and 8 skipped. `packages/shared/test` and `packages/connector/test`: 841 passed and 66 skipped. The nine named files: 182 passed and 2 skipped. The four new test files joined the Windows gate lists.
+
+Measured on Windows 11 with Node 24.14.1, recorded by the brief and relied on here: a rename over a file another handle or process holds open fails with `EPERM` and succeeds once it is closed. A case twin beside `MEMORY.md` cannot be created. `opendir` with buffer names gives raw UTF-8 names and correct types, a junction included. A name holding a lone surrogate comes back with U+FFFD. `CON.md` can be created and read as a regular file. Out of 499 back-to-back rewrites, 107 consecutive pairs had the same `mtimeMs`. `claudeStoreKey` took 157 ms for one cold call and 1,095 ms for 32 at 4 at a time, so 32 folders fit the 2 second clock on an idle host with little room.
+
+Known limits, as SPEC §5 "Project memory" records them: a Claude started outside Puddle, a `claude` typed by hand in a terminal session and Claude's own background jobs are not seen by the live session rule. The guard checks each folder once, so a process that can write in the profiles folder and swaps a parent folder for a link afterwards can redirect a read or a write. Between the second hash and the rename another writer outside Puddle can change the file, and the rename replaces it. A temporary file a crash leaves stays and is listed as a file that is not `.md`. Memory in a failed merge's staging folder, or under a linked worktree's or subfolder's own key, is not listed. On Windows the pre-launch copy meeting the rename answers `memory_busy`.
+
+Not tested in M18a:
+
+- A real `claude`, a real config folder and a real account: the places came from the fake agent's hook with an injected key, and one case ran the real `claudeStoreKey` on temporary repositories.
+- Fact H10 (where Claude writes auto memory with shared config off and on) and account switching's open `--settings` question were not run. Nothing here claims Claude writes in any listed place.
+- A real Windows sharing violation from another process during a write: the refusal was injected as `EPERM` on the rename.
+- A real full volume: `ENOSPC` was injected on the temporary file's write.
+- A remote client on a real phone: the denials ran against the middleware and the connector's policy only.
+- The web: no view reads these routes yet (M18b).
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
@@ -1967,7 +2007,7 @@ Not tested in these fixes: a real `preflightLaunch` refusal outside the list, si
 - A worker terminated by the 20 s drain deadline mid-import was not tested with a real wait. A killed worker was tested with `process.exit`, and drain only with a task that stops at its boundary.
 - An import interrupted between a chat's rename and the manifest write was simulated by copying a chat file in, not by killing a worker at that instant. A crash between moving an artifact folder aside and renaming the new one in was simulated by an aside folder made by hand.
 - The win32 path limit was tested through the platform parameter on both OSes, not through a real path over 260 characters failing on Windows.
-- Projects and memories in an export are counted by the reader's report but not written (M18 and M19).
+- Projects and memories in an export are counted by the reader's report but not written. Projects wait for M19, and memories for a package after fact H3 (M18a does not write them).
 - The service's admission check, progress and end callbacks were tested with injected functions, never through `StorageMonitor` or a WebSocket. The coordinator's events were checked as emitted, not as received over a socket.
 - A real multi-GiB upload over SSH was not run. The gateway streaming proof used 128 MiB on loopback, and the 2 GiB part and 8 GiB total caps were tested with injected caps of 1 and 2 MiB. The request timeout was tested with an injected 150 ms timeout, not with an upload lasting more than five minutes. The Vite listener's setting was tested with a fake listener, not a running Vite.
 - The 507 before the first byte used an injected free-bytes answer, never a real full volume.

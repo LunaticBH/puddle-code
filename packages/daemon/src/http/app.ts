@@ -50,6 +50,8 @@ import { parityRoutes } from './routes/parity.js';
 import { profileRoutes } from './routes/profiles.js';
 import { projectRoutes } from './routes/projects.js';
 import { chatProjectRoutes } from './routes/chat-projects.js';
+import { projectMemoryRoutes } from './routes/projects-memory.js';
+import type { ProjectMemory } from '../project-memory/service.js';
 import { repoRoutes } from './routes/repos.js';
 import type { MarkerFileSync } from '../sessions/onboarding.js';
 import { layoutRoutes } from './routes/layouts.js';
@@ -140,6 +142,8 @@ export interface AppDeps {
     historySkill?: HistorySkillInstaller;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
+    /** Project memory's places, reads and writes (28.87, M18a). */
+    projectMemory?: ProjectMemory;
   };
   ws?: {
     gateway: WsGateway;
@@ -242,6 +246,8 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/projects', chatProjectRoutes(api));
     // Which chat a project continues (28.86): one bounded read, local and SSH only.
     app.route('/api/projects', historyContinuedRoutes(api));
+    // Project memory (28.87): the places, one file's text and its replacement. Local and SSH only.
+    if (api.projectMemory) app.route('/api/projects', projectMemoryRoutes(api.projectMemory));
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));

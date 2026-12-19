@@ -3,7 +3,10 @@ import * as fsp from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemoryPlacesInput } from '../../../src/agents/adapter.js';
-import { claudeMemoryPlaces } from '../../../src/agents/claude-code/memory.js';
+import {
+  claudeMemoryPlaces,
+  type ClaudeMemoryOptions,
+} from '../../../src/agents/claude-code/memory.js';
 import {
   claudeProjectKey,
   type StoreKey,
@@ -83,7 +86,11 @@ function input(h: Home, over: Partial<MemoryPlacesInput> = {}): MemoryPlacesInpu
 const fixedKey = async (): Promise<StoreKey> => ({ key: KEY });
 
 /** Calls the hook and checks the whole temporary home is unchanged by it. */
-async function places(h: Home, over: Partial<MemoryPlacesInput> = {}, storeKey = fixedKey) {
+async function places(
+  h: Home,
+  over: Partial<MemoryPlacesInput> = {},
+  storeKey: NonNullable<ClaudeMemoryOptions['storeKey']> = fixedKey,
+) {
   const before = treeSnapshot(h.root);
   const answer = await claudeMemoryPlaces(input(h, over), { storeKey });
   expect(treeSnapshot(h.root)).toEqual(before);

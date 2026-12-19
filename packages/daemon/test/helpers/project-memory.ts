@@ -9,6 +9,33 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import type { AgentAdapter, MemoryUnavailableReason } from '../../src/agents/adapter.js';
+import { claudeMemoryPlaces } from '../../src/agents/claude-code/memory.js';
+import type { StoreKey } from '../../src/agents/claude-code/launch-settings.js';
+
+type MemoryPlacesHook = NonNullable<AgentAdapter['memoryPlaces']>;
+
+/**
+ * Claude's place layout under the fake agent's own id, with no git and no
+ * real config folder. The repository's key is `key`. Each live folder's key
+ * comes from `keyOf`, or is `key` too, so by default any live session of a
+ * relevant account makes the place busy.
+ */
+export function fakeMemoryPlaces(
+  key = 'fake-key',
+  keyOf?: (folder: string, signal?: AbortSignal) => Promise<StoreKey>,
+): MemoryPlacesHook {
+  return (input) =>
+    claudeMemoryPlaces(input, {
+      storeKey: async (cwd, options) =>
+        cwd === input.repoPath ? { key } : keyOf ? keyOf(cwd, options?.signal) : { key },
+    });
+}
+
+/** A hook that always answers `unavailable` with `reason`. */
+export function unavailableMemoryPlaces(reason: MemoryUnavailableReason): MemoryPlacesHook {
+  return async () => ({ state: 'unavailable', reason });
+}
 
 /**
  * Helpers for project memory tests (memory and history M18a). Every folder a

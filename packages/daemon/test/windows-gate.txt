@@ -231,6 +231,7 @@ packages/daemon/test/http/notebook-routes.test.ts
 packages/daemon/test/http/profile-delete-history.test.ts
 packages/daemon/test/http/profile-folder.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
+packages/daemon/test/http/projects-memory-routes.test.ts
 packages/daemon/test/http/projects-routes.test.ts
 packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
@@ -299,6 +300,7 @@ packages/daemon/test/notebooks/notebook-kernels.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
+packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts
 packages/daemon/test/pty/conpty-helper-exe.test.ts
@@ -449,6 +451,7 @@ packages/daemon/test/security/host-control-proof.test.ts
 packages/daemon/test/security/host-updates.test.ts
 packages/daemon/test/security/login-access.test.ts
 packages/daemon/test/security/profile-access.test.ts
+packages/daemon/test/security/project-memory-access.test.ts
 packages/daemon/test/security/request-authority.test.ts
 packages/daemon/test/sessions/account-env-runtime.test.ts
 packages/daemon/test/sessions/catalogue-work.test.ts

@@ -43,6 +43,7 @@ packages/
 │   ├── src/code/         # manual single-file execution recipes, host tool discovery and managed output
 │   ├── src/latex/        # local TeX discovery/recipes, managed outputs, and inverse SyncTeX
 │   ├── src/notebooks/    # daemon-owned Jupyter kernels, bounded bridge and explicit lifecycle
+│   ├── src/project-memory/ # project memory places, listing, reading and conditional replacement (28.87)
 │   ├── src/host/         # lifecycle admission, supervision, installation exclusion, startup and removal
 │   ├── src/host/shutdown/ # Shut down: in-memory review and attempt over private host control,
 │   │                      # the helper's journalled service stops and the connector restore
@@ -476,6 +477,15 @@ supervised one.
   requesting the aggregate. Browser project caches are bounded, identity/profile
   scoped and always revalidated; retained project names never imply live authority
   or session activity. Keep old-host progressive reads and UI-preview fixtures aligned.
+
+- Project memory (application 28.87) uses the adapter-owned `memoryPlaces` hook. List
+  every existing place (`shared`, `store`, `account`), create nothing, guard each with
+  `agents/memory-places.ts`. Names match folder entries byte for byte. A write replaces
+  one existing editable file by SHA-256 under `ConversationShare.runUnderStoreLock`, is
+  refused while a live or interrupted session, owner, probe or login terminal of the
+  place's accounts runs in a folder whose key is the project's or cannot be told (the
+  hook answers the keys, 4 at a time, 32 folders, 2 seconds, never under the lock), and
+  never retries a Windows rename refusal.
 
 - UI iteration: apply the requested visual change to the live development preview first, then review related surfaces and suggest consistency improvements before broadening the change. Related header/sidebar action groups share `web/src/components/ui/control-tray.tsx` and its theme-token CSS, including vertical collapsed-rail layouts. Use unfilled action groups in headers/notebooks and filled trays for sidebar controls; navigator selections follow the host accent (gold when unset), and PDF overlays retain a legible backing. Island outlines, radii and tray fills come from shared tokens; overlays keep their shadows. Host accents change palette values, never component-to-surface relationships: pane frames alias sidebar surfaces, and reading areas/active tabs keep the default theme background. Preserve the original default palette; only preset/custom accents add softened island and nested-tray depth. Shared `--ui-*` geometry tokens govern row/control/tab sizes and rounded insets. `recipes.ts` owns common fields/actions/overlays, and `components/ui/island-resize-edges.tsx` owns facing-edge resize feedback. Persistent tray identities are scoped with `TrayMotionProvider`; accessible labels are not cache keys. Desktop prompt builds embed the same palette. The token checker also guards application chrome against literal colours. Overlay enter and exit times live in `components/ui/overlay-timing.ts` and `overlay-motion.css`, kept equal by a unit test. Dialog backdrops and the chat bands carry no backdrop filter. `test/dev/perf-popups.mjs` bounds popup opening in `test:preview`; see `docs/roadmap/responsiveness.md` before adding motion, a blur or a read that a popup waits for.
 

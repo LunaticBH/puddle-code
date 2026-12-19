@@ -74,6 +74,8 @@ export interface FakeAdapterOptions {
   exportTranscript?: AgentAdapter['exportTranscript'];
   /** Declares continueSeed: true for FAKE_CONTINUE_SEED, or a given seed (refusal tests). Absent → no hook. */
   continueSeed?: true | ContinueSeed;
+  /** Project memory places (M18a), from `test/helpers/project-memory.ts`. Absent → no hook. */
+  memoryPlaces?: AgentAdapter['memoryPlaces'];
 }
 
 /** The POSIX fake: bash scripts echoing their arguments. */
@@ -145,6 +147,7 @@ function bashFakeAdapter(opts: FakeAdapterOptions): AgentAdapter {
     statusPatterns: { waitingInput: [/READY/], busy: [/BUSY-MARKER/] },
     ...(opts.exportTranscript ? { exportTranscript: opts.exportTranscript } : {}),
     ...(seed ? { continueSeed: () => seed } : {}),
+    ...(opts.memoryPlaces ? { memoryPlaces: opts.memoryPlaces } : {}),
   };
   if (!opts.share) return base;
 
@@ -280,6 +283,8 @@ export function fixture(
     snapshotCaptureDelays?: SessionServiceDeps['snapshotCaptureDelays'];
     /** The primary fake agent's continueSeed (M16b, M16d). Absent → none. */
     continueSeed?: FakeAdapterOptions['continueSeed'];
+    /** The primary fake agent's memoryPlaces hook (M18a). Absent → none. */
+    memoryPlaces?: FakeAdapterOptions['memoryPlaces'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -321,6 +326,7 @@ export function fixture(
         binary: opts.agentBinary,
         startDelayMs: opts.agentStartDelayMs,
         continueSeed: opts.continueSeed,
+        memoryPlaces: opts.memoryPlaces,
       }),
     ...(opts.secondAgent
       ? [
