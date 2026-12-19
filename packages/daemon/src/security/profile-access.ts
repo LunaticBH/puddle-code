@@ -83,7 +83,9 @@ export class ProfileAccess {
     if (
       message.t === 'history-import' ||
       message.t === 'history-changed' ||
-      message.t === 'history-index'
+      message.t === 'history-index' ||
+      // A continue's change (28.86) is local/SSH only too.
+      message.t === 'history-continue'
     )
       return null;
     if ('session' in message)

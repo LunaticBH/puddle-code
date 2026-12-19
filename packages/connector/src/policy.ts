@@ -156,12 +156,13 @@ export function permittedEvent(message: WsServerMessage): WsServerMessage | null
   // A login's ending (28.73) is for the local/SSH login dialog. The flag
   // change itself arrives as its own account message.
   if (message.t === 'account' && message.login_state !== undefined) return null;
-  // History imports (28.77) and search coverage (28.79) are local/SSH only;
-  // the daemon never sends them to a remote lease.
+  // History imports (28.77), search coverage (28.79) and continues (28.86) are
+  // local/SSH only; the daemon never sends them to a remote lease.
   if (
     message.t === 'history-import' ||
     message.t === 'history-changed' ||
-    message.t === 'history-index'
+    message.t === 'history-index' ||
+    message.t === 'history-continue'
   )
     return null;
   return message;

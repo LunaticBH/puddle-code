@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentTypeSchema,
   HISTORY_CONTINUE_END_CODES,
+  HISTORY_CONTINUE_FEATURE,
   HISTORY_CONTINUE_LAUNCH_CODES,
   HISTORY_CONTINUE_PREFLIGHT_FEATURE,
   HISTORY_CONTINUE_STATES,
@@ -364,6 +365,17 @@ function operation(kind: 'running' | 'done' | 'failed' | 'cancelled'): HistoryCo
 const valid = (value: unknown) => historyContinueSchema.safeParse(value).success;
 
 describe('the continue operation shapes (M16d)', () => {
+  it('names the minor the operation arrived in', () => {
+    expect(HISTORY_CONTINUE_FEATURE).toEqual({ major: 28, minor: 86 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_CONTINUE_FEATURE)).toBe(true);
+    expect(
+      supportsApplicationFeature(
+        { major: HISTORY_CONTINUE_FEATURE.major, minor: HISTORY_CONTINUE_FEATURE.minor - 1 },
+        HISTORY_CONTINUE_FEATURE,
+      ),
+    ).toBe(false);
+  });
+
   it('reads the start request strictly', () => {
     const ok = (value: unknown) => historyContinueStartRequestSchema.safeParse(value).success;
     expect(ok({ name: 'a', account_id: 1 })).toBe(true);

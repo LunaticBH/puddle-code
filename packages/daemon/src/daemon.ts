@@ -897,8 +897,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       // The list shows only continued records whose chat project still exists (M16c).
       continuedProjects: continuedProjectsOf(projects),
     });
-    // Continue operations (M16c). Nothing starts here: no route reaches them
-    // until M16d, and a continue's work runs only once one is started.
+    // Continue operations (M16c, on the wire in 28.86). Nothing starts here: a
+    // continue's work and its event timer run only once one is started.
     historyContinues = new HistoryContinues({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
@@ -909,6 +909,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       launch: service,
       sessionRows: sessions,
       storage,
+      emit: (event) => gateway.historyEvent(event),
     });
     const continues = historyContinues;
     failedStartup.push(() => continues.close());

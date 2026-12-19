@@ -243,3 +243,73 @@ it('refuses lease and connection tokens on the agent history routes, past every 
   expect(searched).toEqual([f.profile.id]);
   expect(checked).toEqual([]);
 });
+
+it('denies the continue operation and the continued read in every method to a remote lease (M16d)', async () => {
+  // The continue operation (application 28.86) is local/SSH only. It passes
+  // before the routes exist: every path outside the GET list is refused.
+  const f = fixture();
+  const reachedRead: string[] = [];
+  const repo = f.stores.repos.create({
+    path: '/nowhere/chat',
+    default_base_branch: '',
+    onboarding_notes: null,
+    fetch_enabled: false,
+  });
+  // A chat project of the lease's own profile, so the denial is not a foreign project's.
+  const chat = f.stores.projects.create(
+    { profile_id: f.profile.id, repo_id: repo.id, name: 'chat' },
+    'chat',
+  );
+  const app = new Hono();
+  app.onError((error, c) =>
+    c.json({ error: 'denied' }, error instanceof ApiError ? (error.status as 403) : 500),
+  );
+  app.use('/api/*', bearerAuth(f.authority));
+  app.use(
+    '/api/*',
+    profileAccessMiddleware({ ...f.stores, service: { list: (q) => f.stores.sessions.list(q) } }),
+  );
+  app.all('/api/profiles/:id/history/*', (c) => {
+    reachedRead.push(`${c.req.method} ${c.req.path}`);
+    return c.json({});
+  });
+  app.get('/api/projects/:id/continued', (c) => {
+    reachedRead.push(`${c.req.method} ${c.req.path}`);
+    return c.json({ continued: null });
+  });
+  const request = (method: string, path: string, token: string) =>
+    app.request(path, { method, headers: { authorization: `Bearer ${token}` } });
+  const remote = f.authority.create(f.profile.id).token;
+  const chatUuid = '00000000-0000-4000-8000-000000000001';
+  const paths = [
+    `/api/profiles/${f.profile.id}/history/archive/${chatUuid}/continue`,
+    `/api/profiles/${f.profile.id}/history/continues`,
+    `/api/profiles/${f.profile.id}/history/continues/0123456789abcdef`,
+    `/api/projects/${chat.id}/continued`,
+  ];
+  for (const path of paths)
+    for (const method of METHODS)
+      expect((await request(method, path, remote)).status, `${method} ${path}`).toBe(403);
+  expect(reachedRead).toEqual([]);
+  const local = f.authority.create().token;
+  expect((await request('POST', paths[0]!, local)).status).toBe(200);
+  expect((await request('GET', paths[1]!, local)).status).toBe(200);
+  expect((await request('DELETE', paths[2]!, local)).status).toBe(200);
+  expect((await request('GET', paths[3]!, local)).status).toBe(200);
+  expect(reachedRead).toHaveLength(4);
+});
+
+it('sends a remote lease no continue event, even for its own profile (M16d)', () => {
+  const f = fixture();
+  const access = new ProfileAccess(f.stores);
+  expect(
+    access.event(f.profile.id, {
+      t: 'history-continue',
+      profile_id: f.profile.id,
+      id: '0123456789abcdef',
+      state: 'running',
+      step: 'building',
+      progress: { bytes_read: 1, bytes_total: 2, parts: 0 },
+    }),
+  ).toBeNull();
+});

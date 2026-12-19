@@ -56,6 +56,7 @@ import type {
 import type { HistoryArchive } from './archive/service.js';
 import { CONTINUE_FIRST_MESSAGE } from './continue/first-message.js';
 import { continueRoomBytes } from './continue/room.js';
+import type { HistoryContinues } from './continue/service.js';
 import type { HistoryImports } from './import/coordinator.js';
 
 export interface ContinuePreflightDeps {
@@ -73,6 +74,8 @@ export interface ContinuePreflightDeps {
     'continueFacts' | 'importRecord' | 'continueEstimate' | 'artifactBytes'
   >;
   historyImports?: Pick<HistoryImports, 'busy'>;
+  /** The continue operation (M16d), for `running`. */
+  historyContinues?: Pick<HistoryContinues, 'running'>;
   /** The host home for `~`. Tests pass a temporary one. */
   homeDir?: () => string;
 }
@@ -131,8 +134,9 @@ export async function continuePreflight(
   ) as [Field<'launch'>, ContinueEstimate, ImportRecord, Field<'room'>];
 
   const busyAtEnd = deps.historyImports?.busy(profile) ?? false;
-  // M16d: deps.historyContinues?.running(profile) ?? false
-  const running = false;
+  // Read after the slow reads, beside busyAtEnd: true while a continue of the
+  // profile is reserved or running (M16d).
+  const running = deps.historyContinues?.running(profile) ?? false;
   const importRunning = busyAtStart || busyAtEnd;
 
   const perChat = {

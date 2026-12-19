@@ -4,15 +4,20 @@ import { createChatProjectRequestSchema } from '../workspace/projects.js';
 import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
 
 /**
- * Continuing an archived Claude app chat (application 28.85, memory and
- * history M16b, SPEC §6 "History archive"). Local and SSH only: a remote
- * lease is refused the route and the connector has no row.
+ * Continuing an archived Claude app chat (memory and history M16b to M16d,
+ * SPEC §6 "History archive"). Local and SSH only: a remote lease is refused
+ * every route, the connector has no row, and the event is dropped for it.
  *
- * - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=`:
- *   what a continue of this chat with this account would meet, changing
- *   nothing. Every field is either read, or `{ state: 'unknown', reason }`.
- *   A check that failed, timed out or was stopped is never `ok`, never
- *   `trusted` and never zero.
+ * - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=`
+ *   (28.85): what a continue of this chat with this account would meet,
+ *   changing nothing. Every field is either read, or `{ state: 'unknown',
+ *   reason }`. A check that failed, timed out or was stopped is never `ok`,
+ *   never `trusted` and never zero.
+ * - The operation (28.86): `POST .../archive/:uuid/continue` answers 202 with
+ *   `historyContinueSchema`, `GET /api/profiles/:id/history/continues` the
+ *   running and last ended state, `DELETE .../history/continues/:continue`
+ *   cancels before the commit point, and `GET /api/projects/:id/continued`
+ *   names the chat a project continues. Refusals are `HISTORY_CONTINUE_REFUSALS`.
  */
 
 /** The minor the continue preflight arrived in. */
@@ -203,7 +208,7 @@ export const historyContinuePreflightSchema = z
         .strict(),
       unknown,
     ]),
-    /** A continue of this profile is running. */
+    /** True while a continue of this profile is reserved or running (28.86). */
     running: z.boolean(),
     /** An import of this profile is staged or running. */
     import_running: z.boolean(),
@@ -289,6 +294,9 @@ export const HISTORY_CONTINUE_LAUNCH_CODES = [
 ] as const;
 
 // The continue operation on the wire (memory and history M16d).
+
+/** The minor the continue operation arrived in. */
+export const HISTORY_CONTINUE_FEATURE = { major: 28, minor: 86 } as const;
 
 /** `POST /api/profiles/:id/history/archive/:uuid/continue`'s body, and nothing else. */
 export const historyContinueStartRequestSchema = z.strictObject({

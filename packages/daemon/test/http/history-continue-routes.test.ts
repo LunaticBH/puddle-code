@@ -1,11 +1,24 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  HISTORY_CONTINUE_REFUSALS,
   historyArchivePageSchema,
+  historyContinuedSchema,
+  historyContinueListSchema,
   historyContinuePreflightSchema,
+  historyContinueSchema,
   type HistoryArchivePage,
   type HistoryContinuePreflight,
 } from '@puddle/shared';
@@ -20,7 +33,10 @@ import { nodeArchiveFs } from '../../src/history/files.js';
 import { ApiError } from '../../src/http/errors.js';
 import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 import { historyArchiveRoutes } from '../../src/http/routes/history/archive.js';
-import { historyContinueRoutes } from '../../src/http/routes/history/continue.js';
+import {
+  historyContinuedRoutes,
+  historyContinueRoutes,
+} from '../../src/http/routes/history/continue.js';
 import { readManifest, writeManifest } from '../../src/history/archive/manifest.js';
 import {
   HistoryArchive,
@@ -28,10 +44,19 @@ import {
   type HistoryArchiveOptions,
 } from '../../src/history/archive/service.js';
 import type { ContinuePreflightDeps } from '../../src/history/continue-preflight.js';
+import { continueSeedSource } from '../../src/history/continue-seed-source.js';
+import {
+  HistoryContinues,
+  type HistoryContinueEvent,
+  type HistoryContinuesOptions,
+} from '../../src/history/continue/service.js';
+import { continueSourceText, type ContinueSource } from '../../src/history/continue/source.js';
 import type { HistoryWorkers } from '../../src/history/worker/pool.js';
 import type { LaunchPreflight } from '../../src/sessions/launch-preflight.js';
 import type { StorageRoom } from '../../src/storage/monitor.js';
 import { uuidFor } from '../helpers/claude-export.js';
+import { disposeFixture, fixture, type Fixture } from '../helpers/daemon-fixtures.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
 import { FAKE_CONTINUE_SEED } from '../helpers/fake-continue-seed.js';
 import {
   archiveWorld,
@@ -671,5 +696,812 @@ describe('the continue preflight route', () => {
     const again = await r.get(`${PROFILE}/history/archive/${UUID}`);
     expect(again.status).toBe(200);
     expect(historyArchivePageSchema.parse(await again.json()).chat.account_id).toBeNull();
+  });
+});
+
+// ---- The continue operation on the wire (application 28.86, M16d) ----
+
+const CONTINUE_SESSION = '00000000-0000-4000-8000-0000000000c1';
+const CONTINUE_NAME = 'Trip planning';
+const CONTINUE_SLUG = 'trip-planning';
+
+interface Hold<T = void> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function hold<T = void>(): Hold<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => (resolve = yes));
+  return { promise, resolve };
+}
+
+interface ContinueConfig {
+  facts: () => Promise<unknown>;
+  record: unknown;
+  artifacts: unknown;
+  storage: { assertRoomFor: (path: string, bytes: number) => Promise<void> } | undefined;
+  busy: boolean;
+  buildHold: Hold | null;
+}
+
+interface ContinueWorld {
+  fx: Fixture;
+  home: string;
+  root: string;
+  config: ContinueConfig;
+  continues: HistoryContinues;
+  events: HistoryContinueEvent[];
+  launch: ReturnType<typeof vi.fn<() => Promise<LaunchPreflight>>>;
+  builds: string[];
+  request(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: unknown; headers: Headers }>;
+  post(
+    name?: string,
+    accountId?: number,
+  ): Promise<{ status: number; body: unknown; headers: Headers }>;
+}
+
+const continueDirs = temporaryDirs();
+const continueWorlds: ContinueWorld[] = [];
+
+/**
+ * The real service over a fixture's real stores and real chat project
+ * creation, with stub workers, archive reads, launch check and session start:
+ * no real agent and no real export.
+ */
+function continueWorld(options: { platform?: NodeJS.Platform; secondAgent?: boolean } = {}) {
+  const fx = fixture({ continueSeed: true, ...(options.secondAgent ? { secondAgent: true } : {}) });
+  const home = realpathSync(continueDirs.make('puddle-continue-routes-'));
+  const root = join(home, 'chats');
+  fx.stores.profiles.patchSettings(fx.ids.profile, { chatProjectsRoot: root });
+  const config: ContinueConfig = {
+    facts: async () => ({
+      size: 1000,
+      source_digest: `sha256:${'a'.repeat(64)}`,
+      identity: '1:2:3',
+    }),
+    record: {
+      state: 'known',
+      account_id: null,
+      account_label: null,
+      continued: [],
+      continued_total: 0,
+    },
+    artifacts: { state: 'known', bytes: 0 },
+    storage: { assertRoomFor: async () => undefined },
+    busy: false,
+    buildHold: null,
+  };
+  const events: HistoryContinueEvent[] = [];
+  const builds: string[] = [];
+  const launch = vi.fn<() => Promise<LaunchPreflight>>(
+    async () => ({ ok: true }) as unknown as LaunchPreflight,
+  );
+  const workers = {
+    run: async (
+      _profile: string,
+      contract: { name: string },
+      input: { folder?: string },
+      options: { signal?: AbortSignal } = {},
+    ) => {
+      if (contract.name === 'continue-build') {
+        builds.push(input.folder!);
+        mkdirSync(join(input.folder!, 'history'), { recursive: true });
+        writeFileSync(join(input.folder!, 'history', 'source.json'), '{}\n');
+        if (config.buildHold)
+          await Promise.race([
+            config.buildHold.promise,
+            new Promise((_, reject) =>
+              options.signal?.addEventListener(
+                'abort',
+                () => reject(new HistoryError('history_continue_cancelled')),
+                { once: true },
+              ),
+            ),
+          ]);
+        return {
+          messages: 2,
+          parts: 1,
+          outline_files: 1,
+          tokens: 10,
+          artifacts: { to_pull: 0, recovered: 0, held: 0, too_large: 0, missing: 0 },
+          transcript_bytes: 100,
+        };
+      }
+      return { outcome: 'added' };
+    },
+    drainProfile: async () => undefined,
+  } as unknown as HistoryContinuesOptions['workers'];
+  const archive = {
+    continueFacts: async () => (await config.facts()) as never,
+    importRecord: async () => config.record as never,
+    artifactBytes: async () => config.artifacts as never,
+  };
+  const continues = new HistoryContinues({
+    profilesDir: fx.paths.profilesDir,
+    workers,
+    imports: { busy: () => config.busy },
+    archive,
+    chatProjects: {
+      ...fx.stores,
+      paths: fx.paths,
+      adapters: fx.adapters,
+      catalogue: { reconcileWatchers: () => undefined, refreshProject: () => undefined },
+      homeDir: () => home,
+    },
+    seedFor: continueSeedSource({ accounts: fx.stores.accounts, adapters: fx.adapters }),
+    launch: {
+      preflightLaunch: launch,
+      create: async () => ({ id: CONTINUE_SESSION }),
+    } as unknown as HistoryContinuesOptions['launch'],
+    sessionRows: fx.stores.sessions,
+    get storage() {
+      return config.storage;
+    },
+    emit: (event) => events.push(event),
+    ...(options.platform ? { platform: options.platform } : {}),
+  });
+  const app = new Hono();
+  // As `http/app.ts` answers: an ApiError with its details, anything else a 500.
+  app.onError((err, c) =>
+    err instanceof ApiError
+      ? c.json(
+          {
+            error: {
+              code: err.code,
+              message: err.message,
+              ...(err.details !== undefined ? { details: err.details } : {}),
+            },
+          },
+          err.status as 400,
+        )
+      : c.json({ error: { code: 'internal', message: 'internal error' } }, 500),
+  );
+  app.route(
+    '/api/profiles',
+    historyContinueRoutes({
+      profiles: fx.stores.profiles,
+      accounts: fx.stores.accounts,
+      projects: fx.stores.projects,
+      adapters: fx.adapters,
+      paths: fx.paths,
+      service: { preflightLaunch: launch },
+      storage: {
+        roomFor: async (_path, bytes) => ({
+          ok: true,
+          required_bytes: bytes,
+          room_bytes: 4 * bytes,
+        }),
+      },
+      historyArchive: {
+        ...archive,
+        continueEstimate: async () => ({ state: 'known' as const, ...ESTIMATE }),
+      },
+      historyImports: { busy: () => config.busy },
+      homeDir: () => home,
+      historyContinues: continues,
+    }),
+  );
+  app.route(
+    '/api/projects',
+    historyContinuedRoutes({ projects: fx.stores.projects, repos: fx.stores.repos }),
+  );
+  const request: ContinueWorld['request'] = async (method, path, body) => {
+    const response = await app.request(`http://localhost/api/${path}`, {
+      method,
+      ...(body !== undefined
+        ? {
+            body: typeof body === 'string' ? body : JSON.stringify(body),
+            headers: { 'content-type': 'application/json' },
+          }
+        : {}),
+    });
+    const text = await response.text();
+    replies.push(text);
+    return {
+      status: response.status,
+      body: text.length > 0 ? (JSON.parse(text) as unknown) : null,
+      headers: response.headers,
+    };
+  };
+  const world: ContinueWorld = {
+    fx,
+    home,
+    root,
+    config,
+    continues,
+    events,
+    launch,
+    builds,
+    request,
+    post: (name = CONTINUE_NAME, accountId = fx.ids.account) =>
+      request('POST', `profiles/${fx.ids.profile}/history/archive/${UUID}/continue`, {
+        name,
+        account_id: accountId,
+      }),
+  };
+  continueWorlds.push(world);
+  return world;
+}
+
+const finalEvent = (w: ContinueWorld) => w.events.find((event) => event.state !== 'running');
+
+describe('the continue operation routes (M16d)', () => {
+  afterEach(async () => {
+    try {
+      for (const w of continueWorlds.splice(0)) {
+        w.config.buildHold?.resolve();
+        await w.continues.close();
+        disposeFixture(w.fx);
+      }
+    } finally {
+      continueDirs.removeAll();
+    }
+  });
+
+  it('starts with 202, keeps the state, and refuses a cancel after the commit point', async () => {
+    const w = continueWorld();
+    const list = `profiles/${w.fx.ids.profile}/history/continues`;
+    const before = await w.request('GET', list);
+    expect(before.status).toBe(200);
+    expect(before.body).toEqual({ running: null, last: null });
+    expect(before.headers.get('cache-control')).toBe('no-store');
+
+    const started = await w.post();
+    expect(started.status).toBe(202);
+    expect(started.headers.get('cache-control')).toBe('no-store');
+    const state = historyContinueSchema.parse(started.body);
+    expect(state).toMatchObject({
+      uuid: UUID,
+      name: CONTINUE_NAME,
+      account_id: w.fx.ids.account,
+      state: 'running',
+      step: 'checking',
+      project_id: null,
+    });
+    await vi.waitFor(() => expect(finalEvent(w)).toBeDefined());
+
+    const after = await w.request('GET', list);
+    const parsed = historyContinueListSchema.parse(after.body);
+    expect(parsed.running).toBeNull();
+    expect(parsed.last).toMatchObject({
+      id: state.id,
+      state: 'done',
+      session_id: CONTINUE_SESSION,
+      launch: { state: 'started' },
+    });
+    expect(parsed.last!.project_id).toBe(
+      w.fx.stores.projects.list().find((project) => project.name === CONTINUE_NAME)!.id,
+    );
+
+    const cancel = `profiles/${w.fx.ids.profile}/history/continues`;
+    const committed = await w.request('DELETE', `${cancel}/${state.id}`);
+    expect([committed.status, errorCode(committed.body)]).toEqual([
+      409,
+      'history_continue_committed',
+    ]);
+    const bad = await w.request('DELETE', `${cancel}/abc`);
+    expect([bad.status, errorCode(bad.body)]).toEqual([400, 'invalid_continue']);
+    const unknown = await w.request('DELETE', `${cancel}/ffffffffffffffff`);
+    expect([unknown.status, errorCode(unknown.body)]).toEqual([404, 'not_found']);
+    const noProfile = await w.request('GET', 'profiles/0000000000/history/continues');
+    expect([noProfile.status, errorCode(noProfile.body)]).toEqual([404, 'not_found']);
+    const badProfile = await w.request('DELETE', `profiles/nothex/history/continues/${state.id}`);
+    expect([badProfile.status, errorCode(badProfile.body)]).toEqual([400, 'invalid_id']);
+  });
+
+  it('cancels a running continue with 204, and again once it ended', async () => {
+    const w = continueWorld();
+    w.config.buildHold = hold();
+    const started = historyContinueSchema.parse((await w.post()).body);
+    await vi.waitFor(() => expect(w.builds).toHaveLength(1));
+    const running = historyContinueListSchema.parse(
+      (await w.request('GET', `profiles/${w.fx.ids.profile}/history/continues`)).body,
+    );
+    expect(running.running).toMatchObject({ id: started.id, state: 'running' });
+    const path = `profiles/${w.fx.ids.profile}/history/continues/${started.id}`;
+    const cancelled = await w.request('DELETE', path);
+    expect(cancelled.status).toBe(204);
+    expect(cancelled.body).toBeNull();
+    await vi.waitFor(() => expect(finalEvent(w)).toMatchObject({ state: 'cancelled' }));
+    expect((await w.request('DELETE', path)).status).toBe(204);
+    expect(existsSync(join(w.root, CONTINUE_SLUG))).toBe(false);
+    // Another profile's operation is not this profile's.
+    const other = w.fx.stores.profiles.create({ name: 'bob', branch_prefix: '' }).id;
+    const foreign = await w.request('DELETE', `profiles/${other}/history/continues/${started.id}`);
+    expect([foreign.status, errorCode(foreign.body)]).toEqual([404, 'not_found']);
+  });
+
+  it('answers 413 JSON for a body over 4 KiB, and refuses an unknown key', async () => {
+    const w = continueWorld();
+    const path = `profiles/${w.fx.ids.profile}/history/archive/${UUID}/continue`;
+    const big = JSON.stringify({ name: 'a', account_id: 1, pad: '' });
+    const body = `${big.slice(0, -2)}${'x'.repeat(4_097 - big.length)}"}`;
+    expect(Buffer.byteLength(body)).toBe(4_097);
+    const large = await w.request('POST', path, body);
+    expect([large.status, errorCode(large.body)]).toEqual([413, 'request_too_large']);
+    const short = await w.request('POST', path, { name: 'a' });
+    expect([short.status, errorCode(short.body)]).toEqual([400, 'invalid_request']);
+    for (const extra of ['parent', 'skip_permissions', 'chrome', 'first_message']) {
+      const refused = await w.request('POST', path, {
+        name: 'a',
+        account_id: w.fx.ids.account,
+        [extra]: true,
+      });
+      expect([refused.status, errorCode(refused.body)], extra).toEqual([400, 'invalid_request']);
+    }
+    expect(w.launch).not.toHaveBeenCalled();
+    expect(w.events).toEqual([]);
+  });
+
+  /** Each refusal row of `HISTORY_CONTINUE_REFUSALS` but `profile_scope`, by a route. */
+  const launchRefusal =
+    (code: string, status: number, details?: Record<string, unknown>) =>
+    async (w: ContinueWorld) => {
+      w.launch.mockResolvedValue({
+        ok: false,
+        code,
+        status,
+        message: 'LAUNCH-SECRET personal',
+        ...(details ? { details } : {}),
+      });
+      return w.post();
+    };
+  const rows: [
+    string,
+    number,
+    (w: ContinueWorld) => Promise<{ status: number; body: unknown }>,
+    Record<string, unknown>?,
+  ][] = [
+    [
+      'not_found',
+      404,
+      (w) =>
+        w.request('POST', `profiles/0000000000/history/archive/${UUID}/continue`, {
+          name: 'a',
+          account_id: w.fx.ids.account,
+        }),
+    ],
+    [
+      'invalid_id',
+      400,
+      (w) =>
+        w.request('POST', `profiles/nothex/history/archive/${UUID}/continue`, {
+          name: 'a',
+          account_id: w.fx.ids.account,
+        }),
+    ],
+    [
+      'invalid_chat',
+      400,
+      (w) =>
+        w.request('POST', `profiles/${w.fx.ids.profile}/history/archive/not-a-uuid/continue`, {
+          name: 'a',
+          account_id: w.fx.ids.account,
+        }),
+    ],
+    [
+      'invalid_query',
+      400,
+      (w) =>
+        w.request(
+          'GET',
+          `profiles/${w.fx.ids.profile}/history/archive/${UUID}/continue/preflight?account_id=0`,
+        ),
+    ],
+    [
+      'invalid_request',
+      400,
+      (w) =>
+        w.request('POST', `profiles/${w.fx.ids.profile}/history/archive/${UUID}/continue`, {
+          name: '',
+          account_id: w.fx.ids.account,
+        }),
+    ],
+    [
+      'request_too_large',
+      413,
+      (w) =>
+        w.request(
+          'POST',
+          `profiles/${w.fx.ids.profile}/history/archive/${UUID}/continue`,
+          `{"name":"${'n'.repeat(4_100)}"}`,
+        ),
+    ],
+    [
+      'invalid_continue',
+      400,
+      (w) => w.request('DELETE', `profiles/${w.fx.ids.profile}/history/continues/ABCDEF0123456789`),
+    ],
+    [
+      'foreign_account',
+      400,
+      (w) => {
+        const other = w.fx.stores.profiles.create({ name: 'bob', branch_prefix: '' }).id;
+        const dir = w.fx.paths.accountConfigDir(other, 'fake', 'theirs');
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const account = w.fx.stores.accounts.create({
+          profile_id: other,
+          agent_type: 'fake',
+          label: 'theirs',
+          config_dir: dir,
+          skip_permissions_default: false,
+        });
+        return w.post(CONTINUE_NAME, account.id);
+      },
+    ],
+    [
+      'unknown_agent_type',
+      400,
+      (w) => {
+        const dir = w.fx.paths.accountConfigDir(w.fx.ids.profile, 'nosuch', 'gone');
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const account = w.fx.stores.accounts.create({
+          profile_id: w.fx.ids.profile,
+          agent_type: 'nosuch',
+          label: 'gone',
+          config_dir: dir,
+          skip_permissions_default: false,
+        });
+        return w.post(CONTINUE_NAME, account.id);
+      },
+    ],
+    ['continue_unsupported', 409, (w) => w.post(CONTINUE_NAME, w.fx.ids.account2!)],
+    [
+      'history_continue_running',
+      409,
+      async (w) => {
+        w.config.buildHold = hold();
+        expect((await w.post()).status).toBe(202);
+        await vi.waitFor(() => expect(w.builds).toHaveLength(1));
+        return w.post('Another');
+      },
+      { uuid: UUID },
+    ],
+    [
+      'history_import_running',
+      409,
+      (w) => {
+        w.config.busy = true;
+        return w.post();
+      },
+    ],
+    [
+      'history_continue_committed',
+      409,
+      async (w) => {
+        const { id } = historyContinueSchema.parse((await w.post()).body);
+        await vi.waitFor(() => expect(finalEvent(w)).toBeDefined());
+        return w.request('DELETE', `profiles/${w.fx.ids.profile}/history/continues/${id}`);
+      },
+    ],
+    [
+      'history_continue_unrecorded',
+      409,
+      (w) => {
+        w.config.record = { state: 'unknown', reason: 'not_recorded' };
+        return w.post();
+      },
+    ],
+    [
+      'continue_too_many_artifacts',
+      409,
+      (w) => {
+        w.config.artifacts = { state: 'unknown', reason: 'too_many_artifacts' };
+        return w.post();
+      },
+    ],
+    [
+      'project_exists',
+      409,
+      (w) => {
+        w.fx.stores.projects.create({
+          profile_id: w.fx.ids.profile,
+          repo_id: w.fx.ids.repo,
+          name: CONTINUE_NAME,
+        });
+        return w.post();
+      },
+    ],
+    [
+      'repo_exists',
+      409,
+      (w) => {
+        w.fx.stores.repos.create({
+          path: join(w.root, CONTINUE_SLUG),
+          default_base_branch: '',
+          onboarding_notes: null,
+          fetch_enabled: false,
+        });
+        return w.post();
+      },
+    ],
+    [
+      'chat_folder_exists',
+      409,
+      (w) => {
+        mkdirSync(join(w.root, CONTINUE_SLUG, '.git', 'info'), { recursive: true });
+        writeFileSync(join(w.root, CONTINUE_SLUG, '.git', 'info', 'exclude'), '/history/\n');
+        return w.post();
+      },
+      { leftover: true },
+    ],
+    [
+      'invalid_parent',
+      400,
+      (w) => {
+        w.fx.stores.profiles.patchSettings(w.fx.ids.profile, {
+          chatProjectsRoot: 'relative/chats',
+        });
+        return w.post();
+      },
+    ],
+    [
+      'chat_folder_forbidden',
+      400,
+      (w) => {
+        w.fx.stores.profiles.patchSettings(w.fx.ids.profile, {
+          chatProjectsRoot: join(w.fx.paths.home, 'chats'),
+        });
+        return w.post();
+      },
+    ],
+    [
+      'chat_folder_too_long',
+      400,
+      (w) => {
+        w.fx.stores.profiles.patchSettings(w.fx.ids.profile, {
+          chatProjectsRoot: join(w.home, 'l'.repeat(260)),
+        });
+        return w.post();
+      },
+    ],
+    [
+      'storage_full',
+      507,
+      (w) => {
+        w.config.storage = {
+          assertRoomFor: async () => {
+            throw new ApiError(
+              507,
+              'storage_full',
+              'There is not enough free storage on that drive for this. Free some space and try again.',
+            );
+          },
+        };
+        return w.post();
+      },
+    ],
+    [
+      'storage_unavailable',
+      503,
+      (w) => {
+        w.config.storage = undefined;
+        return w.post();
+      },
+    ],
+    [
+      'continue_room_unknown',
+      503,
+      (w) => {
+        w.config.artifacts = { state: 'unknown', reason: 'artifacts_slow' };
+        return w.post();
+      },
+    ],
+    [
+      'history_archive_changed',
+      503,
+      (w) => {
+        w.config.facts = () => Promise.reject(new HistoryError('history_archive_changed'));
+        return w.post();
+      },
+    ],
+    [
+      'history_path_unsafe',
+      409,
+      (w) => {
+        w.config.facts = () => Promise.reject(new HistoryError('history_path_unsafe'));
+        return w.post();
+      },
+    ],
+    [
+      'history_unavailable',
+      503,
+      (w) => {
+        w.config.facts = () => Promise.reject(new HistoryError('history_worker_bad_message'));
+        return w.post();
+      },
+    ],
+    [
+      'host_maintenance',
+      503,
+      async (w) => {
+        const pause = w.continues.pause();
+        const answer = await w.post();
+        pause.release();
+        return answer;
+      },
+    ],
+    ['account_env_unsupported', 409, launchRefusal('account_env_unsupported', 409)],
+    ['agent_runtime_unsupported', 409, launchRefusal('agent_runtime_unsupported', 409)],
+    ['agent_not_installed', 424, launchRefusal('agent_not_installed', 424)],
+    [
+      'account_logged_out',
+      409,
+      launchRefusal('account_logged_out', 409, { login: 'unanswered' }),
+      { login: 'unanswered' },
+    ],
+    ['agent_launch_failed', 409, launchRefusal('agent_launch_failed', 409)],
+  ];
+
+  it('reaches every refusal of the closed list but the remote one', () => {
+    expect(rows.map(([code]) => code).sort()).toEqual(
+      Object.keys(HISTORY_CONTINUE_REFUSALS)
+        .filter((code) => code !== 'profile_scope')
+        .sort(),
+    );
+    for (const [code, status] of rows)
+      expect(HISTORY_CONTINUE_REFUSALS[code]!.status, code).toBe(status);
+  });
+
+  it.each(rows)('refuses %s with %i', async (code, status, act, details) => {
+    const w = continueWorld({
+      ...(code === 'chat_folder_too_long' ? { platform: 'win32' as const } : {}),
+      ...(code === 'continue_unsupported' ? { secondAgent: true } : {}),
+    });
+    const chats = () =>
+      w.fx.stores.projects
+        .list()
+        .filter((project) => project.kind === 'chat')
+        .map((project) => project.id);
+    const before = chats();
+    const answer = await act(w);
+    expect([answer.status, errorCode(answer.body)]).toEqual([status, code]);
+    const error = (answer.body as { error: { details?: Record<string, unknown> } }).error;
+    expect(error.details).toEqual(details);
+    for (const key of Object.keys(error.details ?? {}))
+      expect(['uuid', 'leftover', 'login']).toContain(key);
+    // A refusal writes nothing: no project, and nothing in the chat projects root.
+    if (code !== 'history_continue_committed') expect(chats()).toEqual(before);
+    if (code === 'history_continue_running') {
+      w.config.buildHold!.resolve();
+      await vi.waitFor(() => expect(finalEvent(w)).toBeDefined());
+    }
+  });
+
+  it('answers running in the preflight while a start is held, and false once it ended', async () => {
+    const w = continueWorld();
+    const held = hold<LaunchPreflight>();
+    let calls = 0;
+    w.launch.mockImplementation(() => {
+      calls++;
+      return calls === 1
+        ? held.promise
+        : Promise.resolve({ ok: true } as unknown as LaunchPreflight);
+    });
+    const starting = w.post();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const preflight = `profiles/${w.fx.ids.profile}/history/archive/${UUID}/continue/preflight?account_id=${w.fx.ids.account}`;
+    const during = await w.request('GET', preflight);
+    expect(during.status).toBe(200);
+    expect(historyContinuePreflightSchema.parse(during.body).running).toBe(true);
+    held.resolve({ ok: true } as unknown as LaunchPreflight);
+    expect((await starting).status).toBe(202);
+    await vi.waitFor(() => expect(finalEvent(w)).toMatchObject({ state: 'done' }));
+    const after = await w.request('GET', preflight);
+    expect(historyContinuePreflightSchema.parse(after.body).running).toBe(false);
+  });
+
+  describe('the continued read', () => {
+    /** A chat project over `folder`, which need not exist. */
+    function chatProject(w: ContinueWorld, folder: string, name: string): string {
+      const repo = w.fx.stores.repos.create({
+        path: folder,
+        default_base_branch: '',
+        onboarding_notes: null,
+        fetch_enabled: false,
+      });
+      return w.fx.stores.projects.create(
+        { profile_id: w.fx.ids.profile, repo_id: repo.id, name },
+        'chat',
+      ).id;
+    }
+
+    const source = (uuid: string): ContinueSource => ({
+      version: 1,
+      complete: true,
+      uuid,
+      source_digest: `sha256:${'b'.repeat(64)}`,
+      archive_format: 1,
+      title: 'TITLE-MARKER a chat',
+      title_cut: false,
+      messages: 4,
+      parts: 1,
+      outline_files: 1,
+      tokens: 100,
+      artifacts: {
+        to_pull: { app_artifact: 0, claude_code_artifact: 0, other: 0 },
+        recovered: 0,
+        held: 0,
+        too_large: 0,
+        missing: 0,
+      },
+      transcript_bytes: 100,
+      transcript_sha256: 'c'.repeat(64),
+      built_at: '2026-12-19T11:00:00.000Z',
+    });
+
+    it('answers the uuid and time of a whole record, and null for everything else', async () => {
+      const w = continueWorld();
+      const read = async (id: string) => {
+        const answer = await w.request('GET', `projects/${id}/continued`);
+        if (answer.status === 200) {
+          expect(answer.headers.get('cache-control')).toBe('no-store');
+          return historyContinuedSchema.parse(answer.body);
+        }
+        return answer;
+      };
+      expect(await read(w.fx.ids.project)).toEqual({ continued: null });
+      const folder = (name: string) => join(w.home, name);
+      mkdirSync(folder('plain'));
+      expect(await read(chatProject(w, folder('plain'), 'plain'))).toEqual({ continued: null });
+      expect(await read(chatProject(w, folder('removed'), 'removed'))).toEqual({
+        continued: null,
+      });
+      mkdirSync(join(folder('partway'), 'history'), { recursive: true });
+      expect(await read(chatProject(w, folder('partway'), 'partway'))).toEqual({
+        continued: null,
+      });
+      mkdirSync(join(folder('whole'), 'history'), { recursive: true });
+      writeFileSync(
+        join(folder('whole'), 'history', 'source.json'),
+        continueSourceText(source(UUID)),
+      );
+      const whole = await w.request(
+        'GET',
+        `projects/${chatProject(w, folder('whole'), 'whole')}/continued`,
+      );
+      expect(whole.status).toBe(200);
+      expect(whole.body).toEqual({
+        continued: { uuid: UUID, built_at: '2026-12-19T11:00:00.000Z' },
+      });
+      expect(JSON.stringify(whole.body)).not.toContain('TITLE-MARKER');
+      const unknown = await w.request('GET', 'projects/ffffffffff/continued');
+      expect([unknown.status, errorCode(unknown.body)]).toEqual([404, 'not_found']);
+      const bad = await w.request('GET', 'projects/abc/continued');
+      expect([bad.status, errorCode(bad.body)]).toEqual([400, 'invalid_id']);
+    });
+
+    it('refuses a link or a file where history/ goes', async () => {
+      const w = continueWorld();
+      const linked = join(w.home, 'linked');
+      const target = join(w.home, 'elsewhere');
+      mkdirSync(join(target, 'history'), { recursive: true });
+      writeFileSync(join(target, 'history', 'source.json'), continueSourceText(source(UUID)));
+      mkdirSync(linked);
+      // A junction needs no administrator on Windows, and lstat reports it as a link.
+      symlinkSync(
+        join(target, 'history'),
+        join(linked, 'history'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      const filed = join(w.home, 'filed');
+      mkdirSync(filed);
+      writeFileSync(join(filed, 'history'), 'not a folder');
+      for (const folder of [linked, filed]) {
+        const answer = await w.request(
+          'GET',
+          `projects/${chatProject(w, folder, folder.slice(-6))}/continued`,
+        );
+        expect([answer.status, errorCode(answer.body)], folder.slice(-6)).toEqual([
+          409,
+          'history_path_unsafe',
+        ]);
+      }
+    });
   });
 });

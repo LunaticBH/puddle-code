@@ -71,7 +71,7 @@ import type { HistoryImports } from '../history/import/coordinator.js';
 import { profileDeletionHistory } from '../history/deletion.js';
 import { historyImportRoutes } from './routes/history/imports.js';
 import { historyArchiveRoutes } from './routes/history/archive.js';
-import { historyContinueRoutes } from './routes/history/continue.js';
+import { historyContinuedRoutes, historyContinueRoutes } from './routes/history/continue.js';
 import type { HistoryArchive } from '../history/archive/service.js';
 import type { HistoryContinues } from '../history/continue/service.js';
 import type { HistoryIndexService } from '../history/index/service.js';
@@ -211,7 +211,7 @@ export function buildApp(deps: AppDeps): Hono {
     const historyArchive = api.historyArchive;
     if (historyArchive) {
       app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
-      // The continue preflight (28.85): reads only, local and SSH only.
+      // The continue preflight (28.85) and the operation (28.86): local and SSH only.
       app.route('/api/profiles', historyContinueRoutes({ ...api, historyArchive }));
     }
     const historySearch = api.historySearch;
@@ -240,6 +240,8 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/agents', agentRoutes(api));
     app.route('/api/repos', repoRoutes(api));
     app.route('/api/projects', chatProjectRoutes(api));
+    // Which chat a project continues (28.86): one bounded read, local and SSH only.
+    app.route('/api/projects', historyContinuedRoutes(api));
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));

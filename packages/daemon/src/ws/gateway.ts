@@ -273,14 +273,18 @@ export class WsGateway {
 
   /**
    * An import's progress, the end of an import that changed the archive
-   * (28.77) or the search index's coverage (28.79), to every status subscriber. Profile-scoped with no session:
+   * (28.77), the search index's coverage (28.79) or a continue's change
+   * (28.86), to every status subscriber. Profile-scoped with no session:
    * `send` drops it for every remote lease, so only local/SSH connections,
    * which are host-wide, receive it.
    */
   historyEvent(
     message: Extract<
       WsServerMessage,
-      { t: 'history-import' } | { t: 'history-changed' } | { t: 'history-index' }
+      | { t: 'history-import' }
+      | { t: 'history-changed' }
+      | { t: 'history-index' }
+      | { t: 'history-continue' }
     >,
   ): void {
     for (const ws of this.statusSubs) {

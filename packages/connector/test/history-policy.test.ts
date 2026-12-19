@@ -159,3 +159,31 @@ it('refuses the history skill report in every method (M14b)', () => {
   );
   expect(() => request('PATCH', '/api/profiles/a1b2c3d4e5/settings', {})).toThrow();
 });
+
+it('refuses the continue operation and the continued read in every method, and drops its event (M16d)', () => {
+  // The continue operation (application 28.86) is local/SSH only: no row.
+  const chat = '00000000-0000-4000-8000-000000000001';
+  for (const path of [
+    `/api/profiles/a1b2c3d4e5/history/archive/${chat}/continue`,
+    '/api/profiles/a1b2c3d4e5/history/continues',
+    '/api/profiles/a1b2c3d4e5/history/continues/0123456789abcdef',
+    '/api/projects/0123456789/continued',
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+  // The project read it allows still passes.
+  expect(request('GET', '/api/projects/0123456789').path).toBe('/api/projects/0123456789');
+  expect(
+    permittedEvent({
+      t: 'history-continue',
+      profile_id: 'a1b2c3d4e5',
+      id: '0123456789abcdef',
+      state: 'done',
+      step: 'starting',
+      progress: null,
+    }),
+  ).toBeNull();
+});

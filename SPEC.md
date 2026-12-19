@@ -3321,8 +3321,16 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # kept in memory by chat, source digest and chat file identity. A search of the same profile during
                                              # that count can answer `history_busy`. Refusals: 400 `invalid_id`, `invalid_chat`, `invalid_query`,
                                              # `foreign_account`, `unknown_agent_type`, 404 `not_found` (profile, account or chat), 409
-                                             # `continue_unsupported`, `history_archive_newer` and `history_path_unsafe` (reading the chat), 503
+                                             # `continue_unsupported` and `history_path_unsafe` (reading the chat), 503
                                              # `history_archive_changed`, `host_maintenance` and `history_unavailable`.
+           POST /api/profiles/:id/history/archive/:uuid/continue # 28.86, local/SSH: {name, account_id}, at most 4 KiB (413
+                                             # request_too_large). Checks with no write and answers 202 with `historyContinueSchema`, the
+                                             # work running after it. Refusals are the keys of `HISTORY_CONTINUE_REFUSALS` with their statuses.
+           GET  /api/profiles/:id/history/continues # 28.86, local/SSH: {current, last}, in memory only.
+           DELETE /api/profiles/:id/history/continues/:continue # 28.86, local/SSH: cancel, 204 (also once ended). 400 invalid_continue,
+                                             # 404 not_found, 409 history_continue_committed once the project is registered.
+           GET  /api/projects/:id/continued # 28.86, local/SSH: {continued: {uuid, built_at} | null} from the chat project's own
+                                             # history/source.json. Null for a code project, a removed or part-way source.
            GET  /api/profiles/:id/history/search?q=&scope=&project=&limit=&client= # 28.79, local/SSH: past-chat search,
                                              # {conversations, coverage, cut, partial, project_cut}. q is 2 to 200 characters after every
                                              # control character becomes a space and the ends are trimmed. scope all|chats|archive (default
@@ -3654,6 +3662,8 @@ server → client:
   {t:'history-index', profile_id, coverage}    # 28.79: the search index's coverage {known, caught_up, parked, building,
                                                # stopped}, at most once a second while it builds, always when a window ends
                                                # (all three to every local/SSH status subscriber, dropped for remote leases and by the connector)
+  {t:'history-continue', profile_id, id, state, step, progress} # 28.86: a continue's state, at most four a second while it
+                                               # runs, the final state always sent (local/SSH only, dropped like the three above)
   {t:'exit',    session, term, code}
   {t:'error',   message}
 ```
@@ -4802,7 +4812,24 @@ at any level is refused.
   refuse (a refused setting, or a root inside the Puddle home, an account folder or a `.claude`
   folder, the same place rule chat project creation applies) answers room and folder trust
   `unknown` `root_invalid`. No timer, no write.
-  `running` is false until the continue itself lands.
+  `running` is true while a continue of the profile is reserved or running (28.86).
+- **Continue operation (M16c and M16d, application 28.86).** `POST .../archive/:uuid/continue`
+  checks the profile, the chat, the account, the name, the root, the room, the launch and the
+  exclusion with imports, with no write, and answers 202. The work then runs in the daemon in the
+  steps `checking`, `building`, `registering`, `recording`, `starting` and `removing`. Registering
+  the chat project is the only commit point: before it a cancel or a failure removes the folder,
+  after it `DELETE` answers 409 `history_continue_committed`. The manifest's `continued` record is
+  a cache, so a failed record still ends `done`. A continue and an import of one profile never run
+  together, each refusing the other with 409. The state is in memory only, one current operation
+  and the last ended one per profile. While building it carries `progress` `{bytes_read,
+bytes_total, parts}`. A folder the operation could not remove is `folder_left`, and a later start
+  at that path answers 409 `chat_folder_exists` with `leftover: true` when the folder holds the
+  `/history/` exclude mark. A path a repository row already names answers 409 `repo_exists`. Every
+  end other than `done` passes through `removing`. `GET /api/projects/:id/continued` reads the
+  chat project's own `history/source.json`, so it holds after a restart. The build takes the long
+  history worker slot. A pause, a shutdown or a profile's deletion cancels a continue that has not
+  committed and bounds its removal at 8 s. Known limit: a start still in flight when a host update
+  pauses can make that update miss its drain deadline.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same
