@@ -27,6 +27,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
+  HISTORY_CONTINUE_REFUSALS,
   historyContinuedSchema,
   historyContinuePreflightQuerySchema,
   historyContinueSchema,
@@ -55,6 +56,27 @@ export interface HistoryContinueRouteDeps extends Omit<
   profiles: Pick<ProfileStore, 'get' | 'getSettings'>;
   /** The operation (M16c). Without it only the preflight is served. */
   historyContinues?: Pick<HistoryContinues, 'start' | 'list' | 'cancel' | 'running'>;
+}
+
+/**
+ * Keeps a start's refusal inside `HISTORY_CONTINUE_REFUSALS`. The launch
+ * check forwards whatever `SessionService.preflightLaunch` refuses with, so a
+ * code it gains later, or a listed code with another status, would otherwise
+ * reach the wire unlisted. Such a refusal becomes 409 `agent_launch_failed`
+ * with a fixed message, and only its code and status are logged. 500
+ * `internal` is any route's, and passes as it is.
+ */
+async function closed<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code === 'internal') throw error;
+    if (HISTORY_CONTINUE_REFUSALS[error.code]?.status === error.status) throw error;
+    console.warn(
+      `history continue: refusal ${error.code} (${error.status}) is not in the closed list`,
+    );
+    throw ApiError.conflict('agent_launch_failed', 'The account cannot start a session now.');
+  }
 }
 
 export function historyContinueRoutes(deps: HistoryContinueRouteDeps): Hono {
@@ -87,8 +109,10 @@ export function historyContinueRoutes(deps: HistoryContinueRouteDeps): Hono {
       const profile = deps.profiles.get(hexIdParam(c)).id;
       const uuid = chatUuid(c);
       const body = await parseBody(c, historyContinueStartRequestSchema);
-      const state = await mapped(() =>
-        continues.start({ profile, uuid, name: body.name, accountId: body.account_id }),
+      const state = await closed(() =>
+        mapped(() =>
+          continues.start({ profile, uuid, name: body.name, accountId: body.account_id }),
+        ),
       );
       c.header('cache-control', 'no-store');
       return c.json(historyContinueSchema.parse(state), 202);

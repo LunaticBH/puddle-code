@@ -1373,6 +1373,26 @@ describe('the continue operation routes (M16d)', () => {
     }
   });
 
+  it.each([
+    ['a code outside the list', 'brand_new_code', 418],
+    ['a listed code with another status', 'agent_not_installed', 400],
+  ])('keeps the start inside the closed list for %s', async (_case, code, status) => {
+    const w = continueWorld();
+    const before = w.fx.stores.projects.list().length;
+    const answer = await launchRefusal(code, status, { login: 'unanswered' })(w);
+    expect([answer.status, errorCode(answer.body)]).toEqual([409, 'agent_launch_failed']);
+    expect(HISTORY_CONTINUE_REFUSALS.agent_launch_failed!.status).toBe(409);
+    const error = (answer.body as { error: { message: string; details?: unknown } }).error;
+    expect(error.details).toBeUndefined();
+    expect(error.message).not.toContain('LAUNCH-SECRET');
+    // Only the code reaches the log, so the closed list can grow from it.
+    expect(logged.filter((line) => line.includes(code))).toEqual([
+      `history continue: refusal ${code} (${status}) is not in the closed list`,
+    ]);
+    expect(w.fx.stores.projects.list()).toHaveLength(before);
+    expect(w.events).toEqual([]);
+  });
+
   it('answers running in the preflight while a start is held, and false once it ended', async () => {
     const w = continueWorld();
     const held = hold<LaunchPreflight>();

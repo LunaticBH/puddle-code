@@ -93,7 +93,9 @@ them. Schemas are in `api/history/continue.ts`. Feature constant `HISTORY_CONTIN
   `historyContinueStartRequestSchema`, `{ name, account_id }` and nothing else, at most 4 KiB
   (413 `request_too_large`). It checks everything with no write and answers 202 with the
   operation's first state. The work then runs in the daemon. Its refusals are the keys of
-  `HISTORY_CONTINUE_REFUSALS`, each with its status. A refusal starts nothing.
+  `HISTORY_CONTINUE_REFUSALS`, each with its status. A refusal starts nothing. Any other refusal
+  code, or a listed code with another status, is sent as 409
+  `agent_launch_failed` with a fixed message.
 - `GET /api/profiles/:id/history/continues` answers `historyContinueListSchema`: the profile's
   current operation and its last ended one, in memory only, so a daemon restart forgets them.
 - `DELETE /api/profiles/:id/history/continues/:continue` cancels a running operation and answers
@@ -104,13 +106,14 @@ them. Schemas are in `api/history/continue.ts`. Feature constant `HISTORY_CONTIN
 built_at } | null }`, read from the chat project's own `history/source.json`. Null for a code
   project, a chat project with no whole source and a removed one.
 - The state, `historyContinueSchema`, is strict like `HistoryImport`, so a later field needs an
-  opt-in. It carries `id`, `profile_id`, `uuid`, `account_id`, `state` (`running`, `done`,
+  opt-in. It carries `id`, `uuid`, `name`, `account_id`, `state` (`running`, `done`,
   `failed`, `cancelled`), `step` (`checking`, `building`, `registering`, `recording`, `starting`,
   `removing`), `progress` (`{ bytes_read, bytes_total, parts }` while building, else null),
   `project_id`, `session_id`, `built`, `launch` (started, or not started with a code of
   `HISTORY_CONTINUE_LAUNCH_CODES` or `launch_failed`), `error` (a code of
   `HISTORY_CONTINUE_END_CODES` and its status), `folder_left`, `started_at` and `ended_at`.
-  M16c added the two code lists as plain constants, and this minor puts them on the wire.
+  M16c added the two code lists as plain constants, and this minor puts them on the wire. The
+  state has no profile id: only the `history-continue` WS message carries `profile_id`.
 - WS `{t:'history-continue', profile_id, id, state, step, progress}`: at most four a second per
   operation while it runs, its final state always sent. It carries no title, path or text.
 - `POST /api/profiles/:id/history/imports` can answer 409 `history_continue_running` while a
