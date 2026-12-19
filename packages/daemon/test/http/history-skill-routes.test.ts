@@ -93,7 +93,7 @@ describe('GET /api/profiles/:id/history-skill', () => {
   });
 
   it('answers 400 for a bad id and 404 for an unknown profile, without inspecting', async () => {
-    const s = stub({ enabled: true, accounts: [], shared: 'off' });
+    const s = stub({ enabled: true, accounts: [], shared: 'off', limited: false });
     const app = mount(s);
     expect((await get(app, '/api/profiles/not-hex/history-skill')).status).toBe(400);
     const missing = await get(app, '/api/profiles/0123456789/history-skill');
@@ -103,7 +103,7 @@ describe('GET /api/profiles/:id/history-skill', () => {
   });
 
   it('answers 400 invalid_request for any query, without inspecting', async () => {
-    const s = stub({ enabled: true, accounts: [], shared: 'off' });
+    const s = stub({ enabled: true, accounts: [], shared: 'off', limited: false });
     const app = mount(s);
     for (const query of ['?x=1', '?limit=5', '?x'] as const) {
       const res = await get(app, `/api/profiles/${profileId}/history-skill${query}`);
@@ -123,6 +123,7 @@ describe('GET /api/profiles/:id/history-skill', () => {
         { account: fakeAccount(7, 'work'), state: 'edited' },
         { account: fakeAccount(3, 'personal'), state: 'installed' },
       ],
+      limited: false,
     });
     const res = await get(mount(s));
     expect(res.status).toBe(200);
@@ -146,16 +147,34 @@ describe('GET /api/profiles/:id/history-skill', () => {
         state: 'installed' as HistorySkillState,
       }));
     const cut = historySkillReportSchema.parse(
-      await (await get(mount(stub({ enabled: true, shared: 'off', accounts: many(65) })))).json(),
+      await (
+        await get(mount(stub({ enabled: true, shared: 'off', accounts: many(65), limited: false })))
+      ).json(),
     );
     expect(cut.accounts).toHaveLength(64);
     expect(cut.accounts.at(-1)?.account_id).toBe(64);
     expect(cut.accounts_cut).toBe(true);
     const full = historySkillReportSchema.parse(
-      await (await get(mount(stub({ enabled: true, shared: 'off', accounts: many(64) })))).json(),
+      await (
+        await get(mount(stub({ enabled: true, shared: 'off', accounts: many(64), limited: false })))
+      ).json(),
     );
     expect(full.accounts).toHaveLength(64);
     expect(full.accounts_cut).toBe(false);
+  });
+
+  it('says more exist when the inspection stopped at its limit with fewer results (an account deleted during the read)', async () => {
+    const many = Array.from({ length: 64 }, (_, i) => ({
+      account: fakeAccount(i + 1, `a${i + 1}`),
+      state: 'installed' as HistorySkillState,
+    }));
+    const report = historySkillReportSchema.parse(
+      await (
+        await get(mount(stub({ enabled: true, shared: 'off', accounts: many, limited: true })))
+      ).json(),
+    );
+    expect(report.accounts).toHaveLength(64);
+    expect(report.accounts_cut).toBe(true);
   });
 
   it('passes any stored label unchanged (T21) and never a folder path', async () => {
@@ -171,6 +190,7 @@ describe('GET /api/profiles/:id/history-skill', () => {
             { account: one, state: 'removal_due' },
             { account: two, state: 'off' },
           ],
+          limited: false,
         }),
       ),
     );
@@ -183,7 +203,9 @@ describe('GET /api/profiles/:id/history-skill', () => {
   });
 
   it('reports a profile with no Claude account', async () => {
-    const res = await get(mount(stub({ enabled: true, accounts: [], shared: 'off' })));
+    const res = await get(
+      mount(stub({ enabled: true, accounts: [], shared: 'off', limited: false })),
+    );
     expect(await res.json()).toEqual({
       enabled: true,
       shared: 'off',
@@ -210,6 +232,7 @@ describe('GET /api/profiles/:id/history-skill', () => {
           enabled: true,
           shared: 'off',
           accounts: [{ account: fakeAccount(1, 'w'), state: 'removed' as HistorySkillState }],
+          limited: false,
         }),
       ),
     );

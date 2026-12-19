@@ -325,6 +325,7 @@ describe('HistorySkillInstaller.inspectProfile', () => {
         { account: accounts.get(second.id), state: 'edited' },
       ],
       shared: 'conflict',
+      limited: false,
     });
     const sharedDir = paths.profileSharedDir(profileId, 'skilled');
     expect(hookCalls.map(([, , context]) => context)).toEqual([
@@ -372,10 +373,29 @@ describe('HistorySkillInstaller.inspectProfile', () => {
     account('three');
     const report = await installer.inspectProfile(profileId, { limit: 2 });
     expect(report.accounts).toHaveLength(2);
+    expect(report.limited).toBe(true);
     expect(hookCalls).toHaveLength(2);
+    expect((await installer.inspectProfile(profileId, { limit: 3 })).limited).toBe(false);
+    expect((await installer.inspectProfile(profileId)).limited).toBe(false);
     for (const limit of [0, -1, 1.5, Number.NaN])
       await expect(installer.inspectProfile(profileId, { limit })).rejects.toBeInstanceOf(
         TypeError,
       );
+  });
+
+  it('says it stopped at the limit even when an account deleted during the read gave no result', async () => {
+    const one = account('one');
+    const two = account('two');
+    account('three');
+    const gate = deferred();
+    hold.set(one.id, gate);
+    const reading = installer.inspectProfile(profileId, { limit: 2 });
+    await turns();
+    expect(hookCalls.map(([id]) => id)).toEqual([one.id]);
+    new RemovalStore(db).deleteAccount(two.id);
+    gate.open();
+    const report = await reading;
+    expect(report.accounts.map((entry) => entry.account.id)).toEqual([one.id]);
+    expect(report.limited).toBe(true);
   });
 });

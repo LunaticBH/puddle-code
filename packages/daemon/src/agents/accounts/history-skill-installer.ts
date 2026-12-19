@@ -30,6 +30,12 @@ export interface HistorySkillProfileInspection {
   enabled: boolean;
   accounts: { account: Account; state: HistorySkillState }[];
   shared: HistorySkillSharedCheck;
+  /**
+   * True when the read stopped at `limit` with an account with the hook still
+   * unread. An account deleted during the read gives no result but still
+   * counts toward the limit, so fewer results than `limit` can come back.
+   */
+  limited: boolean;
 }
 
 /** An inspection asked for while the profile is being deleted. */
@@ -104,10 +110,14 @@ export class HistorySkillInstaller {
     const accounts: HistorySkillProfileInspection['accounts'] = [];
     let shared: HistorySkillSharedCheck | null = null;
     let inspected = 0;
+    let limited = false;
     for (const listed of this.deps.accounts.list(profileId)) {
       const adapter = this.adapterOf(listed);
       if (!adapter) continue;
-      if (limit !== undefined && inspected >= limit) break;
+      if (limit !== undefined && inspected >= limit) {
+        limited = true;
+        break;
+      }
       inspected += 1;
       if (this.ending.has(profileId)) throw new HistorySkillEndingError(profileId);
       const run = this.deps.mutex.run(this.key(listed.id), () =>
@@ -119,7 +129,7 @@ export class HistorySkillInstaller {
       accounts.push({ account: result.account, state: result.state });
       if (shared === null && result.shared !== null) shared = result.shared;
     }
-    return { enabled, accounts, shared: shared ?? 'off' };
+    return { enabled, accounts, shared: shared ?? 'off', limited };
   }
 
   /** Resolves once a run already holding or waiting for the account's lock has finished. */

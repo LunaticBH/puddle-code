@@ -51,7 +51,11 @@ export function historySkillRoutes(deps: HistorySkillRouteDeps): Hono {
       enabled: inspection.enabled,
       shared: inspection.shared,
       accounts,
-      accounts_cut: inspection.accounts.length > HISTORY_SKILL_REPORT_LIMITS.accounts,
+      // More results than the reply holds, or a read that stopped at its limit
+      // with an account unread: an account deleted during the read still counts
+      // toward the limit, so 64 results can come back while more exist.
+      accounts_cut:
+        inspection.limited || inspection.accounts.length > HISTORY_SKILL_REPORT_LIMITS.accounts,
     });
     return c.json<HistorySkillReport>(report);
   });
