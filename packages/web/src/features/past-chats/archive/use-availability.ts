@@ -1,5 +1,6 @@
 import { useDaemonVersion } from '../../../lib/queries/queries';
 import { browserTransport } from '../../../lib/transport/browser-transport';
+import { continueOffered } from '../continue/availability';
 import {
   archiveOffered,
   importOffered,
@@ -19,6 +20,8 @@ export function usePastChatsOffered(): {
   links: boolean;
   linksState: LinksState;
   search: boolean;
+  /** "Continue this chat" (memory and history M17a). */
+  continue: boolean;
 } {
   const version = useDaemonVersion();
   const protocol = version.data?.protocol;
@@ -30,5 +33,6 @@ export function usePastChatsOffered(): {
     links: links === 'yes',
     linksState: links,
     search: searchOffered(protocol, remote),
+    continue: continueOffered(protocol, remote),
   };
 }
