@@ -111,7 +111,6 @@ export async function lookupManifestEntry(
   if (opened.state === 'missing') return { lookup: { state: 'absent' }, signature: null };
   if (opened.state === 'unsafe') return { lookup: unknown('manifest_unreadable'), signature: null };
   const handle = opened.handle;
-  let signature: string | null = null;
   try {
     let after: BigIntStats;
     try {
@@ -119,7 +118,7 @@ export async function lookupManifestEntry(
     } catch {
       return { lookup: unknown('manifest_unreadable'), signature: null };
     }
-    signature = manifestSignature(after);
+    const signature = manifestSignature(after);
     if (signature !== before) return { lookup: unknown('archive_changed'), signature };
     const lookup = await scan(handle, Number(after.size), uuid, clock, started);
     return { lookup, signature };
