@@ -1603,6 +1603,21 @@ Not tested in M14b:
 - The line on a native desktop frontend or an SSH frontend. The browser check ran headless in WSL against the UI preview with a synthetic fixture, never in Electron or against a running `puddled`.
 - The report against a profile being deleted through a running daemon. The 503 was tested with a rejecting stub.
 
+### M14b review fixes (2026-12-19)
+
+A review of M14b found one fault, and it holds. The route set `accounts_cut` from the number of results alone. An account deleted during the read gives no result but still counts toward the inspection's limit of 65, so a profile with more than 65 Claude accounts could get 64 lines and no cut line. The review also noted that M14b's own report described the risk backwards: the cut can never be true with fewer than 64 lines, since it was true only when 65 results came back.
+
+The fix adds `limited: boolean` to M14a's `HistorySkillProfileInspection`, true when the read stopped at its limit with an account with the hook still unread. The route sets `accounts_cut` when `limited` is true or more than 64 results came back. The wire shape, the protocol and the web are unchanged.
+
+Tests, each seen failing first:
+
+- `daemon/test/agents/accounts/history-skill-installer.test.ts`: `limited` is true at a limit of 2 with three accounts with the hook, false at 3 and with no limit, and false in the full inspection result. A new case holds the first account's hook, deletes the second account during the read and checks that one result comes back with `limited` true. These failed first with `limited` undefined.
+- `daemon/test/http/history-skill-routes.test.ts`: an inspection of 64 results with `limited` true gives 64 accounts and `accounts_cut` true. It failed first with `accounts_cut` false. The other stubs now state `limited: false`.
+
+Gates after the fix. Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass (gate lists daemon 534, cli 75, connector 12, cli e2e 4), and the two files: 29 pass. WSL Ubuntu 24.04: `pnpm typecheck` and `pnpm lint` pass, and the same two files: 29 pass. No browser or web test was run, since no web code changed.
+
+Not tested: the race against a running daemon. It was driven by a held hook in the installer test and by a stub in the route test.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
