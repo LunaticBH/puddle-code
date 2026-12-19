@@ -74,6 +74,7 @@ Past releases: see docs/changelogs/.
 - Open a chat at its message when another desktop window shows that session (application 28.81): a search match or link opens the message in that window, including a project returned to this window. A desktop app too old to pass the message on still opens the session there, and this window says "The other window did not jump to the message, because this desktop app cannot pass it on. Update the desktop app to jump."
 - Open links to past chats that Claude writes in a session's terminal, on local and SSH hosts with application 28.80. A plain click on a `puddle://chat/…` or `puddle://archive/…` link opens that chat at the message, and one toast says when Puddle is looking, busy, cannot read the chat, cannot find the message (with "Open the conversation") or could not look the link up. A link the agent's own screen breaks across rows is not linked, so a link is never opened short.
 - Add a Let Claude search past chats switch to Settings, Sessions, listing each Claude account where Puddle could not add or remove its history skill.
+- Continue an imported Claude app chat as a new chat project from its archived view, on local and SSH hosts with application 28.86 or later.
 
 #### Changed
 
