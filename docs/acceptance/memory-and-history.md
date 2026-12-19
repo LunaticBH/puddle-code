@@ -1512,7 +1512,7 @@ What landed:
 - The seams: account creation and import, each account's startup reconcile, the pre-launch step (`beforeLaunch: true`), a settings PATCH that changes `historySkill` (after the grants, before the reply), account deletion (waits on `settled`) and profile deletion (`endProfile` after the grants', released just before them).
 - `packages/daemon/test/helpers/history-skill-io.ts`: `recordingIo`, a counting, fault-injecting and crashing `HistorySkillIo`, and `treeSnapshot` and `treeContents`.
 
-The common path before a launch (setting on, ledger current) makes exactly eight calls: `lstat`, `open`, `stat`, two reads and `close` of the ledger, then `lstat` of `skills/` and of the copy. It writes and hashes nothing. The test asserts the list exactly, and the three-call and two-call lists for the setting off with no ledger. Measured over 200 runs on the real file system: Windows 11 x64, median 1.327 ms and 95th percentile 2.589 ms (an earlier run gave 1.600 ms and 3.577 ms).
+The common path before a launch (setting on, ledger current) makes exactly eight calls: `lstat`, `open`, `stat`, two reads and `close` of the ledger, then `lstat` of `skills/` and of the copy. It writes and hashes nothing. The test asserts the list exactly, and the three-call and two-call lists for the setting off with no ledger. Measured over 200 runs on the real file system: Windows 11 x64, median 1.327 ms and 95th percentile 2.589 ms (an earlier run gave 1.600 ms and 3.577 ms). WSL Ubuntu 24.04, median 0.735 ms and 95th percentile 1.740 ms.
 
 Crash coverage: for install, update and removal, a crash before each mutating call in turn, from the first to the last the clean swap makes, then one plain run. Each ends in the clean run's final tree, and a planted `puddle-skills-staging/owner-note.txt` survives every case. The states that hold a changed set-aside copy are covered by the recovery table's cases built by hand, not by the generated crash points.
 
@@ -1532,7 +1532,7 @@ Tests, and how each failed first:
 - `test/agents/accounts/history-skill-installer.test.ts`, 16 tests. Failed to load before the core existed.
 - `shared-links.test.ts`: the three new cases failed first, reporting `puddle-history` as `extra` or linking it as `in_sync`.
 - `shared-config.test.ts`: the new case is a guard. Shared config never removed a real folder, so it passed before the reservation too.
-- `parity-routes.test.ts`: the new case runs on POSIX only (the file uses a `/bin/sh` shim).
+- `parity-routes.test.ts`: the new case runs on POSIX only (the file uses a `/bin/sh` shim). On Linux, with the reservation taken out again, it failed first (`skills/puddle-history` was listed), as did the three shared links cases. The reservation was then restored.
 - `pre-launch.test.ts`: two of the three new cases failed first (the installer was not called). The floor refusal case is a guard.
 - `observations.test.ts`: the startup case failed first (not called). The verify case is a guard.
 - `accounts-routes.test.ts`: both new cases failed first (not called, and `settled` not awaited).
@@ -1541,7 +1541,11 @@ Tests, and how each failed first:
 
 The two new files joined `packages/daemon/test/windows-gate.txt` (now 533 entries).
 
-Gates on Windows 11 x64: `pnpm typecheck` and `pnpm lint` (gate lists daemon 533, cli 75, connector 12, cli e2e 4) pass. The two new files and every changed test file: 8 files, 246 tests pass and 5 skip. Every file under `test/agents/claude-code`: 492 pass, 10 skip and 3 fail, the three `usage-refresh.test.ts` cases M13 also saw. Every file under `test/agents/accounts` with `claude-parity.test.ts`: 330 pass, 3 skip and 8 fail: six `claude-parity.test.ts` cases (a `/bin/sh` shim), `json-file.test.ts` "creates a missing file with private permissions" and `shared-config.test.ts` "keeps the shared skill and its files when the account is deleted", which M13 also saw. None of those files is in the Windows gate list. The 40 gated files that import a changed module: 609 pass and 1 skips.
+Gates on Windows 11 x64: `pnpm typecheck` and `pnpm lint` (gate lists daemon 533, cli 75, connector 12, cli e2e 4) pass. The two new files and every changed test file: 8 files, 246 tests pass and 5 skip. Every file under `test/agents/claude-code`: 492 pass, 10 skip and 3 fail, the three `usage-refresh.test.ts` cases M13 also saw. Every file under `test/agents/accounts` with `claude-parity.test.ts`: 330 pass, 3 skip and 8 fail: six `claude-parity.test.ts` cases (a `/bin/sh` shim), `json-file.test.ts` "creates a missing file with private permissions" and `shared-config.test.ts` "keeps the shared skill and its files when the account is deleted", which M13 also saw. None of those files is in the Windows gate list. The 40 gated files that import a changed module: 609 pass and 1 skips. `pnpm build` passes, and the host archive built with `--development-node` passes its smoke tests.
+
+Gates on WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The two new files and the changed route, pre-launch and parity files: 7 files, 221 tests pass and 6 skip. Every file under `test/agents/claude-code` and `test/agents/accounts` with `claude-parity.test.ts`: 39 files pass and 1 is skipped, 837 tests pass and 9 skip, so the Windows-only failures above pass on Linux. The 146 test files that import a changed module directly or through a daemon fixture helper (`daemon.ts` and `app.ts` included), in three runs: 665 pass and 7 skip, 493 pass and 21 skip (3 files skipped), 578 pass and 8 skip. `integration/e2e.test.ts` and `runtime/lifecycle/default-launch.test.ts` pass. The host archive passes its smoke tests.
+
+T13: the runtime owner's bundle grew. Before this package no source module imported M13's generated module. After it, `daemon/puddler.mjs` and `daemon/puddled.mjs` in the staged archive hold the skill's text and the staging folder's name, on Windows and on Linux. The archive from before the change was not kept, so the comparison rests on the imports and on the new bundle.
 
 Not verified:
 
