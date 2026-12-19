@@ -111,6 +111,8 @@ it('denies every archive read route in every method to a remote lease of the sam
     `${base}/${chat}?from=40`,
     `${base}/${chat}/block?offset=0&length=10`,
     `${base}/${chat}/artifacts/1`,
+    // The continue preflight (application 28.85, M16b) stays local/SSH too.
+    `${base}/${chat}/continue/preflight?account_id=3`,
   ];
   for (const path of paths)
     for (const method of METHODS)

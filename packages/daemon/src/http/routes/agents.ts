@@ -35,6 +35,8 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
           : {}),
         // The host may refuse a resume or switch that turns skip-permissions off (28.76).
         ...(adapter.promptsRestoreRefusal ? { skip_downgrade_check: true as const } : {}),
+        // 28.85: the adapter can seed a continued chat project. Listing never calls the hook.
+        ...(typeof adapter.continueSeed === 'function' ? { history_continue: true as const } : {}),
       })),
     ),
   );

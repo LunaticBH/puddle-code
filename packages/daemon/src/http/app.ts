@@ -71,6 +71,7 @@ import type { HistoryImports } from '../history/import/coordinator.js';
 import { profileDeletionHistory } from '../history/deletion.js';
 import { historyImportRoutes } from './routes/history/imports.js';
 import { historyArchiveRoutes } from './routes/history/archive.js';
+import { historyContinueRoutes } from './routes/history/continue.js';
 import type { HistoryArchive } from '../history/archive/service.js';
 import type { HistoryIndexService } from '../history/index/service.js';
 import type { HistorySearch } from '../history/search-service.js';
@@ -204,8 +205,11 @@ export function buildApp(deps: AppDeps): Hono {
     );
     if (historyImports) app.route('/api/profiles', historyImportRoutes({ ...api, historyImports }));
     const historyArchive = api.historyArchive;
-    if (historyArchive)
+    if (historyArchive) {
       app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
+      // The continue preflight (28.85): reads only, local and SSH only.
+      app.route('/api/profiles', historyContinueRoutes({ ...api, historyArchive }));
+    }
     const historySearch = api.historySearch;
     if (historySearch) {
       app.route('/api/profiles', historySearchRoutes({ ...api, historySearch }));

@@ -258,6 +258,13 @@ export const historyArchiveHeaderSchema = z
     artifacts: count,
     /** The label of the Puddle account picked at import. */
     account: z.string().nullable(),
+    /**
+     * The id of the Puddle account picked at import, when the archive page
+     * route could read it from the manifest for this version of the chat, else
+     * null (continue preflight minor, 28.85). Ids can be reused, so a client
+     * names it only while its account of that id carries `account`'s label.
+     */
+    account_id: z.number().int().positive().nullable().optional(),
     archive_format: z.number().int().positive(),
     entries: z.array(historyArchiveEntrySchema).max(HISTORY_ARCHIVE_LIMITS.entries),
     /** True when the table had rows beyond what was read. */

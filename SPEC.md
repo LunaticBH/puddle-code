@@ -3011,7 +3011,7 @@ Each login check starts the agent's CLI (`claude auth status` takes 220 to 570 m
 
 An account's answers are cleared by any exit of its login terminal (`AccountObservations`), by `PATCH` or `DELETE` of the account (`http/routes/accounts.ts`), by a stored login flag that changes to false (the daemon's `onLoggedInChanged` handler) and by an agent launch that fails (`SessionService.spawnAgent`). A clear also drops the result of a check in flight. Its caller still gets that answer, but it is not kept, and the account's next check starts only once it has ended. A login revoked outside Puddle can go unnoticed for up to a minute, and Claude then shows its own login screen in the session. Nothing here runs on a timer.
 
-`GET /api/agents` reports `binary` and `available` per adapter so the UI disables the add-account and login affordances up front, with a plain inline note, rather than letting the user click into a guaranteed failure. Both fields are optional on the wire; a daemon that omits them is assumed available.
+`GET /api/agents` reports `binary` and `available` per adapter so the UI disables the add-account and login affordances up front, with a plain inline note, rather than letting the user click into a guaranteed failure. Both fields are optional on the wire; a daemon that omits them is assumed available. `history_continue: true` (28.85) marks an adapter that can seed a continued chat project.
 
 From 28.74 (K22) it also sends `account_import` for an agent with `importConfigDir`, carrying the adapter's `importExample` as `example` when it has one (Claude Code: `~/.claude`). The add-account dialog offers the optional existing-folder field, and the sentence about copying an account in, only for such an agent, with that example as its placeholder (`features/accounts/account-import.ts`). A 28.74 host that omits the object for an agent means it imports nothing, so a Gemini CLI, Codex or OpenCode account is offered no folder. An older host omits it for every agent, so the dialog keeps the field there without an example, and the host refuses an import it cannot do.
 
@@ -3302,6 +3302,8 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # type, 503 history_archive_changed when the file changed while read, history_busy, and on every
                                              # archive route host_maintenance while the profile is being deleted. The manifest is not read
                                              # here, so a newer archive format is refused by the list only (409 history_archive_newer).
+                                             # The header's optional `account_id` (28.85) is the import account's id when the manifest records it
+                                             # for this version of the chat, else null. Only this route fills it: the reader does not.
            GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB inside one part,
                                              # application/octet-stream, as a download with nosniff, `x-puddle-part` naming the part's type.
                                              # A fence's bytes come raw. Prose comes with the escape removed from each line starting inside the
@@ -3311,6 +3313,14 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
                                              # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
                                              # 409 artifacts_held when the folder belongs to another version of the chat.
+           GET  /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=<n> # 28.85, local/SSH: what a continue of
+                                             # this chat with this account would meet, changing nothing: `historyContinuePreflightSchema`. Each
+                                             # field is read, or `unknown` with a reason. The cost is counted in the history worker within 2 s and
+                                             # kept in memory by chat, source digest and chat file identity. A search of the same profile during
+                                             # that count can answer `history_busy`. Refusals: 400 `invalid_id`, `invalid_chat`, `invalid_query`,
+                                             # `foreign_account`, `unknown_agent_type`, 404 `not_found` (profile, account or chat), 409
+                                             # `continue_unsupported`, `history_archive_newer` and `history_path_unsafe` (reading the chat), 503
+                                             # `history_archive_changed`, `host_maintenance` and `history_unavailable`.
            GET  /api/profiles/:id/history/search?q=&scope=&project=&limit=&client= # 28.79, local/SSH: past-chat search,
                                              # {conversations, coverage, cut, partial, project_cut}. q is 2 to 200 characters after every
                                              # control character becomes a space and the ends are trimmed. scope all|chats|archive (default
@@ -4771,6 +4781,16 @@ at any level is refused.
   junction, a folder not given at its real path, or `path_too_long`), `history_archive_changed` (the chat or its artifacts folder
   changed or is malformed), `history_archive_newer` and `history_unavailable` with reason `io`. No
   error carries a path, a title or chat text, and the builder logs nothing.
+- **Continue preflight (M16b, application 28.85).** `GET .../archive/:uuid/continue/preflight`
+  (§6) refuses only for the profile, the chat id, the query, the account (unknown, or of another
+  profile), an agent without a continue seed and a chat it cannot read. Every later field is read,
+  or `{ state: 'unknown', reason }`: a check that failed, timed out or was stopped is never `ok`,
+  never `trusted` and never zero. The manifest is read on the daemon's thread for one record only,
+  never while an import runs, and closed within 500 ms. The launch check runs without recording
+  the login answer and its refusal is sent as code, status and `login` only, never its message.
+  Folder trust is the account's own outlook for the chat projects root. The room is twice the chat
+  file, the recovered artifact files and 64 MiB against the root's volume. No timer, no write.
+  `running` is false until the continue itself lands.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until
   the owner confirms with `history=delete`. Settings shows the counts in one line in the same

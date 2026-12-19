@@ -50,12 +50,17 @@ it('refuses every archive read route in every method', () => {
     `${base}/${chat}?from=40&limit=10`,
     `${base}/${chat}/block?offset=0&length=10`,
     `${base}/${chat}/artifacts/1`,
+    // The continue preflight (application 28.85, M16b) has no row either.
+    `${base}/${chat}/continue/preflight?account_id=3`,
+    `${base}/${chat}/continue/preflight`,
   ])
     for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
       expect(
         () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
         `${method} ${path}`,
       ).toThrow();
+  // The agents list, which now marks an agent that can continue, is still allowed.
+  expect(request('GET', '/api/agents').path).toBe('/api/agents');
 });
 
 it('drops both history events', () => {

@@ -51,7 +51,7 @@ export function untrustedTextHeaders(type: string, name: string, size: number) {
   };
 }
 
-async function mapped<T>(work: () => Promise<T>): Promise<T> {
+export async function mapped<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -59,13 +59,13 @@ async function mapped<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function query<T>(c: Context, schema: ZodType<T>): T {
+export function query<T>(c: Context, schema: ZodType<T>): T {
   const parsed = schema.safeParse(c.req.query());
   if (!parsed.success) throw ApiError.badRequest('invalid_query', 'The query is not valid');
   return parsed.data;
 }
 
-function chatUuid(c: Context): string {
+export function chatUuid(c: Context): string {
   const parsed = historyArchiveUuidSchema.safeParse(c.req.param('uuid'));
   if (!parsed.success) throw ApiError.badRequest('invalid_chat', 'Not an archived chat id');
   return parsed.data;
@@ -83,7 +83,10 @@ export function historyArchiveRoutes(deps: HistoryArchiveRouteDeps): Hono {
       const uuid = chatUuid(c);
       const q = query(c, historyArchivePageQuerySchema);
       c.header('cache-control', 'no-store');
-      return c.json(await mapped(() => deps.historyArchive.page(profile, uuid, q)));
+      // The header names the import account (28.85), or null when it cannot.
+      return c.json(
+        await mapped(() => deps.historyArchive.page(profile, uuid, q, { importAccount: true })),
+      );
     })
     .get('/:id/history/archive/:uuid/block', async (c) => {
       const profile = deps.profiles.get(hexIdParam(c)).id;

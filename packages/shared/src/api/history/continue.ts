@@ -1,0 +1,211 @@
+import { z } from 'zod';
+import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
+
+/**
+ * Continuing an archived Claude app chat (application 28.85, memory and
+ * history M16b, SPEC §6 "History archive"). Local and SSH only: a remote
+ * lease is refused the route and the connector has no row.
+ *
+ * - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=`:
+ *   what a continue of this chat with this account would meet, changing
+ *   nothing. Every field is either read, or `{ state: 'unknown', reason }`.
+ *   A check that failed, timed out or was stopped is never `ok`, never
+ *   `trusted` and never zero.
+ */
+
+/** The minor the continue preflight arrived in. */
+export const HISTORY_CONTINUE_PREFLIGHT_FEATURE = { major: 28, minor: 85 } as const;
+
+export const HISTORY_CONTINUE_LIMITS = {
+  /** Edit paths the seed pre-approves, at most this many. */
+  editPaths: 16,
+  /** Each edit path, in UTF-16 units. */
+  editPathChars: 256,
+  /** Continued projects listed, as the archive list does. */
+  continued: HISTORY_ARCHIVE_LIMITS.continued,
+  /** A refusal code. */
+  codeChars: 64,
+} as const;
+
+/**
+ * Why a field could not be read. Each is said as "Puddle could not check"
+ * plus its reason.
+ */
+export const HISTORY_CONTINUE_UNKNOWN = [
+  // An import of this profile is staged or running.
+  'import_running',
+  // The history worker did not start the count within 2 s.
+  'history_busy',
+  // The count was stopped: profile deletion or host maintenance.
+  'stopped',
+  // The chat file or the manifest changed while it was read.
+  'archive_changed',
+  // The manifest has no record of this chat, or there is no manifest.
+  'not_recorded',
+  // The manifest or its record did not parse, or is newer.
+  'manifest_unreadable',
+  // The manifest lookup passed its 500 ms deadline.
+  'manifest_slow',
+  // The chat projects root setting is refused.
+  'root_invalid',
+  // Free space could not be read, or there is no storage monitor.
+  'storage_unavailable',
+  // The chat's artifact folder holds more than 16,384 names.
+  'too_many_artifacts',
+  // Listing the artifact folder passed its 1,000 ms deadline, or the count
+  // stopped before every artifact row was read.
+  'artifacts_slow',
+  // The artifact folder could not be listed or measured.
+  'artifacts_unreadable',
+  // The agent has no folder trust hooks.
+  'no_trust_check',
+  // The account's trust record could not be read.
+  'trust_unreadable',
+  // The account's trust record is over the 4 MiB read cap.
+  'trust_too_large',
+  // Any other history fault.
+  'unavailable',
+] as const;
+export type HistoryContinueUnknownReason = (typeof HISTORY_CONTINUE_UNKNOWN)[number];
+
+/**
+ * `details.login` of a 409 `account_logged_out` (memory and history M16a,
+ * recorded as unversioned on 28.84): the check did not answer, or answered
+ * logged out.
+ */
+export const ACCOUNT_LOGIN_DETAILS = ['logged_out', 'unanswered'] as const;
+export const accountLoginDetailSchema = z.enum(ACCOUNT_LOGIN_DETAILS);
+export type AccountLoginDetail = z.infer<typeof accountLoginDetailSchema>;
+
+const count = z.number().int().nonnegative();
+const accountId = z.number().int().positive();
+const unknown = z
+  .object({ state: z.literal('unknown'), reason: z.enum(HISTORY_CONTINUE_UNKNOWN) })
+  .strict();
+
+/** Artifact rows by what a continue can do with them (C14). Only link rows have a kind. */
+export const historyContinueArtifactsSchema = z
+  .object({
+    /** Link rows, by archive kind: the session pulls them. */
+    to_pull: z.object({ app_artifact: count, claude_code_artifact: count, other: count }).strict(),
+    /** Contents recovered from the chat, copied into the project. */
+    recovered: count,
+    /** Recovered contents held from another version of the chat. */
+    held: count,
+    /** Recovered contents over 16 MiB, left in the transcript. */
+    too_large: count,
+    /** Recovered contents the import did not write ("not copied"). */
+    missing: count,
+  })
+  .strict();
+export type HistoryContinueArtifacts = z.infer<typeof historyContinueArtifactsSchema>;
+
+export const historyContinuePreflightQuerySchema = z
+  .object({
+    account_id: z
+      .string()
+      .regex(/^[1-9][0-9]{0,9}$/)
+      .transform(Number)
+      .refine((n) => n <= 2_147_483_647),
+  })
+  .strict();
+
+export const historyContinuePreflightSchema = z
+  .object({
+    uuid: historyArchiveUuidSchema,
+    /** The account the preflight was asked about. */
+    account_id: accountId,
+    /**
+     * The Puddle account picked at the import that wrote this version of the
+     * chat. `id: null` when the record has no id (a rebuilt manifest), the
+     * account no longer exists in this profile, or its label is no longer
+     * the recorded label: ids can be reused after a delete.
+     */
+    import_account_id: z.discriminatedUnion('state', [
+      z.object({ state: z.literal('known'), id: accountId.nullable() }).strict(),
+      unknown,
+    ]),
+    artifacts: z.discriminatedUnion('state', [
+      z.object({ state: z.literal('known'), counts: historyContinueArtifactsSchema }).strict(),
+      unknown,
+    ]),
+    /** Parts and estimated tokens to read. `complete: false` means the counts are a floor. */
+    cost: z.discriminatedUnion('state', [
+      z
+        .object({
+          state: z.literal('known'),
+          parts: count,
+          tokens: count,
+          complete: z.boolean(),
+        })
+        .strict(),
+      unknown,
+    ]),
+    /** The chosen account's own outlook for the chat projects root. */
+    folder_trust: z.discriminatedUnion('state', [
+      z.object({ state: z.literal('trusted') }).strict(),
+      z.object({ state: z.literal('asks') }).strict(),
+      unknown,
+    ]),
+    /** The paths the adapter's seed pre-approves, as given. A trailing `/` means a folder. */
+    edit_paths: z
+      .array(z.string().min(1).max(HISTORY_CONTINUE_LIMITS.editPathChars))
+      .max(HISTORY_CONTINUE_LIMITS.editPaths),
+    /** The launch check: `ok`, or the refusal's code and status, with `login` for `account_logged_out`. */
+    launch: z.discriminatedUnion('state', [
+      z.object({ state: z.literal('ok') }).strict(),
+      z
+        .object({
+          state: z.literal('refused'),
+          code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+          status: z.number().int().min(400).max(599),
+          login: accountLoginDetailSchema.optional(),
+        })
+        .strict(),
+    ]),
+    /**
+     * The chat projects root's volume against twice the chat file, the
+     * recovered artifact files and 64 MiB. `full` with `room_bytes: null`:
+     * the monitor refused without a figure.
+     */
+    room: z.discriminatedUnion('state', [
+      z.object({ state: z.literal('ok'), required_bytes: count, room_bytes: count }).strict(),
+      z
+        .object({ state: z.literal('full'), required_bytes: count, room_bytes: count.nullable() })
+        .strict(),
+      unknown,
+    ]),
+    /**
+     * Chat projects of this profile, still existing, recorded as continued
+     * from this chat, at most `continued`, `cut` when more may exist. The
+     * record is a cache: an empty list never means the chat was not continued.
+     */
+    continued: z.discriminatedUnion('state', [
+      z
+        .object({
+          state: z.literal('known'),
+          projects: z
+            .array(
+              z
+                .object({
+                  project_id: z.string().regex(/^[0-9a-f]{10}$/),
+                  created: z.string().max(64),
+                })
+                .strict(),
+            )
+            .max(HISTORY_CONTINUE_LIMITS.continued),
+          cut: z.boolean(),
+        })
+        .strict(),
+      unknown,
+    ]),
+    /** A continue of this profile is running. */
+    running: z.boolean(),
+    /** An import of this profile is staged or running. */
+    import_running: z.boolean(),
+  })
+  .strict();
+export type HistoryContinuePreflight = z.infer<typeof historyContinuePreflightSchema>;
+
+// M16d adds below: HISTORY_CONTINUE_FEATURE, historyContinueStartRequestSchema,
+// historyContinueSchema, HISTORY_CONTINUE_REFUSALS and the `history-continue` WS message.

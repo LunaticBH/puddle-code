@@ -83,6 +83,27 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.85** (memory and history M16b) adds the continue preflight. Purely additive.
+Local/SSH only: the profile access middleware refuses the path for a remote lease and the
+connector has no row for it. Schemas are in `api/history/continue.ts`. Feature constant
+`HISTORY_CONTINUE_PREFLIGHT_FEATURE` (28.85).
+
+- `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=<n>` answers
+  `historyContinuePreflightSchema`: `import_account_id`, `artifacts`, `cost`, `folder_trust`,
+  `edit_paths`, `launch`, `room`, `continued`, `running` and `import_running`. A field that
+  could not be read is `{ state: 'unknown', reason }`, the reason one of
+  `HISTORY_CONTINUE_UNKNOWN`. The query is `historyContinuePreflightQuerySchema`. Refusals:
+  400 `invalid_id`, `invalid_chat`, `invalid_query`, `foreign_account`, `unknown_agent_type`,
+  404 `not_found`, 409 `continue_unsupported`, `history_archive_newer`,
+  `history_path_unsafe`, 503 `history_archive_changed`, `host_maintenance`,
+  `history_unavailable`.
+- The archive page header gains optional nullable `account_id`: the import account's id
+  when the manifest records it for this version of the chat.
+- `GET /api/agents` gains optional `history_continue: true` for an agent that can continue
+  an archived chat.
+- `accountLoginDetailSchema` names the existing unversioned `details.login` of a 409
+  `account_logged_out` (`logged_out` or `unanswered`).
+
 Application **28.84** (memory and history M14b) adds `GET /api/profiles/:id/history-skill`,
 the history skill report: for each Claude account of the profile, in list order, one state of
 `installed`, `off`, `install_due`, `removal_due`, `edited`, `owner_skill`, `link_refused`,

@@ -134,6 +134,7 @@ packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
 packages/daemon/test/history/archive/store.test.ts
 packages/daemon/test/history/archive/text-reader.test.ts
+packages/daemon/test/history/continue-preflight.test.ts
 packages/daemon/test/history/continue/artifacts.test.ts
 packages/daemon/test/history/continue/builder.test.ts
 packages/daemon/test/history/continue/estimate.test.ts
@@ -207,6 +208,7 @@ packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/history-archive-routes.test.ts
+packages/daemon/test/http/history-continue-routes.test.ts
 packages/daemon/test/http/history-conversation-sync.test.ts
 packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts

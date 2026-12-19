@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { agentTypeSchema } from '@puddle/shared';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
@@ -75,4 +75,23 @@ it('marks an agent whose downgrade the host checks, and nothing for one it does 
   expect(agents.find((agent) => agent.id === claudeCode.id)).not.toHaveProperty(
     'skip_downgrade_check',
   );
+});
+
+/**
+ * The continue preflight minor (28.85): an adapter that can seed a continued
+ * chat project is marked, and listing agents never calls the hook.
+ */
+it('marks an agent that can continue an archived chat, without calling its seed', async () => {
+  const continueSeed = vi.fn(() => ({
+    instructions: 'x',
+    files: [],
+    editPaths: [],
+    digest: `sha256:${'0'.repeat(64)}`,
+  }));
+  const withSeed = { ...fakeAdapter({ id: 'with-seed' }), continueSeed };
+  const routes = agentRoutes({ adapters: new AdapterRegistry([withSeed, fakeAdapter()]) });
+  const agents = agentTypeSchema.array().parse(await (await routes.request('/')).json());
+  expect(agents.find((agent) => agent.id === 'with-seed')!.history_continue).toBe(true);
+  expect(agents.find((agent) => agent.id === 'fake')).not.toHaveProperty('history_continue');
+  expect(continueSeed).not.toHaveBeenCalled();
 });

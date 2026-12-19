@@ -72,5 +72,10 @@ export const agentTypeSchema = z.object({
    * Older hosts omit it.
    */
   skip_downgrade_check: z.literal(true).optional(),
+  /**
+   * The adapter can seed a project that continues an archived chat
+   * (continue preflight minor, 28.85). Older hosts omit it.
+   */
+  history_continue: z.literal(true).optional(),
 });
 export type AgentType = z.infer<typeof agentTypeSchema>;
