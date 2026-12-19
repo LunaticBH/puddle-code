@@ -91,10 +91,11 @@ connector has no row for them. Schemas are in `api/workspace/memory.ts`. Feature
 - `GET /api/projects/:id/memory` answers `projectMemoryListSchema`: `project_id`,
   `shared_config` and one entry per agent whose adapter has the `memoryPlaces` hook. An entry
   is `found` with its places, or `unavailable` with a reason (`hashed`, `bare`,
-  `no_main_worktree`, `git_failed`, `repository_missing`) and no places, always with status 200. `refused` counts folders that exist but failed the guard. A place carries `id`, `kind`
+  `no_main_worktree`, `git_failed`, `repository_missing`) and no places, always with status 200. `refused` counts folders that exist but failed the guard, and folders Puddle could not look in (a file system refusal such as `EPERM`), which never hide the other places. A place carries `id`, `kind`
   (`shared`, `store`, `account`), `account_id`, `path`, `named_by_puddle`, `busy`, at most 256
   `files` (`name`, `size`, `mtime_ms`), at most 64 `not_shown` entries (`link`, `folder`,
-  `other`), `not_shown_more` and `cut`. Only places that exist now are listed.
+  `other`), `not_shown_more` and `cut`. Only places that exist now are listed. `mtime_ms` in every reply
+  is any finite number: a file dated before 1970 has a negative one.
 - `GET /api/projects/:id/memory/:place/:name` answers `projectMemoryFileReplySchema`: `text`,
   `shown_bytes`, `sha256` (of the whole file, null when cut), `read_only` and `editable`.
   `read_only` holds `cut`, `not_utf8`, `bom`, `cr`, `link`, `not_md`, `not_file` and `busy`, in

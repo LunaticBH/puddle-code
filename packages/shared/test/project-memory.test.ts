@@ -175,6 +175,50 @@ describe('project memory shapes', () => {
     ).toBe(true);
   });
 
+  it('accepts a modification time before 1970 in every reply', () => {
+    const before1970 = -86_400_000.5;
+    const file = { name: 'MEMORY.md', size: 1, mtime_ms: before1970 };
+    const place = {
+      id: 'B'.repeat(22),
+      kind: 'store',
+      account_id: null,
+      path: '/home/x/memory',
+      named_by_puddle: false,
+      busy: false,
+      files: [file],
+      not_shown: [],
+      not_shown_more: 0,
+      cut: false,
+    };
+    const agent = { agent_type: 'claude-code', state: 'found', reason: null, places: [place] };
+    expect(
+      projectMemoryListSchema.safeParse({
+        project_id: 'abcdef0123',
+        shared_config: false,
+        agents: [{ ...agent, refused: 0 }],
+      }).success,
+    ).toBe(true);
+    expect(
+      projectMemoryFileReplySchema.safeParse({
+        place: 'A'.repeat(22),
+        ...file,
+        text: 'x',
+        shown_bytes: 1,
+        sha256: HASH,
+        read_only: [],
+        editable: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      projectMemoryWriteReplySchema.safeParse({ size: 1, mtime_ms: before1970, sha256: HASH })
+        .success,
+    ).toBe(true);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY])
+      expect(
+        projectMemoryWriteReplySchema.safeParse({ size: 1, mtime_ms: bad, sha256: HASH }).success,
+      ).toBe(false);
+  });
+
   it('shapes the place id and the write reply', () => {
     expect(projectMemoryPlaceIdSchema.safeParse('A-_b'.repeat(5) + 'zz').success).toBe(true);
     expect(projectMemoryPlaceIdSchema.safeParse('A'.repeat(21)).success).toBe(false);

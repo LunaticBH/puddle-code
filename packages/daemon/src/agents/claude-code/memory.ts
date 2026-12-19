@@ -9,7 +9,12 @@ import type {
   MemoryUnavailableReason,
 } from '../adapter.js';
 import { stripLongPathPrefix } from '../accounts/owned-dir.js';
-import { realMemoryFolder, type MemoryGuardFs } from '../memory-places.js';
+import {
+  realMemoryFolder,
+  unreadableLog,
+  type MemoryFolderCheck,
+  type MemoryGuardFs,
+} from '../memory-places.js';
 import { claudeStoreKey, type StoreKey, type StoreKeyGap } from './launch-settings.js';
 
 /**
@@ -83,13 +88,24 @@ export async function claudeMemoryPlaces(
 
   const found: Array<MemoryPlace & { accountIds: number[] }> = [];
   let refused = 0;
+  const unreadable = unreadableLog();
+  // A folder Puddle could not look in (EPERM, EACCES, a delete-pending folder
+  // on Windows) is refused, never absent, and never hides the other places.
+  const guard = async (dir: string): Promise<MemoryFolderCheck> => {
+    try {
+      return await realMemoryFolder(input.profilesDir, dir, platform, fs);
+    } catch (error) {
+      unreadable(error);
+      return { state: 'refused' };
+    }
+  };
   const consider = async (
     kind: MemoryPlaceKind,
     dir: string,
     accountId: number | null,
     namedByPuddle: boolean,
   ) => {
-    const check = await realMemoryFolder(input.profilesDir, dir, platform, fs);
+    const check = await guard(dir);
     if (check.state === 'refused') refused++;
     if (check.state !== 'ok') return;
     const same = found.find((place) => samePath(place.real, check.real, platform));
@@ -117,12 +133,7 @@ export async function claudeMemoryPlaces(
       refused++; // Not Puddle's: no file call is made anywhere under it.
       continue;
     }
-    const projects = await realMemoryFolder(
-      input.profilesDir,
-      join(account.config_dir, 'projects'),
-      platform,
-      fs,
-    );
+    const projects = await guard(join(account.config_dir, 'projects'));
     if (projects.state === 'refused') refused++;
     if (projects.state !== 'ok') continue;
     let own;
@@ -130,7 +141,9 @@ export async function claudeMemoryPlaces(
       own = await fs.lstat(join(projects.real, key));
     } catch (error) {
       if (codeOf(error) === 'ENOENT') continue;
-      throw error;
+      unreadable(error);
+      refused++;
+      continue;
     }
     // A link reaches the store, which is listed once as `store`.
     if (own.isSymbolicLink()) continue;

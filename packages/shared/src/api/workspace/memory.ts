@@ -55,11 +55,13 @@ export const projectMemoryPlaceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/
 
 const memoryName = z.string().min(1).max(PROJECT_MEMORY_NAME_UNITS);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+/** A file's `mtimeMs`: negative for a file dated before 1970, so any finite number. */
+const modified = z.number();
 
 export const projectMemoryFileSchema = z.object({
   name: memoryName,
   size: z.number().int().nonnegative(),
-  mtime_ms: z.number().nonnegative(),
+  mtime_ms: modified,
 });
 export type ProjectMemoryFile = z.infer<typeof projectMemoryFileSchema>;
 
@@ -120,7 +122,7 @@ export const projectMemoryFileReplySchema = z
     place: projectMemoryPlaceIdSchema,
     name: memoryName,
     size: z.number().int().nonnegative(),
-    mtime_ms: z.number().nonnegative(),
+    mtime_ms: modified,
     text: z.string().nullable(),
     shown_bytes: z.number().int().nonnegative(),
     sha256: sha256.nullable(),
@@ -157,7 +159,7 @@ export type ProjectMemoryWriteRequest = z.infer<typeof projectMemoryWriteRequest
 
 export const projectMemoryWriteReplySchema = z.object({
   size: z.number().int().nonnegative(),
-  mtime_ms: z.number().nonnegative(),
+  mtime_ms: modified,
   sha256,
 });
 export type ProjectMemoryWriteReply = z.infer<typeof projectMemoryWriteReplySchema>;

@@ -1967,6 +1967,18 @@ Not tested in M18a:
 - The web: no view reads these routes yet (M18b).
 - macOS was not run.
 
+### M18a review fixes (2026-12-19)
+
+Three findings, checked against the code. All three held and all are fixed.
+
+- A file system error in Claude's place search read as "git did not answer". `realMemoryFolder` throws any error but `ENOENT`, and the per-account `lstat` of `projects/<key>` rethrew too, so the hook threw and the service made the agent `unavailable` with `git_failed`. Claude's hook and the service's own recheck now count such a folder in `refused`, keep every other place and log `project memory: folder not checked (<code>)` once per code. `git_failed` stays for a store key git could not answer. Failing first on Windows: `agents/claude-code/memory.test.ts` "counts a folder it could not look in as refused and keeps every other place" threw the injected `EPERM`, and `project-memory/service.test.ts` "counts a place the recheck could not look in as refused and lists the others" answered 503 `memory_unavailable`.
+- The U+FFFD name rule had no test on Windows. The case is split: a file named with a literal U+FFFD is planted on every platform, is counted in `not_shown_more` and reads 404. Only the raw `ff fe` name stays POSIX-only, because NTFS names are UTF-16. This is coverage of code that was right, so the new case passed before any change on Windows. Removing the `includes('�')` check in `entries.ts` would now fail it.
+- The reply schemas refused a modification time before 1970. `mtime_ms` in the list, file and write replies is now any finite number (NaN and infinity still fail). Failing first on Windows: `shared/test/project-memory.test.ts` "accepts a modification time before 1970 in every reply" failed on the list. The daemon case "lists and reads a file dated before 1970 in shapes the schemas accept" is POSIX-only: Node on Windows cannot set such a time (`utimes` with -86,400,000 ms gave 4,294,880,896,000), which was what it first failed on there. These are shapes of 28.87 itself, which no client parses yet, so no minor was taken.
+
+Both plan corrections are dated Deviations in the roadmap.
+
+Not tested in these fixes: a real ACL refusal or delete-pending folder (the errors were injected), and a file with a time before 1970 on Windows.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.

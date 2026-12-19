@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -251,16 +252,70 @@ describe('ProjectMemory list', () => {
     expect(reads).toBe(4_096);
   });
 
-  posixOnly('never sends a name that is not UTF-8 or holds U+FFFD', async () => {
+  // Every platform: Windows is where Node reports a name holding a lone
+  // surrogate with U+FFFD in its place, so the rule matters most there. NTFS
+  // and POSIX folders both hold a name with a literal U+FFFD.
+  it('never sends or reads a name that holds U+FFFD', async () => {
     const s = setup();
-    plantMemory(s.store, { 'ok.md': 'x', '�.md': 'y' });
+    plantMemory(s.store, { 'ok.md': 'x', 'a�.md': 'y' });
+    const place = (await s.list()).agents[0]!.places[0]!;
+    expect(place.files.map((file) => file.name)).toEqual(['ok.md']);
+    expect(place.not_shown_more).toBe(1);
+    const error = await failure(s.memory.read(s.f.ids.project, place.id, 'a�.md'));
+    expect([error.status, error.code]).toEqual([404, 'not_found']);
+  });
+
+  // POSIX only: a name of raw bytes that are not UTF-8 cannot be made on NTFS,
+  // whose names are UTF-16.
+  posixOnly('never sends a name that is not UTF-8', async () => {
+    const s = setup();
+    plantMemory(s.store, { 'ok.md': 'x' });
     writeFileSync(
       Buffer.concat([Buffer.from(s.store + '/'), Buffer.from([0xff, 0xfe]), Buffer.from('.md')]),
       'z',
     );
     const place = (await s.list()).agents[0]!.places[0]!;
     expect(place.files.map((file) => file.name)).toEqual(['ok.md']);
-    expect(place.not_shown_more).toBe(2);
+    expect(place.not_shown_more).toBe(1);
+  });
+
+  // POSIX only: Node on Windows cannot plant a time before 1970 (`utimes`
+  // wraps it, measured as 4294880896000 on Windows 11). The shared schema test
+  // covers the shapes on every platform.
+  posixOnly('lists and reads a file dated before 1970 in shapes the schemas accept', async () => {
+    const s = setup();
+    plantMemory(s.store, { 'MEMORY.md': 'old\n' });
+    const when = new Date(-86_400_000);
+    utimesSync(join(s.store, 'MEMORY.md'), when, when);
+    const answer = projectMemoryListSchema.parse(await s.list());
+    const place = answer.agents[0]!.places[0]!;
+    expect(place.files[0]!.mtime_ms).toBeLessThan(0);
+    const reply = await s.memory.read(s.f.ids.project, place.id, 'MEMORY.md');
+    expect(reply.mtime_ms).toBeLessThan(0);
+    expect(projectMemoryFileReplySchema.parse(reply).editable).toBe(true);
+  });
+
+  it('counts a place the recheck could not look in as refused and lists the others', async () => {
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let refusedDir = '';
+    // Only the service's own recheck sees this fs: the hook uses the real one.
+    const s = setup({
+      fs: {
+        ...nodeProjectMemoryFs,
+        lstat: ((path: string, options?: never) =>
+          path === refusedDir
+            ? Promise.reject(Object.assign(new Error(`EPERM: ${path}`), { code: 'EPERM' }))
+            : nodeProjectMemoryFs.lstat(path, options)) as ProjectMemoryFs['lstat'],
+      },
+    });
+    refusedDir = s.store;
+    plantMemory(s.shared, { 'MEMORY.md': 's' });
+    plantMemory(s.store, { 'MEMORY.md': 't' });
+    const agent = projectMemoryListSchema.parse(await s.list()).agents[0]!;
+    expect(agent.places.map((p) => p.kind)).toEqual(['shared']);
+    expect(agent.refused).toBe(1);
+    expect(warns.mock.calls).toEqual([['project memory: folder not checked (EPERM)']]);
+    expect(errors.mock.calls).toEqual([]);
   });
 
   posixOnly('counts a Windows device name when the platform is win32', async () => {

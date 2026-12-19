@@ -312,6 +312,53 @@ describe('claudeMemoryPlaces: the guard', () => {
     });
   });
 
+  it('counts a folder it could not look in as refused and keeps every other place', async () => {
+    const h = home();
+    plantMemory(join(h.shared, 'memory', KEY), { 'MEMORY.md': 's' });
+    plantMemory(join(h.store, KEY, 'memory'), { 'MEMORY.md': 't' });
+    plantMemory(join(h.config('a'), 'projects', KEY, 'memory'), { 'MEMORY.md': 'a' });
+    plantMemory(join(h.config('b'), 'projects', KEY, 'memory'), { 'MEMORY.md': 'b' });
+    plantMemory(join(h.config('c'), 'projects', KEY, 'memory'), { 'MEMORY.md': 'c' });
+    const refuse = (code: string, path: string) =>
+      Promise.reject(Object.assign(new Error(`${code}: marker ${path}`), { code }));
+    // Account b's `projects/K` is refused by its own lstat (a delete-pending
+    // folder on Windows), account c's `projects` by the guard's walk (an ACL).
+    const fs = {
+      lstat: (path: string) =>
+        path === join(h.config('b'), 'projects', KEY)
+          ? refuse('EPERM', path)
+          : path === join(h.config('c'), 'projects')
+            ? refuse('EACCES', path)
+            : fsp.lstat(path),
+      realpath: (path: string) => fsp.realpath(path),
+    };
+    const answer = await claudeMemoryPlaces(
+      input(h, {
+        accounts: [
+          { id: 1, config_dir: h.config('a') },
+          { id: 2, config_dir: h.config('b') },
+          { id: 3, config_dir: h.config('c') },
+        ],
+      }),
+      { storeKey: fixedKey, fs: fs as never },
+    );
+    expect(summary(answer)).toMatchObject({
+      refused: 2,
+      places: [
+        { kind: 'shared', accountId: null },
+        { kind: 'store', accountId: null },
+        { kind: 'account', accountId: 1 },
+      ],
+    });
+    const lines = warn.mock.calls.map((call: unknown[]) => call.join(' '));
+    expect(lines).toEqual([
+      'project memory: folder not checked (EPERM)',
+      'project memory: folder not checked (EACCES)',
+    ]);
+    for (const spy of [warn, error, log])
+      expect(JSON.stringify(spy.mock.calls)).not.toContain('marker');
+  });
+
   it('gives each place its real path', async () => {
     const h = home();
     plantMemory(join(h.store, KEY, 'memory'));

@@ -56,6 +56,22 @@ export async function realMemoryFolder(
   return isPathWithin(root, real, platform) ? { state: 'ok', real } : REFUSED;
 }
 
+/**
+ * Logs a folder Puddle could not look in (`EPERM`, `EACCES`, a delete-pending
+ * folder on Windows), once per error code per request, by its code only: a
+ * file system error message holds its path. The caller counts that folder as
+ * refused, never as absent.
+ */
+export function unreadableLog(): (error: unknown) => void {
+  const logged = new Set<string>();
+  return (error) => {
+    const code = codeOf(error) || (error instanceof Error ? error.name : typeof error);
+    if (logged.has(code)) return;
+    logged.add(code);
+    console.warn(`project memory: folder not checked (${code})`);
+  };
+}
+
 function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : '';

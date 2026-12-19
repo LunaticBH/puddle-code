@@ -5,7 +5,12 @@ import type {
   MemoryPlaceKind,
   MemoryUnavailableReason,
 } from '../agents/adapter.js';
-import { realMemoryFolder, type MemoryGuardFs } from '../agents/memory-places.js';
+import {
+  realMemoryFolder,
+  unreadableLog,
+  type MemoryFolderCheck,
+  type MemoryGuardFs,
+} from '../agents/memory-places.js';
 import type { AccountStore } from '../db/stores/accounts.js';
 import type { ProjectStore } from '../db/stores/projects.js';
 import type { RepoStore } from '../db/stores/repos.js';
@@ -79,6 +84,7 @@ export async function projectPlaces(deps: PlacesDeps, projectId: string): Promis
   const controller = new AbortController();
   const clock = setTimeout(() => controller.abort(), deps.liveKeyClockMs);
   const agents: AgentPlaces[] = [];
+  const unreadable = unreadableLog();
   try {
     for (const adapter of deps.adapters.list()) {
       if (!adapter.memoryPlaces) continue;
@@ -113,12 +119,14 @@ export async function projectPlaces(deps: PlacesDeps, projectId: string): Promis
       const places: ResolvedPlace[] = [];
       let refused = answer.refused;
       for (const place of answer.places) {
-        const check = await realMemoryFolder(
-          deps.paths.profilesDir,
-          place.dir,
-          deps.platform,
-          deps.fs,
-        );
+        let check: MemoryFolderCheck;
+        try {
+          check = await realMemoryFolder(deps.paths.profilesDir, place.dir, deps.platform, deps.fs);
+        } catch (error) {
+          // Could not look in it: refused, never absent, and the other places stay.
+          unreadable(error);
+          check = { state: 'refused' };
+        }
         if (check.state !== 'ok') {
           if (check.state === 'refused') refused++;
           continue;
