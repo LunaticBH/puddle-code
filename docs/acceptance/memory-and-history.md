@@ -2003,6 +2003,22 @@ Gates. Windows 11 x64 and WSL Ubuntu 24.04: web typecheck, `pnpm lint` (with che
 
 Screenshots, seen at both widths in light and dark: the form with its lines checking, the form answered (artifacts, cost, trusted, the edit paths in monospace, recorded as continued), the asks line, a refusal in the danger colour under the lines, running with the step and the byte figure, waiting, done with Open the chat filled last in the row and focused, and the restart view.
 
+### M17a review fixes (2026-12-19)
+
+Five findings, checked against the code. All five held and all are fixed. Web only, no wire, shared schema or protocol change.
+
+- A start refused with `account_logged_out` dropped `details.login`, so the form said "could not be confirmed as logged in" for a logged-out account. `ContinueForm` now parses `details.login` with `accountLoginDetailSchema`. Failing first: `continue-views.test.ts` "names the login state of a start refused as logged out" got the no-login sentence for `logged_out`. It also covers `unanswered`, no details and an unknown value.
+- D10 removed the open dialog's own preflight query when this chat's continue ended done, and its observer fetched a new query before E5 sent its own read. The store's `removeQueries` dependency is now `dropContinuePreflights(client, key)` in `queries.ts`, which removes only queries no dialog observes (`type: 'inactive'`). Failing first: `queries.test.ts` "keeps the open dialog preflight" drives a real `QueryClient` and `QueryObserver` and counted two preflight requests, then one.
+- E1 could miss its auto-open when a look read the continue done before the 202 was handled. `ContinueStore.start(name, accountId, onSent?)` now hands the 202 id to `onSent` before the settle notifies, and the body sets its sent id there. Failing first: `continue-store.test.ts` "E1 has the sent id before the settle notifies" has a subscriber that runs `openOnDone` on each notification, and it got null before the change.
+- `ws.ts` and `import-store.ts` restated the `history-continue` event's fields. Both now use `HistoryContinueEvent`, exported from `lib/transport/ws.ts` as `Extract<WsServerMessage, { t: 'history-continue' }>`. The shared type the review named exists only in the daemon. A type-only change with no behaviour, so no test fails first. The web typecheck and the importers of `ws.ts` (`ws-manager`, `ws-ready`, `import`, `continue-store`, `search-controller`) pass.
+- The `chat_folder_exists` refusal and end line showed the root as plain text. The sentence is now a `Line` with a path segment, and refusal, preflight failure and end lines render through `LineView`. `refusalLine`, `endLine` and `preflightFailure` now return `string | Line`. Failing first: `continue-text.test.ts` "shows the chat projects folder of a folder refusal as a path", and the form and ended cases of `continue-views.test.ts` looking for the `font-mono` span.
+
+The three plan corrections are dated Deviations in the roadmap.
+
+Gates. Windows 11 x64: web typecheck, `pnpm lint` (with check-tokens, gate lists unchanged) and the whole web project, 284 files and 2,479 tests with the one known failure `test/ports/forward-link.test.ts`. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and the whole web project, the same numbers and the same one known failure. Headless Chromium in WSL: `past-chats-continue.mjs`, `perf-dialogs.mjs`, `perf-focus.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount, settle, inner), M17a then now: Settings 57, 103, 165 then 57, 104, 166. New agent 27, 101 then 26, 101. Layouts 12, 100, 150 then 13, 98, 148. Host menu 18, 96 then 18, 95.
+
+Not run in these fixes: the whole `test:preview`, `test:windows:headless` and new screenshots. The auto-open ordering of the third finding was proved by the store test only, since the preview cannot hold a 202 behind a done read.
+
 ## Not tested
 
 - M17a's dialog ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude continue (H7, H11), a running `puddled`, native desktop two-window use (covered only by the two-store unit test), a screen reader on a real platform, and remote, which never shows the action by design.
