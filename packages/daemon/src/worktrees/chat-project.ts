@@ -1,11 +1,12 @@
 import type { CreateSessionRequest } from '@puddle/shared';
 import { existsSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isPathWithin } from '../agents/accounts/owned-dir.js';
 import type { AgentAdapter, ChatProjectSeedFile } from '../agents/adapter.js';
 import { git } from '../git/exec.js';
 import { ApiError } from '../http/errors.js';
+import type { FolderIdentity } from './chat-folder-removal.js';
 import { DEVICE_NAME, seedPathProblem } from './seed-paths.js';
 
 /**
@@ -179,21 +180,125 @@ async function writeSeed(folder: string, files: readonly ChatProjectSeedFile[]):
 
 export interface ChatFolder {
   path: string;
+  /**
+   * The folder as `lstat` saw it straight after its exclusive create. A
+   * best-effort guard against removing a folder made in its place later,
+   * never a proof: Linux reuses an inode at once, so only a birth time at
+   * least one clock tick later tells a remade folder apart, and a file system
+   * with no birth time gives 0 there.
+   */
+  identity: FolderIdentity;
   /** Removes the folder this call created, and only that folder. */
   remove(): Promise<void>;
+}
+
+/** What a caller other than the plain route may change in a new folder (M16a). */
+export interface ChatFolderOptions {
+  /** The instructions file's text, written exactly as given. */
+  instructions?: string;
+  /** `false` leaves `artifacts/` empty, for a caller that writes its own index. */
+  artifactIndex?: false;
+  /** Lines for `.git/info/exclude`, each a folder anchored at the folder's root. */
+  exclude?: readonly string[];
+}
+
+const EXCLUDE_LINE = /^\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)+$/;
+const EXCLUDE_LINES = 8;
+const EXCLUDE_LINE_CHARS = 128;
+/** The exclude file is read only up to this size: it is a short list of patterns. */
+const EXCLUDE_FILE_BYTES = 64 * 1024;
+
+/**
+ * Checks `options` before anything is created. Each refusal is a plain
+ * `Error` with fixed wording and no value in it.
+ */
+export function checkChatFolderOptions(options: ChatFolderOptions): void {
+  const { instructions, artifactIndex, exclude } = options;
+  if (
+    instructions !== undefined &&
+    (typeof instructions !== 'string' ||
+      instructions.length === 0 ||
+      instructions.includes('\u0000') ||
+      Buffer.byteLength(instructions, 'utf8') > SEED_FILE_BYTES)
+  )
+    throw new Error('chat project instructions are invalid');
+  if (artifactIndex !== undefined && artifactIndex !== false)
+    throw new Error('chat project options are invalid');
+  if (
+    exclude !== undefined &&
+    (!Array.isArray(exclude) ||
+      exclude.length > EXCLUDE_LINES ||
+      exclude.some(
+        (line) =>
+          typeof line !== 'string' || line.length > EXCLUDE_LINE_CHARS || !EXCLUDE_LINE.test(line),
+      ))
+  )
+    throw new Error('chat project exclude lines are invalid');
+}
+
+/** Whether `path` is a real folder, never a link to one. */
+async function isRealFolder(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Appends each of `lines` that `.git/info/exclude` does not hold yet, once,
+ * each ending in a newline, after a newline when the file does not end in one
+ * (the rule of the worktree manager's own exclude lines). `.git` and
+ * `.git/info` must be real folders and the file a regular one of at most 64
+ * KiB. A missing info folder or file is created. No Git lock is taken: only
+ * a repository no other actor can know yet is passed here.
+ */
+export async function appendExcludeLines(
+  repository: string,
+  lines: readonly string[],
+): Promise<void> {
+  const gitDir = join(repository, '.git');
+  if (!(await isRealFolder(gitDir))) throw new Error('chat project repository is not a folder');
+  const info = join(gitDir, 'info');
+  try {
+    await mkdir(info);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!(await isRealFolder(info)))
+      throw new Error('chat project exclude folder is not a folder', { cause: error });
+  }
+  const file = join(info, 'exclude');
+  let text = '';
+  try {
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.size > EXCLUDE_FILE_BYTES)
+      throw new Error('chat project exclude file cannot be read');
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const present = new Set(text.split(/\r?\n/));
+  const missing = [...new Set(lines)].filter((line) => !present.has(line));
+  if (missing.length === 0) return;
+  const lead = text !== '' && !text.endsWith('\n') ? '\n' : '';
+  await appendFile(file, lead + missing.map((line) => `${line}\n`).join(''));
 }
 
 /**
  * Creates and seeds `target` (whose parent must exist). The folder itself is
  * created without `recursive`, so an existing folder is 409 and stays as it
- * was. `seed` comes from `chatSeedFiles`, checked before this call. Any later
- * failure removes the new folder before the error goes on.
+ * was. `seed` comes from `chatSeedFiles`, checked before this call, and
+ * `options` are checked before the folder is made. The exclude lines are the
+ * first file written after `git init`, before any other project file. Any
+ * later failure removes the new folder before the error goes on.
  */
 export async function createChatFolder(
   target: string,
   name: string,
   seed: readonly ChatProjectSeedFile[] = [],
+  options: ChatFolderOptions = {},
 ): Promise<ChatFolder> {
+  checkChatFolderOptions(options);
   try {
     await mkdir(target);
   } catch (error) {
@@ -204,23 +309,31 @@ export async function createChatFolder(
       throw ApiError.badRequest('parent_missing', 'The parent folder does not exist.');
     throw error;
   }
-  const folder: ChatFolder = {
-    path: target,
-    remove: () => rm(target, { recursive: true, force: true }),
-  };
+  const remove = () => rm(target, { recursive: true, force: true });
   try {
+    const stat = await lstat(target, { bigint: true });
+    const identity = { dev: stat.dev, ino: stat.ino, birthtimeNs: stat.birthtimeNs };
     await gitHere(['init', '--quiet'], target);
     await gitHere(['symbolic-ref', 'HEAD', 'refs/heads/main'], target);
-    await writeFile(join(target, 'CLAUDE.md'), chatProjectInstructions(name), { flag: 'wx' });
+    if (options.exclude !== undefined && options.exclude.length > 0)
+      await appendExcludeLines(target, options.exclude);
+    await writeFile(
+      join(target, 'CLAUDE.md'),
+      options.instructions ?? chatProjectInstructions(name),
+      {
+        flag: 'wx',
+      },
+    );
     await mkdir(join(target, 'uploads'));
     await mkdir(join(target, 'artifacts'));
-    await writeFile(join(target, 'artifacts', 'INDEX.md'), CHAT_ARTIFACT_INDEX, { flag: 'wx' });
+    if (options.artifactIndex !== false)
+      await writeFile(join(target, 'artifacts', 'INDEX.md'), CHAT_ARTIFACT_INDEX, { flag: 'wx' });
     await writeSeed(target, seed);
+    return { path: target, identity, remove };
   } catch (error) {
-    await folder.remove().catch(() => undefined);
+    await remove().catch(() => undefined);
     throw error;
   }
-  return folder;
 }
 
 /** The canonical on-disk spelling of an existing path, or the path itself. */

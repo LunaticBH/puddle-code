@@ -27,6 +27,13 @@ function toProject(r: Row): Project {
   return { ...r, kind: r.kind === 'chat' ? 'chat' : 'code', archived: r.archived === 1 };
 }
 
+const PROJECT_ID = /^[0-9a-f]{10}$/;
+
+/** A new project id: 10 hex characters (5 random bytes), short and stable URL handles. */
+export function newProjectId(): string {
+  return randomBytes(5).toString('hex');
+}
+
 export class ProjectStore {
   constructor(private readonly db: Db) {}
 
@@ -35,10 +42,19 @@ export class ProjectStore {
     return this.db.transaction(fn)();
   }
 
-  create(input: CreateProjectRequest, kind: ProjectKind = 'code'): Project {
+  /**
+   * `id` lets a chat project's prepare allocate the id before its row exists
+   * (memory and history M16a). Any `UNIQUE` failure, a clash on the primary
+   * key included, answers 409 `project_exists`. Two random ids clash with a
+   * chance of 1 in 2^40 per pair, as they always did, so no lookup is made.
+   */
+  create(
+    input: CreateProjectRequest,
+    kind: ProjectKind = 'code',
+    id: string = newProjectId(),
+  ): Project {
+    if (!PROJECT_ID.test(id)) throw new Error('invalid project id');
     const now = new Date().toISOString();
-    // 10 hex chars (5 random bytes): short, stable URL handles.
-    const id = randomBytes(5).toString('hex');
     try {
       this.db
         .prepare(

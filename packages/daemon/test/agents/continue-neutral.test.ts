@@ -32,6 +32,7 @@ const CORE_FILES = [
   ...tsUnder('src/history/continue'),
   'src/history/worker/tasks/continue-contracts.ts',
   'src/history/worker/tasks/continue.ts',
+  'src/worktrees/chat-project-service.ts',
   'src/worktrees/chat-project.ts',
   'src/worktrees/seed-paths.ts',
 ];

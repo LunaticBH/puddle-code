@@ -235,6 +235,105 @@ describe('POST /api/projects/chat', () => {
   });
 });
 
+describe('POST /api/projects/chat replies (memory and history M16a guards)', () => {
+  /** The test app with `http/app.ts`'s own error envelope: `details` only when set. */
+  function appLike(catalogueOf: typeof catalogue | ChatCatalogueStub = catalogue): Hono {
+    const guarded = new Hono();
+    guarded.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json(
+            {
+              error: {
+                code: err.code,
+                message: err.message,
+                ...(err.details !== undefined ? { details: err.details } : {}),
+              },
+            },
+            err.status as 400,
+          )
+        : c.json({ error: { code: 'internal', message: 'internal error' } }, 500),
+    );
+    const deps = { ...fx.stores, ...fx, catalogue: catalogueOf, homeDir: () => home };
+    guarded.route('/api/projects', chatProjectRoutes(deps));
+    return guarded;
+  }
+
+  function post(target: Hono, body: Record<string, unknown>) {
+    return target.request('/api/projects/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profile_id: fx.ids.profile, ...body }),
+    });
+  }
+
+  it('answers each refusal with the same whole body as before', async () => {
+    const guarded = appLike();
+    mkdirSync(join(root, 'taken'), { recursive: true });
+    const cases: [Record<string, unknown>, number, unknown][] = [
+      [
+        { name: 'demo' },
+        409,
+        { code: 'project_exists', message: 'A project with this name already exists.' },
+      ],
+      [
+        { name: 'Relative', parent: 'chats' },
+        400,
+        {
+          code: 'invalid_parent',
+          message: 'The chat folder must be an absolute path or start with ~/ for the host home.',
+        },
+      ],
+      [
+        { name: 'Nowhere', parent: join(home, 'missing') },
+        400,
+        { code: 'parent_missing', message: 'The parent folder does not exist.' },
+      ],
+      [
+        { name: 'Taken' },
+        409,
+        { code: 'chat_folder_exists', message: 'A folder with this name already exists.' },
+      ],
+      [
+        { name: 'Forbidden', parent: fx.paths.home },
+        400,
+        {
+          code: 'chat_folder_forbidden',
+          message:
+            'Chat folders cannot go inside the Puddle home, an account folder or a .claude folder.',
+        },
+      ],
+    ];
+    for (const [body, status, error] of cases) {
+      const response = await post(guarded, body);
+      expect(response.status, JSON.stringify(body)).toBe(status);
+      expect(await response.json(), JSON.stringify(body)).toEqual({ error });
+    }
+  });
+
+  it('answers 201 with exactly the keys of a project', async () => {
+    const response = await post(appLike(), { name: 'Keys' });
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(Object.keys(projectSchema.shape).sort());
+  });
+
+  it('answers 201 when the catalogue refresh throws after the rows are written', async () => {
+    const stub: ChatCatalogueStub = {
+      reconcileWatchers: () => undefined,
+      refreshProject: () => {
+        throw new Error('refresh failed');
+      },
+    };
+    const response = await post(appLike(stub), { name: 'Refresh' });
+    expect(response.status).toBe(201);
+    const project = projectSchema.parse(await response.json());
+    expect(fx.stores.projects.get(project.id).kind).toBe('chat');
+    expect(existsSync(join(root, 'refresh', '.git'))).toBe(true);
+  });
+});
+
+type ChatCatalogueStub = Pick<ConversationCatalogue, 'reconcileWatchers' | 'refreshProject'>;
+
 /** A tree's files and folders, with each file's content, relative to `root`. */
 function snapshot(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
