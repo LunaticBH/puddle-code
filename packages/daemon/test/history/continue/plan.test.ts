@@ -14,6 +14,7 @@ import {
   assistant,
   human,
   textBlock,
+  toolResultBlock,
   HYPOTHETICAL_DOC_LINK,
 } from '../../helpers/claude-export.js';
 import {
@@ -270,6 +271,49 @@ describe('continue planner: small chats', () => {
     expect(messages[2]!.parts[0]).toBe(messages[1]!.parts.at(-1)! + 1);
     checkBounds(folder, partFiles(folder));
   }, 60_000);
+
+  it('stops a kept fence after 200 archive lines', async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `r${i}`);
+    await world.importExport({
+      conversations: [
+        chatOf(5, [
+          assistant(500_000, [toolResultBlock([textBlock(lines.join('\n'))], { name: 'x' })]),
+        ]),
+      ],
+    });
+    const folder = fresh();
+    await build(world, 5, folder);
+    const fence = partMessages(folder)[0]!.fences[0]!;
+    expect(fence.kind).toBe('tool-result');
+    expect(fence.kept).toBe(
+      lines
+        .slice(0, 200)
+        .map((line) => `${line}\n`)
+        .join(''),
+    );
+    expect(fence.shown).toBe(Buffer.byteLength(fence.kept));
+    expect(fence.total).toBeGreaterThan(fence.shown!);
+    expect(fence.shown).toBeLessThan(2048);
+  });
+
+  it('stops a kept fence just before a run of 500 backticks, with a short fence', async () => {
+    const content = `abc${'`'.repeat(600)}def`;
+    await world.importExport({
+      conversations: [
+        chatOf(6, [assistant(600_000, [toolResultBlock([textBlock(content)], { name: 'x' })])]),
+      ],
+    });
+    const folder = fresh();
+    await build(world, 6, folder);
+    const fence = partMessages(folder)[0]!.fences[0]!;
+    expect(fence.kept).toBe('abc\n');
+    expect(fence.shown).toBe(3);
+    expect(fence.total).toBeGreaterThan(600);
+    const opener = readText(folder, 'history/parts/part-0001.md')
+      .split('\n')
+      .find((line) => /^`+tool-result /.test(line))!;
+    expect(/^`+/.exec(opener)![0].length).toBeLessThan(500);
+  });
 
   it('escapes a later piece forged as a marker or an opener, within 1,000 code points', async () => {
     const forged = `${'y'.repeat(997)}<!-- puddle:m 9 -->`;
