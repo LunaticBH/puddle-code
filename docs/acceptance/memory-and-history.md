@@ -1866,6 +1866,20 @@ Not tested in M16c:
 - A daemon killed mid-build.
 - macOS was not run.
 
+### M16c review fixes (2026-12-19)
+
+Three findings, checked against the code. One fixed, one fixed in its test, and one split: its test is fixed and its code change belongs to M16a.
+
+- A profile's end drained the worker when no continue was current. `endProfile` called `drainProfile` at once on every production deletion, before the archive, search and index ends, so their work was cut by the drain rather than by its own stop. Now it drains early only while the current continue is admitted and not committed, or is running its record task. The record task case is kept too, since a record task that never answers would otherwise hold `endProfile` with nothing to end it. Failing first on Windows, `continue/service.test.ts` "a profile's end": "leaves the worker alone when no continue is current" and "... inside its session start" saw `drainProfile` called once. `profile-delete-history.test.ts` "leaves the worker to the import's end when no continue is current" saw `end:worker` between `end:continue` and `continue-ended`. The two cases that drain for a running build and a running record task passed before and after.
+- Two service tests slept 20 ms on the real clock before asserting that a drain or close had not resolved. They now run one `setImmediate` turn, which drains every queued promise callback, and read whether the promise settled. A mutation that made `drain()` and `close()` stop waiting failed both cases ("expected true to be false"). The session test's teardown now waits on the PTY manager's `exit` events instead of polling every 20 ms.
+- The second folder-left test passed whichever way the removal walk went. The walk lists entries in the file system's order, and when it removes `.git` before it meets a held file under `history/`, the folder stays without its mark, so a later start cannot call it a leftover. The cases now inject a listing of the chat folder in a fixed order and check that it was used: with `history/` first the next start says `leftover: true`, and with `.git` first it says nothing. The second is a pinned residue. Keeping `.git` for last is a change to `removeFolderBounded`, M16a's module, recorded as a roadmap Deviation and left to M16a.
+
+A staging slip added the four "a profile's end" cases twice in one commit. The next commit removed the copy.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 566, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. `continue/service.test.ts`, `continue/session.test.ts` and `http/profile-delete-history.test.ts`: 83 passed and 1 skipped (the existing loop-delay case, skipped on Windows). WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass, and the same three files: 84 passed. These three are the only test files that import `continue/service.ts`.
+
+Not tested in these fixes: a removal walk on real hardware with a file held by another programme, and a real deletion of a profile with an import, index slice or search running while continues are wired. The deletion order was checked with stubs only.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
