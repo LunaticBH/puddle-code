@@ -12,6 +12,7 @@ import { anchorShift, pickAnchors, type ChatAnchor } from '../../chat/scroll-anc
 import { markRevealed } from '../../chat/reveal/mark';
 import { reducedMotion } from '../../../lib/appearance/motion';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { ContinueAction } from '../continue/ContinueAction';
 import { ArchivedPart } from './ArchivedPart';
 import { ChatTable } from './ChatTable';
 import { archiveErrorSentence, formatDate } from './archive-text';
@@ -362,7 +363,7 @@ function ChatView({
             <ArrowLeft className="size-3.5" />
             Claude app chats
           </Link>
-          {header && <Header header={header} />}
+          {header && <Header header={header} profileId={profileId} uuid={uuid} />}
           {header && (
             <ChatTable
               profileId={profileId}
@@ -479,7 +480,15 @@ function EdgeLine({
   );
 }
 
-function Header({ header }: { header: HistoryArchiveHeader }) {
+function Header({
+  header,
+  profileId,
+  uuid,
+}: {
+  header: HistoryArchiveHeader;
+  profileId: string;
+  uuid: string;
+}) {
   const details = [
     header.created ? `Started ${formatDate(header.created)}` : null,
     header.updated ? `updated ${formatDate(header.updated)}` : null,
@@ -499,7 +508,10 @@ function Header({ header }: { header: HistoryArchiveHeader }) {
           The title is cut at 1,000 characters.
         </p>
       )}
-      <p className="text-xs text-fg-muted">{details.join(' · ')}</p>
+      <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-fg-muted">
+        <p>{details.join(' · ')}</p>
+        <ContinueAction header={header} profileId={profileId} uuid={uuid} />
+      </div>
     </div>
   );
 }

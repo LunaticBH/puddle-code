@@ -4,6 +4,7 @@ import type {
   HistoryContinueProgress,
   HistoryContinueUnknownReason,
 } from '@puddle/shared';
+import { ApiError } from '../../../lib/transport/api';
 import { formatDate } from '../archive/archive-text';
 import { formatBytes } from '../archive/import-text';
 
@@ -316,6 +317,19 @@ export const REFUSAL_OTHER = 'The host could not answer this request.';
 export function refusalLine(code: string, ctx: LineContext): string {
   const sentence = Object.hasOwn(REFUSAL_LINES, code) ? REFUSAL_LINES[code] : undefined;
   return sentence ? sentence(ctx) : REFUSAL_OTHER;
+}
+
+/**
+ * A preflight that did not answer with a reply: a refusal in its own words,
+ * `preflight.lost` when nothing readable came back, `unknown_reply` when the
+ * reply did not parse.
+ */
+export function preflightFailure(error: unknown, ctx: LineContext): string {
+  if (error instanceof ApiError) {
+    return error.code === 'unknown' ? TEXT['preflight.lost']! : refusalLine(error.code, ctx);
+  }
+  if (error instanceof TypeError) return TEXT['preflight.lost']!;
+  return TEXT.unknown_reply!;
 }
 
 const refusal =
