@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import {
   historyContinueListSchema,
   historyContinuePreflightSchema,
@@ -21,6 +21,16 @@ const history = (profile: string) => `/api/profiles/${profile}/history`;
 /** The key prefix of one chat's preflights, for every account. */
 export function continuePreflightBase(profile: string, uuid: string): readonly unknown[] {
   return ['history-continue-preflight', profile, uuid];
+}
+
+/**
+ * Drops the cached preflights under a key prefix when a chat's continue is
+ * first read done (D10). Only the ones no mounted dialog observes: removing
+ * an observed one makes its observer build and fetch a new query, beside the
+ * one read E5 or Continue again makes.
+ */
+export function dropContinuePreflights(client: QueryClient, key: readonly unknown[]): void {
+  client.removeQueries({ queryKey: key, type: 'inactive' });
 }
 
 export function continuePreflightKey(

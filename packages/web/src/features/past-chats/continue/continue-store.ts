@@ -24,7 +24,7 @@ export interface ContinueDeps {
   isConnected(): boolean;
   /** `invalidateEverywhere` for one query key. */
   invalidate(key: readonly unknown[]): void;
-  /** Drops the cached preflights under a key prefix. */
+  /** Drops the cached preflights under a key prefix that no mounted dialog observes. */
   removeQueries(key: readonly unknown[]): void;
 }
 

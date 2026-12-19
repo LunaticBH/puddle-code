@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { invalidateEverywhere } from '../../../lib/queries/window-invalidation';
 import { wsManager } from '../../../lib/transport/ws';
 import { ContinueStore, type ContinueSnapshot } from './continue-store';
-import { cancelContinue, readContinues, startContinue } from './queries';
+import { cancelContinue, dropContinuePreflights, readContinues, startContinue } from './queries';
 
 /**
  * One continue store per profile for this window's lifetime, so a start in
@@ -22,7 +22,7 @@ function continueStoreFor(profileId: string, client: QueryClient): ContinueStore
       onConnection: (listener) => wsManager.onConnectionChange(listener),
       isConnected: () => wsManager.isConnected(),
       invalidate: (key) => void invalidateEverywhere(client, key),
-      removeQueries: (key) => client.removeQueries({ queryKey: key }),
+      removeQueries: (key) => dropContinuePreflights(client, key),
     });
     stores.set(profileId, store);
   }

@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HistoryContinuePreflight } from '@puddle/shared';
 
@@ -9,8 +10,10 @@ vi.mock('../../../src/lib/transport/api', async (importOriginal) => ({
 
 const {
   cancelContinue,
+  continuePreflightBase,
   continuePreflightKey,
   continuePreflightQuery,
+  dropContinuePreflights,
   readContinues,
   startContinue,
 } = await import('../../../src/features/past-chats/continue/queries');
@@ -85,6 +88,36 @@ describe('the preflight query (D7)', () => {
   it('refuses a reply with an unknown key', async () => {
     api.mockResolvedValue({ ...preflight, more: true });
     await expect(continuePreflightQuery(PROFILE, UUID, 1).queryFn({ signal })).rejects.toThrow();
+  });
+});
+
+describe('dropping a done chat preflights (D10)', () => {
+  it('keeps the open dialog preflight, so E5 reads it once and nothing else does', async () => {
+    const client = new QueryClient();
+    const OTHER = '00000000-0000-4000-8000-00000000000b';
+    api.mockResolvedValue(preflight);
+    // The mounted dialog body observes its chosen account, as useQuery does.
+    const options = continuePreflightQuery(PROFILE, UUID, 1);
+    const observer = new QueryObserver(client, options);
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    expect(api).toHaveBeenCalledTimes(1);
+    client.setQueryData(continuePreflightKey(PROFILE, UUID, 2), preflight);
+    client.setQueryData(continuePreflightKey(PROFILE, OTHER, 1), preflight);
+
+    dropContinuePreflights(client, continuePreflightBase(PROFILE, UUID));
+    // The next render sets the same options again, as useBaseQuery's effect does.
+    observer.setOptions(options);
+    await Promise.resolve();
+
+    const cached = (uuid: string, account: number) =>
+      client.getQueryCache().find({ queryKey: continuePreflightKey(PROFILE, uuid, account) });
+    expect(cached(UUID, 1)).toBeDefined();
+    expect(cached(UUID, 2)).toBeUndefined();
+    expect(cached(OTHER, 1)).toBeDefined();
+    expect(api).toHaveBeenCalledTimes(1);
+    stop();
+    client.clear();
   });
 });
 
