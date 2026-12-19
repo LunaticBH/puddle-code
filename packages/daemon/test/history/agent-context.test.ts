@@ -74,6 +74,23 @@ function tool(): TranscriptEntry {
   } as unknown as TranscriptEntry;
 }
 
+function command(): TranscriptEntry {
+  serial += 1;
+  return {
+    kind: 'command',
+    id: `k${serial}`,
+    cursor: `c${serial}`,
+    uuid: uuid(serial),
+    parent: null,
+    at: null,
+    version: null,
+    branch: false,
+    name: '/secret-command-name',
+    args: 'secret-command-args',
+    output_head: 'secret-command-output',
+  } as unknown as TranscriptEntry;
+}
+
 function chat(
   earlier: TranscriptEntry[] | null,
   later: TranscriptEntry[],
@@ -114,6 +131,7 @@ describe('agent context replies over chat pages (M12b)', () => {
           message('user', 'the question', { uuid: HIT }),
           message('assistant', 'the answer', { id: 'm2' }),
           tool(),
+          command(),
           message('user', 'next question'),
         ],
       ),
@@ -137,10 +155,12 @@ describe('agent context replies over chat pages (M12b)', () => {
       'user',
     ]);
     // The thinking-only record lies between the first and the last shown.
+    // The tool and command entries are skipped uncounted.
     expect(reply.left_out).toBe(1);
     const body = JSON.stringify(reply);
     expect(body).not.toContain('secret thought');
     expect(body).not.toContain('secret-tool-input');
+    expect(body).not.toContain('secret-command');
   });
 
   it('takes `before` messages before the anchor and `after` after it', () => {

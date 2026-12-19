@@ -7,6 +7,7 @@
  * routes' own tests do. No log line or error reply may carry a token, a
  * reply key or a marker planted in a ref, a title or a text.
  */
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +37,8 @@ import { HistoryIndexService } from '../../src/history/index/service.js';
 import { HistoryResolver } from '../../src/history/resolve.js';
 import { HistorySearch } from '../../src/history/search-service.js';
 import { indexArchiveSourcesContract } from '../../src/history/worker/tasks/index-contracts.js';
+import { RuntimeProgrammeTurns } from '../../src/runtime/controller/programme-turns.js';
+import type { RuntimeTurnCaller } from '../../src/runtime/controller/turns/caller.js';
 import type { HistoryGrant } from '../../src/security/history-grants.js';
 import {
   TranscriptService,
@@ -440,6 +443,62 @@ describe('the agent history codes and the reply header (M12b)', () => {
     expect(await response.text()).toBe('');
     expect(response.headers.get(AGENT_HISTORY_REPLY_HEADER)).toBeNull();
     expect(logged).toEqual([]);
+  });
+
+  it('keeps an interactive runtime’s grant through a programme ask (security review 2)', async () => {
+    const s = stub();
+    const runtime = await s.world.runtime('aaaaaaaaaa');
+    const before = s.world.grants.lookup(runtime.token);
+    expect(before).not.toBeNull();
+    // An eligible interactive runtime, live and bound, with a stand-in owner connection.
+    const binding = s.world.binding(runtime.id)!;
+    const placement = { session_id: binding.active_session_id, segment_id: randomUUID() };
+    const state = {
+      protocol: { major: 1, minor: 0 },
+      agent: { native_sync: 'full', control_ready: true, agent_session_ref: 'native-ref' },
+      binding: placement,
+      turn: null,
+    };
+    const sent: string[] = [];
+    const client = {
+      state,
+      request: (message: { t: string }) => {
+        sent.push(message.t);
+        return Promise.resolve(message.t === 'inspect' ? { t: 'state', state } : { t: 'ok' });
+      },
+    };
+    const turns = new RuntimeProgrammeTurns(
+      {
+        get: (id: string) => s.world.binding(id) ?? null,
+        ownerOf: () => null,
+        placementBinding: () => placement,
+      } as never,
+      { get: (id: string) => (id === runtime.id ? client : undefined) } as never,
+      { pendingIds: () => [] } as never,
+      {} as never,
+      () => true,
+    );
+    const caller: RuntimeTurnCaller = {
+      check: () => undefined,
+      reserve: () => 1,
+      read: () => ({ status: 'completed', reply: 'done' }) as never,
+      checkCancellation: () => undefined,
+      releaseUnused: () => undefined,
+    };
+    const answer = await turns.askFor(
+      runtime.id,
+      caller,
+      'a programme prompt',
+      new AbortController().signal,
+    );
+    expect(answer).toBe('done');
+    expect(sent).toEqual(['inspect', 'start-turn']);
+    // The ask neither rotated nor revoked the runtime's grant.
+    const after = s.world.grants.lookup(runtime.token);
+    expect(after).toEqual(before);
+    expect(s.world.grants.isCurrent(after!)).toBe(true);
+    const reply = await s.get('/agent-history/search?q=ab', bearer(runtime.token));
+    expect([reply.status, reply.header]).toEqual([200, runtime.reply]);
   });
 
   it('answers each token of a rotation with its own reply key (T15)', async () => {
