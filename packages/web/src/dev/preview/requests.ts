@@ -21,6 +21,14 @@ import { pastChats } from './past-chats';
 import { previewContinueAnswer, previewContinueVersion } from './history-continue';
 import { chatLinksAnswer } from './chat-links';
 import {
+  continuedChatCatalogue,
+  continuedChatProjects,
+  continuedChatRepos,
+  continuedChatSessions,
+  previewContinuedChatAnswer,
+  previewContinuedChatVersion,
+} from './continued-chat';
+import {
   previewConversationAgents,
   previewConversationAnswer,
   previewConversationVersion,
@@ -76,6 +84,8 @@ export async function previewRequest(
   if (links) return links;
   const conversation = await previewConversationAnswer(method, url);
   if (conversation) return conversation;
+  const continuedChat = await previewContinuedChatAnswer(method, url);
+  if (continuedChat) return continuedChat;
   const continued = previewContinueAnswer(method, url, body);
   if (continued) return continued;
   const archive = pastChats.answer(method, url, body);
@@ -176,7 +186,7 @@ export async function previewRequest(
     case '/api/profiles':
       return json([profile, ...shutdownProfiles()]);
     case '/api/projects':
-      return json([project]);
+      return json([project, ...continuedChatProjects()]);
     case '/api/projects/catalogue':
       return json({
         projects: [
@@ -190,6 +200,7 @@ export async function previewRequest(
               interrupted: sessions.filter((s) => s.status === 'interrupted').length,
             },
           },
+          ...continuedChatCatalogue(),
         ],
         project_order: { [profile.id]: settings.projectOrder ?? [] },
       });
@@ -203,9 +214,14 @@ export async function previewRequest(
         ],
       });
     case '/api/repos':
-      return json([repo]);
+      return json([repo, ...continuedChatRepos()]);
     case '/api/version':
-      return previewContinueVersion() ?? previewConversationVersion() ?? json(version);
+      return (
+        previewContinuedChatVersion() ??
+        previewContinueVersion() ??
+        previewConversationVersion() ??
+        json(version)
+      );
     case '/api/host':
       return json({
         username: 'preview',
@@ -216,9 +232,12 @@ export async function previewRequest(
     case '/api/sessions': {
       const scope = url.searchParams.get('project');
       return json(
-        [...sessions, ...shutdownSessions(), ...chatRevealSessions()].filter(
-          (s) => !scope || s.project_id === scope,
-        ),
+        [
+          ...sessions,
+          ...shutdownSessions(),
+          ...chatRevealSessions(),
+          ...continuedChatSessions(),
+        ].filter((s) => !scope || s.project_id === scope),
       );
     }
     case '/api/agents':

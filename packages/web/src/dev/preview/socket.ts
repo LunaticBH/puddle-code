@@ -46,6 +46,11 @@ export class PreviewSocket implements FrontendSocket {
     this.readyState = WebSocket.CLOSED;
     live.delete(this);
   }
+  /** One message from the host, while the socket is open. */
+  deliver(data: string) {
+    if (this.readyState !== WebSocket.OPEN) return;
+    this.events.dispatchEvent(new MessageEvent('message', { data }));
+  }
   /** The host went away: the socket closes as a real one does, and the manager reconnects. */
   drop() {
     if (this.readyState !== WebSocket.OPEN) return;
@@ -56,6 +61,12 @@ export class PreviewSocket implements FrontendSocket {
 
 /** The preview's open sockets, which `__previewSocketDrop` drops. */
 export const live = new Set<PreviewSocket>();
+
+/** Sends one message as a host would, on every open socket (memory and history M17b). */
+export function previewSocketSend(message: object): void {
+  const data = JSON.stringify(message);
+  for (const socket of live) socket.deliver(data);
+}
 
 // A check drops the connection (memory and history M11a), as a lost network does.
 (globalThis as { __previewSocketDrop?: () => void }).__previewSocketDrop = () => {
