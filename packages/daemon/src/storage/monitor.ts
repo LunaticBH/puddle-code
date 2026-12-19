@@ -1,12 +1,25 @@
 import type { StorageStatus } from '@puddle/shared';
 import { ApiError } from '../http/errors.js';
 import { isDatabaseFull, isStorageFull } from './errors.js';
-import { inspectStorage } from './inspect.js';
+import { CRITICAL_BYTES, inspectStorage } from './inspect.js';
 
 const POLL_MS = 30_000;
 
 type Volume = StorageStatus['volumes'][number];
 type Probe = (path: string) => Promise<Volume>;
+
+/**
+ * Whether a volume has room for a given size (memory and history M16a): the
+ * free bytes above `CRITICAL_BYTES` must hold `required_bytes`. `room_bytes`
+ * is null when the free size is not known, which never passes.
+ */
+export interface StorageRoom {
+  ok: boolean;
+  required_bytes: number;
+  room_bytes: number | null;
+  code?: 'storage_full' | 'storage_unavailable';
+  status?: 507 | 503;
+}
 
 /** Advisory polling plus fresh admission checks; actual write errors remain authoritative. */
 export class StorageMonitor {
@@ -121,6 +134,58 @@ export class StorageMonitor {
       volumes.push(volume);
     }
     return volumes;
+  }
+
+  /**
+   * Whether the volume holding `path` (or its nearest existing folder) has
+   * room for `bytes` above the critical floor. One bounded probe, recorded
+   * nowhere, so `GET /api/storage` is unchanged. A degraded database refuses
+   * without a probe, as admission does, and an unknown volume or free size
+   * refuses with 503: a refusal costs nothing, a wrong pass a half-built folder.
+   */
+  async roomFor(path: string, bytes: number): Promise<StorageRoom> {
+    if (!Number.isInteger(bytes) || bytes < 0) throw new Error('invalid size');
+    const refused = (
+      code: 'storage_full' | 'storage_unavailable',
+      room: number | null,
+    ): StorageRoom => ({
+      ok: false,
+      required_bytes: bytes,
+      room_bytes: room,
+      code,
+      status: code === 'storage_full' ? 507 : 503,
+    });
+    if (this.status().database_degraded) return refused('storage_full', null);
+    const volume = await this.inspect(path);
+    if (volume.level === 'unknown' || volume.available_bytes === null)
+      return refused('storage_unavailable', null);
+    const room = Math.max(0, volume.available_bytes - CRITICAL_BYTES);
+    if (volume.level === 'critical' || bytes > room) return refused('storage_full', room);
+    return { ok: true, required_bytes: bytes, room_bytes: room };
+  }
+
+  /** `roomFor` as a throw: fixed messages that name neither the path nor a size. */
+  async assertRoomFor(path: string, bytes: number): Promise<void> {
+    const room = await this.roomFor(path, bytes);
+    if (room.ok) return;
+    if (room.code === 'storage_unavailable')
+      throw new ApiError(
+        503,
+        'storage_unavailable',
+        'Puddle could not check the free storage on that drive. Try again.',
+      );
+    // The database may sit on another drive than the one asked about.
+    if (room.room_bytes === null)
+      throw new ApiError(
+        507,
+        'storage_full',
+        'Puddle could not save its own records because storage is full. Free some space and try again.',
+      );
+    throw new ApiError(
+      507,
+      'storage_full',
+      'There is not enough free storage on that drive for this. Free some space and try again.',
+    );
   }
 
   async assertAdmission(paths: string[]): Promise<void> {

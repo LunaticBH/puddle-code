@@ -507,6 +507,7 @@ packages/daemon/test/storage/atomic/directory-flush.test.ts
 packages/daemon/test/storage/host-path.test.ts
 packages/daemon/test/storage/log-storage-full.test.ts
 packages/daemon/test/storage/paths-config.test.ts
+packages/daemon/test/storage/room.test.ts
 packages/daemon/test/storage/snapshot-storage-full.test.ts
 packages/daemon/test/storage/storage-probe.test.ts
 packages/daemon/test/storage/storage.test.ts
