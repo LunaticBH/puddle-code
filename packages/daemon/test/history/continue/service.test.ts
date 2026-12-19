@@ -1250,58 +1250,6 @@ describe("a profile's end", () => {
   });
 });
 
-describe("a profile's end", () => {
-  it('leaves the worker alone when no continue is current', async () => {
-    const continues = service();
-    const release = await continues.endProfile(fx.ids.profile);
-    expect(workers.drainProfile).not.toHaveBeenCalled();
-    release();
-  });
-
-  it('leaves the worker alone when the continue is inside its session start', async () => {
-    const held = deferred<{ id: string }>();
-    config.create = () => held.promise;
-    const continues = service();
-    const done = ended();
-    await start(continues);
-    await vi.waitFor(() => expect(calls.create).toHaveLength(1));
-    const ending = continues.endProfile(fx.ids.profile);
-    expect(workers.drainProfile).not.toHaveBeenCalled();
-    held.resolve({ id: 'session-x' });
-    (await ending)();
-    expect(await done).toMatchObject({ state: 'done', session_id: 'session-x' });
-    expect(workers.drainProfile).not.toHaveBeenCalled();
-  });
-
-  it('drains the worker at once for a build that is running', async () => {
-    config.buildHold = deferred();
-    const continues = service();
-    const done = ended();
-    await start(continues);
-    await vi.waitFor(() => expect(calls.run).toHaveLength(1));
-    const ending = continues.endProfile(fx.ids.profile);
-    expect(workers.drainProfile).toHaveBeenCalledTimes(1);
-    (await ending)();
-    expect(await done).toMatchObject({ state: 'failed', error: { code: 'host_maintenance' } });
-  });
-
-  it('drains the worker at once for a record task that is running', async () => {
-    config.recordHold = deferred();
-    const continues = service();
-    const done = ended();
-    await start(continues);
-    await reached('recording');
-    const ending = continues.endProfile(fx.ids.profile);
-    expect(workers.drainProfile).toHaveBeenCalledTimes(1);
-    config.recordHold.resolve();
-    (await ending)();
-    expect(await done).toMatchObject({
-      state: 'done',
-      launch: { state: 'not_started', code: 'host_maintenance' },
-    });
-  });
-});
-
 describe('continueEndCode', () => {
   const STATUS: Record<string, number> = {
     chat_folder_exists: 409,
