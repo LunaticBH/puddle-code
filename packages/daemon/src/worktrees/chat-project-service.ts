@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import {
   chatProjectsRootRefusal,
   DEFAULT_CHAT_PROJECTS_ROOT,
@@ -31,6 +31,7 @@ import {
   createChatFolder,
   expandChatParent,
   forbiddenChatLocation,
+  forbiddenChatRoots,
   realLocation,
   type ChatFolderOptions,
 } from './chat-project.js';
@@ -140,11 +141,11 @@ export function planChatProject(
   const parent = expandChatParent(raw, home());
   const slug = chatProjectSlug(input.name);
   const target = chatFolderPath(parent, slug);
-  const roots = [
+  const roots = forbiddenChatRoots(
     deps.paths.home,
-    join(home(), '.claude'),
-    ...deps.accounts.list().map((account) => account.config_dir),
-  ];
+    home(),
+    deps.accounts.list().map((account) => account.config_dir),
+  );
   const real = realLocation(target);
   if (forbiddenChatLocation(real, roots)) throw forbidden();
   // Each agent's seed is checked before anything is created (C31).

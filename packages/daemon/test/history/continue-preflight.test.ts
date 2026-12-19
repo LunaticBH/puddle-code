@@ -66,6 +66,7 @@ interface World {
   projects: Array<{ id: string; kind: 'chat' | 'code' }>;
   settings: { chatProjectsRoot?: string };
   home: string;
+  puddleHome: string;
 }
 
 function world(options: { seed?: ContinueSeed | null; hooks?: boolean } = {}): World {
@@ -73,6 +74,8 @@ function world(options: { seed?: ContinueSeed | null; hooks?: boolean } = {}): W
   const profilesDir = join(root, 'profiles');
   const home = join(root, 'home');
   mkdirSync(home);
+  const puddleHome = join(root, 'puddle-home');
+  mkdirSync(puddleHome);
   const configDir = join(profilesDir, PROFILE, 'accounts', 'fake', 'one');
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(configDir, 'synthetic.json'), '{}');
@@ -141,6 +144,7 @@ function world(options: { seed?: ContinueSeed | null; hooks?: boolean } = {}): W
         if (!found) throw ApiError.notFound('account', id);
         return found;
       },
+      list: () => [...accounts.values()],
     },
     projects: { list: () => projects as never },
     adapters: {
@@ -149,7 +153,7 @@ function world(options: { seed?: ContinueSeed | null; hooks?: boolean } = {}): W
         return adapter;
       },
     },
-    paths: { profilesDir },
+    paths: { profilesDir, home: puddleHome },
     service: { preflightLaunch: launch },
     storage: { roomFor },
     historyArchive: archive as unknown as ContinuePreflightDeps['historyArchive'],
@@ -169,6 +173,7 @@ function world(options: { seed?: ContinueSeed | null; hooks?: boolean } = {}): W
     projects,
     settings,
     home,
+    puddleHome,
   };
 }
 
@@ -485,6 +490,28 @@ describe('the room', () => {
     expect(reply.folder_trust).toEqual({ state: 'unknown', reason: 'root_invalid' });
     expect(w.roomFor).not.toHaveBeenCalled();
     expect(w.readWithin).not.toHaveBeenCalled();
+  });
+
+  it('reads neither room nor trust for a root the start would refuse as a place', async () => {
+    // M16b review: the start refuses a root inside the Puddle home, an account
+    // folder or a .claude folder, so the preflight must not look clean there.
+    for (const place of ['puddle-home', 'account', 'dot-claude'] as const) {
+      const w = world();
+      const other = join(w.deps.paths.profilesDir, OTHER, 'accounts', 'fake', 'two');
+      mkdirSync(other, { recursive: true, mode: 0o700 });
+      w.accounts.set(8, { ...w.account, id: 8, profile_id: OTHER, config_dir: other });
+      w.settings.chatProjectsRoot =
+        place === 'puddle-home'
+          ? join(w.puddleHome, 'chats')
+          : place === 'account'
+            ? join(other, 'chats')
+            : join(w.home, '.claude', 'chats');
+      const reply = await ok(w);
+      expect(reply.room, place).toEqual({ state: 'unknown', reason: 'root_invalid' });
+      expect(reply.folder_trust, place).toEqual({ state: 'unknown', reason: 'root_invalid' });
+      expect(w.roomFor).not.toHaveBeenCalled();
+      expect(w.readWithin).not.toHaveBeenCalled();
+    }
   });
 });
 

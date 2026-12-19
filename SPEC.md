@@ -4789,7 +4789,10 @@ at any level is refused.
   never while an import runs, and closed within 500 ms. The launch check runs without recording
   the login answer and its refusal is sent as code, status and `login` only, never its message.
   Folder trust is the account's own outlook for the chat projects root. The room is twice the chat
-  file, the recovered artifact files and 64 MiB against the root's volume. No timer, no write.
+  file, the recovered artifact files and 64 MiB against the root's volume. A root the start would
+  refuse (a refused setting, or a root inside the Puddle home, an account folder or a `.claude`
+  folder, the same place rule chat project creation applies) answers room and folder trust
+  `unknown` `root_invalid`. No timer, no write.
   `running` is false until the continue itself lands.
 - **Deleting a profile.** The deletion removes the transcript store and the archive with the rest of
   the profile folder, so a profile holding either is refused with 409 `profile_has_history` until

@@ -147,6 +147,7 @@ function routes(w: ArchiveWorld, workers: Pick<HistoryWorkers, 'run'>): RouteWor
           if (!found) throw ApiError.notFound('account', id);
           return found;
         },
+        list: () => [...accounts.values()],
       },
       projects: { list: () => [] },
       adapters: {
@@ -156,7 +157,7 @@ function routes(w: ArchiveWorld, workers: Pick<HistoryWorkers, 'run'>): RouteWor
           throw ApiError.badRequest('unknown_agent_type', 'Unknown agent');
         },
       },
-      paths: { profilesDir: w.profilesDir },
+      paths: { profilesDir: w.profilesDir, home: join(w.profilesDir, 'puddle-home') },
       service: { preflightLaunch: launch },
       storage: { roomFor },
       historyArchive: archive,

@@ -40,7 +40,13 @@ import type { SessionService } from '../sessions/service.js';
 import type { LaunchPreflight } from '../sessions/launch-preflight.js';
 import { ownFolderTrust, type FolderTrustDeps } from '../sessions/migration/folder-trust.js';
 import type { StorageMonitor } from '../storage/monitor.js';
-import { expandChatParent, realLocation } from '../worktrees/chat-project.js';
+import type { PuddlePaths } from '../paths.js';
+import {
+  expandChatParent,
+  forbiddenChatLocation,
+  forbiddenChatRoots,
+  realLocation,
+} from '../worktrees/chat-project.js';
 import type {
   ArtifactBytes,
   ContinueEstimate,
@@ -54,10 +60,12 @@ import type { HistoryImports } from './import/coordinator.js';
 
 export interface ContinuePreflightDeps {
   profiles: Pick<ProfileStore, 'getSettings'>;
-  accounts: Pick<AccountStore, 'get'>;
+  /** `list` gives every account folder, which no chat folder may enter. */
+  accounts: Pick<AccountStore, 'get' | 'list'>;
   projects: Pick<ProjectStore, 'list'>;
   adapters: Pick<AdapterRegistry, 'get'>;
-  paths: FolderTrustDeps['paths'];
+  /** `home` is the Puddle home, which no chat folder may enter. */
+  paths: FolderTrustDeps['paths'] & Pick<PuddlePaths, 'home'>;
   service: Pick<SessionService, 'preflightLaunch'>;
   storage?: Pick<StorageMonitor, 'roomFor'>;
   historyArchive: Pick<
@@ -162,12 +170,24 @@ export async function continuePreflight(
   });
 }
 
-/** The chat projects root as the filesystem would resolve it, or null when the setting is refused. */
+/**
+ * The chat projects root as the filesystem would resolve it, or null when the
+ * start would refuse every folder in it: a refused setting, or a root inside
+ * the Puddle home, an account folder or a `.claude` folder (the start's own
+ * place rule, `planChatProject`).
+ */
 function chatRoot(deps: ContinuePreflightDeps, profile: string): string | null {
   const raw = deps.profiles.getSettings(profile).chatProjectsRoot ?? DEFAULT_CHAT_PROJECTS_ROOT;
   if (chatProjectsRootRefusal(raw) !== null) return null;
+  const home = (deps.homeDir ?? homedir)();
   // Creates nothing: the root may not exist yet.
-  return realLocation(expandChatParent(raw, (deps.homeDir ?? homedir)()));
+  const root = realLocation(expandChatParent(raw, home));
+  const roots = forbiddenChatRoots(
+    deps.paths.home,
+    home,
+    deps.accounts.list().map((account) => account.config_dir),
+  );
+  return forbiddenChatLocation(root, roots) ? null : root;
 }
 
 /** The launch check, its refusal as code, status and login only: never its message. */

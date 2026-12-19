@@ -94,6 +94,20 @@ function foldFor(platform: NodeJS.Platform): (path: string) => string {
 }
 
 /**
+ * The places a chat folder may never go: the Puddle home, the host's
+ * `.claude` and every account folder. Chat project creation and the continue
+ * preflight (memory and history M16b) share it, so the preflight refuses
+ * exactly the roots the start would.
+ */
+export function forbiddenChatRoots(
+  puddleHome: string,
+  home: string,
+  accountDirs: readonly string[],
+): string[] {
+  return [puddleHome, join(home, '.claude'), ...accountDirs];
+}
+
+/**
  * Whether a folder at `target` (a real location) would sit inside a place
  * Puddle must not write to: any of `roots` (or one of them itself), or any
  * folder named `.claude`, which is a Claude config Puddle did not create.

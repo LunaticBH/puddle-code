@@ -46,7 +46,9 @@ export const HISTORY_CONTINUE_UNKNOWN = [
   'manifest_unreadable',
   // The manifest lookup passed its 500 ms deadline.
   'manifest_slow',
-  // The chat projects root setting is refused.
+  // The chat projects root setting is refused, or the root lies inside the
+  // Puddle home, an account folder or a .claude folder, where the start
+  // refuses every chat folder.
   'root_invalid',
   // Free space could not be read, or there is no storage monitor.
   'storage_unavailable',
