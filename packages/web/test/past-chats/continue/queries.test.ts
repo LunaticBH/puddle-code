@@ -14,9 +14,14 @@ const {
   continuePreflightKey,
   continuePreflightQuery,
   dropContinuePreflights,
+  fetchProjectContinued,
+  projectContinuedKey,
+  projectContinuedQuery,
   readContinues,
   startContinue,
 } = await import('../../../src/features/past-chats/continue/queries');
+const { ApiError } = await import('../../../src/lib/transport/api');
+const { continuedProjectId } = await import('../../../src/features/past-chats/continue/empty-chat');
 
 const PROFILE = 'aaaaaaaaaa';
 const UUID = '00000000-0000-4000-8000-00000000000a';
@@ -146,5 +151,93 @@ describe('the operation requests', () => {
       'DELETE',
       `/api/profiles/${PROFILE}/history/continues/a100000000000001`,
     );
+  });
+});
+
+describe('the continued read (M17b)', () => {
+  const ID = '00000000d1';
+  const whole = { continued: { uuid: UUID, built_at: '2026-12-19T10:00:00.000Z' } };
+
+  it('reads the project route and parses both shapes', async () => {
+    api.mockResolvedValue(whole);
+    await expect(fetchProjectContinued(ID, signal)).resolves.toEqual(whole);
+    expect(api).toHaveBeenCalledWith('GET', `/api/projects/${ID}/continued`, undefined, signal);
+    api.mockResolvedValue({ continued: null });
+    await expect(fetchProjectContinued(ID)).resolves.toEqual({ continued: null });
+  });
+
+  it('refuses a malformed body', async () => {
+    for (const body of [{}, { continued: { uuid: UUID } }, { continued: null, more: 1 }, null]) {
+      api.mockResolvedValue(body);
+      await expect(fetchProjectContinued(ID)).rejects.toThrow();
+    }
+  });
+
+  it('is kept, never retried and never read again on a return or a reconnect', () => {
+    const options = projectContinuedQuery(ID);
+    expect(options).toMatchObject({
+      staleTime: Infinity,
+      gcTime: Infinity,
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    });
+    expect(options.queryKey).toEqual(['history-continued', ID]);
+    expect(projectContinuedKey(ID)).toEqual(['history-continued', ID]);
+  });
+
+  it('asks once for two observers, and nothing on focus, reconnect or a refusal', async () => {
+    const { focusManager, onlineManager } = await import('@tanstack/react-query');
+    const client = new QueryClient();
+    client.mount();
+    api.mockResolvedValue(whole);
+    const first = new QueryObserver(client, projectContinuedQuery(ID));
+    const second = new QueryObserver(client, projectContinuedQuery(ID));
+    const stops = [first.subscribe(() => {}), second.subscribe(() => {})];
+    await vi.waitFor(() => expect(first.getCurrentResult().isSuccess).toBe(true));
+    expect(second.getCurrentResult().data).toEqual(whole);
+    expect(api).toHaveBeenCalledTimes(1);
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api).toHaveBeenCalledTimes(1);
+    focusManager.setFocused(undefined);
+
+    const OTHER = '00000000d5';
+    api.mockRejectedValue(new ApiError(503, 'history_unavailable', 'Busy'));
+    const refused = new QueryObserver(client, projectContinuedQuery(OTHER));
+    stops.push(refused.subscribe(() => {}));
+    await vi.waitFor(() => expect(refused.getCurrentResult().isError).toBe(true));
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(api).toHaveBeenLastCalledWith(
+      'GET',
+      `/api/projects/${OTHER}/continued`,
+      undefined,
+      expect.anything(),
+    );
+    for (const stop of stops) stop();
+    client.unmount();
+    client.clear();
+  });
+
+  it('sends nothing when disabled or for an id of another shape', async () => {
+    const client = new QueryClient();
+    client.mount();
+    const off = new QueryObserver(client, { ...projectContinuedQuery(ID), enabled: false });
+    const bad = '../0000000';
+    expect(continuedProjectId(bad)).toBe(false);
+    // The options refuse the id themselves, so no caller can put it in a path.
+    expect(projectContinuedQuery(bad).enabled).toBe(false);
+    expect(projectContinuedQuery(ID).enabled).toBe(true);
+    const malformed = new QueryObserver(client, projectContinuedQuery(bad));
+    const stops = [off.subscribe(() => {}), malformed.subscribe(() => {})];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api).not.toHaveBeenCalled();
+    for (const stop of stops) stop();
+    client.unmount();
+    client.clear();
   });
 });

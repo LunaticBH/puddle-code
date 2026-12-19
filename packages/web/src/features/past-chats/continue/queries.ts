@@ -1,14 +1,17 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   historyContinueListSchema,
   historyContinuePreflightSchema,
   historyContinueSchema,
+  historyContinuedSchema,
   type HistoryContinue,
   type HistoryContinueList,
   type HistoryContinuePreflight,
   type HistoryContinueStartRequest,
+  type HistoryContinued,
 } from '@puddle/shared';
 import { api } from '../../../lib/transport/api';
+import { continuedProjectId } from './empty-chat';
 
 /**
  * The continue routes (application 28.85 and 28.86, memory and history M16b
@@ -97,4 +100,54 @@ export async function readContinues(profile: string): Promise<HistoryContinueLis
 
 export function cancelContinue(profile: string, id: string): Promise<void> {
   return api<void>('DELETE', `${history(profile)}/continues/${id}`);
+}
+
+/** The key of one project's continued read (M17b). */
+export function projectContinuedKey(projectId: string): readonly ['history-continued', string] {
+  return ['history-continued', projectId];
+}
+
+/** Whether a project continues a chat: its whole `history/source.json`, or null. */
+export async function fetchProjectContinued(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<HistoryContinued> {
+  const reply = await api<unknown>(
+    'GET',
+    `/api/projects/${projectId}/continued`,
+    undefined,
+    signal,
+  );
+  return historyContinuedSchema.parse(reply);
+}
+
+/**
+ * The continued read's query (M17b, decision 6): asked at most once per
+ * project per window and kept, never retried, never read again on a return
+ * to the window or a reconnect. A project id becomes visible only after its
+ * source is whole, so nothing invalidates it. The default `retryOnMount`
+ * stays, so a view mounted again after a failure asks once more. An id of
+ * another shape is never put in a path (decision 9).
+ */
+export function projectContinuedQuery(projectId: string) {
+  return {
+    queryKey: projectContinuedKey(projectId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchProjectContinued(projectId, signal),
+    enabled: continuedProjectId(projectId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  };
+}
+
+export function useProjectContinued(
+  projectId: string,
+  enabled: boolean,
+): UseQueryResult<HistoryContinued> {
+  return useQuery({
+    ...projectContinuedQuery(projectId),
+    enabled: enabled && continuedProjectId(projectId),
+  });
 }

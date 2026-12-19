@@ -1,10 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
 import { HISTORY_CONTINUE_FEATURE, type Account, type AgentType } from '@puddle/shared';
-import {
-  continueAccounts,
-  continueOffered,
-  matchImportAccount,
-} from '../../../src/features/past-chats/continue/availability';
+
+// A remote transport for the hook's case below, switched per call.
+const transport = vi.hoisted(() => ({ remote: false }));
+vi.mock('../../../src/lib/transport/browser-transport', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  browserTransport: () => (transport.remote ? {} : null),
+}));
+
+const { continueAccounts, continueOffered, matchImportAccount } =
+  await import('../../../src/features/past-chats/continue/availability');
+const { usePastChatsOffered } =
+  await import('../../../src/features/past-chats/archive/use-availability');
 
 const at = HISTORY_CONTINUE_FEATURE;
 
@@ -74,5 +84,38 @@ describe('matchImportAccount (contract C13)', () => {
     expect(matchImportAccount({ account: 'work', account_id: null }, choices)).toBeNull();
     expect(matchImportAccount({ account: 'work' }, choices)).toBeNull();
     expect(matchImportAccount({ account: null, account_id: 1 }, choices)).toBeNull();
+  });
+});
+
+describe('usePastChatsOffered().continue (read by M17b)', () => {
+  /** The hook's `continue` field for a host at `protocol`, rendered once with no effects. */
+  function offeredAt(protocol: { major: number; minor: number } | null, remote = false): boolean {
+    transport.remote = remote;
+    const client = new QueryClient();
+    if (protocol) client.setQueryData(['version'], { version: '0.0.0', protocol });
+    let seen: boolean | undefined;
+    const Probe = () => {
+      seen = usePastChatsOffered().continue;
+      return null;
+    };
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)));
+    transport.remote = false;
+    client.clear();
+    return seen!;
+  }
+
+  it('follows continueOffered for every host and transport', () => {
+    const cases: Array<[{ major: number; minor: number } | null, boolean]> = [
+      [null, false],
+      [{ major: at.major, minor: at.minor - 1 }, false],
+      [at, false],
+      [at, true],
+      [{ major: at.major, minor: at.minor + 1 }, false],
+    ];
+    for (const [protocol, remote] of cases) {
+      expect(offeredAt(protocol, remote)).toBe(continueOffered(protocol, remote));
+    }
+    expect(offeredAt(at)).toBe(true);
+    expect(offeredAt(at, true)).toBe(false);
   });
 });
