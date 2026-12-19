@@ -1823,6 +1823,49 @@ Not tested in the review fixes:
 - A chat projects root inside a real Puddle home or a real account folder: every path was under a temporary folder.
 - macOS was not run.
 
+### M16c (2026-12-19)
+
+M16c builds the continue operation inside the daemon, with no wire change. No route reaches it until M16d. `PROTOCOL_VERSION` stays 28.85, and no migration, dependency, environment variable or runtime protocol changed.
+
+- `shared/src/api/history/continue.ts`: the plain constants `HISTORY_CONTINUE_STATES`, `HISTORY_CONTINUE_STEPS`, `HISTORY_CONTINUE_END_CODES` (17) and `HISTORY_CONTINUE_LAUNCH_CODES` (26), with no schema over them.
+- `daemon/src/history/errors.ts` and `http/routes/history/errors.ts`: `history_continue_draining`, `_unknown`, `_committed` and `_unrecorded`, and `MAPPED` rows for those and for `history_continue_storage_full`, `_exists`, `_cancelled` and `_seed_invalid`.
+- `daemon/src/history/continue/record.ts` (`recordContinue`) and the worker task `continue-record` (`continueRecordContract`, not long, not in `KEEPS_LIST_CACHE`). It adds one `continued` record and syncs the `claude-app` folder with M15a's `syncFolder`.
+- `daemon/src/history/continue/service.ts`: `HistoryContinues` (`start`, `list`, `cancel`, `running`, `hold`, `endProfile`, `pause`, `close`), `HistoryContinueState`, `ContinueProgress`, `ContinueSeedData`, `continueEndCode` and `CONTINUE_PAUSE_REMOVAL_MS` (8,000). The folder and leftover check is in `continue/folder-check.ts` (`checkContinueFolder`, `repoRowNames`, `HISTORY_EXCLUDE_LINE`).
+- `daemon/src/history/continue-seed-source.ts`: `continueSeedSource`, outside `history/continue/`.
+- `daemon/src/history/archive/continued-projects.ts` and `HistoryArchiveOptions.continuedProjects`: the list keeps only records of existing chat projects, and `continued_cut` stays as the worker said.
+- The import coordinator's `continueRunning` option, the daemon's wiring, `AppDeps.api.historyContinues`, the maintenance participant `historyContinues`, the shutdown close and the profile deletion's `historyContinues`.
+
+Failing first, each run on Windows before its code:
+
+- `shared/test/history-continue.test.ts`, the three new cases: all failed, the constants undefined.
+- `daemon/test/history/continue/record.test.ts` (13) failed on its import, `record.js` not found.
+- `daemon/test/history/archive/list-continued.test.ts`: with `service.ts` from before the filter, two of three failed (two records shown where one was kept, and 50 where 10 were kept). The callback's case passed, because its module came first.
+- `daemon/test/http/history-import-routes.test.ts`, the new case: 202 where 409 `history_continue_running` was expected.
+- `daemon/test/history/continue-seed-source.test.ts` (6) and `continue/service.test.ts` (49) failed on their imports, the modules not found.
+- `daemon/test/updates/maintenance/pause.test.ts`, the new case: the continues participant was never paused (index -1 where 0 was expected).
+- `daemon/test/http/profile-delete-history.test.ts`, the two new cases, with `deletion.ts` from before: a held profile still admitted a start, and a committed continue started its session.
+- `daemon/test/history/continue/session.test.ts` (1) was written after the service and passed at once. It runs the real `SessionService` with the fake agent: `launchArgs` saw `CONTINUE_FIRST_MESSAGE` and `skipPermissions` false, once.
+
+Guards, passing unchanged with every new file in place: M15a's `continue/grep.test.ts` and M15b's `agents/continue-neutral.test.ts`.
+
+The code walk for the launch codes, `git grep -n ApiError` over `sessions/launch-preflight.ts`, `sessions/service.ts` `create` and `runtime/lifecycle/launcher.ts`: the brief's list holds, and nothing new was found. `spawn_failed` is reached only by terminals, the huddle codes only by huddles, `upstream_expired` only with a creation caller and `branch_with_shared` only with a separate branch, none of which a continue sends. Statuses for M16d: `agent_mode` 400, `launch_options_unsupported` 409, `account_env_unsupported` 409, `agent_runtime_unsupported` 409, `agent_not_installed` 424, `account_logged_out` 409 with `details.login`, `agent_launch_failed` 409, `skip_permissions_denied` 400, `prompt_too_long` 400, `not_found` 404, `storage_full` 507, `storage_unavailable` 503, `foreign_account` 400, `unknown_agent_type` 400, `chat_project_shared` 400, `account_required` 400, `retention_unconfirmed` 409, `host_maintenance` 503, `host_shutting_down` 409, `runtime_busy` and `runtime_owned` 409, `runtime_supervisor_unavailable`, `runtime_boot_unknown` and `runtime_memory_unavailable` 503, `runtime_launch_failed` and `runtime_launch_unconfirmed` 409.
+
+Facts moved since `46637de8`: `PROTOCOL_VERSION` is 28.85, not 28.80 or 28.81. The chat projects root is resolved in `worktrees/chat-project-service.ts`. The folder sync is M15a's `syncFolder` in `continue/exclusive-file.ts`, reused. The build's progress at this tip is `{ bytes, total, parts }`, and the service keeps only the newest numbers as `{ bytes_read, bytes_total, parts }`. New: M16a's removal walk can take `.git` before it meets a held file in `history/`, and then the folder is left without its mark and is not called a leftover. The state still says `folder_left`. A test pins both outcomes. The service tests use the daemon fixture's real stores rather than `openDatabase(':memory:')`, and fake timers only in the timer case.
+
+Known limits, recorded as the brief asked: a pause during `starting` waits for the session start, up to the launch check's worst case of about 33 s, so the update's 30 s drain can miss and the update is refused with the project whole. The build holds the host's one long history slot (V25), so it waits while an import or another continue holds it, with `progress: null`. A worker queue at its limit of 8 refuses the build (`failed` `history_busy`) or the record (logged, `done`), and nothing retries. An owner's own folder whose exclude file holds `/history/` by choice would read as a leftover.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 566, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. `packages/shared/test` whole: 87 files, 743 passed and 17 skipped. `test/history` whole: 60 files passed and 1 skipped, 641 tests passed and 6 skipped. The eleven `test/http/history-*.test.ts` files, `chat-projects-routes`, `profile-delete-history`, `test/updates/maintenance`, `continue-neutral` and the chat project service: 17 files, 213 passed, 1 skipped and the 2 known `updates/maintenance/daemon.test.ts` "No review" failures. The other importers of `daemon.ts` and `http/app.ts`: 14 files, 64 passed and 4 failed, the same four files outside the Windows gate list that M16b recorded (`host/releases/notes`, `host/shutdown/daemon`, `updates/catalogue/control` and `updates/checkpoints/store`), all of which pass on Linux. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `test/history` whole: 61 files, 652 passed. The same route, maintenance and importer files: 31 files, 284 passed. `packages/shared/test` whole: 85 files passed and 3 skipped, 695 tests passed and 65 skipped. The five new daemon test files joined the Windows gate list.
+
+Not tested in M16c:
+
+- No route reaches the service until M16d, so no client, WS event or end-to-end continue ran.
+- A real `claude`, a real export and a real account folder: every seed, chat and launch check was the fake agent or a stub.
+- Facts H5, H7, H9, H10 and H11: none reads as checked.
+- A Windows file held by another programme during removal on real hardware: the busy file was an injected `EBUSY`.
+- A network share as the chat projects root.
+- A daemon killed mid-build.
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
