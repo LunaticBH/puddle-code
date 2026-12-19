@@ -1444,6 +1444,60 @@ Runs on the final tree:
 
 Not tested in the review fixes: the 499 path through the real HTTP adapter with a socket that really closed (the test aborts the request's signal through `app.request`), a real SQLite failure in `runtimes.get`, and a programme ask through a real independent owner and its provider. The e2e suites and native macOS were not run.
 
+### M13 (2026-12-18)
+
+M13 adds the puddle-history skill's two source files, the script that searches past chats through M12b's `/agent-history` routes, a generator and the generated module that carries both files as strings. No account receives the files yet: the installer and Claude's adapter declaration are M14a. No wire shape, application protocol (it stays 28.83), migration, environment variable, route or dependency changes, and nothing in `packages/web` or `packages/cli` changes.
+
+What landed:
+
+- `packages/daemon/src/agents/claude-code/skills/puddle-history/SKILL.md`, 3,552 bytes, SHA-256 `5db08e1196e7508fda22e3443cdf858af0cf712b7f2da696fecc1ea49d58a6c8`, the text of the brief's section 2.
+- `packages/daemon/src/agents/claude-code/skills/puddle-history/search.mjs`, 30,690 bytes, SHA-256 `be2bb416a45c33b1d3414da7d2a9420054289d99d0095dfbcb31483d43206e1d`.
+- `scripts/lib/history-skill.mjs` (`HISTORY_SKILL_SOURCE_DIR`, `HISTORY_SKILL_MODULE`, `historySkillFiles`, `historySkillDigest`, `historySkillModule`) and `scripts/build-history-skill.mjs` with `--check`.
+- `packages/daemon/src/agents/claude-code/skills/puddle-history-assets.ts`, generated: `HistorySkillFile`, `HISTORY_SKILL_NAME`, `HISTORY_SKILL_FILES` and `HISTORY_SKILL_DIGEST` (`435f7c89bcb576b78ce160e4382650ae90a0332cd23dc8e2db04905f737a072f`).
+- `packages/daemon/test/helpers/history-skill-script.ts`: the skill copy, runtime home, fake servers and script runner the tests share. Every child it starts has `windowsHide: true` and a 10 s kill.
+
+Security notes:
+
+1. The reply key keeps a program at an old port from having anything shown (contract S5). Any reply other than a 401 is used only when its `Puddle-History-Reply` equals the route file's key, so such a program can only choose between U2, U4, U5 and U20, which show nothing it sent.
+2. The probe keeps the search words and the link from it (contract T28). It receives the dead token and the probe, `GET /agent-history/search` with no query, which holds no words. One small race remains: the daemon stops between the probe and the request. In it the words reach whatever then holds the port, and its reply is still refused.
+3. The block quote is not a boundary. A session launched with skip-permissions can act on quoted text.
+4. The allow rule pre-approves whatever program `PUDDLE_AGENT_HELPER_NODE` names, so a trusted project's settings `env` could point it elsewhere. Accepted: trust already grants hooks. The same settings `env` could point `PUDDLE_AGENT_HELPER_DIR` at another runtime's folder, so the script would present that runtime's grant, possibly another profile's. Accepted: such a project can already read every route file and transcript of the user (S5).
+
+Experiments:
+
+- prettier leaves `SKILL.md` as written, the single-quoted YAML list of `allowed-tools` included. Checked again during this package.
+- The quoting rules were checked by the brief's author with markdown-it 15.0.0 over 15 hostile inputs, and again during its review: every input stayed inside one block quote. Not run again here. `history-search-script.test.ts` checks the same rules on the script's actual output.
+- The brief's review ran the body's command lines through Git Bash and through `powershell.exe -Command`, both started by Node's `spawn`, with a Node path and a config folder holding spaces, backslashes and an apostrophe, and passed `$(echo INJECTED) two`, `café 日本`, `-x` and a `puddle://` link with `?` and `=` literally. Git Bash rewrites a word that starts with `/` into a Windows path, and `powershell.exe` 5.1 drops an empty word and strips inner double quotes. SKILL.md's plain-word rule keeps both out. Of these, `history-search-shells.test.ts` now repeats the `$(echo INJECTED) two` case through both shells on Windows and through `/bin/bash` on Linux. The other words were not run through a shell again here.
+- The lone surrogate case of `history-search-script.test.ts` (`a\ud800b` passed through `spawn`) proves the script's `toWellFormed` only on Windows: on Linux `spawn` already turns the lone surrogate into U+FFFD.
+
+Tests, and how each failed first:
+
+- `history-skill-assets.test.ts`, 15 tests. Against the placeholder sources of `614a5584`, 11 failed (the pinned digests, the frontmatter, the rules, the guards, the safety sentences, the imports, the calls, the constants and the drift tests against M12a and M12b). 4 passed before the code, as guards: ASCII and LF, the generator equals the module, the esbuild bundle and the comment stripper's self-test. With the real script the import test first failed with "Do not know how to serialize a BigInt" (the script's `0o077n`), fixed in the test by walking the syntax tree.
+- `history-search-script.test.ts`, 180 tests. Against a stub script with the real `SKILL.md`, 175 failed, 2 skipped and 3 passed before the code, as guards: the M12a layout check, "maps every code M12b has" and "keeps the maximal samples within the reply bound", none of which runs the script.
+- `history-search-shells.test.ts`, 6 tests. Against the stub on Windows, all 4 that run failed.
+
+The three files joined `packages/daemon/test/windows-gate.txt` (now 531 entries).
+
+Skipped cases:
+
+- Windows: "prints U3 on POSIX for a link, a group-readable file and a FIFO" and "prints U21 on POSIX for a file the user cannot read" (the owner and mode checks exist only on POSIX), and both zsh cases (zsh is checked on POSIX only).
+- Linux: "prints U3 on Windows for a junction and a file link" (Windows only), both zsh cases (`/bin/zsh` is absent in the WSL image) and both PowerShell cases (Windows only). macOS was not run, so its zsh cases never ran.
+
+Gates:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 531, cli 75, connector 12, cli e2e 4), `pnpm build` and `node scripts/build-history-skill.mjs --check` pass. The three new files: 197 tests pass and 4 skip. Every file under `test/agents/claude-code`, `accounts/shared-config.test.ts`, `history/route-file.test.ts` and `http/agent-history-routes.test.ts`: 22 files, 516 tests pass, 11 skip and 4 fail. The failures are `shared-config.test.ts` "keeps the shared skill and its files when the account is deleted" and three cases of `claude-code/usage-refresh.test.ts`. Neither file is in the Windows gate list, and neither imports a module this package changed (it changed no existing source module).
+- WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint`, `pnpm build` and `--check` pass. The same named tests: 21 files pass and 1 is skipped, 524 tests pass and 7 skip. The three new files: 196 tests pass and 5 skip.
+
+Not verified (fact H6 stays open, S18):
+
+- Whether Claude Code lists a skill under a Puddle `CLAUDE_CONFIG_DIR`, and whether Claude uses it unprompted.
+- Whether any of the four `allowed-tools` rules matches with no permission question. A rule whose command name is a variable is the open point.
+- Which shell runs the command on native Windows, and whether Claude Code's Bash tool runs in the user's own shell (zsh by default on macOS).
+- Whether a `context` call in a later turn asks again.
+- Whether non-ASCII excerpts arrive intact through the PowerShell tool on a console with an OEM code page.
+- Whether non-ASCII search words reach the script intact through either tool on native Windows. Git Bash and `powershell.exe` started by a test pass them, but how Claude Code hands a command to its tool is not known.
+- A real Claude running the script. No real `claude`, signed-in account or real config folder was used.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.
