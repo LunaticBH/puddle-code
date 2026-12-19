@@ -127,7 +127,8 @@ describe('continue artifacts', () => {
         expect(existsSync(join(folder, row[6]!))).toBe(true);
       }
     }
-    const index = readText(folder, 'INDEX.md')
+    expect(existsSync(join(folder, 'INDEX.md'))).toBe(false);
+    const index = readText(folder, 'artifacts/INDEX.md')
       .split('\n')
       .filter(
         (line) => line.startsWith('| ') && !line.startsWith('| Title') && !line.startsWith('| ---'),
@@ -150,7 +151,8 @@ describe('continue artifacts', () => {
     const result = await build(world, 11, folder);
     expect(result.artifacts.held).toBe(3);
     expect(result.artifacts.recovered).toBe(0);
-    expect(readdirSync(join(folder, 'artifacts'))).toEqual([]);
+    // No copy: only the index, which holds the header alone.
+    expect(readdirSync(join(folder, 'artifacts'))).toEqual(['INDEX.md']);
     for (const row of rows(folder).filter((cells) => cells[4] === '')) {
       expect(row[6]).toMatch(
         /^held: import the chat again to recover it\. history\/transcript\.md holds the calls that made it, from message 2 on$/,

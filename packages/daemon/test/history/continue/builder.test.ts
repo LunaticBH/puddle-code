@@ -171,11 +171,13 @@ describe('continue builder', () => {
     expect(snapshot(folder)).toEqual(before);
   });
 
-  it('refuses an existing INDEX.md or seed path and changes nothing', async () => {
+  it('refuses an existing artifacts/INDEX.md or seed path and changes nothing', async () => {
     const withIndex = fresh();
-    writeFileSync(join(withIndex, 'INDEX.md'), 'mine');
+    mkdirSync(join(withIndex, 'artifacts'));
+    writeFileSync(join(withIndex, 'artifacts', 'INDEX.md'), 'mine');
     expect((await failure(build(world, 2, withIndex))).code).toBe('history_continue_exists');
-    expect(readFileSync(join(withIndex, 'INDEX.md'), 'utf8')).toBe('mine');
+    expect(readFileSync(join(withIndex, 'artifacts', 'INDEX.md'), 'utf8')).toBe('mine');
+    expect(existsSync(join(withIndex, 'INDEX.md'))).toBe(false);
     const withSeed = fresh();
     writeFileSync(join(withSeed, 'NOTES.md'), 'mine');
     const error = await failure(
@@ -269,6 +271,22 @@ describe('continue builder', () => {
     expect(existsSync(target)).toBe(false);
   });
 
+  it('refuses a dangling link at artifacts/INDEX.md, creating nothing at its target', async (context) => {
+    const folder = fresh();
+    const target = join(fresh(), 'outside.md');
+    mkdirSync(join(folder, 'artifacts'));
+    try {
+      symlinkSync(target, join(folder, 'artifacts', 'INDEX.md'), 'file');
+    } catch (error) {
+      // Windows refuses file links without the developer setting.
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') return context.skip();
+      throw error;
+    }
+    const error = await failure(build(world, 2, folder));
+    expect(error.code).toBe('history_path_unsafe');
+    expect(existsSync(target)).toBe(false);
+  });
+
   it('refuses a folder that is a link or a junction', async () => {
     const real = fresh();
     const link = join(fresh(), 'link');
@@ -333,12 +351,13 @@ describe('continue builder', () => {
     expect(error.details).toEqual({ reason: 'io' });
   });
 
-  it('writes in order: INDEX.md before the transcript, and the mark after every file is synced', async () => {
+  it('writes in order: artifacts/INDEX.md before the transcript, and the mark after every file is synced', async () => {
     const folder = fresh();
     const fs = recordingFs();
     await build(world, 1, folder, { fs });
     const opens = fs.events.filter((event) => event.op === 'open').map((event) => event.path);
-    expect(opens.indexOf(join(folder, 'INDEX.md'))).toBeLessThan(
+    expect(opens.indexOf(join(folder, 'artifacts', 'INDEX.md'))).toBeGreaterThan(-1);
+    expect(opens.indexOf(join(folder, 'artifacts', 'INDEX.md'))).toBeLessThan(
       opens.indexOf(join(folder, 'history', 'transcript.md')),
     );
     const mark = fs.events.findIndex(
@@ -379,7 +398,8 @@ describe('continue builder', () => {
   it('writes the empty forms for a chat with no artifacts', async () => {
     const folder = fresh();
     await build(world, 2, folder);
-    expect(readText(folder, 'INDEX.md')).toBe(INDEX_HEADER);
+    expect(readText(folder, 'artifacts/INDEX.md')).toBe(INDEX_HEADER);
+    expect(existsSync(join(folder, 'INDEX.md'))).toBe(false);
     expect(readText(folder, 'history/artifacts.md')).toContain(
       '\nThe earlier chat mentioned no artifacts or links.\n',
     );

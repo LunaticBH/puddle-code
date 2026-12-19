@@ -17,6 +17,7 @@ import {
   CONTINUE_HANDOFF_FILE,
   CONTINUE_HISTORY_DIR,
   CONTINUE_INDEX_FILE,
+  CONTINUE_INDEX_NAME,
 } from './layout.js';
 import { CONTINUE_SEED_FILE_BYTES, CONTINUE_SEED_FILES } from './limits.js';
 
@@ -34,7 +35,12 @@ export function foldSeedPath(path: string): string {
 const fold = foldSeedPath;
 const GUIDE = fold(CONTINUE_GUIDE_FILE);
 const OWNED_TREES = [CONTINUE_HISTORY_DIR, CONTINUE_ARTIFACTS_DIR, 'docs'].map(fold);
-const OWNED_FILES = [CONTINUE_INDEX_FILE, CONTINUE_HANDOFF_FILE].map(fold);
+/**
+ * `artifacts/INDEX.md` falls under `artifacts/`. M15a choice: a root
+ * `INDEX.md` stays refused too, so no seed can stand where an agent might
+ * look for the index.
+ */
+const OWNED_FILES = [CONTINUE_INDEX_NAME, CONTINUE_INDEX_FILE, CONTINUE_HANDOFF_FILE].map(fold);
 
 /** M15a choice: the guide must be spelt exactly, so a case twin is builder-owned. */
 function owned(key: string, path: string): boolean {

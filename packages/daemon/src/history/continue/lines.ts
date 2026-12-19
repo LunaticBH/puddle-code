@@ -7,7 +7,7 @@
  * lines that do not begin with `<!-- puddle:` are structure only where they
  * stand: straight after a marker line, and at the top of their file.
  *
- * Table files (`artifacts.md`, `INDEX.md`) are made safe by the cell rule
+ * Table files (`artifacts.md`, `artifacts/INDEX.md`) are made safe by the cell rule
  * instead: controls, U+2028 and U+2029 become spaces, `|` becomes `\|` and a
  * backtick becomes `'`. Numbers are plain ASCII digits.
  */

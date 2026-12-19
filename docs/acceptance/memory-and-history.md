@@ -1652,6 +1652,12 @@ Not tested in M15a:
 - A real full volume was not reached. The storage stop was driven by a probe answering critical.
 - macOS was not run.
 
+### M15a review fixes (2026-12-19)
+
+A review of M15a reported five findings. Each was checked against the code.
+
+1. The artifact index was written at the folder's root as `INDEX.md`, while the contract, SPEC and the standing rules name `artifacts/INDEX.md`. It holds. `CONTINUE_INDEX_FILE` is now `artifacts/INDEX.md`, created after step 5 has listed `artifacts/` and refused any link there. A root `INDEX.md` stays a refused seed path. `builder.test.ts` (an existing `artifacts/INDEX.md`, the write order, the empty forms), `artifacts.test.ts` and `forgery.test.ts` now read `artifacts/INDEX.md` and check that no root `INDEX.md` is made. Six tests failed first, each finding the index missing at its new place. A new case puts a dangling file link at `artifacts/INDEX.md`: it is refused with `history_path_unsafe` and nothing is made at the link's target. That case is a guard: it passed before the fix too, because the `artifacts/` listing check catches the link.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.

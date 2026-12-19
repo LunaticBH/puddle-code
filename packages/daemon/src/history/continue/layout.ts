@@ -12,7 +12,10 @@ export const CONTINUE_ARTIFACTS_FILE = 'history/artifacts.md';
 export const CONTINUE_PROGRESS_FILE = 'history/progress.md';
 export const CONTINUE_GUIDE_FILE = 'history/CONTINUE.md';
 export const CONTINUE_ARTIFACTS_DIR = 'artifacts';
-export const CONTINUE_INDEX_FILE = 'INDEX.md';
+/** The artifact index, inside `artifacts/` (contract C3). */
+export const CONTINUE_INDEX_FILE = 'artifacts/INDEX.md';
+/** Its name inside `artifacts/`, which no copy may take. */
+export const CONTINUE_INDEX_NAME = 'INDEX.md';
 export const CONTINUE_HANDOFF_FILE = 'HANDOFF.md';
 
 function positive(n: number): void {

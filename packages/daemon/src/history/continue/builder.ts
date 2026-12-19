@@ -44,6 +44,7 @@ import {
   CONTINUE_ARTIFACTS_DIR,
   CONTINUE_HISTORY_DIR,
   CONTINUE_INDEX_FILE,
+  CONTINUE_INDEX_NAME,
   CONTINUE_PARTS_DIR,
   CONTINUE_PROGRESS_FILE,
   CONTINUE_TRANSCRIPT_FILE,
@@ -222,7 +223,7 @@ async function build(
       throw new HistoryError('history_path_unsafe');
     }
   }
-  const names = new CopyNames(folder, platform, [...listed, CONTINUE_INDEX_FILE]);
+  const names = new CopyNames(folder, platform, [...listed, CONTINUE_INDEX_NAME]);
 
   // 6. Seed files, in order. Their folders must exist, but `history/`.
   const seedParents = new Set<string>();
@@ -270,7 +271,8 @@ async function build(
     }
   }
 
-  // 7. INDEX.md, the transcript, then the stream.
+  // 7. `artifacts/INDEX.md` (its folder was checked for links in step 5), the
+  // transcript, then the stream.
   const index = await create(CONTINUE_INDEX_FILE);
   await index.write(encoder.encode(input.artifactIndexHeader));
   const transcript = await create(CONTINUE_TRANSCRIPT_FILE);

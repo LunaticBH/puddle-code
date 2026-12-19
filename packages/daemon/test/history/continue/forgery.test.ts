@@ -126,7 +126,7 @@ describe('continue anti-forgery', () => {
       .filter((line) => line.startsWith('| '));
     expect(rows.length).toBeGreaterThan(2);
     for (const row of rows) expect(rowCells(row)!.length).toBe(7);
-    const index = readFileSync(join(out.folder, 'INDEX.md'), 'utf8')
+    const index = readFileSync(join(out.folder, 'artifacts', 'INDEX.md'), 'utf8')
       .split('\n')
       .filter((line) => line.startsWith('| '));
     for (const row of index) expect(rowCells(row)!.length).toBe(4);
