@@ -264,6 +264,22 @@ function ended(id?: string): Promise<HistoryContinueState> {
   );
 }
 
+/**
+ * Whether `pending` has settled once every queued promise callback has run.
+ * One turn of `setImmediate` drains the whole microtask queue, chains
+ * included, and reads no clock: a promise that does not wait settles before
+ * it, on a slow machine too.
+ */
+async function settledYet(pending: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  void pending.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  return settled;
+}
+
 function reached(step: HistoryContinueState['step']): Promise<HistoryContinueState> {
   return new Promise((resolve) => waiters.push({ test: (state) => state.step === step, resolve }));
 }
@@ -1126,10 +1142,8 @@ describe('pause and close', () => {
     await start(continues);
     await vi.waitFor(() => expect(calls.create).toHaveLength(1));
     const pause = continues.pause();
-    let drained = false;
-    const drain = pause.drain(30_000).then(() => (drained = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(drained).toBe(false);
+    const drain = pause.drain(30_000);
+    expect(await settledYet(drain)).toBe(false);
     held.resolve({ id: 'session-x' });
     await drain;
     const state = await done;
@@ -1165,10 +1179,8 @@ describe('pause and close', () => {
     const continues = service();
     await start(continues);
     await vi.waitFor(() => expect(calls.create).toHaveLength(1));
-    let closed = false;
-    const closing = continues.close().then(() => (closed = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(closed).toBe(false);
+    const closing = continues.close();
+    expect(await settledYet(closing)).toBe(false);
     held.resolve({ id: 'session-x' });
     await closing;
     expect(continues.list(fx.ids.profile).last).toMatchObject({ state: 'done' });
@@ -1183,6 +1195,58 @@ describe('pause and close', () => {
     expect(vi.getTimerCount()).toBe(0);
     await continues.pause().drain();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("a profile's end", () => {
+  it('leaves the worker alone when no continue is current', async () => {
+    const continues = service();
+    const release = await continues.endProfile(fx.ids.profile);
+    expect(workers.drainProfile).not.toHaveBeenCalled();
+    release();
+  });
+
+  it('leaves the worker alone when the continue is inside its session start', async () => {
+    const held = deferred<{ id: string }>();
+    config.create = () => held.promise;
+    const continues = service();
+    const done = ended();
+    await start(continues);
+    await vi.waitFor(() => expect(calls.create).toHaveLength(1));
+    const ending = continues.endProfile(fx.ids.profile);
+    expect(workers.drainProfile).not.toHaveBeenCalled();
+    held.resolve({ id: 'session-x' });
+    (await ending)();
+    expect(await done).toMatchObject({ state: 'done', session_id: 'session-x' });
+    expect(workers.drainProfile).not.toHaveBeenCalled();
+  });
+
+  it('drains the worker at once for a build that is running', async () => {
+    config.buildHold = deferred();
+    const continues = service();
+    const done = ended();
+    await start(continues);
+    await vi.waitFor(() => expect(calls.run).toHaveLength(1));
+    const ending = continues.endProfile(fx.ids.profile);
+    expect(workers.drainProfile).toHaveBeenCalledTimes(1);
+    (await ending)();
+    expect(await done).toMatchObject({ state: 'failed', error: { code: 'host_maintenance' } });
+  });
+
+  it('drains the worker at once for a record task that is running', async () => {
+    config.recordHold = deferred();
+    const continues = service();
+    const done = ended();
+    await start(continues);
+    await reached('recording');
+    const ending = continues.endProfile(fx.ids.profile);
+    expect(workers.drainProfile).toHaveBeenCalledTimes(1);
+    config.recordHold.resolve();
+    (await ending)();
+    expect(await done).toMatchObject({
+      state: 'done',
+      launch: { state: 'not_started', code: 'host_maintenance' },
+    });
   });
 });
 

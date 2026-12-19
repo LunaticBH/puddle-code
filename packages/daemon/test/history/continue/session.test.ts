@@ -23,20 +23,35 @@ const NAME = 'Continued trip';
 const dirs = temporaryDirs();
 let fx: Fixture | null = null;
 
-async function until(test: () => boolean, ms = 10_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!test()) {
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+/**
+ * Resolves once the manager has no live PTY, on its own `exit` events. The
+ * bound only fails a PTY that never exits: nothing waits on the clock.
+ */
+function allExited(ptys: Fixture['ptys'], ms = 10_000): Promise<void> {
+  if (ptys.liveCount() === 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onExit = () => {
+      if (ptys.liveCount() !== 0) return;
+      clearTimeout(bound);
+      ptys.off('exit', onExit);
+      resolve();
+    };
+    const bound = setTimeout(() => {
+      ptys.off('exit', onExit);
+      reject(new Error('a PTY did not exit'));
+    }, ms);
+    ptys.on('exit', onExit);
+  });
 }
 
 afterEach(async () => {
   try {
     if (fx) {
       fx.service.beginShutdown();
+      const exited = allExited(fx.ptys);
       fx.ptys.killAll();
-      await until(() => fx!.ptys.liveCount() === 0);
+      await exited;
+      expect(fx.ptys.liveCount()).toBe(0);
       disposeFixture(fx);
     }
   } finally {
