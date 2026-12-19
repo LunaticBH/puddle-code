@@ -35,11 +35,25 @@
  *   `end(profile)` waits for the pages in flight, so no transcript handle is
  *   open inside the profile's folder when it is removed.
  *
+ * And the agent lane (M12b), for the past-chat search skill's two routes:
+ *
+ * - Each agent operation (a search, or a whole context call) holds one slot of
+ *   `agentSlots` (`AGENT_LANE`), never a slot the owner's search or resolve
+ *   uses. Agent work goes to the worker only when no owner request of the
+ *   profile waits (`AgentGate`), and an owner search or resolve pushes queued
+ *   agent searches back out (`yieldAgents`). A started agent search is
+ *   cancelled at its next check.
+ * - Agent demands never start a repass (contract S9), and an agent cursor
+ *   lookup never prioritises a source.
+ * - The request limits (`agent/limits.ts`) are kept here, so the route calls
+ *   only this service.
+ *
  * Nothing here logs: the query is what the owner typed, a link holds a ref
  * and a record uuid, and a reply holds titles and snippets. The only timers
  * are each search's and resolve's wait, cleared when it starts or ends.
  */
 import {
+  AGENT_HISTORY_LIMITS,
   HISTORY_SEARCH_LIMITS,
   historySearchResponseSchema,
   type HistoryConversationPageQuery,
@@ -48,7 +62,16 @@ import {
   type HistoryResolveResponse,
   type HistorySearchQuery,
   type HistorySearchResponse,
+  type AgentHistoryContextResponse,
+  type AgentHistorySearchQuery,
+  type AgentHistorySearchResponse,
 } from '@puddle/shared';
+import type { HistoryArchive } from './archive/service.js';
+import { agentContextReply, type AgentContextPages } from './agent/context.js';
+import { AgentLinkGone } from './agent/errors.js';
+import { AGENT_LANE, AgentGate } from './agent/gate.js';
+import { AgentRequestLimits } from './agent/limits.js';
+import { agentSearchReply } from './agent/search-reply.js';
 import type { AgentConversation } from '../db/stores/conversations.js';
 import {
   ConversationPageError,
@@ -60,7 +83,7 @@ import { chatSourceRefusal } from './index/sources.js';
 import type { HistoryResolver } from './resolve.js';
 import type { z } from 'zod';
 import { HISTORY_READ_WAIT_MS } from './archive/service.js';
-import { HistoryError } from './errors.js';
+import { HistoryError, isHistoryError } from './errors.js';
 import type { IndexCoverage } from './index/builder.js';
 import { ReadSlots, type ReadSlot } from './read-slots.js';
 import { realHistoryClock, type HistoryClock } from './worker/host.js';
@@ -96,20 +119,36 @@ export interface HistorySearchOptions {
   };
   /** Link resolves and conversation pages (M9b). Absent, both answer `history_unavailable`. */
   links?: {
-    resolver: Pick<HistoryResolver, 'resolve'>;
+    resolver: Pick<HistoryResolver, 'resolve'> & Partial<Pick<HistoryResolver, 'cursor'>>;
     conversations: {
       getByRef(profileId: string, agentType: string, ref: string): AgentConversation | undefined;
     };
     catalogue: IndexCatalogueDeps;
     transcripts: Pick<TranscriptService, 'pageForConversation'>;
+    /** An agent's archive context pages (M12b). Absent, they answer `history_unavailable`. */
+    archive?: Pick<HistoryArchive, 'page'>;
   };
+  /**
+   * The catalogue id of the conversation `runtime` holds now, or null (M12b).
+   * An agent's search leaves it out.
+   */
+  agentConversation?: (runtime: string) => number | null;
   clock?: HistoryClock;
   waitMs?: number;
+  /** The agent request limits' clock (M12b), `Date.now` by default. */
+  now?: () => number;
 }
+
+/** A transcript page an agent's context call reads, at most (M12b). */
+const AGENT_CHAT_PAGE = 200;
+/** An archive page an agent's context call reads, at most (M12b). */
+const AGENT_ARCHIVE_PAGE = 40;
 
 /** A resolve or a conversation page in flight. */
 interface LinkWork {
   profile: string;
+  /** An owner's resolve or page, or an agent's context call (M12b). */
+  lane: 'owner' | 'agent';
   /** Aborts a resolve. A page has none: it is waited for. */
   controller: AbortController | null;
   /** Why it was stopped, answered instead of whatever it then throws. */
@@ -124,6 +163,8 @@ export interface SearchPauseHold {
 
 interface Search {
   profile: string;
+  /** The owner's search, or an agent's (M12b). */
+  lane: 'owner' | 'agent';
   key: string | null;
   slot: ReadSlot;
   controller: AbortController;
@@ -134,6 +175,8 @@ interface Search {
   /** Answered, or abandoned: nothing more is sent to its caller. */
   answered: boolean;
   timer: unknown;
+  /** An agent search handed in and not started steps back to the gate (M12b). */
+  yield?: () => void;
   reject(error: Error): void;
   /** Settles once the worker no longer holds it and its slot is free. */
   done: Promise<void>;
@@ -171,11 +214,15 @@ export class HistorySearch {
   private readonly resolveSlots = new ReadSlots(RESOLVE_RUNNING, RESOLVE_WAITING);
   private readonly links = new Set<LinkWork>();
   private readonly ending = new Map<string, number>();
+  private readonly agentSlots = new ReadSlots(AGENT_LANE.running, AGENT_LANE.waiting);
+  private readonly gate = new AgentGate((profile) => this.ownerWaiting(profile));
+  private readonly limits: AgentRequestLimits;
   private paused = false;
   private closed = false;
 
   constructor(private readonly options: HistorySearchOptions) {
     this.clock = options.clock ?? realHistoryClock;
+    this.limits = new AgentRequestLimits(options.now ?? Date.now);
   }
 
   /**
@@ -239,6 +286,8 @@ export class HistorySearch {
     else signal?.addEventListener('abort', gone, { once: true });
     try {
       await this.slotReady(slot, controller.signal);
+      // The owner's resolve goes first: queued agent searches step back.
+      this.yieldAgents(profile);
       return await links.resolver.resolve(profile, link, controller.signal);
     } catch (error) {
       throw work.reason ?? error;
@@ -247,6 +296,7 @@ export class HistorySearch {
       slot.release();
       this.links.delete(work);
       settle();
+      this.gate.wake(profile);
     }
   }
 
@@ -260,6 +310,7 @@ export class HistorySearch {
     agent: string,
     ref: string,
     query: HistoryConversationPageQuery,
+    options: { lane: 'owner' | 'agent' } = { lane: 'owner' },
   ): Promise<TranscriptServicePage> {
     if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
     const links = this.options.links;
@@ -276,7 +327,7 @@ export class HistorySearch {
     const accounts = indexAccounts(links.catalogue, profile).filter(
       (account) => account.agent === conversation.agent_type,
     );
-    const { work, settle } = this.track(profile, null);
+    const { work, settle } = this.track(profile, null, options.lane);
     try {
       return await links.transcripts.pageForConversation(
         {
@@ -287,6 +338,7 @@ export class HistorySearch {
           accounts,
         },
         query,
+        options,
       );
     } finally {
       this.links.delete(work);
@@ -294,13 +346,322 @@ export class HistorySearch {
     }
   }
 
+  /**
+   * Admits one agent request of `runtime` in `profile` (M12b), or throws
+   * `AgentHistoryLimited`. The ticket's `release` ends it.
+   */
+  agentAdmit(profile: string, runtime: string): { release(): void } {
+    return this.limits.admit(profile, runtime);
+  }
+
+  /**
+   * An agent's search of `profile` (M12b), from a grant of `runtime`. Scope
+   * is every chat and archive of the profile. The conversation the runtime
+   * holds now is left out. `signal` is the request's own.
+   */
+  agentSearch(
+    profile: string,
+    runtime: string,
+    query: AgentHistorySearchQuery,
+    signal?: AbortSignal,
+  ): Promise<AgentHistorySearchResponse> {
+    if (this.ending.has(profile))
+      return Promise.reject(new HistoryError('history_worker_draining'));
+    if (this.paused || this.closed) return Promise.reject(busy());
+    // A window, never a repass (S9): an agent's search never makes the index read again.
+    if (!this.options.index.demand(profile, { repass: false })) return Promise.reject(busy());
+    const slot = this.agentSlots.take(profile);
+    if (!slot) return Promise.reject(busy());
+    const own = this.options.agentConversation?.(runtime) ?? null;
+    const input: SearchInput = {
+      profilesDir: this.options.profilesDir,
+      profile,
+      q: query.q,
+      scope: 'all',
+      conversations: null,
+      limit: query.limit,
+      hits: AGENT_HISTORY_LIMITS.hits,
+      ...(own === null ? {} : { exclude: [String(own)] }),
+    };
+    return new Promise<SearchReply>((resolve, reject) => {
+      let settle!: () => void;
+      const search: Search = {
+        profile,
+        lane: 'agent',
+        key: null,
+        slot,
+        controller: new AbortController(),
+        handed: false,
+        started: false,
+        answered: false,
+        timer: null,
+        reject: (error) => {
+          if (search.answered) return;
+          search.answered = true;
+          reject(error);
+        },
+        done: new Promise<void>((resolve) => (settle = resolve)),
+      };
+      const finish = () => {
+        this.clearTimer(search);
+        slot.release();
+        this.searches.delete(search);
+        settle();
+      };
+      const fail = (error: unknown) => {
+        finish();
+        search.reject(error instanceof Error ? error : busy());
+      };
+      this.searches.add(search);
+      if (signal) {
+        const gone = () => this.cancel(search, new HistoryError('history_worker_cancelled'));
+        if (signal.aborted) gone();
+        else signal.addEventListener('abort', gone, { once: true });
+      }
+      // One clock from lane admission until the worker starts it, never restarted.
+      search.timer = this.clock.setTimeout(() => {
+        search.timer = null;
+        if (!search.started) this.cancel(search, busy());
+      }, this.options.waitMs ?? HISTORY_READ_WAIT_MS);
+      // The gate, then the worker on the same tick. A yield aborts this hand-off's
+      // controller and hands the search in again, so a run is known by its controller.
+      const hand = () => {
+        const controller = search.controller;
+        this.gate.ready(profile, controller.signal).then(
+          () => {
+            if (controller !== search.controller) return;
+            if (search.answered) {
+              finish();
+              return;
+            }
+            search.handed = true;
+            this.options.workers
+              .run(profile, indexSearchContract, input, {
+                signal: controller.signal,
+                onStart: () => {
+                  if (controller !== search.controller) return;
+                  search.started = true;
+                  this.clearTimer(search);
+                },
+              })
+              .then(
+                (value) => {
+                  if (controller !== search.controller) return;
+                  finish();
+                  if (search.answered) return;
+                  search.answered = true;
+                  resolve(value);
+                },
+                (error: unknown) => {
+                  if (controller !== search.controller) return;
+                  fail(error);
+                },
+              );
+          },
+          (error: unknown) => {
+            if (controller !== search.controller) return;
+            fail(error);
+          },
+        );
+      };
+      search.yield = () => {
+        const old = search.controller;
+        search.controller = new AbortController();
+        search.handed = false;
+        old.abort();
+        hand();
+      };
+      slot.ready.then(hand, fail);
+    }).then((reply) =>
+      // No second demand, even on `reset`: the owner's searches ask for passes.
+      agentSearchReply(
+        profile,
+        reply,
+        wireCoverage(reply.counts, this.options.index.coverage(profile)),
+      ),
+    );
+  }
+
+  /**
+   * The user and assistant text around the message `link` names (M12b), for
+   * an agent of `runtime` in `profile`. The whole call holds one agent slot.
+   * Another profile's link is gone, as a missing chat is.
+   */
+  async agentContext(
+    profile: string,
+    runtime: string,
+    link: HistoryLink,
+    before: number,
+    after: number,
+    signal?: AbortSignal,
+  ): Promise<AgentHistoryContextResponse> {
+    // A context call on the runtime's own conversation is allowed: nothing is left out.
+    void runtime;
+    if (link.profile !== profile) throw new AgentLinkGone();
+    if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
+    if (this.paused || this.closed) throw busy();
+    const links = this.options.links;
+    if (!links) throw new HistoryError('history_unavailable');
+    const slot = this.agentSlots.take(profile);
+    if (!slot) throw busy();
+    const controller = new AbortController();
+    const { work, settle } = this.track(profile, controller, 'agent');
+    const gone = () => this.stop(work, new HistoryError('history_worker_cancelled'));
+    if (signal?.aborted) gone();
+    else signal?.addEventListener('abort', gone, { once: true });
+    const ready = (wait: AbortSignal) => this.gated(profile, wait);
+    try {
+      await this.slotReady(slot, controller.signal);
+      const pages: AgentContextPages =
+        link.kind === 'chat'
+          ? await this.agentChatPages(profile, link, before, controller.signal, ready)
+          : await this.agentArchivePages(profile, link, before, controller.signal, ready);
+      if (controller.signal.aborted) throw work.reason ?? busy();
+      return agentContextReply(pages, before, after);
+    } catch (error) {
+      throw work.reason ?? error;
+    } finally {
+      signal?.removeEventListener('abort', gone);
+      slot.release();
+      this.links.delete(work);
+      settle();
+    }
+  }
+
+  private async agentChatPages(
+    profile: string,
+    link: Extract<HistoryLink, { kind: 'chat' }>,
+    before: number,
+    signal: AbortSignal,
+    ready: (signal: AbortSignal) => Promise<void>,
+  ): Promise<AgentContextPages> {
+    const resolver = this.options.links?.resolver;
+    if (!resolver?.cursor) throw new HistoryError('history_unavailable');
+    const found = await resolver.cursor(profile, link, signal, { ready });
+    if (found === null) throw new AgentLinkGone();
+    const { conversation, cursor } = found;
+    const page = async (query: HistoryConversationPageQuery) => {
+      if (signal.aborted) throw new HistoryError('history_worker_cancelled');
+      const read = await this.conversationPage(
+        profile,
+        conversation.agent_type,
+        conversation.agent_session_ref,
+        query,
+        { lane: 'agent' },
+      );
+      // The file changed under the cursor.
+      if (read.pending || read.rebranch) throw busy();
+      return read;
+    };
+    const earlier = before === 0 ? null : await page({ before: cursor, limit: AGENT_CHAT_PAGE });
+    const later = await page({ after: cursor, limit: AGENT_CHAT_PAGE });
+    return { source: 'chat', link, title: conversation.native_title, earlier, later };
+  }
+
+  private async agentArchivePages(
+    profile: string,
+    link: Extract<HistoryLink, { kind: 'archive' }>,
+    before: number,
+    signal: AbortSignal,
+    ready: (signal: AbortSignal) => Promise<void>,
+  ): Promise<AgentContextPages> {
+    const archive = this.options.links?.archive;
+    if (!archive) throw new HistoryError('history_unavailable');
+    const n = link.message;
+    const page = async (query: { from?: number; before?: number; limit: number }) => {
+      // An offsets rebuild may use the worker: no owner request may wait.
+      await ready(signal);
+      try {
+        return await archive.page(profile, link.uuid, query);
+      } catch (error) {
+        if (isHistoryError(error) && error.code === 'history_archive_missing')
+          throw new AgentLinkGone();
+        throw error;
+      }
+    };
+    if (n === null) {
+      const later = await page({ from: 1, limit: AGENT_ARCHIVE_PAGE });
+      return { source: 'archive', link, earlier: null, later };
+    }
+    const earlier = before === 0 ? null : await page({ before: n, limit: AGENT_ARCHIVE_PAGE });
+    if (earlier !== null && earlier.total < n) throw new AgentLinkGone();
+    const later = await page({ from: n, limit: AGENT_ARCHIVE_PAGE });
+    if (later.total < n) throw new AgentLinkGone();
+    return { source: 'archive', link, earlier, later };
+  }
+
+  /**
+   * The owner's requests of `profile` that wait now: owner searches admitted
+   * and not started, and owner resolves in flight. Counted from the sets, so
+   * no counter can drift. Agent work never counts, or a context call would
+   * wait behind itself.
+   */
+  private ownerWaiting(profile: string): number {
+    let count = 0;
+    for (const search of this.searches)
+      if (
+        search.lane === 'owner' &&
+        search.profile === profile &&
+        !search.started &&
+        !search.answered
+      )
+        count += 1;
+    for (const work of this.links)
+      if (work.lane === 'owner' && work.profile === profile && work.controller !== null) count += 1;
+    return count;
+  }
+
+  /**
+   * An owner request of `profile` arrived: an agent search handed in and not
+   * started steps back to the gate, keeping its clock. One started is
+   * cancelled, and the worker ends it at its next check. An agent lookup is
+   * never yielded: it reads a few lines.
+   */
+  private yieldAgents(profile: string): void {
+    for (const search of [...this.searches]) {
+      if (search.lane !== 'agent' || search.profile !== profile || search.answered) continue;
+      if (search.started) this.cancel(search, busy());
+      else if (search.handed) search.yield?.();
+    }
+  }
+
+  /**
+   * The gate with its own wait clock: `history_busy` past the bound, the
+   * signal's end otherwise. Clears its timer either way.
+   */
+  private gated(profile: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new HistoryError('history_worker_cancelled'));
+    const controller = new AbortController();
+    let late = false;
+    const onAbort = () => controller.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    let timer: unknown = this.clock.setTimeout(() => {
+      timer = null;
+      late = true;
+      controller.abort();
+    }, this.options.waitMs ?? HISTORY_READ_WAIT_MS);
+    return this.gate
+      .ready(profile, controller.signal)
+      .catch((error: unknown) => {
+        if (late && !signal.aborted) throw busy();
+        throw error;
+      })
+      .finally(() => {
+        if (timer !== null) this.clock.clearTimeout(timer);
+        timer = null;
+        signal.removeEventListener('abort', onAbort);
+      });
+  }
+
   private track(
     profile: string,
     controller: AbortController | null,
+    lane: 'owner' | 'agent' = 'owner',
   ): { work: LinkWork; settle: () => void } {
     let settle!: () => void;
     const work: LinkWork = {
       profile,
+      lane,
       controller,
       reason: null,
       done: new Promise<void>((resolve) => (settle = resolve)),
@@ -416,6 +777,7 @@ export class HistorySearch {
       let settle!: () => void;
       const search: Search = {
         profile,
+        lane: 'owner',
         key: client === null ? null : `${profile}\u0000${client}`,
         slot,
         controller: new AbortController(),
@@ -437,8 +799,11 @@ export class HistorySearch {
         if (search.key !== null && this.byKey.get(search.key) === search)
           this.byKey.delete(search.key);
         settle();
+        this.gate.wake(profile);
       };
       this.searches.add(search);
+      // The owner's search goes first: queued agent searches step back.
+      this.yieldAgents(profile);
       if (search.key !== null) {
         const older = this.byKey.get(search.key);
         this.byKey.set(search.key, search);
@@ -468,6 +833,7 @@ export class HistorySearch {
               onStart: () => {
                 search.started = true;
                 this.clearTimer(search);
+                this.gate.wake(profile);
               },
             })
             .then(
@@ -500,7 +866,12 @@ export class HistorySearch {
     search.reject(error);
     this.clearTimer(search);
     if (search.handed) search.controller.abort();
-    else search.slot.release();
+    else {
+      search.slot.release();
+      // An agent search may wait at the gate, which its signal ends.
+      if (search.lane === 'agent') search.controller.abort();
+    }
+    if (search.lane === 'owner') this.gate.wake(search.profile);
   }
 
   private clearTimer(search: Search): void {
@@ -520,6 +891,8 @@ export class HistorySearch {
    */
   async end(profile: string): Promise<() => void> {
     this.ending.set(profile, (this.ending.get(profile) ?? 0) + 1);
+    this.limits.forget(profile);
+    this.gate.refuse(profile, () => new HistoryError('history_worker_draining'));
     this.stopWaiting(
       (search) => search.profile === profile,
       () => new HistoryError('history_worker_draining'),
@@ -550,6 +923,7 @@ export class HistorySearch {
     this.paused = true;
     this.stopWaiting(() => true, busy);
     for (const work of this.links) this.stop(work, busy());
+    this.gate.refuse(null, busy);
     let released = false;
     return {
       drain: (timeoutMs = 30_000) => this.drain(timeoutMs),
@@ -567,6 +941,7 @@ export class HistorySearch {
     this.paused = true;
     for (const search of [...this.searches]) this.cancel(search, busy());
     for (const work of this.links) this.stop(work, busy());
+    this.gate.refuse(null, busy);
     await Promise.all([
       ...[...this.searches].map((search) => search.done),
       ...[...this.links].map((work) => work.done),
@@ -581,6 +956,11 @@ export class HistorySearch {
   /** Resolves and conversation pages in flight, and resolve slot keys held. For tests (M9b). */
   inspectLinks(): { links: number; slots: number } {
     return { links: this.links.size, slots: this.resolveSlots.size };
+  }
+
+  /** The agent lane's slot keys, gate waiters and rate entries held. For tests (M12b). */
+  inspectAgents(): { slots: number; waiters: number; limits: number } {
+    return { slots: this.agentSlots.size, waiters: this.gate.size, limits: this.limits.size() };
   }
 
   private drain(timeoutMs: number): Promise<void> {

@@ -103,6 +103,8 @@ packages/daemon/test/db/window-arrangements-migration.test.ts
 packages/daemon/test/helpers/links.test.ts
 packages/daemon/test/helpers/process-guard-load.test.ts
 packages/daemon/test/helpers/process-guard.test.ts
+packages/daemon/test/history/agent-context.test.ts
+packages/daemon/test/history/agent-lane.test.ts
 packages/daemon/test/history/agent-limits.test.ts
 packages/daemon/test/history/archive/artifact-binding.test.ts
 packages/daemon/test/history/archive/artifacts.test.ts

@@ -922,6 +922,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         conversations,
         catalogue: historyCatalogue,
         transcripts,
+        archive: historyArchive,
+      },
+      // The conversation a grant's runtime holds now (M12b): its agent's
+      // search leaves it out. A huddle holds no grant.
+      agentConversation: (runtime) => {
+        const binding = runtimes.get(runtime);
+        if (!binding || binding.role === 'huddle') return null;
+        if (binding.conversation_id !== null) return binding.conversation_id;
+        try {
+          return sessions.get(binding.active_session_id).conversation_id ?? null;
+        } catch {
+          return null;
+        }
       },
     });
     failedStartup.push(() => historySearch.close());

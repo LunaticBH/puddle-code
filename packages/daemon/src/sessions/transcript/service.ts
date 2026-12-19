@@ -48,6 +48,10 @@ export const TRANSCRIPT_SERVICE_LIMITS = Object.freeze({
   conflictScan: 16 * 1024,
   /** Characters of an account label in an event. */
   labelChars: 64,
+  /** Agent context page builds running at once (M12b), never the owner's slots. */
+  agentRunning: 2,
+  /** Agent context page builds waiting beyond those. */
+  agentWaiting: 8,
 });
 
 /**
@@ -235,6 +239,11 @@ export class TranscriptService {
     TRANSCRIPT_SERVICE_LIMITS.running,
     TRANSCRIPT_SERVICE_LIMITS.waiting,
   );
+  /** An agent's context reads (M12b): their own slots, so they never queue an owner's view. */
+  private readonly agentSlots = new Slots(
+    TRANSCRIPT_SERVICE_LIMITS.agentRunning,
+    TRANSCRIPT_SERVICE_LIMITS.agentWaiting,
+  );
 
   constructor(private readonly deps: TranscriptServiceDeps) {}
 
@@ -271,10 +280,14 @@ export class TranscriptService {
    * a transcript missing or refused, is `conversation_missing`, a passing
    * fault while locating `conversation_busy`, and one while reading
    * `conversation_unavailable`. Cursor and range errors keep `page`'s codes.
+   *
+   * `lane: 'agent'` (M12b) takes a slot of the agent's own, `agentRunning` and
+   * `agentWaiting`, instead of the owner's.
    */
   pageForConversation(
     conversation: TranscriptConversation,
     query: Omit<TranscriptPageQuery, 'agent'>,
+    options: { lane: 'owner' | 'agent' } = { lane: 'owner' },
   ): Promise<TranscriptServicePage> {
     let hooks: ChatTranscriptHooks;
     try {
@@ -289,7 +302,8 @@ export class TranscriptService {
     } catch (error) {
       return Promise.reject(error);
     }
-    return this.slots.run(() => this.buildConversation(conversation, hooks, query));
+    const slots = options.lane === 'agent' ? this.agentSlots : this.slots;
+    return slots.run(() => this.buildConversation(conversation, hooks, query));
   }
 
   /**

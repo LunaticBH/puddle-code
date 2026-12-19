@@ -160,6 +160,48 @@ export class HistoryResolver {
   }
 
   /**
+   * The transcript cursor of a chat link's message, for an agent's context
+   * read (M12b). It is `chat()`'s first half with one lookup: never
+   * `prioritise`, so an agent never makes the index catch a source up ahead
+   * of the owner's work, and the demand never starts a repass (S9). `ready`
+   * waits until no owner request of the profile waits. Null when the
+   * conversation is gone, refused, or the record is not indexed now.
+   */
+  async cursor(
+    profile: string,
+    link: Extract<HistoryLink, { kind: 'chat' }>,
+    signal: AbortSignal,
+    options: { ready: (signal: AbortSignal) => Promise<void> },
+  ): Promise<{ cursor: string; conversation: AgentConversation } | null> {
+    const conversation = this.options.conversations.getByRef(profile, link.agent, link.ref);
+    if (!conversation || conversation.missing) return null;
+    const refused = chatSourceRefusal(
+      { agent: conversation.agent_type, cwd: conversation.native_cwd },
+      profile,
+      this.options.rules,
+    );
+    if (refused !== null) return null;
+    stopped(signal);
+    if (!this.options.index.demand(profile, { repass: false })) throw busy();
+    await options.ready(signal);
+    const found = await this.lookup(
+      profile,
+      {
+        profilesDir: this.options.profilesDir,
+        profile,
+        conversation: String(conversation.id),
+        agent: conversation.agent_type,
+        ref: conversation.agent_session_ref,
+        record: link.message,
+      },
+      signal,
+    );
+    if (found.result === 'unavailable') throw unavailable();
+    if (found.result === 'absent') return null;
+    return { cursor: found.cursor, conversation };
+  }
+
+  /**
    * One lookup in the worker. One the worker has not started
    * `HISTORY_READ_WAIT_MS` after it was handed in is withdrawn: `history_busy`.
    */
