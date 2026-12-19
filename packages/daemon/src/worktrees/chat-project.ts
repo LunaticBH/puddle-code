@@ -184,8 +184,9 @@ export interface ChatFolder {
    * The folder as `lstat` saw it straight after its exclusive create. A
    * best-effort guard against removing a folder made in its place later,
    * never a proof: Linux reuses an inode at once, so only a birth time at
-   * least one clock tick later tells a remade folder apart, and a file system
-   * with no birth time gives 0 there.
+   * least one clock tick later tells a remade folder apart. A file system
+   * with no birth time gives 0 there, and so does one whose birth time moved
+   * while this call filled the folder (then it is really the change time).
    */
   identity: FolderIdentity;
   /** Removes the folder this call created, and only that folder. */
@@ -311,8 +312,7 @@ export async function createChatFolder(
   }
   const remove = () => rm(target, { recursive: true, force: true });
   try {
-    const stat = await lstat(target, { bigint: true });
-    const identity = { dev: stat.dev, ino: stat.ino, birthtimeNs: stat.birthtimeNs };
+    const first = await lstat(target, { bigint: true });
     await gitHere(['init', '--quiet'], target);
     await gitHere(['symbolic-ref', 'HEAD', 'refs/heads/main'], target);
     if (options.exclude !== undefined && options.exclude.length > 0)
@@ -329,7 +329,12 @@ export async function createChatFolder(
     if (options.artifactIndex !== false)
       await writeFile(join(target, 'artifacts', 'INDEX.md'), CHAT_ARTIFACT_INDEX, { flag: 'wx' });
     await writeSeed(target, seed);
-    return { path: target, identity, remove };
+    // A real birth time never moves. One that moved while the folder was
+    // filled is the change time (libuv's fallback on Linux without statx),
+    // which every later entry moves again, so it is kept as no birth time.
+    const last = await lstat(target, { bigint: true });
+    const birthtimeNs = last.birthtimeNs === first.birthtimeNs ? first.birthtimeNs : 0n;
+    return { path: target, identity: { dev: first.dev, ino: first.ino, birthtimeNs }, remove };
   } catch (error) {
     await remove().catch(() => undefined);
     throw error;

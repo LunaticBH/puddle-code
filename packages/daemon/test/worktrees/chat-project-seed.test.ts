@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +19,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * moment another process could do the same.
  */
 const swap = vi.hoisted(() => ({ target: null as string | null }));
+/**
+ * Set, it makes a bigint `lstat` of this folder report a birth time that moves
+ * on each look, as libuv's change-time fallback does on Linux without `statx`.
+ */
+const moving = vi.hoisted(() => ({ folder: null as string | null, looks: 0n }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -18,6 +31,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await import('node:fs');
   return {
     ...actual,
+    lstat: async (...args: Parameters<typeof actual.lstat>) => {
+      const stat = await actual.lstat(...args);
+      const bigint = (args[1] as { bigint?: boolean } | undefined)?.bigint === true;
+      if (moving.folder === null || String(args[0]) !== moving.folder || !bigint) return stat;
+      moving.looks += 1n;
+      return Object.assign(Object.create(Object.getPrototypeOf(stat) as object) as object, stat, {
+        birthtimeNs: 1_000_000n * moving.looks,
+      });
+    },
     writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
       await actual.writeFile(...args);
       const path = String(args[0]);
@@ -41,6 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   swap.target = null;
+  moving.folder = null;
   rmSync(base, { recursive: true, force: true });
 });
 
@@ -71,6 +94,23 @@ describe('createChatFolder seed', () => {
     ]);
     const folder = await createChatFolder(target, 'Plain', seed);
     expect(readdirSync(join(folder.path, 'artifacts')).sort()).toEqual(['INDEX.md', 'notes.md']);
+  });
+});
+
+describe('createChatFolder identity', () => {
+  it('keeps the birth time where the file system has a real one', async () => {
+    const folder = await createChatFolder(join(base, 'kept'), 'Kept');
+    const now = lstatSync(folder.path, { bigint: true });
+    // Windows, macOS and Linux with statx keep a birth time that never moves.
+    expect(folder.identity).toEqual({ dev: now.dev, ino: now.ino, birthtimeNs: now.birthtimeNs });
+  });
+
+  it('keeps no birth time when it moved while the folder was filled', async () => {
+    const target = join(base, 'moving');
+    moving.folder = target;
+    const folder = await createChatFolder(target, 'Moving');
+    const now = lstatSync(folder.path, { bigint: true });
+    expect(folder.identity).toEqual({ dev: now.dev, ino: now.ino, birthtimeNs: 0n });
   });
 });
 

@@ -537,6 +537,7 @@ packages/daemon/test/updates/worker/daemon/stop.test.ts
 packages/daemon/test/updates/worker/isolation.test.ts
 packages/daemon/test/updates/worker/shutdown.test.ts
 packages/daemon/test/worktrees/chat-folder-removal.test.ts
+packages/daemon/test/worktrees/chat-project-seed.test.ts
 packages/daemon/test/worktrees/chat-project-service.test.ts
 packages/daemon/test/worktrees/fetch-environment.test.ts
 packages/daemon/test/worktrees/git-console-probe.test.ts

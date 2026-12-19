@@ -226,6 +226,41 @@ describe('removeFolderBounded', () => {
     expect(readdirSync(again)).toEqual(['mine.txt']);
   });
 
+  it('compares only dev and ino when its maker saw no birth time', async () => {
+    const { root, folder, beside } = layout();
+    writeFileSync(join(folder, 'a.md'), 'x');
+    const stat = lstatSync(folder, { bigint: true });
+    const identity = { dev: stat.dev, ino: stat.ino, birthtimeNs: 0n };
+    // libuv's change-time fallback: the birth time moved as entries were made.
+    const lstat = async (path: string, options?: { bigint?: boolean }) => {
+      const real = await fsp.lstat(path, options as { bigint: true });
+      if (path !== folder || options?.bigint !== true) return real;
+      return Object.assign(Object.create(Object.getPrototypeOf(real) as object) as object, real, {
+        birthtimeNs: 900_000n,
+      });
+    };
+    const fs = { ...fsp, lstat } as unknown as TreeFs;
+    expect(await removeFolderBounded(folder, { root, identity, fs })).toEqual({ removed: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(beside)).toBe(true);
+  });
+
+  it('still leaves a folder of another dev or ino when its maker saw no birth time', async () => {
+    const { root, folder } = layout();
+    writeFileSync(join(folder, 'mine.txt'), 'mine');
+    const stat = lstatSync(folder, { bigint: true });
+    for (const identity of [
+      { dev: stat.dev, ino: stat.ino + 1n, birthtimeNs: 0n },
+      { dev: stat.dev + 1n, ino: stat.ino, birthtimeNs: 0n },
+    ]) {
+      expect(await removeFolderBounded(folder, { root, identity })).toEqual({
+        removed: false,
+        cause: 'not_a_folder',
+      });
+    }
+    expect(readdirSync(folder)).toEqual(['mine.txt']);
+  });
+
   it.runIf(process.platform === 'win32')(
     'settles a file this process holds open as removed or busy, never a throw',
     async () => {

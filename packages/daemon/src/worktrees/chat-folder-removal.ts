@@ -15,8 +15,11 @@
  * The folder's identity (`dev`, `ino` and birth time) is a best-effort guard,
  * never a proof: on Windows the file id changes when a record is reused, while
  * on Linux an inode number can be reused at once and only a later birth time
- * tells a remade folder apart. A file system with no birth time gives 0 there.
- * On a share with no stable file id it can only refuse a removal, never widen one.
+ * tells a remade folder apart. A birth time of 0 means there is none to
+ * compare: a file system without one, or libuv's fallback on Linux without
+ * statx, where it is really the change time and every new entry moves it. Then
+ * only `dev` and `ino` are compared. On a share with no stable file id it can
+ * only refuse a removal, never widen one.
  *
  * Nothing is logged and nothing throws past the guard.
  */
@@ -39,7 +42,10 @@ export interface FolderIdentity {
 export interface RemoveFolderOptions {
   /** The folder's parent. The path must be directly under it. */
   root: string;
-  /** The folder as its maker saw it, from `lstat(path, { bigint: true })`. */
+  /**
+   * The folder as its maker saw it, from `lstat(path, { bigint: true })`, with
+   * `birthtimeNs` 0 when the maker saw no birth time that stays put.
+   */
   identity?: FolderIdentity;
   signal?: AbortSignal;
   /** `CHAT_FOLDER_REMOVAL_MS` by default. */
@@ -87,7 +93,7 @@ export async function removeFolderBounded(
     identity &&
     (info.dev !== identity.dev ||
       info.ino !== identity.ino ||
-      info.birthtimeNs !== identity.birthtimeNs)
+      (identity.birthtimeNs !== 0n && info.birthtimeNs !== identity.birthtimeNs))
   )
     return { removed: false, cause: 'not_a_folder' };
 
