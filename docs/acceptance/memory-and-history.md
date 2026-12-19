@@ -25,9 +25,9 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M10d the chat reveal across desktop windows | done, application 28.81. Unverified in Electron, against a running `puddled` and between renderer versions | shared, desktop and web unit tests, six headless window cases in both themes, see M10d | `packages/shared/src/desktop/windows/projects.ts`, `bridge.ts`, `packages/desktop/src/preload.ts`, `packages/web/src/features/windows/navigation/` (`route-state.ts`, `reveal-route.ts`, `restore-reveal.ts`, `project-router.tsx`, `project-actions.ts`), `packages/web/src/features/windows/transfers/destination-transfer.ts`, `packages/web/src/features/windows/use-desktop-state.ts` |
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
 | M11b search on the chat project home and in the palette | built, no wire change (application 28.80 still): the chat project home's "In messages" and the palette's "Search past chats". Unverified against a running daemon, a real index and Electron | headless browser checks in both themes, and a headless window case, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/features/palette/PaletteSearch.tsx`, `packages/web/src/features/palette/CommandPalette.tsx`, `packages/web/src/dev/preview/socket.ts` |
-| M12a the `historySkill` setting, the grant store and the route file | built: application 28.82. A token opens nothing until M12b. No real adapter declares the skill yet | unit, fixture daemon and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/daemon/src/history/route-file.ts`, `packages/daemon/src/security/history-grants.ts`, `packages/daemon/src/security/history-token.ts`, `packages/daemon/src/db/stores/runtimes.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
-| M12b the agent history routes | not built | | |
-| M13 the puddle-history skill | not built | | |
+| M12a the `historySkill` setting, the grant store and the route file | built: application 28.82. M12b's routes open a token from 28.83. Claude Code declares the skill from M14a, so interactive Claude sessions the owner starts receive a grant while the setting is on | unit, fixture daemon and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/daemon/src/history/route-file.ts`, `packages/daemon/src/security/history-grants.ts`, `packages/daemon/src/security/history-token.ts`, `packages/daemon/src/db/stores/runtimes.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
+| M12b the agent history routes | built: application 28.83 (`HISTORY_AGENT_FEATURE`), `GET /agent-history/search` and `/agent-history/context`, local only and read only with a history grant's token. Unverified with a real Claude (H6) | route, lane, limit, security review and schema tests on Windows and Linux, see M12b | `packages/shared/src/api/history/agent.ts`, `packages/daemon/src/history/agent/`, `packages/daemon/src/http/routes/agent-history.ts`, `packages/daemon/src/history/search-service.ts`, `packages/daemon/src/security/middleware.ts` |
+| M13 the puddle-history skill | built, no wire change (application 28.83 still). Installed into Claude Code accounts from M14a. Unverified with a real Claude (H6) | script tests against fake servers, the generator's `--check` and pinned digests, on Windows and Linux, see M13 | `packages/daemon/src/agents/claude-code/skills/puddle-history/` (`SKILL.md`, `search.mjs`), `packages/daemon/src/agents/claude-code/skills/puddle-history-assets.ts`, `scripts/build-history-skill.mjs`, `scripts/lib/history-skill.mjs` |
 | M14a installing the skill | built, no wire change (application 28.83 still). Claude Code declares the skill. Unverified with a real Claude (H6) | unit, fault-injection, crash and route tests on fake accounts, see M14a | `packages/daemon/src/agents/accounts/history-skill-installer.ts`, `packages/daemon/src/agents/claude-code/history-skill.ts` |
 | M14b the skill report route and settings line | not built | | |
 | M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
@@ -1521,6 +1521,7 @@ Known limits:
 - A launch tries each rename once with no pause (T23). A busy Windows copy stays as it was and is `install_due` or `removal_due` until a later boot, PATCH or launch swaps it.
 - An update or removal whose set-aside copy the owner changed while another copy took the name (T24) stays `failed`, keeps both copies and is logged at each run until the owner removes one. Inspection reports it as `install_due` or `removal_due`.
 - A launch may wait while `inspectProfile` holds the account's lock to hash up to 4 MiB.
+- A launch may also wait behind a boot, account creation or settings PATCH run of the same account that holds or waits for its lock. Those runs keep their Windows rename pauses, up to 900 ms in all, and may hash up to 4 MiB. So T23's "a busy copy costs a launch nothing" holds for the launch's own run only. A busy copy is rare, and auto-resume launches at boot are the likely case.
 - An unreadable ledger (a newer version included) blocks every write until the owner repairs or removes it. A removed ledger leaves Puddle's copy as the owner's own (`owner_skill`), never updated or removed again.
 - On Linux a `Puddle-History` folder is another folder, and the copy is installed beside it.
 - On POSIX a rename onto an empty folder the owner made just after the check would replace that empty folder. Nothing with content can be replaced.
@@ -1555,6 +1556,18 @@ Not verified:
 - A Windows rename held busy by a real open file. Busy renames were injected (`EPERM`) only.
 - The Linux case-variant folder ran only on Linux, and the Windows and macOS case cases only where the file system folds case. macOS was not run.
 - The POSIX empty-folder window was not raced.
+
+### M14a review fixes (2026-12-19)
+
+A review of M14a found three documentation faults. No code, wire shape or test changed.
+
+- The Unreleased changelog still said no session is given a search key and no account receives the skill's files. Both lines now say only what stays true, and the M14a line describes the live behaviour.
+- The status table said no real adapter declares the skill and that M12b and M13 were not built. The M12a row now says Claude declares the skill from M14a, and the M12b and M13 rows say they are built, with their protocol and paths.
+- A launch can wait behind a boot, account creation or settings PATCH run of the same account, with that run's Windows rename pauses (up to 900 ms) and hashing. This is now a known limit in the M14a section, in SPEC's "History skill" and "Pre-launch apply" and as a roadmap Deviation. A try-lock was not added: skipping the launch's run would let a launch start before its copy is settled.
+
+Gates after the fixes. Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass (gate lists daemon 533, cli 75, connector 12, cli e2e 4). The two M14a test files: 95 pass and 1 skips. WSL Ubuntu 24.04: `pnpm typecheck` and `pnpm lint` pass, and the same two files: 95 pass and 1 skips. No other test was run, since only documentation changed.
+
+Not tested: no test covers a launch waiting behind another run. The wait was read from the code (one `KeyedMutex` key per account), not measured.
 
 ## Not tested
 
