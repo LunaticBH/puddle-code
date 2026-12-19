@@ -32,6 +32,7 @@ import { promptCalls } from './prompts/prompt-card';
 import { useSentPromptId } from './prompts/use-prompt-answer';
 import { ChatReader, type ChatReaderHandle } from './ChatReader';
 import { PastChatLinksProvider } from '../past-chats/links/provider';
+import { EmptyContinuedChat } from '../past-chats/continue/EmptyContinuedChat';
 import './chat.css';
 
 /**
@@ -227,7 +228,12 @@ export function ChatPane({
           onShowTerminal={onShowTerminal}
           paneId={session.id}
           readOnly={readOnly}
-          after={<PendingMessages composer={composer} />}
+          after={
+            <>
+              <EmptyContinuedChat session={session} snapshot={snapshot} readOnly={readOnly} />
+              <PendingMessages composer={composer} />
+            </>
+          }
           paneRef={rootRef}
           handle={readerHandle}
           ownReveal={revealId}
