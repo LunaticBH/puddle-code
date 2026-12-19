@@ -18,7 +18,15 @@ import {
 import * as fsp from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HISTORY_CONTINUE_END_CODES } from '@puddle/shared';
+import {
+  HISTORY_CONTINUE_END_CODES,
+  historyContinueListSchema,
+  historyContinueSchema,
+  wsServerMessageSchema,
+  type HistoryContinueList,
+  type WsServerMessage,
+} from '@puddle/shared';
+import type { EventTimers } from '../../../src/history/import/events.js';
 import { ApiError } from '../../../src/http/errors.js';
 import { historyApiError } from '../../../src/http/routes/history/errors.js';
 import { HistoryError } from '../../../src/history/errors.js';
@@ -50,6 +58,10 @@ const UUID = '0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8';
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const NAME = 'Trip planning';
 const SLUG = 'trip-planning';
+
+/** A session row's id, a UUID as the shared state requires. */
+const sessionUuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const SESSION_X = '00000000-0000-4000-8000-0000000000ff';
 
 const BUILD_RESULT = {
   messages: 2,
@@ -147,7 +159,7 @@ function defaults(): Config {
     recordError: null,
     create: async (input) => {
       const row = {
-        id: `session-${rows.length + 1}`,
+        id: sessionUuid(rows.length + 1),
         project_id: input.project_id as string,
         account_id: input.account_id as number,
         title: input.title as string,
@@ -737,7 +749,7 @@ describe('the run', () => {
       step: 'starting',
       project_id: project.id,
       built: { parts: 1, tokens: 10 },
-      session_id: 'session-1',
+      session_id: sessionUuid(1),
       launch: { state: 'started' },
       error: null,
       folder_left: false,
@@ -924,6 +936,203 @@ describe('the run', () => {
       error: { code: 'chat_folder_exists', status: 409 },
     });
     expect(readFileSync(join(target(), 'own.txt'), 'utf8')).toBe('mine');
+  });
+});
+
+/** `fakeTime` of `test/history/import/events.test.ts`: the coalescer's clock and timers. */
+function fakeTime() {
+  let now = 0;
+  const timers = new Map<number, { at: number; callback: () => void }>();
+  let next = 1;
+  const api: EventTimers = {
+    set: (callback, ms) => {
+      const handle = next++;
+      timers.set(handle, { at: now + ms, callback });
+      return handle;
+    },
+    clear: (handle) => {
+      timers.delete(handle as number);
+    },
+  };
+  return {
+    clock: () => now,
+    timers: api,
+    held: () => timers.size,
+    /** Moves the clock on, running every timer that falls due, in order. */
+    advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, timer]) => timer.at <= end)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].callback();
+      }
+      now = end;
+    },
+  };
+}
+
+type ContinueEvent = Extract<WsServerMessage, { t: 'history-continue' }>;
+
+describe('the event (M16d)', () => {
+  let time: ReturnType<typeof fakeTime>;
+  let events: ContinueEvent[];
+
+  /** The service with the coalescer's fake time and an event spy. Every event must parse. */
+  function watched(extra: Partial<HistoryContinuesOptions> = {}): HistoryContinues {
+    time = fakeTime();
+    events = [];
+    return service({
+      clock: time.clock,
+      timers: time.timers,
+      emit: (event) => {
+        expect(wsServerMessageSchema.parse(event)).toEqual(event);
+        expect(Object.keys(event).sort()).toEqual(
+          ['id', 'profile_id', 'progress', 'state', 't', 'step'].sort(),
+        );
+        events.push(event);
+      },
+      ...extra,
+    });
+  }
+
+  const seen = () => events.map((event) => `${event.state}:${event.step}`);
+
+  it('sends every step of a held run in order, then one final', async () => {
+    config.buildHold = deferred();
+    config.recordHold = deferred();
+    const created = deferred<{ id: string }>();
+    config.create = () => created.promise;
+    const continues = watched();
+    const done = ended();
+    const { id } = await start(continues);
+    await vi.waitFor(() => expect(calls.run).toHaveLength(1));
+    time.advance(1_000);
+    config.buildHold.resolve();
+    await vi.waitFor(() => expect(calls.run).toHaveLength(2));
+    time.advance(1_000);
+    config.recordHold.resolve();
+    await vi.waitFor(() => expect(calls.create).toHaveLength(1));
+    time.advance(1_000);
+    created.resolve({ id: SESSION_X });
+    const state = await done;
+    expect(seen()).toEqual([
+      'running:checking',
+      'running:building',
+      'running:registering',
+      'running:recording',
+      'running:starting',
+      'done:starting',
+    ]);
+    for (const event of events) {
+      expect(event).toMatchObject({ t: 'history-continue', profile_id: fx.ids.profile, id });
+      expect(event.progress).toBeNull();
+    }
+    expect(historyContinueSchema.parse(state)).toEqual(state);
+    expect(time.held()).toBe(0);
+  });
+
+  it('sends removing with no progress before the final of a cancelled build', async () => {
+    config.buildHold = deferred();
+    const continues = watched();
+    const done = ended();
+    const { id } = await start(continues);
+    await vi.waitFor(() => expect(calls.run).toHaveLength(1));
+    time.advance(1_000);
+    expect(time.held()).toBe(0);
+    continues.cancel(fx.ids.profile, id);
+    await done;
+    expect(seen()).toEqual([
+      'running:checking',
+      'running:building',
+      'running:removing',
+      'cancelled:removing',
+    ]);
+    expect(events[2]!.progress).toBeNull();
+    expect(time.held()).toBe(0);
+  });
+
+  it('sends only the first state and the final when the clock never moves', async () => {
+    const continues = watched();
+    const done = ended();
+    await start(continues);
+    await done;
+    expect(seen()).toEqual(['running:checking', 'done:starting']);
+    expect(time.held()).toBe(0);
+  });
+
+  it('coalesces progress to one event each 250 ms, and the final goes at once (V8)', async () => {
+    config.buildHold = deferred();
+    const continues = watched();
+    const done = ended();
+    const { id } = await start(continues);
+    await vi.waitFor(() => expect(lastProgress).not.toBeNull());
+    time.advance(1_000);
+    expect(time.held()).toBe(0);
+    const before = events.length;
+    for (let n = 1; n <= 10; n++) {
+      lastProgress!({ bytes: n * 10, total: 100, parts: n > 5 ? 1 : 0 });
+      time.advance(20);
+    }
+    expect(events).toHaveLength(before + 1);
+    expect(events.at(-1)!.progress).toEqual({ bytes_read: 10, bytes_total: 100, parts: 0 });
+    time.advance(250);
+    expect(events).toHaveLength(before + 2);
+    expect(events.at(-1)).toMatchObject({
+      state: 'running',
+      step: 'building',
+      progress: { bytes_read: 100, bytes_total: 100, parts: 1 },
+    });
+    continues.cancel(fx.ids.profile, id);
+    await done;
+    expect(events.at(-1)).toMatchObject({ state: 'cancelled', progress: null });
+    expect(time.held()).toBe(0);
+  });
+
+  it('keeps the newest progress in the state only while it builds', async () => {
+    config.buildHold = deferred();
+    const lists: { step: string; list: HistoryContinueList }[] = [];
+    const continues: HistoryContinues = watched({
+      onChange: (state) => {
+        const list = continues.list(fx.ids.profile);
+        expect(historyContinueListSchema.parse(list)).toEqual(list);
+        lists.push({ step: `${state.state}:${state.step}`, list });
+        for (const waiter of [...waiters])
+          if (waiter.test(state)) {
+            waiters.splice(waiters.indexOf(waiter), 1);
+            waiter.resolve(state);
+          }
+      },
+    });
+    const done = ended();
+    await start(continues);
+    await vi.waitFor(() => expect(lastProgress).not.toBeNull());
+    lastProgress!({ bytes: 10, total: 100, parts: 0 });
+    lastProgress!({ bytes: 70, total: 100, parts: 2 });
+    expect(continues.list(fx.ids.profile).running!.progress).toEqual({
+      bytes_read: 70,
+      bytes_total: 100,
+      parts: 2,
+    });
+    config.buildHold.resolve();
+    await done;
+    const registering = lists.find((entry) => entry.step === 'running:registering')!;
+    expect(registering.list.running!.progress).toBeNull();
+    const list = continues.list(fx.ids.profile);
+    expect(historyContinueListSchema.parse(list)).toEqual(list);
+    expect(list).toMatchObject({ running: null, last: { state: 'done', progress: null } });
+    expect(time.held()).toBe(0);
+  });
+
+  it('sends nothing for a refused start', async () => {
+    config.busy = true;
+    const continues = watched();
+    expect((await refusal(start(continues))).code).toBe('history_import_running');
+    expect(events).toEqual([]);
+    expect(time.held()).toBe(0);
   });
 });
 
@@ -1187,10 +1396,10 @@ describe('pause and close', () => {
     const pause = continues.pause();
     const drain = pause.drain(30_000);
     expect(await settledYet(drain)).toBe(false);
-    held.resolve({ id: 'session-x' });
+    held.resolve({ id: SESSION_X });
     await drain;
     const state = await done;
-    expect(state).toMatchObject({ state: 'done', session_id: 'session-x' });
+    expect(state).toMatchObject({ state: 'done', session_id: SESSION_X });
     expect(existsSync(target())).toBe(true);
     expect(fx.stores.projects.list().some((p) => p.id === state.project_id)).toBe(true);
     pause.release();
@@ -1224,7 +1433,7 @@ describe('pause and close', () => {
     await vi.waitFor(() => expect(calls.create).toHaveLength(1));
     const closing = continues.close();
     expect(await settledYet(closing)).toBe(false);
-    held.resolve({ id: 'session-x' });
+    held.resolve({ id: SESSION_X });
     await closing;
     expect(continues.list(fx.ids.profile).last).toMatchObject({ state: 'done' });
   });
@@ -1258,9 +1467,9 @@ describe("a profile's end", () => {
     await vi.waitFor(() => expect(calls.create).toHaveLength(1));
     const ending = continues.endProfile(fx.ids.profile);
     expect(workers.drainProfile).not.toHaveBeenCalled();
-    held.resolve({ id: 'session-x' });
+    held.resolve({ id: SESSION_X });
     (await ending)();
-    expect(await done).toMatchObject({ state: 'done', session_id: 'session-x' });
+    expect(await done).toMatchObject({ state: 'done', session_id: SESSION_X });
     expect(workers.drainProfile).not.toHaveBeenCalled();
   });
 

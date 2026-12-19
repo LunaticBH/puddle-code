@@ -19,8 +19,9 @@
  * - State lives in memory only: one current operation and the last ended one
  *   per profile. A continue and an import of one profile exclude each other.
  *
- * The service has no timer of its own: the only one is the drain deadline,
- * which runs only inside `drain`. It names no agent: the seed comes in as
+ * The service has two timers: the drain deadline, which runs only inside
+ * `drain`, and the event coalescer's (M16d), which runs only while an event
+ * waits and is cleared by the final state. It names no agent: the seed comes in as
  * plain data through `seedFor` (`history/continue-seed-source.ts`). No text,
  * title or path of a chat reaches a log line or an error.
  */
@@ -31,10 +32,12 @@ import {
   createChatProjectRequestSchema,
   HISTORY_CONTINUE_END_CODES,
   HISTORY_CONTINUE_LAUNCH_CODES,
-  type HISTORY_CONTINUE_STATES,
-  type HISTORY_CONTINUE_STEPS,
   historyArchiveUuidSchema,
+  historyContinueListSchema,
   profileId,
+  type HistoryContinue,
+  type HistoryContinueList,
+  type WsServerMessage,
 } from '@puddle/shared';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import { ApiError } from '../../http/errors.js';
@@ -53,6 +56,7 @@ import { pathFits } from '../archive/names.js';
 import type { ContinueFacts } from '../archive/continue-reads.js';
 import type { HistoryArchive } from '../archive/service.js';
 import { HistoryError, isHistoryError, type HistoryErrorCode } from '../errors.js';
+import { CoalescedEvents, type EventTimers } from '../import/events.js';
 import type { HistoryImports } from '../import/coordinator.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import {
@@ -88,34 +92,14 @@ export interface ContinueSeedData {
 export type HistoryContinueEndCode = (typeof HISTORY_CONTINUE_END_CODES)[number];
 export type HistoryContinueLaunchCode = (typeof HISTORY_CONTINUE_LAUNCH_CODES)[number];
 
-export type HistoryContinueLaunch =
-  | { state: 'started' }
-  | {
-      state: 'not_started';
-      code: HistoryContinueLaunchCode | 'launch_failed';
-      status: number;
-      login?: 'logged_out' | 'unanswered';
-    };
+/** The state's launch, as the shared schema has it. */
+export type HistoryContinueLaunch = NonNullable<HistoryContinue['launch']>;
 
-/** The operation's state. No schema and no wire until M16d replaces it with the shared `HistoryContinue`. */
-export interface HistoryContinueState {
-  /** 16 lower-case hex digits. */
-  id: string;
-  /** The archive's chat id. */
-  uuid: string;
-  name: string;
-  account_id: number;
-  state: (typeof HISTORY_CONTINUE_STATES)[number];
-  step: (typeof HISTORY_CONTINUE_STEPS)[number];
-  built: { parts: number; tokens: number } | null;
-  project_id: string | null;
-  session_id: string | null;
-  launch: HistoryContinueLaunch | null;
-  error: { code: HistoryContinueEndCode; status: number } | null;
-  folder_left: boolean;
-  started_at: string;
-  ended_at: string | null;
-}
+/** The operation's state: the shared `HistoryContinue` (M16d), under M16c's name. */
+export type HistoryContinueState = HistoryContinue;
+
+/** The WS message of a continue's change (M16d). */
+export type HistoryContinueEvent = Extract<WsServerMessage, { t: 'history-continue' }>;
 
 export interface HistoryContinuesOptions {
   profilesDir: string;
@@ -127,9 +111,17 @@ export interface HistoryContinuesOptions {
   launch: Pick<SessionService, 'preflightLaunch' | 'create'>;
   sessionRows: Pick<SessionStore, 'list'>;
   storage?: Pick<StorageMonitor, 'assertRoomFor'>;
-  /** Called on every change of a current operation. M16d hangs the event on the same call. */
+  /** Called on every change of a current operation, before its event. */
   onChange?: (state: HistoryContinueState, progress: ContinueProgress | null) => void;
+  /**
+   * The `history-continue` event (M16d), coalesced to four a second while
+   * the operation runs, with the final state sent at once.
+   */
+  emit?: (event: HistoryContinueEvent) => void;
+  /** The coalescer's timers; real unref'd timers by default. */
+  timers?: EventTimers;
   platform?: NodeJS.Platform;
+  /** The wall clock of the state's times. Given to the coalescer only when given. */
   clock?: () => number;
   /** 16 hex digits, `randomBytes(8)` by default. */
   randomId?: () => string;
@@ -212,6 +204,7 @@ function copyState(state: HistoryContinueState): HistoryContinueState {
   return {
     ...state,
     built: state.built ? { ...state.built } : null,
+    progress: state.progress ? { ...state.progress } : null,
     launch: state.launch ? { ...state.launch } : null,
     error: state.error ? { ...state.error } : null,
   };
@@ -226,11 +219,30 @@ export class HistoryContinues {
   private readonly platform: NodeJS.Platform;
   private readonly clock: () => number;
   private readonly randomId: () => string;
+  /** Keyed by operation id. Its only timer runs while an event waits. */
+  private readonly events: CoalescedEvents<{ profile: string; state: HistoryContinueState }>;
 
   constructor(private readonly options: HistoryContinuesOptions) {
     this.platform = options.platform ?? process.platform;
     this.clock = options.clock ?? Date.now;
     this.randomId = options.randomId ?? (() => randomBytes(8).toString('hex'));
+    // The coalescer keeps its own monotonic clock unless one is given: a wall
+    // clock set back would hold every running event for that long.
+    this.events = new CoalescedEvents(
+      ({ profile, state }) =>
+        options.emit?.({
+          t: 'history-continue',
+          profile_id: profile,
+          id: state.id,
+          state: state.state,
+          step: state.step,
+          progress: state.progress,
+        }),
+      {
+        ...(options.clock ? { clock: options.clock } : {}),
+        ...(options.timers ? { timers: options.timers } : {}),
+      },
+    );
   }
 
   /**
@@ -273,6 +285,7 @@ export class HistoryContinues {
         state: 'running',
         step: 'checking',
         built: null,
+        progress: null,
         project_id: null,
         session_id: null,
         launch: null,
@@ -311,17 +324,14 @@ export class HistoryContinues {
     return copyState(operation.state);
   }
 
-  /** The admitted current operation and the last ended one of a profile. */
-  list(profile: string): {
-    running: HistoryContinueState | null;
-    last: HistoryContinueState | null;
-  } {
+  /** The admitted current operation and the last ended one of a profile, as the wire says. */
+  list(profile: string): HistoryContinueList {
     const current = this.current.get(profile);
     const last = this.last.get(profile);
-    return {
+    return historyContinueListSchema.parse({
       running: current?.admitted ? copyState(current.state) : null,
       last: last ? copyState(last) : null,
-    };
+    });
   }
 
   /** Cancels before the commit point; after it the operation can no longer be cancelled. */
@@ -427,6 +437,8 @@ export class HistoryContinues {
   }
 
   private changed(operation: Operation): void {
+    // Non-null only while the step is `building` (V8): `step` and `settle` clear it.
+    operation.state.progress = operation.progress ? { ...operation.progress } : null;
     try {
       this.options.onChange?.(
         copyState(operation.state),
@@ -435,6 +447,9 @@ export class HistoryContinues {
     } catch {
       // A listener's throw is dropped: it never ends the operation.
     }
+    const value = { profile: operation.profile, state: copyState(operation.state) };
+    if (operation.state.state === 'running') this.events.progress(operation.state.id, value);
+    else this.events.final(operation.state.id, value);
   }
 
   private step(operation: Operation, step: HistoryContinueState['step']): void {

@@ -10,8 +10,15 @@ import {
   historyArchiveHeaderSchema,
   historyContinuePreflightQuerySchema,
   historyContinuePreflightSchema,
+  historyContinuedSchema,
+  historyContinueListSchema,
+  HISTORY_CONTINUE_REFUSALS,
+  historyContinueSchema,
+  historyContinueStartRequestSchema,
   PROTOCOL_VERSION,
   supportsApplicationFeature,
+  wsServerMessageSchema,
+  type HistoryContinue,
   type HistoryContinuePreflight,
 } from '../src/index.js';
 
@@ -301,5 +308,273 @@ describe('the continue operation names (M16c, no wire shape)', () => {
     expect(HISTORY_CONTINUE_LAUNCH_CODES).toHaveLength(walked.length);
     expect(new Set(HISTORY_CONTINUE_LAUNCH_CODES).size).toBe(HISTORY_CONTINUE_LAUNCH_CODES.length);
     expect(HISTORY_CONTINUE_LAUNCH_CODES).not.toContain('launch_failed');
+  });
+});
+
+const SESSION = '11111111-2222-4333-8444-555555555555';
+const STARTED = '2026-12-19T10:00:00.000Z';
+const ENDED = '2026-12-19T10:05:00.000Z';
+
+/** A state of each kind that keeps every invariant. */
+function operation(kind: 'running' | 'done' | 'failed' | 'cancelled'): HistoryContinue {
+  const base: HistoryContinue = {
+    id: '0123456789abcdef',
+    uuid: UUID,
+    name: 'Trip planning',
+    account_id: 3,
+    state: 'running',
+    step: 'checking',
+    built: null,
+    progress: null,
+    project_id: null,
+    session_id: null,
+    launch: null,
+    error: null,
+    folder_left: false,
+    started_at: STARTED,
+    ended_at: null,
+  };
+  switch (kind) {
+    case 'running':
+      return base;
+    case 'done':
+      return {
+        ...base,
+        state: 'done',
+        step: 'starting',
+        built: { parts: 3, tokens: 1_200 },
+        project_id: 'a1b2c3d4e5',
+        session_id: SESSION,
+        launch: { state: 'started' },
+        ended_at: ENDED,
+      };
+    case 'failed':
+      return {
+        ...base,
+        state: 'failed',
+        step: 'removing',
+        error: { code: 'chat_folder_exists', status: 409 },
+        ended_at: ENDED,
+      };
+    case 'cancelled':
+      return { ...base, state: 'cancelled', step: 'removing', ended_at: ENDED };
+  }
+}
+
+const valid = (value: unknown) => historyContinueSchema.safeParse(value).success;
+
+describe('the continue operation shapes (M16d)', () => {
+  it('reads the start request strictly', () => {
+    const ok = (value: unknown) => historyContinueStartRequestSchema.safeParse(value).success;
+    expect(ok({ name: 'a', account_id: 1 })).toBe(true);
+    expect(ok({ name: 'n'.repeat(100), account_id: 1 })).toBe(true);
+    expect(ok({ name: 'n'.repeat(101), account_id: 1 })).toBe(false);
+    expect(ok({ name: 'a\tb', account_id: 1 })).toBe(false);
+    expect(ok({ name: '', account_id: 1 })).toBe(false);
+    expect(ok({ name: 'a', account_id: 0 })).toBe(false);
+    expect(ok({ name: 'a', account_id: '1' })).toBe(false);
+    expect(ok({ name: 'a' })).toBe(false);
+    for (const extra of ['parent', 'skip_permissions', 'chrome', 'first_message'])
+      expect(ok({ name: 'a', account_id: 1, [extra]: true }), extra).toBe(false);
+  });
+
+  it('accepts a state of each kind that keeps the invariants', () => {
+    for (const kind of HISTORY_CONTINUE_STATES)
+      expect(historyContinueSchema.parse(operation(kind))).toEqual(operation(kind));
+    expect(valid({ ...operation('cancelled'), folder_left: true })).toBe(true);
+    expect(valid({ ...operation('failed'), folder_left: true })).toBe(true);
+    // A launch that did not start may have no session row, or exactly one.
+    const notStarted = { state: 'not_started', code: 'account_logged_out', status: 409 };
+    expect(valid({ ...operation('done'), launch: notStarted, session_id: null })).toBe(true);
+    expect(valid({ ...operation('done'), launch: { ...notStarted, login: 'unanswered' } })).toBe(
+      true,
+    );
+    expect(
+      valid({
+        ...operation('done'),
+        launch: { state: 'not_started', code: 'launch_failed', status: 500 },
+        session_id: null,
+      }),
+    ).toBe(true);
+    for (const step of HISTORY_CONTINUE_STEPS)
+      expect(valid({ ...operation('running'), step }), step).toBe(true);
+  });
+
+  it('refuses each break of an invariant', () => {
+    const breaks: [string, unknown][] = [
+      ['done with no project', { ...operation('done'), project_id: null }],
+      ['failed with no error', { ...operation('failed'), error: null }],
+      ['running that ended', { ...operation('running'), ended_at: ENDED }],
+      [
+        'running with an error',
+        { ...operation('running'), error: { code: 'history_busy', status: 503 } },
+      ],
+      ['done with no end', { ...operation('done'), ended_at: null }],
+      ['failed with no end', { ...operation('failed'), ended_at: null }],
+      ['done with a folder left', { ...operation('done'), folder_left: true }],
+      ['running with a folder left', { ...operation('running'), folder_left: true }],
+      ['done with nothing built', { ...operation('done'), built: null }],
+      ['done with no launch', { ...operation('done'), launch: null, session_id: null }],
+      ['done with an error', { ...operation('done'), error: { code: 'not_found', status: 404 } }],
+      ['failed with a launch', { ...operation('failed'), launch: { state: 'started' } }],
+      ['running with a launch', { ...operation('running'), launch: { state: 'started' } }],
+      ['cancelled with a launch', { ...operation('cancelled'), launch: { state: 'started' } }],
+      ['started with no session', { ...operation('done'), session_id: null }],
+      ['a session with no launch', { ...operation('running'), session_id: SESSION }],
+      ['failed with a project', { ...operation('failed'), project_id: 'a1b2c3d4e5' }],
+      ['cancelled with a project', { ...operation('cancelled'), project_id: 'a1b2c3d4e5' }],
+      [
+        'cancelled with an error',
+        { ...operation('cancelled'), error: { code: 'not_found', status: 404 } },
+      ],
+    ];
+    for (const [name, value] of breaks) expect(valid(value), name).toBe(false);
+  });
+
+  it('carries progress only while it builds (V8)', () => {
+    const building = { ...operation('running'), step: 'building' };
+    const numbers = { bytes_read: 10, bytes_total: 100, parts: 0 };
+    expect(valid({ ...building, progress: null })).toBe(true);
+    expect(valid({ ...building, progress: numbers })).toBe(true);
+    expect(valid({ ...operation('running'), step: 'removing', progress: null })).toBe(true);
+    for (const step of ['checking', 'registering', 'recording', 'starting', 'removing'])
+      expect(valid({ ...operation('running'), step, progress: numbers }), step).toBe(false);
+    expect(valid({ ...operation('done'), step: 'building', progress: numbers })).toBe(false);
+    for (const bad of [
+      { ...numbers, bytes_read: -1 },
+      { ...numbers, bytes_total: 1.5 },
+      { ...numbers, parts: '1' },
+      { ...numbers, extra: 1 },
+      { bytes_read: 1, bytes_total: 2 },
+    ])
+      expect(valid({ ...building, progress: bad }), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('closes the codes, the statuses and the keys of an end', () => {
+    expect(
+      valid({ ...operation('failed'), error: { code: 'history_import_running', status: 409 } }),
+    ).toBe(false);
+    for (const code of HISTORY_CONTINUE_END_CODES)
+      expect(valid({ ...operation('failed'), error: { code, status: 409 } }), code).toBe(true);
+    for (const status of [399, 600, 409.5])
+      expect(valid({ ...operation('failed'), error: { code: 'not_found', status } })).toBe(false);
+    const launch = (value: unknown) => valid({ ...operation('done'), launch: value });
+    for (const code of [...HISTORY_CONTINUE_LAUNCH_CODES, 'launch_failed'])
+      expect(launch({ state: 'not_started', code, status: 409 }), code).toBe(true);
+    expect(launch({ state: 'not_started', code: 'history_busy', status: 503 })).toBe(false);
+    expect(launch({ state: 'not_started', code: 'agent_mode', status: 399 })).toBe(false);
+    expect(launch({ state: 'not_started', code: 'agent_mode', status: 600 })).toBe(false);
+    expect(launch({ state: 'not_started', code: 'agent_mode', status: 400, message: 'm' })).toBe(
+      false,
+    );
+    expect(launch({ state: 'started', message: 'm' })).toBe(false);
+    expect(launch({ state: 'not_started', code: 'agent_mode', status: 400, login: 'maybe' })).toBe(
+      false,
+    );
+    // Every object is strict: the daemon can never send a field the web does not know.
+    expect(valid({ ...operation('running'), message: 'm' })).toBe(false);
+    expect(valid({ ...operation('done'), built: { parts: 1, tokens: 2, bytes: 3 } })).toBe(false);
+    expect(
+      valid({ ...operation('failed'), error: { code: 'not_found', status: 404, message: 'm' } }),
+    ).toBe(false);
+    expect(valid({ ...operation('running'), id: 'ABCDEF0123456789' })).toBe(false);
+    expect(valid({ ...operation('running'), id: '0123456789abcde' })).toBe(false);
+  });
+
+  it('reads the list and the continued read strictly', () => {
+    const list = (value: unknown) => historyContinueListSchema.safeParse(value).success;
+    expect(list({ running: null, last: null })).toBe(true);
+    expect(list({ running: operation('running'), last: operation('failed') })).toBe(true);
+    expect(list({ running: null, last: { ...operation('failed'), error: null } })).toBe(false);
+    expect(list({ running: null })).toBe(false);
+    expect(list({ running: null, last: null, older: [] })).toBe(false);
+    const continued = (value: unknown) => historyContinuedSchema.safeParse(value).success;
+    expect(continued({ continued: null })).toBe(true);
+    expect(continued({ continued: { uuid: UUID, built_at: STARTED } })).toBe(true);
+    expect(continued({ continued: { uuid: UUID, built_at: STARTED, title: 'x' } })).toBe(false);
+    expect(continued({ continued: { uuid: 'nope', built_at: STARTED } })).toBe(false);
+    expect(continued({})).toBe(false);
+  });
+
+  it('closes the refusals with one frozen status each', () => {
+    expect(Object.isFrozen(HISTORY_CONTINUE_REFUSALS)).toBe(true);
+    const table: Record<string, number> = {
+      profile_scope: 403,
+      not_found: 404,
+      invalid_id: 400,
+      invalid_chat: 400,
+      invalid_query: 400,
+      invalid_request: 400,
+      request_too_large: 413,
+      invalid_continue: 400,
+      foreign_account: 400,
+      unknown_agent_type: 400,
+      continue_unsupported: 409,
+      history_continue_running: 409,
+      history_import_running: 409,
+      history_continue_committed: 409,
+      history_continue_unrecorded: 409,
+      continue_too_many_artifacts: 409,
+      project_exists: 409,
+      repo_exists: 409,
+      chat_folder_exists: 409,
+      invalid_parent: 400,
+      chat_folder_forbidden: 400,
+      chat_folder_too_long: 400,
+      storage_full: 507,
+      storage_unavailable: 503,
+      continue_room_unknown: 503,
+      history_archive_changed: 503,
+      history_path_unsafe: 409,
+      history_unavailable: 503,
+      host_maintenance: 503,
+      account_env_unsupported: 409,
+      agent_runtime_unsupported: 409,
+      agent_not_installed: 424,
+      account_logged_out: 409,
+      agent_launch_failed: 409,
+    };
+    expect(
+      Object.fromEntries(
+        Object.entries(HISTORY_CONTINUE_REFUSALS).map(([code, value]) => [code, value.status]),
+      ),
+    ).toEqual(table);
+    for (const [code, value] of Object.entries(HISTORY_CONTINUE_REFUSALS)) {
+      expect(Object.isFrozen(value), code).toBe(true);
+      expect(value.status).toBeGreaterThanOrEqual(400);
+      expect(value.status).toBeLessThanOrEqual(599);
+    }
+    // The walk found no way for a continue's checks to meet these before it answers.
+    for (const code of [
+      'agent_mode',
+      'launch_options_unsupported',
+      'skip_permissions_denied',
+      'prompt_too_long',
+      'parent_missing',
+      'history_busy',
+      'history_archive_newer',
+    ])
+      expect(HISTORY_CONTINUE_REFUSALS, code).not.toHaveProperty(code);
+  });
+
+  it('carries the event with its five fields and no name, chat or path', () => {
+    const event = {
+      t: 'history-continue',
+      profile_id: 'a1b2c3d4e5',
+      id: '0123456789abcdef',
+      state: 'running',
+      step: 'building',
+      progress: { bytes_read: 1, bytes_total: 2, parts: 0 },
+    };
+    expect(wsServerMessageSchema.parse(event)).toEqual(event);
+    expect(wsServerMessageSchema.safeParse({ ...event, progress: null }).success).toBe(true);
+    for (const key of ['profile_id', 'id', 'state', 'step', 'progress']) {
+      const missing: Record<string, unknown> = { ...event };
+      delete missing[key];
+      expect(wsServerMessageSchema.safeParse(missing).success, key).toBe(false);
+    }
+    expect(wsServerMessageSchema.safeParse({ ...event, state: 'paused' }).success).toBe(false);
+    const parsed = wsServerMessageSchema.parse({ ...event, name: 'Trip planning' });
+    expect(parsed).not.toHaveProperty('name');
   });
 });

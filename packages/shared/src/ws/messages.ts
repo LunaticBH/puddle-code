@@ -4,6 +4,11 @@ import { sessionPromptSchema, sessionStatusSchema } from '../api/agents/sessions
 import { loginStateSchema } from '../api/agents/accounts.js';
 import { historyImportSchema } from '../api/history/imports.js';
 import { historyIndexCoverageSchema } from '../api/history/search.js';
+import {
+  HISTORY_CONTINUE_STATES,
+  HISTORY_CONTINUE_STEPS,
+  historyContinueProgressSchema,
+} from '../api/history/continue.js';
 
 /** Terminal ids within a stream: the agent PTY or numbered shells. */
 export const termId = z.string().regex(/^(agent|shell-[0-9]+)$/);
@@ -229,6 +234,19 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     t: z.literal('history-index'),
     profile_id: z.string(),
     coverage: historyIndexCoverageSchema,
+  }),
+  /**
+   * A continue operation's state changed (28.86). Local/SSH only. At most four
+   * a second while it runs, and the final state at once. No name, chat or
+   * path: the web reads the state again when the state or the step differs.
+   */
+  z.object({
+    t: z.literal('history-continue'),
+    profile_id: z.string(),
+    id: z.string(),
+    state: z.enum(HISTORY_CONTINUE_STATES),
+    step: z.enum(HISTORY_CONTINUE_STEPS),
+    progress: historyContinueProgressSchema.nullable(),
   }),
   /**
    * A followed transcript grew (28.47): pull `after=<newer>`. At most one per

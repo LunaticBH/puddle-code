@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { projectId, sessionId } from '../common.js';
+import { createChatProjectRequestSchema } from '../workspace/projects.js';
 import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
 
 /**
@@ -209,7 +211,7 @@ export const historyContinuePreflightSchema = z
   .strict();
 export type HistoryContinuePreflight = z.infer<typeof historyContinuePreflightSchema>;
 
-// M16c: plain constants with no schema and no wire shape. M16d builds the schemas over them.
+// M16c: plain constants. M16d builds the schemas below over them.
 
 /** A continue operation's states (memory and history M16c). */
 export const HISTORY_CONTINUE_STATES = ['running', 'done', 'failed', 'cancelled'] as const;
@@ -286,5 +288,157 @@ export const HISTORY_CONTINUE_LAUNCH_CODES = [
   'runtime_launch_unconfirmed',
 ] as const;
 
-// M16d adds below: HISTORY_CONTINUE_FEATURE, historyContinueStartRequestSchema,
-// historyContinueSchema, HISTORY_CONTINUE_REFUSALS and the `history-continue` WS message.
+// The continue operation on the wire (memory and history M16d).
+
+/** `POST /api/profiles/:id/history/archive/:uuid/continue`'s body, and nothing else. */
+export const historyContinueStartRequestSchema = z.strictObject({
+  name: createChatProjectRequestSchema.shape.name,
+  account_id: accountId,
+});
+export type HistoryContinueStartRequest = z.infer<typeof historyContinueStartRequestSchema>;
+
+const continueId = z.string().regex(/^[0-9a-f]{16}$/);
+const status = z.number().int().min(400).max(599);
+
+/** The build's newest numbers, while the step is `building` (V8). Numbers only. */
+export const historyContinueProgressSchema = z.strictObject({
+  bytes_read: count,
+  bytes_total: count,
+  /** Part files written whole so far, 0 until the first (V17). */
+  parts: count,
+});
+export type HistoryContinueProgress = z.infer<typeof historyContinueProgressSchema>;
+
+/**
+ * A continue operation's state. Strict, like `HistoryImport`: a later field
+ * is a parse failure in an older client, so one is sent only to a client
+ * that asked for it. `launch.state: 'started'` means a session row exists
+ * and its launch returned, never that the first message reached the agent.
+ */
+export const historyContinueSchema = z
+  .strictObject({
+    id: continueId,
+    uuid: historyArchiveUuidSchema,
+    name: createChatProjectRequestSchema.shape.name,
+    account_id: accountId,
+    state: z.enum(HISTORY_CONTINUE_STATES),
+    step: z.enum(HISTORY_CONTINUE_STEPS),
+    /** The build's figures, once it ended. */
+    built: z.strictObject({ parts: count, tokens: count }).nullable(),
+    progress: historyContinueProgressSchema.nullable(),
+    /** Set only once the project is registered, the commit point. */
+    project_id: projectId.nullable(),
+    session_id: sessionId.nullable(),
+    launch: z
+      .discriminatedUnion('state', [
+        z.strictObject({ state: z.literal('started') }),
+        z.strictObject({
+          state: z.literal('not_started'),
+          code: z.enum([...HISTORY_CONTINUE_LAUNCH_CODES, 'launch_failed']),
+          status,
+          login: accountLoginDetailSchema.optional(),
+        }),
+      ])
+      .nullable(),
+    error: z.strictObject({ code: z.enum(HISTORY_CONTINUE_END_CODES), status }).nullable(),
+    /** A folder this continue made could not be removed and stays (C10). */
+    folder_left: z.boolean(),
+    started_at: z.string().datetime(),
+    ended_at: z.string().datetime().nullable(),
+  })
+  .superRefine((state, ctx) => {
+    const broken = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const running = state.state === 'running';
+    if (running !== (state.ended_at === null)) broken('only a running continue has no end');
+    if (running && state.error !== null) broken('a running continue has no error');
+    if (state.state === 'done') {
+      if (state.project_id === null) broken('a done continue has its project');
+      if (state.built === null) broken('a done continue has its build');
+      if (state.error !== null) broken('a done continue has no error');
+      if (state.launch === null) broken('a done continue has its launch');
+    } else if (state.launch !== null) broken('only a done continue has a launch');
+    if (state.state === 'failed') {
+      if (state.error === null) broken('a failed continue has its error');
+      if (state.project_id !== null) broken('a failed continue has no project');
+    }
+    if (state.state === 'cancelled') {
+      if (state.error !== null) broken('a cancelled continue has no error');
+      if (state.project_id !== null) broken('a cancelled continue has no project');
+    }
+    if (state.session_id !== null && state.launch === null)
+      broken('a session comes only with a launch');
+    if (state.launch?.state === 'started' && state.session_id === null)
+      broken('a started launch has its session');
+    if (state.folder_left && state.state !== 'failed' && state.state !== 'cancelled')
+      broken('only a failed or cancelled continue leaves a folder');
+    if (state.progress !== null && !(running && state.step === 'building'))
+      broken('progress only while it builds');
+  });
+export type HistoryContinue = z.infer<typeof historyContinueSchema>;
+
+/** `GET /api/profiles/:id/history/continues`: the profile's running and last ended continue. */
+export const historyContinueListSchema = z.strictObject({
+  running: historyContinueSchema.nullable(),
+  last: historyContinueSchema.nullable(),
+});
+export type HistoryContinueList = z.infer<typeof historyContinueListSchema>;
+
+/**
+ * `GET /api/projects/:id/continued`: the chat a project continues, from its
+ * whole `history/source.json`, or null. Never its title.
+ */
+export const historyContinuedSchema = z.strictObject({
+  continued: z
+    .strictObject({ uuid: historyArchiveUuidSchema, built_at: z.string().datetime() })
+    .nullable(),
+});
+export type HistoryContinued = z.infer<typeof historyContinuedSchema>;
+
+const refusal = (status: number) => Object.freeze({ status });
+
+/**
+ * Every code an HTTP refusal of the preflight, the start, the state, the
+ * cancel or the continued read can carry, with its status. Each comes before
+ * the first write. Codes any API route can answer (the bearer and origin
+ * guards, 500 `internal`) are not listed. A code met only after the start
+ * answered is an end or launch code, never a refusal.
+ */
+export const HISTORY_CONTINUE_REFUSALS: Readonly<Record<string, Readonly<{ status: number }>>> =
+  Object.freeze({
+    profile_scope: refusal(403),
+    not_found: refusal(404),
+    invalid_id: refusal(400),
+    invalid_chat: refusal(400),
+    invalid_query: refusal(400),
+    invalid_request: refusal(400),
+    request_too_large: refusal(413),
+    invalid_continue: refusal(400),
+    foreign_account: refusal(400),
+    unknown_agent_type: refusal(400),
+    continue_unsupported: refusal(409),
+    history_continue_running: refusal(409),
+    history_import_running: refusal(409),
+    history_continue_committed: refusal(409),
+    history_continue_unrecorded: refusal(409),
+    continue_too_many_artifacts: refusal(409),
+    project_exists: refusal(409),
+    repo_exists: refusal(409),
+    /** With `details.leftover: true` for a folder an earlier continue left. */
+    chat_folder_exists: refusal(409),
+    invalid_parent: refusal(400),
+    chat_folder_forbidden: refusal(400),
+    chat_folder_too_long: refusal(400),
+    storage_full: refusal(507),
+    storage_unavailable: refusal(503),
+    continue_room_unknown: refusal(503),
+    history_archive_changed: refusal(503),
+    history_path_unsafe: refusal(409),
+    history_unavailable: refusal(503),
+    host_maintenance: refusal(503),
+    account_env_unsupported: refusal(409),
+    agent_runtime_unsupported: refusal(409),
+    agent_not_installed: refusal(424),
+    /** With `details.login`. */
+    account_logged_out: refusal(409),
+    agent_launch_failed: refusal(409),
+  });
