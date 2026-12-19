@@ -383,3 +383,48 @@ it('pauses and drains history route writes after the reconciler, for updates and
   collection.release();
   expect(order).toEqual(expected);
 });
+
+it('pauses continues before the imports and the launcher for updates, never for release collection (M16c)', async () => {
+  // A continue calls the session service, so it pauses before it, and its
+  // build ends through its own cancel before the imports' pause.
+  const order: string[] = [];
+  const recorded = (name: string) => ({
+    pause: () => {
+      order.push(`pause:${name}`);
+      return { drain: async () => {}, release: () => order.push(`release:${name}`) };
+    },
+  });
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    historyContinues: recorded('continues'),
+    history: recorded('history'),
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    launcher: recorded('launcher'),
+    sessions: recorded('sessions'),
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  };
+  const collection = await releaseCollectionPause({ ...participants, clients: [inert] })();
+  collection.release();
+  expect(order).not.toContain('pause:continues');
+  expect(order).not.toContain('pause:history');
+  order.length = 0;
+  const update = await daemonUpdatePause({ ...participants, clients: [inert] })();
+  update.release();
+  const paused = order.filter((entry) => entry.startsWith('pause:'));
+  expect(paused.indexOf('pause:continues')).toBe(0);
+  expect(paused.indexOf('pause:continues')).toBeLessThan(paused.indexOf('pause:history'));
+  expect(paused.indexOf('pause:history')).toBeLessThan(paused.indexOf('pause:launcher'));
+  expect(paused.indexOf('pause:launcher')).toBeLessThan(paused.indexOf('pause:sessions'));
+  expect(order.at(-1)).toBe('release:continues');
+});

@@ -9,6 +9,12 @@ type Participant = Pick<HostAdmission, 'pause'>;
 export function daemonUpdatePause(deps: {
   clients: readonly Participant[];
   /**
+   * Continues (M16c). Before the imports: a continue calls the session
+   * service, so it pauses before it, and its build ends through its own
+   * cancel. Release collection leaves it out with the imports.
+   */
+  historyContinues?: Participant;
+  /**
    * History imports (28.77). Paused with the clients, because a running upload
    * holds client admission: pausing it ends the upload, so admission drains.
    * Release collection leaves them out (`releaseCollectionPause`).
@@ -59,6 +65,7 @@ export function daemonUpdatePause(deps: {
   const pause = new HostUpdatePause([
     [
       ...deps.clients,
+      ...(deps.historyContinues ? [deps.historyContinues] : []),
       ...(deps.history ? [deps.history] : []),
       ...(deps.historySearch ? [deps.historySearch] : []),
       ...(deps.historyIndex ? [deps.historyIndex] : []),
@@ -123,8 +130,8 @@ export function stoppingLongWork(admission: Pick<HostAdmission, 'pause'>): Parti
 }
 
 /**
- * Release collection's pause: the update pause without history imports, searches or
- * the history index. None creates a release reference, and collection runs
+ * Release collection's pause: the update pause without continues, history
+ * imports, searches or the history index. None creates a release reference, and collection runs
  * every 30 minutes off Windows, so it must not end a running upload, import
  * or index build. An upload holds client admission, so a pass during one waits
  * out its deadline and skips, as it does for any long request.
@@ -132,6 +139,7 @@ export function stoppingLongWork(admission: Pick<HostAdmission, 'pause'>): Parti
 export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause>[0]) {
   return daemonUpdatePause({
     ...deps,
+    historyContinues: undefined,
     history: undefined,
     historySearch: undefined,
     historyIndex: undefined,

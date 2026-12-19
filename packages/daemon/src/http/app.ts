@@ -73,6 +73,7 @@ import { historyImportRoutes } from './routes/history/imports.js';
 import { historyArchiveRoutes } from './routes/history/archive.js';
 import { historyContinueRoutes } from './routes/history/continue.js';
 import type { HistoryArchive } from '../history/archive/service.js';
+import type { HistoryContinues } from '../history/continue/service.js';
 import type { HistoryIndexService } from '../history/index/service.js';
 import type { HistorySearch } from '../history/search-service.js';
 import { historySearchRoutes } from './routes/history/search.js';
@@ -121,6 +122,8 @@ export interface AppDeps {
     historyImports?: HistoryImports;
     /** Reads of the Claude app archive (28.78). */
     historyArchive?: HistoryArchive;
+    /** Continue operations (M16c). */
+    historyContinues?: HistoryContinues;
     /** The search index's demand windows (M8b): deletion ends a profile's window. */
     historyIndex?: HistoryIndexService;
     /** Past-chat search (28.79): deletion ends a profile's searches first. */
@@ -195,6 +198,7 @@ export function buildApp(deps: AppDeps): Hono {
           profilesDir: api.paths.profilesDir,
           removals: api.removals,
           ...(historyImports ? { historyImports } : {}),
+          ...(api.historyContinues ? { historyContinues: api.historyContinues } : {}),
           ...(api.historyArchive ? { historyArchive: api.historyArchive } : {}),
           ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
           ...(api.historySearch ? { historySearch: api.historySearch } : {}),

@@ -1,13 +1,14 @@
 /**
  * The history side of a profile's deletion (memory and history M5, 28.77):
  * the counts the guard names, and the ending of the profile's archive reads
- * (M6), import and history worker before its folder is removed. One composition, used by the
+ * (M6), continue (M16c), import and history worker before its folder is removed. One composition, used by the
  * daemon's app and by the deletion tests, so both run the same order.
  */
 import type { ProfileHistoryCounts } from '@puddle/shared';
 import type { RemovalStore } from '../db/stores/removals.js';
 import { profileHistoryCounts, type HistoryCountLimits } from './counts.js';
 import type { HistoryArchive } from './archive/service.js';
+import type { HistoryContinues } from './continue/service.js';
 import type { HistoryImports } from './import/coordinator.js';
 import type { HistoryIndexService } from './index/service.js';
 import type { HistorySearch } from './search-service.js';
@@ -16,15 +17,16 @@ import type { HistorySkillInstaller } from '../agents/accounts/history-skill-ins
 
 export interface ProfileDeletionHistory {
   /**
-   * Refuses new uploads of the profile at once, until released. Taken before
-   * the counts, so no import starts between the count and `end` (X3).
+   * Refuses new uploads and continues of the profile at once, until
+   * released. Taken before the counts, so no import or continue starts
+   * between the count and `end` (X3, V9).
    */
   hold(profile: string): () => void;
   /** The counts, with `importing` when an import is staged, uploading or running (X3). */
   counts(profile: string): Promise<ProfileHistoryCounts>;
   /**
    * Ends the profile's search grants (M12a), then its history skill runs
-   * (M14a), then archive reads, then
+   * (M14a), then its continue (M16c), then archive reads, then
    * searches (M9a), then the index's window, then the import, then the
    * worker. Resolves with the release of the refusal of new grants, reads,
    * demands and uploads.
@@ -37,6 +39,12 @@ export function profileDeletionHistory(options: {
   removals: Pick<RemovalStore, 'countConversations'>;
   /** Absent when imports are not wired: there is then nothing to end. */
   historyImports?: Pick<HistoryImports, 'endProfile' | 'holdUploads' | 'busy'>;
+  /**
+   * Absent when continues are not wired (M16c). A profile's end cancels its
+   * continue (V9): ended before the archive reads, so the build stops before
+   * the worker drains. It adds no count.
+   */
+  historyContinues?: Pick<HistoryContinues, 'hold' | 'endProfile'>;
   /** Absent when archive reads are not wired. */
   historyArchive?: Pick<HistoryArchive, 'end'>;
   /** Absent when the search index is not wired (M8b). */
@@ -58,7 +66,14 @@ export function profileDeletionHistory(options: {
   limits?: HistoryCountLimits;
 }): ProfileDeletionHistory {
   return {
-    hold: (profile) => options.historyImports?.holdUploads(profile) ?? (() => {}),
+    hold: (profile) => {
+      const uploads = options.historyImports?.holdUploads(profile) ?? (() => {});
+      const continues = options.historyContinues?.hold(profile) ?? (() => {});
+      return () => {
+        continues();
+        uploads();
+      };
+    },
     counts: async (profile) => {
       const counts = await profileHistoryCounts({
         profilesDir: options.profilesDir,
@@ -75,12 +90,17 @@ export function profileDeletionHistory(options: {
         ? await options.historyGrants.endProfile(profile)
         : () => {};
       let skill = () => {};
+      let continues = () => {};
       let archive = () => {};
       let search = () => {};
       let index = () => {};
       try {
         // The skill copies next: no run is left, and none starts, in the profile's accounts.
         if (options.historySkill) skill = await options.historySkill.endProfile(profile);
+        // The continue next: its build stops and its folder goes before the
+        // reads end and the import's end drains the worker.
+        if (options.historyContinues)
+          continues = await options.historyContinues.endProfile(profile);
         // Reads next: a rebuild they start needs the worker the import ending then drains.
         if (options.historyArchive) archive = await options.historyArchive.end(profile);
         // Searches before the index's window: none is left to open the index
@@ -100,6 +120,7 @@ export function profileDeletionHistory(options: {
           index();
           search();
           archive();
+          continues();
           skill();
           grants();
         };
@@ -107,6 +128,7 @@ export function profileDeletionHistory(options: {
         index();
         search();
         archive();
+        continues();
         skill();
         grants();
         throw error;

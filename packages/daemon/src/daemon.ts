@@ -102,6 +102,8 @@ import { HostAdmission } from './host/lifecycle/admission.js';
 import { HistoryWorkers } from './history/worker/pool.js';
 import { HistoryArchive } from './history/archive/service.js';
 import { continuedProjectsOf } from './history/archive/continued-projects.js';
+import { HistoryContinues } from './history/continue/service.js';
+import { continueSeedSource } from './history/continue-seed-source.js';
 import { HistoryImports } from './history/import/coordinator.js';
 import { HistoryIndexService } from './history/index/service.js';
 import { HistoryResolver } from './history/resolve.js';
@@ -871,6 +873,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Claude app export imports (28.77). Nothing starts here: the worker thread,
     // its timer and the history folders appear only when an import starts.
     const historyWorkers = new HistoryWorkers();
+    // Built after the archive below; an upload reads it only when it runs.
+    let historyContinues: HistoryContinues | undefined = undefined;
     const historyImports = new HistoryImports({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
@@ -879,6 +883,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         (await storage.inspectPaths([target]))[0]?.available_bytes ?? null,
       floorBytes: CRITICAL_BYTES,
       emit: (event) => gateway.historyEvent(event),
+      // A continue and an import of one profile never run together (M16c).
+      continueRunning: (profile) => historyContinues?.running(profile) ?? false,
     });
     failedStartup.push(() => historyImports.close());
     // Archive reads (28.78): pages run here, the list and offsets rebuilds in the same worker.
@@ -891,6 +897,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       // The list shows only continued records whose chat project still exists (M16c).
       continuedProjects: continuedProjectsOf(projects),
     });
+    // Continue operations (M16c). Nothing starts here: no route reaches them
+    // until M16d, and a continue's work runs only once one is started.
+    historyContinues = new HistoryContinues({
+      profilesDir: paths.profilesDir,
+      workers: historyWorkers,
+      imports: historyImports,
+      archive: historyArchive,
+      chatProjects: { paths, profiles, projects, repos, accounts, adapters, catalogue },
+      seedFor: continueSeedSource({ accounts, adapters }),
+      launch: service,
+      sessionRows: sessions,
+      storage,
+    });
+    const continues = historyContinues;
+    failedStartup.push(() => continues.close());
     // The search index (M8b). Nothing starts here either: a demand opens a
     // window, and its work, thread and timer end two minutes after the last.
     // The index's source rules and catalogue, shared with link resolves and conversation pages (M9b).
@@ -971,6 +992,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         historySkill,
         historyImports,
         historyArchive,
+        historyContinues: continues,
         historyIndex,
         historySearch,
         storage,
@@ -1270,6 +1292,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const releaseChecks = new HostReleaseChecks({ home: paths.home, changed: announceHostUpdates });
     failedStartup.push(() => releaseChecks.close());
     const pauseParticipants = {
+      historyContinues: continues,
       history: historyImports,
       historySearch,
       historyIndex,
@@ -1419,6 +1442,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         // slices are cancelled before the imports' close drains the threads.
         // Searches close beside them: those not started answer at once, and
         // the running ones are cancelled at their next check.
+        // A continue closes first: its build is cancelled and its folder
+        // removed within 8 s, and one inside its session start ends once the
+        // launcher has closed (M16c).
+        const continuesClosed = continues.close().catch(() => undefined);
         const searchClosed = historySearch.close().catch(() => undefined);
         const indexClosed = historyIndex.close().catch(() => undefined);
         const historyClosed = historyImports.close().catch(() => undefined);
@@ -1480,6 +1507,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.
           // An upload holds admission, so history has ended before it drains.
+          await continuesClosed;
           await historyClosed;
           await searchClosed;
           await indexClosed;

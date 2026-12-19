@@ -26,6 +26,13 @@ import { deleteProfileResponseSchema, historyImportSchema } from '@puddle/shared
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { KeyedMutex } from '../../src/git/mutex.js';
 import { profileDeletionHistory } from '../../src/history/deletion.js';
+import {
+  HistoryContinues,
+  type HistoryContinueState,
+  type HistoryContinuesOptions,
+} from '../../src/history/continue/service.js';
+import { historyApiError } from '../../src/http/routes/history/errors.js';
+import { FAKE_CONTINUE_SEED } from '../helpers/fake-continue-seed.js';
 import { HistoryImports, type HistoryEvent } from '../../src/history/import/coordinator.js';
 import type { ImportInput } from '../../src/history/import/run.js';
 import { historyPaths } from '../../src/history/paths.js';
@@ -738,4 +745,176 @@ describe('ending the history skill copies (M14a)', () => {
       expect(order.slice(-2)).toEqual(['release:skill', 'release:grants']);
     },
   );
+});
+
+describe("a profile's end and its continue (M16c, V9)", () => {
+  const UUID = '0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8';
+
+  function world(options: { holdBuild?: Promise<void>; onRegister?: () => void } = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'puddle-delete-continue-'));
+    scratch.push(home);
+    const root = join(home, 'chats');
+    fx.stores.profiles.patchSettings(fx.ids.profile, { chatProjectsRoot: root });
+    const order: string[] = [];
+    const runs: string[] = [];
+    const creates: unknown[] = [];
+    let resolveEnd!: (state: HistoryContinueState) => void;
+    const ended = new Promise<HistoryContinueState>((resolve) => (resolveEnd = resolve));
+    const continues = new HistoryContinues({
+      profilesDir: fx.paths.profilesDir,
+      workers: {
+        run: async (
+          _profile: string,
+          contract: { name: string },
+          input: { folder?: string },
+          run: { signal?: AbortSignal } = {},
+        ) => {
+          runs.push(contract.name);
+          if (contract.name !== 'continue-build') return { outcome: 'added' };
+          mkdirSync(join(input.folder!, 'history'), { recursive: true });
+          writeFileSync(join(input.folder!, 'history', 'source.json'), '{}\n');
+          if (options.holdBuild)
+            await Promise.race([
+              options.holdBuild,
+              new Promise((_, reject) =>
+                run.signal?.addEventListener('abort', () => reject(new Error('cancelled')), {
+                  once: true,
+                }),
+              ),
+            ]);
+          return {
+            messages: 1,
+            parts: 1,
+            outline_files: 1,
+            tokens: 5,
+            artifacts: { to_pull: 0, recovered: 0, held: 0, too_large: 0, missing: 0 },
+            transcript_bytes: 10,
+          };
+        },
+        drainProfile: async () => void order.push('end:worker'),
+      } as unknown as HistoryContinuesOptions['workers'],
+      imports: { busy: () => false },
+      archive: {
+        continueFacts: async () => ({
+          size: 10,
+          source_digest: `sha256:${'c'.repeat(64)}`,
+          identity: '1:1:10',
+        }),
+        importRecord: async () => ({
+          state: 'known',
+          account_id: null,
+          account_label: null,
+          continued: [],
+          continued_total: 0,
+        }),
+        artifactBytes: async () => ({ state: 'known', bytes: 0 }),
+      },
+      chatProjects: {
+        ...fx.stores,
+        paths: fx.paths,
+        adapters: fx.adapters,
+        catalogue: {
+          reconcileWatchers: () => undefined,
+          refreshProject: () => options.onRegister?.(),
+        },
+        homeDir: () => home,
+      },
+      seedFor: () => ({ ...FAKE_CONTINUE_SEED }),
+      launch: {
+        preflightLaunch: async () => ({ ok: true }),
+        create: async (input: unknown) => {
+          creates.push(input);
+          return { id: 'session-1' };
+        },
+      } as unknown as HistoryContinuesOptions['launch'],
+      sessionRows: { list: () => [] },
+      storage: { assertRoomFor: async () => undefined },
+      onChange: (state) => {
+        if (state.state !== 'running') resolveEnd(state);
+      },
+    });
+    const history = profileDeletionHistory({
+      profilesDir: fx.paths.profilesDir,
+      removals: fx.stores.removals,
+      historyContinues: {
+        hold: (profile) => continues.hold(profile),
+        endProfile: async (profile) => {
+          order.push('end:continue');
+          const release = await continues.endProfile(profile);
+          order.push('continue-ended');
+          return release;
+        },
+      },
+      historyArchive: {
+        end: async () => {
+          order.push('end:archive');
+          return () => {};
+        },
+      },
+    });
+    const start = (name = 'Continued') =>
+      continues.start({ profile: fx.ids.profile, uuid: UUID, name, accountId: fx.ids.account });
+    return {
+      continues,
+      history,
+      order,
+      runs,
+      creates,
+      ended,
+      start,
+      target: join(root, 'continued'),
+    };
+  }
+
+  it('refuses a start while held, and ends a held build before the archive', async () => {
+    let releaseBuild!: () => void;
+    const { history, order, runs, ended, start, target } = world({
+      holdBuild: new Promise<void>((resolve) => (releaseBuild = resolve)),
+    });
+    const release = history.hold(fx.ids.profile);
+    const refused = historyApiError(await start('Other').catch((error: unknown) => error));
+    expect(refused).toMatchObject({ status: 503, code: 'host_maintenance' });
+    release();
+
+    await start();
+    await vi.waitFor(() => expect(runs).toEqual(['continue-build']));
+    const releaseAll = await history.end(fx.ids.profile);
+    const state = await ended;
+    expect(order).toEqual(['end:continue', 'end:worker', 'continue-ended', 'end:archive']);
+    expect(state).toMatchObject({
+      state: 'failed',
+      error: { code: 'host_maintenance', status: 503 },
+      project_id: null,
+    });
+    expect(existsSync(target)).toBe(false);
+    expect(runs).toEqual(['continue-build']);
+    releaseAll();
+    releaseBuild();
+  });
+
+  it('lets a committed continue end done with no record and no session start', async () => {
+    let ending: Promise<() => void> | null = null;
+    const box: { history?: ReturnType<typeof profileDeletionHistory> } = {};
+    const { history, runs, creates, ended, start, target } = world({
+      // Called inside register, after its transaction: the operation is
+      // committed when the profile's end begins.
+      onRegister: () => {
+        ending = box.history!.end(fx.ids.profile);
+      },
+    });
+    box.history = history;
+    await start();
+    const state = await ended;
+    const release = await ending!;
+    expect(state).toMatchObject({
+      state: 'done',
+      session_id: null,
+      launch: { state: 'not_started', code: 'host_maintenance', status: 503 },
+    });
+    expect(state.project_id).not.toBeNull();
+    expect(runs).toEqual(['continue-build']);
+    expect(creates).toHaveLength(0);
+    expect(existsSync(join(target, 'history', 'source.json'))).toBe(true);
+    release();
+  });
 });
