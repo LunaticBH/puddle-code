@@ -1,7 +1,12 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FolderTrustCarry, FolderTrustHooks, FolderTrustRead } from '../adapter.js';
-import { readJsonFile, updateJsonFile, type JsonObject } from '../accounts/json-file.js';
+import {
+  JsonFileError,
+  readJsonFile,
+  updateJsonFile,
+  type JsonObject,
+} from '../accounts/json-file.js';
 import { CLAUDE_JSON_MAX_BYTES } from './shared-mcp.js';
 
 /**
@@ -101,15 +106,32 @@ function normalise(path: string, platform: NodeJS.Platform): string {
   return windows ? out.toLowerCase() : out;
 }
 
-/** The parsed file, or null when it is absent, too large, a link or not a JSON object. */
-function readState(configDir: string, maxBytes: number): JsonObject | null {
+/**
+ * The parsed file, 'too_large' when it is over `maxBytes` (checked on the
+ * open file before reading), or null when it is absent, a link or not a JSON
+ * object.
+ */
+function readStateWithin(configDir: string, maxBytes: number): JsonObject | 'too_large' | null {
   const file = join(configDir, '.claude.json');
   try {
     lstatSync(file);
     return readJsonFile(file, { maxBytes });
-  } catch {
+  } catch (error) {
+    if (error instanceof JsonFileError && error.code === 'too_large') return 'too_large';
     return null;
   }
+}
+
+/** The parsed file, or null when it is absent, too large, a link or not a JSON object. */
+function readState(configDir: string, maxBytes: number): JsonObject | null {
+  const state = readStateWithin(configDir, maxBytes);
+  return state === 'too_large' ? null : state;
+}
+
+function trustIn(state: JsonObject, folder: string, platform: NodeJS.Platform): FolderTrustRead {
+  const found = answers(state, folder, platform);
+  if (found === null) return 'unreadable';
+  return found.some((answer) => answer.accepted) ? 'accepted' : 'not_accepted';
 }
 
 export function readClaudeFolderTrust(
@@ -119,10 +141,24 @@ export function readClaudeFolderTrust(
   maxBytes: number = CLAUDE_JSON_MAX_BYTES,
 ): FolderTrustRead {
   const state = readState(configDir, maxBytes);
+  return state === null ? 'unreadable' : trustIn(state, folder, platform);
+}
+
+/**
+ * `readClaudeFolderTrust` with its own cap (memory and history M16a): a file
+ * over `maxBytes` answers 'too_large' and is not read. Every other failure is
+ * 'unreadable', as there.
+ */
+export function readClaudeFolderTrustWithin(
+  configDir: string,
+  folder: string,
+  maxBytes: number,
+  platform: NodeJS.Platform = process.platform,
+): FolderTrustRead | 'too_large' {
+  const state = readStateWithin(configDir, maxBytes);
   if (state === null) return 'unreadable';
-  const found = answers(state, folder, platform);
-  if (found === null) return 'unreadable';
-  return found.some((answer) => answer.accepted) ? 'accepted' : 'not_accepted';
+  if (state === 'too_large') return 'too_large';
+  return trustIn(state, folder, platform);
 }
 
 export function carryClaudeFolderTrust(
@@ -198,6 +234,8 @@ function defineData(target: JsonObject, key: string, value: unknown): void {
 
 export const claudeFolderTrust: FolderTrustHooks = {
   read: (account, folder) => readClaudeFolderTrust(account.config_dir, folder),
+  readWithin: (account, folder, maxBytes) =>
+    readClaudeFolderTrustWithin(account.config_dir, folder, maxBytes),
   carry: (source, target, folder) =>
     carryClaudeFolderTrust(source.config_dir, target.config_dir, folder),
 };

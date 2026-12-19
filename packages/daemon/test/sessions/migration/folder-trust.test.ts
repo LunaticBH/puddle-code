@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account, Session, SessionStatus } from '@puddle/shared';
@@ -8,6 +8,8 @@ import { withAccountProbe } from '../../../src/agents/accounts/probes.js';
 import {
   carryFolderTrust,
   folderTrustOutlook,
+  OWN_FOLDER_TRUST_MAX_BYTES,
+  ownFolderTrust,
   type FolderTrustDeps,
 } from '../../../src/sessions/migration/folder-trust.js';
 import { temporaryDirs } from '../../../../shared/test/helpers/temporary-dirs.js';
@@ -232,5 +234,103 @@ describe('carryFolderTrust', () => {
       projects: { [key]: { hasTrustDialogAccepted: true } },
     });
     expect(folderTrustOutlook(f.deps, claudeCode, f.source, f.target, folder)).toBe('trusted');
+  });
+});
+
+describe('ownFolderTrust (memory and history M16a)', () => {
+  function withWithin(answer: ReturnType<NonNullable<FolderTrustHooks['readWithin']>>) {
+    const readWithin = vi.fn<NonNullable<FolderTrustHooks['readWithin']>>(() => answer);
+    return { f: fixture({ readWithin }), readWithin };
+  }
+
+  it('reads 4 MiB at most', () => {
+    expect(OWN_FOLDER_TRUST_MAX_BYTES).toBe(4 * 1024 * 1024);
+  });
+
+  it('maps each answer of the capped read, through one call and no other hook', () => {
+    const cases = [
+      ['accepted', { state: 'trusted' }],
+      ['not_accepted', { state: 'asks' }],
+      ['too_large', { state: 'unknown', reason: 'too_large' }],
+      ['unreadable', { state: 'unknown', reason: 'unreadable' }],
+    ] as const;
+    for (const [answer, outlook] of cases) {
+      const { f, readWithin } = withWithin(answer);
+      expect(ownFolderTrust(f.deps, f.adapter, f.target, FOLDER), answer).toEqual(outlook);
+      expect(readWithin).toHaveBeenCalledTimes(1);
+      expect(readWithin).toHaveBeenCalledWith(f.target, FOLDER, 4 * 1024 * 1024);
+      expect(f.read).not.toHaveBeenCalled();
+      expect(f.carry).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers unknown unreadable when the capped read throws', () => {
+    const readWithin = vi.fn<NonNullable<FolderTrustHooks['readWithin']>>(() => {
+      throw new Error('boom');
+    });
+    const f = fixture({ readWithin });
+    expect(ownFolderTrust(f.deps, f.adapter, f.target, FOLDER)).toEqual({
+      state: 'unknown',
+      reason: 'unreadable',
+    });
+  });
+
+  it('answers unknown no_hooks without hooks or without the capped read', () => {
+    const f = fixture();
+    const none = { ...claudeCode, folderTrust: undefined } as AgentAdapter;
+    expect(ownFolderTrust(f.deps, none, f.target, FOLDER)).toEqual({
+      state: 'unknown',
+      reason: 'no_hooks',
+    });
+    expect(ownFolderTrust(f.deps, f.adapter, f.target, FOLDER)).toEqual({
+      state: 'unknown',
+      reason: 'no_hooks',
+    });
+    expect(f.read).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing of a config folder outside the profiles tree', () => {
+    const { f, readWithin } = withWithin('accepted');
+    const outside = account(3, join(f.root, 'outside'));
+    mkdirSync(outside.config_dir, { mode: 0o700 });
+    expect(ownFolderTrust(f.deps, f.adapter, outside, FOLDER)).toEqual({
+      state: 'unknown',
+      reason: 'not_owned',
+    });
+    expect(readWithin).not.toHaveBeenCalled();
+  });
+
+  it('answers the same while the account has a live session', () => {
+    const { f } = withWithin('not_accepted');
+    f.live.push({ account_id: f.target.id });
+    f.rows.push({ id: 's1', account_id: f.target.id, status: 'running' });
+    expect(ownFolderTrust(f.deps, f.adapter, f.target, FOLDER)).toEqual({ state: 'asks' });
+  });
+
+  it('reads the real Claude record of the root for a folder not made yet, and writes nothing', () => {
+    const f = fixture();
+    const root = join(f.root, 'chats');
+    const file = join(f.target.config_dir, '.claude.json');
+    writeFileSync(file, JSON.stringify({ projects: { [root]: { hasTrustDialogAccepted: true } } }));
+    const before = { bytes: readFileSync(file), mtime: statSync(file).mtimeMs };
+    expect(ownFolderTrust(f.deps, claudeCode, f.target, join(root, 'not-made-yet'))).toEqual({
+      state: 'trusted',
+    });
+    expect(readFileSync(file).equals(before.bytes)).toBe(true);
+    expect(statSync(file).mtimeMs).toBe(before.mtime);
+
+    // Past 4 MiB and under the 16 MiB the launch's own read allows.
+    writeFileSync(
+      file,
+      JSON.stringify({
+        projects: { [root]: { hasTrustDialogAccepted: true } },
+        pad: 'x'.repeat(5 * 1024 * 1024),
+      }),
+    );
+    expect(ownFolderTrust(f.deps, claudeCode, f.target, join(root, 'not-made-yet'))).toEqual({
+      state: 'unknown',
+      reason: 'too_large',
+    });
+    expect(folderTrustOutlook(f.deps, claudeCode, f.source, f.target, root)).toBe('trusted');
   });
 });

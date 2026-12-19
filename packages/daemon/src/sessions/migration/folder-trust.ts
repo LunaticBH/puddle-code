@@ -90,6 +90,46 @@ export function carryFolderTrust(
   }
 }
 
+/** The capped read of `ownFolderTrust`: the parse stays near 20 to 30 ms on Windows. */
+export const OWN_FOLDER_TRUST_MAX_BYTES = 4 * 1024 * 1024;
+
+export type OwnFolderTrustUnknown = 'no_hooks' | 'not_owned' | 'unreadable' | 'too_large';
+export type OwnFolderTrust =
+  { state: 'trusted' } | { state: 'asks' } | { state: 'unknown'; reason: OwnFolderTrustUnknown };
+
+/**
+ * One account's own outlook for `folder` (memory and history M16a, contract
+ * C11 and V3): `trusted` when its record accepts the folder or a folder above
+ * it, `asks` when it does not, `unknown` with a reason when Puddle could not
+ * check. It reads only this account, through the adapter's capped read, after
+ * the ownership check, and never carries, writes or logs. Whether the account
+ * is busy does not matter, since nothing is written. The folder need not exist.
+ */
+export function ownFolderTrust(
+  deps: Pick<FolderTrustDeps, 'paths'>,
+  adapter: AgentAdapter,
+  account: Account,
+  folder: string,
+): OwnFolderTrust {
+  const readWithin = adapter.folderTrust?.readWithin;
+  if (!readWithin) return { state: 'unknown', reason: 'no_hooks' };
+  try {
+    assertPuddleOwnedConfigDir(deps.paths, account.config_dir);
+  } catch {
+    return { state: 'unknown', reason: 'not_owned' };
+  }
+  let held;
+  try {
+    held = readWithin.call(adapter.folderTrust, account, folder, OWN_FOLDER_TRUST_MAX_BYTES);
+  } catch {
+    return { state: 'unknown', reason: 'unreadable' };
+  }
+  if (held === 'accepted') return { state: 'trusted' };
+  if (held === 'not_accepted') return { state: 'asks' };
+  if (held === 'too_large') return { state: 'unknown', reason: 'too_large' };
+  return { state: 'unknown', reason: 'unreadable' };
+}
+
 function owned(deps: FolderTrustDeps, source: Account, target: Account): void {
   assertPuddleOwnedConfigDir(deps.paths, source.config_dir);
   assertPuddleOwnedConfigDir(deps.paths, target.config_dir);

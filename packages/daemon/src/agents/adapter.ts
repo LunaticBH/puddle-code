@@ -130,6 +130,16 @@ export interface FolderTrustHooks {
   /** A bounded read of the one recorded answer for `folder`. Writes nothing. */
   read(account: Pick<Account, 'config_dir'>, folder: string): FolderTrustRead;
   /**
+   * `read` with a size cap (memory and history M16a): a record over `maxBytes`
+   * is 'too_large' and is not read. Writes nothing. Absent → the core cannot
+   * read this agent's answer within a cap and says it could not check.
+   */
+  readWithin?(
+    account: Pick<Account, 'config_dir'>,
+    folder: string,
+    maxBytes: number,
+  ): FolderTrustRead | 'too_large';
+  /**
    * Records the source's nearest acceptance covering `folder` in the target,
    * under the source's own key, changing nothing else. Never creates the target's file
    * and writes nothing unless the source accepted and the target is readable.

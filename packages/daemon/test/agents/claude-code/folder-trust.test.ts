@@ -15,6 +15,7 @@ import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import {
   carryClaudeFolderTrust,
   readClaudeFolderTrust,
+  readClaudeFolderTrustWithin,
 } from '../../../src/agents/claude-code/folder-trust.js';
 
 /**
@@ -182,6 +183,44 @@ describe('reading folder trust', () => {
     expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('unreadable');
     write(f.source, accepted());
     expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux', 16)).toBe('unreadable');
+  });
+});
+
+describe('reading folder trust within a size cap (memory and history M16a)', () => {
+  it('answers too_large for a file one byte over the cap, without reading it', () => {
+    const f = fixture();
+    // Not JSON at all: a read would answer unreadable, so too_large proves it was not read.
+    const file = write(f.source, 'x'.repeat(65));
+    expect(statSync(file).size).toBe(65);
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, 64, 'linux')).toBe('too_large');
+    expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux', 64)).toBe('unreadable');
+  });
+
+  it('reads a file at the cap, and answers unreadable for a missing file or another shape', () => {
+    const f = fixture();
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, 1024, 'linux')).toBe('unreadable');
+    const file = write(f.source, accepted());
+    const size = statSync(file).size;
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, size, 'linux')).toBe('accepted');
+    write(f.source, { projects: [] });
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, 1024, 'linux')).toBe('unreadable');
+    write(f.source, '[1, 2]');
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, 1024, 'linux')).toBe('unreadable');
+    write(f.source, { hasCompletedOnboarding: true });
+    expect(readClaudeFolderTrustWithin(f.source, POSIX_FOLDER, 1024, 'linux')).toBe('not_accepted');
+  });
+
+  it('is the Claude adapter hook readWithin', () => {
+    const f = fixture();
+    const folder = process.platform === 'win32' ? WINDOWS_FOLDER : POSIX_FOLDER;
+    const key = process.platform === 'win32' ? WINDOWS_KEY : POSIX_FOLDER;
+    write(f.source, accepted(key));
+    expect(claudeCode.folderTrust!.readWithin!({ config_dir: f.source }, folder, 1 << 20)).toBe(
+      'accepted',
+    );
+    expect(claudeCode.folderTrust!.readWithin!({ config_dir: f.source }, folder, 8)).toBe(
+      'too_large',
+    );
   });
 });
 
