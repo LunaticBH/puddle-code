@@ -124,6 +124,7 @@ packages/daemon/test/history/archive/format.test.ts
 packages/daemon/test/history/archive/header-stream.test.ts
 packages/daemon/test/history/archive/list.test.ts
 packages/daemon/test/history/archive/long-titles.test.ts
+packages/daemon/test/history/archive/manifest-entry.test.ts
 packages/daemon/test/history/archive/offsets-ends.test.ts
 packages/daemon/test/history/archive/prose-reads.test.ts
 packages/daemon/test/history/archive/reader.test.ts
