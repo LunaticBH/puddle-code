@@ -95,6 +95,12 @@ export interface HistoryArchiveOptions {
   archiveFs?: Pick<ArchiveFs, 'lstat' | 'open'>;
   /** Monotonic milliseconds for the continue reads' deadlines, `performance.now` by default. */
   elapsed?: () => number;
+  /**
+   * The ids of the profile's chat projects that still exist (memory and
+   * history M16c). When set, the list keeps only `continued` records naming
+   * one of them. Called once per list.
+   */
+  continuedProjects?: (profile: string) => ReadonlySet<string>;
 }
 
 /** A cached manifest lookup: its file's signature, and its record with at most 51 continued. */
@@ -277,7 +283,19 @@ export class HistoryArchive {
       });
       const parsed = historyArchiveListResponseSchema.safeParse(reply);
       if (!parsed.success) throw new HistoryError('history_worker_bad_message');
-      return parsed.data;
+      const kept = this.options.continuedProjects;
+      if (!kept) return parsed.data;
+      // A record is a cache (M16c, contract V19): only records whose project
+      // is still a chat project of this profile are shown. A cut list stays
+      // cut, so a filtered list never claims to be whole.
+      const projects = kept(profile);
+      return {
+        ...parsed.data,
+        chats: parsed.data.chats.map((chat) => ({
+          ...chat,
+          continued: chat.continued.filter((record) => projects.has(record.project_id)),
+        })),
+      };
     });
   }
 

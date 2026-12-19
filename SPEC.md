@@ -3281,7 +3281,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.78, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
                                              # case-insensitive plain substring of the title, matched here. Each chat lists at most 50 continued
-                                             # projects, `continued_cut` saying when there were more. The worker keeps the parsed manifest
+                                             # projects, `continued_cut` saying when there were more. The daemon then keeps
+                                             # only those that are still chat projects of the profile (M16c): a record is a
+                                             # cache, and a cut list stays cut. The worker keeps the parsed manifest
                                              # until the manifest or the conversations folder changes, or another task starts, or it ends. A missing
                                              # manifest is rebuilt and a corrupt one kept beside. A readable one is reconciled with the chat files:
                                              # a file it lacks is adopted, an entry whose file is gone dropped, and the chats `manifest.pending` names

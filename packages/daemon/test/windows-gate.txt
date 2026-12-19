@@ -123,6 +123,7 @@ packages/daemon/test/history/archive/fences.test.ts
 packages/daemon/test/history/archive/forgery.test.ts
 packages/daemon/test/history/archive/format.test.ts
 packages/daemon/test/history/archive/header-stream.test.ts
+packages/daemon/test/history/archive/list-continued.test.ts
 packages/daemon/test/history/archive/list.test.ts
 packages/daemon/test/history/archive/long-titles.test.ts
 packages/daemon/test/history/archive/manifest-entry.test.ts

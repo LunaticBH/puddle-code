@@ -101,6 +101,7 @@ import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
 import { HistoryWorkers } from './history/worker/pool.js';
 import { HistoryArchive } from './history/archive/service.js';
+import { continuedProjectsOf } from './history/archive/continued-projects.js';
 import { HistoryImports } from './history/import/coordinator.js';
 import { HistoryIndexService } from './history/index/service.js';
 import { HistoryResolver } from './history/resolve.js';
@@ -887,6 +888,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       removeStale: (profile) => historyImports.service.removeStale(profile),
       // The continue preflight never opens the manifest while an import runs (M16b).
       importBusy: (profile) => historyImports.busy(profile),
+      // The list shows only continued records whose chat project still exists (M16c).
+      continuedProjects: continuedProjectsOf(projects),
     });
     // The search index (M8b). Nothing starts here either: a demand opens a
     // window, and its work, thread and timer end two minutes after the last.
