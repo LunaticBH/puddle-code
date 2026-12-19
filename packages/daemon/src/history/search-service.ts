@@ -370,9 +370,16 @@ export class HistorySearch {
     if (this.paused || this.closed) return Promise.reject(busy());
     // A window, never a repass (S9): an agent's search never makes the index read again.
     if (!this.options.index.demand(profile, { repass: false })) return Promise.reject(busy());
+    // Read before the slot is taken: a failed read must never keep one, or the
+    // profile's lane stays full until the daemon restarts.
+    let own: number | null;
+    try {
+      own = this.options.agentConversation?.(runtime) ?? null;
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : busy());
+    }
     const slot = this.agentSlots.take(profile);
     if (!slot) return Promise.reject(busy());
-    const own = this.options.agentConversation?.(runtime) ?? null;
     const input: SearchInput = {
       profilesDir: this.options.profilesDir,
       profile,

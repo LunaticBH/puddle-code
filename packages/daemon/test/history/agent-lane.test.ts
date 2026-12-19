@@ -54,7 +54,7 @@ const conversation: AgentConversation = {
   missing: false,
 };
 
-function setup(over: { own?: number | null } = {}) {
+function setup(over: { own?: number | null | (() => number | null) } = {}) {
   const calls: Call[] = [];
   const demands: { now: boolean; repass: boolean }[] = [];
   const time = manualClock();
@@ -151,7 +151,8 @@ function setup(over: { own?: number | null } = {}) {
         },
       },
     },
-    agentConversation: () => (over.own === undefined ? 7 : over.own),
+    agentConversation: () =>
+      typeof over.own === 'function' ? over.own() : over.own === undefined ? 7 : over.own,
     clock: time,
     waitMs: 2_000,
     now: () => 1_000_000,
@@ -318,6 +319,28 @@ describe('the agent lane (M12b)', () => {
     none.calls[0]!.start();
     none.calls[0]!.finish();
     await other;
+  });
+
+  it('keeps no lane slot when reading its own conversation throws', async () => {
+    let broken = true;
+    const { search, calls } = setup({
+      own: () => {
+        if (broken) throw new Error('database is locked');
+        return 7;
+      },
+    });
+    // More failed reads than the lane holds: each must give its slot back.
+    for (let i = 0; i <= AGENT_LANE.running + AGENT_LANE.waiting; i += 1)
+      expect(await code(agent(search))).toBe('Error: database is locked');
+    expect(search.inspectAgents().slots).toBe(0);
+    expect(calls).toHaveLength(0);
+    broken = false;
+    const answer = agent(search);
+    await flush();
+    expect(calls).toHaveLength(1);
+    calls[0]!.start();
+    calls[0]!.finish();
+    expect((await answer).v).toBe(1);
   });
 
   it('answers gate waiters busy on pause and drains a context mid-page in its deadline', async () => {
