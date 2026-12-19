@@ -1880,6 +1880,42 @@ Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 566, cli
 
 Not tested in these fixes: a removal walk on real hardware with a file held by another programme, and a real deletion of a profile with an import, index slice or search running while continues are wired. The deletion order was checked with stubs only.
 
+### M16d (2026-12-19)
+
+M16d puts the continue operation on the wire as application 28.86 (`HISTORY_CONTINUE_FEATURE`), one additive minor. No migration, runtime protocol, dependency or environment variable changed, `puddle.db` is unchanged, and `RELEASE_PROTOCOLS` is untouched. Every route is local and SSH only.
+
+- `shared/src/api/history/continue.ts`: `HISTORY_CONTINUE_FEATURE`, `historyContinueStartRequestSchema`, `historyContinueProgressSchema`, `historyContinueSchema` (strict, with the invariants of brief section 1 in one `superRefine`), `historyContinueListSchema` (`{ running, last }`), `historyContinuedSchema` and `HISTORY_CONTINUE_REFUSALS` (34 codes, frozen, each `{ status }`). `shared/src/ws/messages.ts`: `{ t: 'history-continue', profile_id, id, state, step, progress }`.
+- `daemon/src/history/continue/service.ts`: `HistoryContinueState` is now the shared `HistoryContinue`, the state carries `progress` while building, `list()` parses with the shared schema, and the options gain `emit` and `timers`. `HistoryContinueEvent` is exported. Events go through `CoalescedEvents`: the first state at once, then at most one per 250 ms while running, the final state at once.
+- `daemon/src/http/routes/history/continue.ts`: POST `.../archive/:uuid/continue` (4 KiB body limit, 413 `request_too_large` as JSON, 202), GET `.../history/continues`, DELETE `.../history/continues/:continue` (204, 400 `invalid_continue`), and `historyContinuedRoutes` for GET `/api/projects/:id/continued`, mounted in `http/app.ts`.
+- `daemon/src/history/continue-preflight.ts`: `running` is `deps.historyContinues?.running(profile) ?? false`, read after the awaits.
+- `daemon/src/daemon.ts` wires `emit` to `gateway.historyEvent`. `security/profile-access.ts` and the connector's `permittedEvent` drop `history-continue`.
+
+Failing first, each run on Windows before its code:
+
+- `shared/test/history-continue.test.ts`, the shapes: 8 failed, the schemas undefined. The feature minor and the protocol pin in `api.test.ts`, with `protocol.ts` at its old value: 2 failed (the pin read 85, `supportsApplicationFeature` false).
+- `daemon/test/history/continue/service.test.ts`, the event: 5 failed with no event sent. The refused start sending nothing is a guard and passed.
+- `daemon/test/http/history-continue-routes.test.ts`: 39 failed, `historyContinuedRoutes is not a function`. The case that every refusal row is reached is a guard.
+- `connector/test/history-policy.test.ts`, `permittedEvent` of `history-continue`: failed, the message passed through.
+- `daemon/test/security/history-access.test.ts`, the two new cases: guards, passing before the code, since the middleware denies by default and the event's default is null.
+- `daemon/test/integration/history-continue.test.ts`, written after the routes: with `http/routes/history/continue.ts` from `cee74e78` it failed (`historyContinuedRoutes is not a function`), then passed.
+
+Guards, passing unchanged with every change in place: M15a's `continue/grep.test.ts` and M15b's `agents/continue-neutral.test.ts`.
+
+The walk of brief section 3, every throw reached before the start answers: `agent_mode` (a continue is interactive), `launch_options_unsupported` (no model or effort is sent), `skip_permissions_denied` (no skip is asked), `prompt_too_long` (only the short first message is measured), `parent_missing` (no explicit parent is sent), `history_busy` and `history_archive_newer` (nothing read before the answer throws them) cannot be answered, so they are not in `HISTORY_CONTINUE_REFUSALS`. The last two remain end codes. The preflight cannot answer `history_archive_newer` either: a newer chat file makes its cost `unknown`, so the route's doc and SPEC drop it and the 28.86 PROTOCOL entry says so.
+
+Facts moved since `0860befe`: fact 12's marked line in `continue-preflight.ts` is replaced as built. M16c's names that moved: `HistoryContinueState` is the shared `HistoryContinue` (with `progress`), `HistoryContinueLaunch` is derived from it, and `list()` returns `HistoryContinueList`. The service tests now use UUID session ids, because the strict list refuses anything else. Progress carries `parts`, as the build reports it. Every other fact held.
+
+Gates. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 567, cli 75, connector 12, cli e2e 4) and `pnpm build` pass. `packages/shared/test` whole: 87 files passed and 1 skipped, 752 tests passed and 17 skipped. `test/history` whole, the eleven `test/http/history-*.test.ts`, `chat-projects-routes`, `profile-delete-history` and `test/updates/maintenance`: 76 files, 855 passed, 7 skipped and the 2 known `updates/maintenance/daemon.test.ts` "No review" failures. The integration test: 1 passed. The importers of the changed modules, 31 daemon files: 227 passed and 6 failed, the four known Windows-only files (`host/releases/notes`, `host/shutdown/daemon`, `updates/catalogue/control`, `updates/checkpoints/store`) and the two known maintenance failures. Connector importers, `history-policy` included: 12 files, 69 passed. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. `packages/shared/test` whole: 85 files passed and 3 skipped, 704 tests passed and 65 skipped. The integration test, `test/history` whole, the history route files, `chat-projects-routes`, `profile-delete-history`, `test/updates/maintenance` and `security/history-access`: 69 files, 799 passed and 1 failed, `history/archive/reconcile.test.ts` "when its worker ran out of memory", which passed alone (14 of 14) and touches nothing M16d changed. The other importers: 35 daemon files, 208 passed, and 12 connector files, 69 passed. The integration test joined the Windows gate list.
+
+Not tested in M16d:
+
+- A real `claude`, a real export and a real account folder: the launch was the deterministic fake agent and the archive a synthetic import.
+- Facts H5, H7, H9, H10 and H11: none reads as checked. `launch.state: 'started'` means the session row exists and its launch returned, not that the first message reached Claude.
+- A remote client on a real phone: the denials ran against the middleware, `ProfileAccess.event` and the connector's policy only.
+- A daemon killed mid-build.
+- The web: no view reads these routes yet (M17a).
+- macOS was not run.
+
 ## Not tested
 
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.

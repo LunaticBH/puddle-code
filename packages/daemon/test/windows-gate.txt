@@ -282,6 +282,7 @@ packages/daemon/test/huddle/triggers/schedules.test.ts
 packages/daemon/test/huddle/triggers/sessions/feed.test.ts
 packages/daemon/test/huddle/triggers/sessions/state.test.ts
 packages/daemon/test/huddle/validation/modules.test.ts
+packages/daemon/test/integration/history-continue.test.ts
 packages/daemon/test/logs/log-store.test.ts
 packages/daemon/test/network/ports.test.ts
 packages/daemon/test/network/process-listing.test.ts

@@ -3326,7 +3326,7 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            POST /api/profiles/:id/history/archive/:uuid/continue # 28.86, local/SSH: {name, account_id}, at most 4 KiB (413
                                              # request_too_large). Checks with no write and answers 202 with `historyContinueSchema`, the
                                              # work running after it. Refusals are the keys of `HISTORY_CONTINUE_REFUSALS` with their statuses.
-           GET  /api/profiles/:id/history/continues # 28.86, local/SSH: {current, last}, in memory only.
+           GET  /api/profiles/:id/history/continues # 28.86, local/SSH: {running, last}, in memory only.
            DELETE /api/profiles/:id/history/continues/:continue # 28.86, local/SSH: cancel, 204 (also once ended). 400 invalid_continue,
                                              # 404 not_found, 409 history_continue_committed once the project is registered.
            GET  /api/projects/:id/continued # 28.86, local/SSH: {continued: {uuid, built_at} | null} from the chat project's own

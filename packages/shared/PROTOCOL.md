@@ -117,6 +117,8 @@ built_at } | null }`, read from the chat project's own `history/source.json`. Nu
   continue of the profile runs.
 - The preflight's `running` (28.85) is now filled: true while a continue of the profile is
   reserved or running. No change of type or meaning.
+- The preflight never answers 409 `history_archive_newer`, which the 28.85 entry lists: a
+  newer chat file makes its cost `unknown` instead. No wire change.
 
 Application **28.85** (memory and history M16b) adds the continue preflight. Purely additive.
 Local/SSH only: the profile access middleware refuses the path for a remote lease and the
@@ -129,8 +131,8 @@ connector has no row for it. Schemas are in `api/history/continue.ts`. Feature c
   could not be read is `{ state: 'unknown', reason }`, the reason one of
   `HISTORY_CONTINUE_UNKNOWN`. The query is `historyContinuePreflightQuerySchema`. Refusals:
   400 `invalid_id`, `invalid_chat`, `invalid_query`, `foreign_account`, `unknown_agent_type`,
-  404 `not_found`, 409 `continue_unsupported`, `history_path_unsafe`
-  (corrected by 28.86: `history_archive_newer` is never answered), 503 `history_archive_changed`, `host_maintenance`,
+  404 `not_found`, 409 `continue_unsupported`, `history_archive_newer`,
+  `history_path_unsafe`, 503 `history_archive_changed`, `host_maintenance`,
   `history_unavailable`.
 - The archive page header gains optional nullable `account_id`: the import account's id
   when the manifest records it for this version of the chat.
