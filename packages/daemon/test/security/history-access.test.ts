@@ -56,6 +56,10 @@ function fixture() {
     reached.push(`${c.req.method} ${c.req.path}`);
     return c.json({});
   });
+  app.all('/api/profiles/:id/history-skill', (c) => {
+    reached.push(`${c.req.method} ${c.req.path}`);
+    return c.json({});
+  });
   const request = (method: string, path: string, token: string) =>
     app.request(path, { method, headers: { authorization: `Bearer ${token}` } });
   return { stores, profile, authority, request, reached };
@@ -78,6 +82,20 @@ it('denies every import route in every method to a remote lease of the same prof
   expect((await f.request('POST', paths[0]!, local)).status).toBe(200);
   expect((await f.request('DELETE', paths[1]!, local)).status).toBe(200);
   expect(f.reached).toHaveLength(2);
+});
+
+it('denies the history skill report in every method to a remote lease of the same profile', async () => {
+  // The report (application 28.84, memory and history M14b) is local/SSH only.
+  // It passes before the route exists: every path outside the GET list is refused.
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const path = `/api/profiles/${f.profile.id}/history-skill`;
+  for (const method of METHODS)
+    expect((await f.request(method, path, remote)).status, method).toBe(403);
+  expect(f.reached).toEqual([]);
+  const local = f.authority.create().token;
+  expect((await f.request('GET', path, local)).status).toBe(200);
+  expect(f.reached).toEqual([`GET ${path}`]);
 });
 
 it('denies every archive read route in every method to a remote lease of the same profile', async () => {

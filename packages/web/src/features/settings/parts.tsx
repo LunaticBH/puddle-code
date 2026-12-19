@@ -65,6 +65,7 @@ export function SettingRow({
   htmlFor,
   children,
   className,
+  detail,
 }: {
   label: string;
   description?: string;
@@ -73,16 +74,34 @@ export function SettingRow({
   htmlFor?: string;
   children: ReactNode;
   className?: string;
+  /** Extra content under the label and control, outside the label, so it never toggles the control. */
+  detail?: ReactNode;
 }) {
+  const text = (
+    <label htmlFor={htmlFor} className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="text-sm text-fg">{label}</span>
+      {description && (
+        <span className={cn('text-xs text-fg-muted', descriptionClassName)}>{description}</span>
+      )}
+    </label>
+  );
+  const control = <div className="flex shrink-0 items-center gap-2">{children}</div>;
+  if (detail === undefined)
+    return (
+      <div className={cn('flex items-center gap-4 py-2.5', className)}>
+        {text}
+        {control}
+      </div>
+    );
+  // The label and control keep the ordinary row, so the control stays centred on the text and
+  // lines that come and go below never move it. No gap: an empty detail adds no height.
   return (
-    <div className={cn('flex items-center gap-4 py-2.5', className)}>
-      <label htmlFor={htmlFor} className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm text-fg">{label}</span>
-        {description && (
-          <span className={cn('text-xs text-fg-muted', descriptionClassName)}>{description}</span>
-        )}
-      </label>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    <div className={cn('flex flex-col py-2.5', className)}>
+      <div className="flex items-center gap-4">
+        {text}
+        {control}
+      </div>
+      {detail}
     </div>
   );
 }

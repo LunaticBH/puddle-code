@@ -108,6 +108,14 @@ export async function previewRequest(
     if (method === 'PATCH') Object.assign(settings, patch);
     return json(settings);
   }
+  // The history skill report (28.84). The preview lists no accounts, so no account line is true.
+  if (route === `/api/profiles/${profile.id}/history-skill` && method === 'GET')
+    return json({
+      enabled: settings.historySkill === true,
+      shared: 'off',
+      accounts: [],
+      accounts_cut: false,
+    });
   if (route === `/api/profiles/${profile.id}/state` && ['GET', 'PUT'].includes(method)) {
     restoreChatRevealState(state);
     if (method === 'PUT') {

@@ -76,6 +76,7 @@ import type { HistoryIndexService } from '../history/index/service.js';
 import type { HistorySearch } from '../history/search-service.js';
 import { historySearchRoutes } from './routes/history/search.js';
 import { historyLinkRoutes } from './routes/history/links.js';
+import { historySkillRoutes } from './routes/history/skill.js';
 import { agentHistoryRoutes } from './routes/agent-history.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
@@ -212,6 +213,12 @@ export function buildApp(deps: AppDeps): Hono {
       app.route('/api/profiles', historyLinkRoutes({ ...api, historySearch }));
     }
     app.route('/api/profiles', parityRoutes(api));
+    // The history skill report (28.84): local and SSH only, computed on each read.
+    if (api.historySkill)
+      app.route(
+        '/api/profiles',
+        historySkillRoutes({ profiles: api.profiles, historySkill: api.historySkill }),
+      );
     const gateway = deps.ws?.gateway;
     app.route(
       '/api/accounts',

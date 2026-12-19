@@ -1,16 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   fileResponseSchema,
+  historySkillReportSchema,
   projectDetailSchema,
   transcriptPageSchema,
   treeResponseSchema,
   uiStateResponseSchema,
 } from '@puddle/shared';
 import { previewConversation } from '../../src/dev/preview/chat';
-import { chatSession, files, profile, project } from '../../src/dev/preview/data';
+import { chatSession, files, profile, project, settings } from '../../src/dev/preview/data';
 import { previewRequest } from '../../src/dev/preview/requests';
 
 describe('standalone UI preview', () => {
+  it('answers the history skill report from its own settings, with no account lines', async () => {
+    const path = `/api/profiles/${profile.id}/history-skill`;
+    try {
+      expect(
+        historySkillReportSchema.parse(await (await previewRequest('GET', path)).json()),
+      ).toEqual({ enabled: true, shared: 'off', accounts: [], accounts_cut: false });
+      await previewRequest('PATCH', `/api/profiles/${profile.id}/settings`, {
+        historySkill: false,
+      });
+      expect(
+        historySkillReportSchema.parse(await (await previewRequest('GET', path)).json()).enabled,
+      ).toBe(false);
+    } finally {
+      settings.historySkill = true;
+    }
+  });
+
   it('provides a valid project, working set, nested tree and editable in-memory files', async () => {
     expect(
       projectDetailSchema.parse(

@@ -32,8 +32,10 @@ import type {
   SessionPortsResponse,
   UiStateSnapshot,
   VersionResponse,
+  HistorySkillReport,
 } from '@puddle/shared';
 import { api, ApiError } from '../transport/api';
+import { historySkillReportKey, historySkillReportStale } from './history-skill-queries';
 import { markProfileParityStale } from './parity-queries';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
@@ -366,9 +368,19 @@ export function usePatchProfileSettings(profileId: string) {
     mutationFn: (patch: Record<string, unknown>) =>
       api<ProfileSettings>('PATCH', `/api/profiles/${profileId}/settings`, patch),
     onSuccess: (settings) => {
+      const before = qc.getQueryData<ProfileSettings>(['profile-settings', profileId]);
+      const report = qc.getQueryData<HistorySkillReport>(historySkillReportKey(profileId));
       setEverywhere(qc, ['profile-settings', profileId], settings);
       // Shared config and transcript retention show in the parity report.
       void markProfileParityStale(qc, profileId);
+      // The history skill report follows the setting and shared config in every window (28.84,
+      // T14). The second test covers a settings cache another read already moved while the PATCH
+      // ran, which would otherwise leave the report old and its lines hidden.
+      if (
+        historySkillReportStale(before, settings) ||
+        (report !== undefined && report.enabled !== (settings.historySkill === true))
+      )
+        void invalidateEverywhere(qc, historySkillReportKey(profileId));
     },
   });
 }

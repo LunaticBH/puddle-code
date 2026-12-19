@@ -467,7 +467,8 @@
 // 28.82: the profile setting `historySkill`, a boolean that defaults to `true` (2026-12-18).
 // 28.83: the local agent history routes `GET /agent-history/search` and `GET
 // /agent-history/context`, read with a history grant, and their `v: 1` shapes (2026-12-18).
-export const PROTOCOL_VERSION = { major: 28, minor: 83 } as const;
+// 28.84: the history skill report, GET /api/profiles/:id/history-skill (M14b, 2026-12-19).
+export const PROTOCOL_VERSION = { major: 28, minor: 84 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

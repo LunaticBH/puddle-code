@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.83 for the agent history routes', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 83 });
+  it('declares protocol 28.84 for the history skill report', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 84 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

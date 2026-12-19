@@ -73,6 +73,7 @@ Past releases: see docs/changelogs/.
 - Add Copy link to the read-only conversation view, which copies a link to the message you are reading, or says why there is none to copy.
 - Open a chat at its message when another desktop window shows that session (application 28.81): a search match or link opens the message in that window, including a project returned to this window. A desktop app too old to pass the message on still opens the session there, and this window says "The other window did not jump to the message, because this desktop app cannot pass it on. Update the desktop app to jump."
 - Open links to past chats that Claude writes in a session's terminal, on local and SSH hosts with application 28.80. A plain click on a `puddle://chat/…` or `puddle://archive/…` link opens that chat at the message, and one toast says when Puddle is looking, busy, cannot read the chat, cannot find the message (with "Open the conversation") or could not look the link up. A link the agent's own screen breaks across rows is not linked, so a link is never opened short.
+- Add a Let Claude search past chats switch to Settings, Sessions, listing each Claude account where Puddle could not add or remove its history skill.
 
 #### Changed
 
@@ -218,6 +219,7 @@ Past releases: see docs/changelogs/.
 - Add the local `/agent-history` search and context routes for agent skills, with their own lane and limits so the owner's search is never slowed.
 - Add the puddle-history skill's files and the script that searches past chats through the agent history routes.
 - Install Puddle's `puddle-history` skill into each Claude Code account while the profile's `historySkill` setting is on, and remove Puddle's own unchanged copy when it is off. An edited copy and a skill of that name the owner made are never changed. While the setting is on, interactive Claude sessions the owner starts from Puddle now receive their private history search address. Headless, programme and huddle-spawned sessions do not.
+- Add a read-only report of the history skill in each Claude account of a profile (local and SSH only).
 
 #### Changed
 

@@ -74,6 +74,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.84** (memory and history M14b) adds `GET /api/profiles/:id/history-skill`,
+the history skill report: for each Claude account of the profile, in list order, one state of
+`installed`, `off`, `install_due`, `removal_due`, `edited`, `owner_skill`, `link_refused`,
+`blocked`, `ledger_unreadable`, `foreign` or `failed`, plus the profile's shared skills check
+(`off`, `clear`, `conflict` or `failed`), the setting as read (`enabled`) and `accounts_cut`
+when more than 64 accounts exist. Computed on each read, it writes nothing. 400 for a query,
+404 for an unknown profile, 503 `host_maintenance` while the profile is being deleted. Purely
+additive. Local/SSH only: the profile access middleware refuses it for a remote lease and the
+connector has no row for it. Schemas are in `api/history/skill.ts`. Feature constant
+`HISTORY_SKILL_FEATURE`. Clients show the `historySkill` setting (added in M12a's minor) only
+from this minor.
+
 Application **28.83** (memory and history M12b) adds the local agent history routes.
 Purely additive. Feature constant `HISTORY_AGENT_FEATURE` (28.83), schemas in
 `api/history/agent.ts`.

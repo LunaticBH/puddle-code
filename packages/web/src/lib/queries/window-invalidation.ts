@@ -21,6 +21,8 @@ export const SHARED_ROOTS: ReadonlySet<string> = new Set([
   'config',
   'compilation-settings',
   'compilation-defaults',
+  // The history skill report (28.84) follows a settings change in every window (T14).
+  'history-skill',
 ]);
 
 /** The longest key a message may carry, and the longest text part of one. */

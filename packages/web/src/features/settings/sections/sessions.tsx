@@ -43,6 +43,8 @@ import { resolveSessionSeed } from '../../workspace/sessions/session-seed';
 import { NumberField, SectionTitle, SettingRow } from '../parts';
 import { supportsAutoContinue } from './auto-continue';
 import { supportsSharedAgentConfig } from './shared-agent-config';
+import { historySkillRemote } from './history-skill';
+import { HistorySkillRow } from './history-skill-row';
 
 /**
  * The daemon's agent-search PATH (host-wide, config.json): colon-separated dirs
@@ -470,6 +472,11 @@ export function SessionsSection() {
           />
         </SettingRow>
       )}
+      <HistorySkillRow
+        profileId={profileId ?? undefined}
+        protocol={version.data?.protocol}
+        remote={historySkillRemote()}
+      />
       {canAutoContinue && (
         <SettingRow
           label="Continue on another account at a usage limit"

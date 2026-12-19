@@ -135,3 +135,22 @@ it('refuses both agent history routes in every method (M12b)', () => {
   for (const path of ['/api/profiles', '/api/profiles/a1b2c3d4e5/settings'])
     expect(request('GET', path).path).toBe(path);
 });
+
+it('refuses the history skill report in every method (M14b)', () => {
+  // The report (application 28.84) is local/SSH only: the connector has no
+  // row for it. It passes before the route exists, as a regression guard.
+  for (const path of [
+    '/api/profiles/a1b2c3d4e5/history-skill',
+    '/api/profiles/a1b2c3d4e5/history-skill?x=1',
+  ])
+    for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
+      expect(
+        () => request(method, path, method === 'GET' || method === 'DELETE' ? undefined : {}),
+        `${method} ${path}`,
+      ).toThrow();
+  // The settings read stays allowed and its PATCH stays refused.
+  expect(request('GET', '/api/profiles/a1b2c3d4e5/settings').path).toBe(
+    '/api/profiles/a1b2c3d4e5/settings',
+  );
+  expect(() => request('PATCH', '/api/profiles/a1b2c3d4e5/settings', {})).toThrow();
+});

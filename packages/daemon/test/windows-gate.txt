@@ -193,6 +193,7 @@ packages/daemon/test/http/history-import-members.test.ts
 packages/daemon/test/http/history-import-routes.test.ts
 packages/daemon/test/http/history-link-routes.test.ts
 packages/daemon/test/http/history-search-routes.test.ts
+packages/daemon/test/http/history-skill-routes.test.ts
 packages/daemon/test/http/history-upload-ends.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts
