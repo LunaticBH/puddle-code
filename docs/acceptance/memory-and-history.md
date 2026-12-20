@@ -2159,7 +2159,7 @@ Names that differ from the brief:
 - The browser script reloads with `page.goto` of the fixture page, not `page.reload()`: the fixture page replaces its address with the shell's once it runs, so a reload loaded the shell.
 - The 3 s "none follows" waits are consolidated: case 9 waits once after all eight outcomes, and case 13 waits 3 s for the gateway reply and 300 ms for the others.
 
-Known limits: at most 16 files' unsaved text is kept per window, the oldest dropped first. A `sessionStorage` quota refusal drops the oldest kept text and then all of it, never throwing. After a socket outage F17 invalidates queries in error, so a mounted list or file that failed reads once more, and a resume from Shut down invalidates every query, so an open view reads its list once more.
+Known limits: at most 16 files' unsaved text is kept per window, the oldest dropped first. A `sessionStorage` quota refusal drops the oldest kept text and then all of it, never throwing. After a socket outage F17 invalidates queries in error, so an open view's list that failed reads once more after an outage. A collapsed disclosure's list is inactive and is not read. A file is never read again by itself. A resume from Shut down invalidates every query, so an open view reads its list once more.
 
 ## Not tested
 
