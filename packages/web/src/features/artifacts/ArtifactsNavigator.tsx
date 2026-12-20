@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ArtifactActionContext } from './ArtifactActionPopover';
+import { artifactKey } from './artifact-actions';
 import { ArtifactRow } from './ArtifactRow';
 import { ARTIFACT_INDEX_PATH } from './index-key';
 import type { Artifact, ArtifactIndex, MalformedRow, UnreadTable } from './index-parser';
@@ -74,8 +75,9 @@ export function ArtifactsNavigator({
   actions?: Omit<ArtifactActionContext, 'worktree'> | null;
 }) {
   const read = useArtifactIndex(target, sessionIds);
-  // The selected row shows its action, so the action never depends on hover.
-  const [selected, setSelected] = useState<number | null>(null);
+  // The selected row shows its action, so the action never depends on hover. It is held by the
+  // artifact's identity, not its line, so a row added above it keeps the selection.
+  const [selected, setSelected] = useState<string | null>(null);
   const context = actions === null ? null : { ...actions, worktree: target.directory };
   const empty = <p className="px-3 py-2 text-xs text-fg-muted">No artifacts yet.</p>;
   let body;
@@ -105,10 +107,10 @@ export function ArtifactsNavigator({
             {items.map((item) =>
               item.kind === 'artifact' ? (
                 <ArtifactRow
-                  key={`a${item.line}`}
+                  key={artifactKey(item.artifact)}
                   artifact={item.artifact}
-                  selected={selected === item.line}
-                  onSelect={() => setSelected(item.line)}
+                  selected={selected === artifactKey(item.artifact)}
+                  onSelect={() => setSelected(artifactKey(item.artifact))}
                   onOpenFile={onOpenFile}
                   actions={context}
                 />

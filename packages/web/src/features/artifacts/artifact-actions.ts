@@ -154,6 +154,30 @@ export function artifactChatRequest(
   };
 }
 
+/**
+ * An artifact's identity in the panel across refetches: its local file, or
+ * its line for a row with no local copy. A line alone moves when a row is
+ * added or removed above it.
+ */
+export function artifactKey(artifact: Artifact): string {
+  return artifact.file !== null ? `file:${artifact.file}` : `line:${artifact.current.line}`;
+}
+
+export const ARTIFACT_ROW_CHANGED =
+  'This row changed in INDEX.md since the popover opened. Close it and open it again.';
+
+/** Whether a refetched row still asks for the same request as the row the popover opened with. */
+export function sameArtifactRequest(opened: ArtifactRow, now: ArtifactRow): boolean {
+  return (
+    opened.title === now.title &&
+    opened.account === now.account &&
+    opened.claudeApp === now.claudeApp &&
+    opened.publishBlocked === now.publishBlocked &&
+    (opened.file?.path ?? null) === (now.file?.path ?? null) &&
+    (opened.link?.written ?? null) === (now.link?.written ?? null)
+  );
+}
+
 /** Rows before the current one that hold a link, newest first: "Earlier links". */
 export function earlierLinks(artifact: Artifact): ArtifactRow[] {
   return artifact.rows.filter((row) => row !== artifact.current && row.link !== null).reverse();

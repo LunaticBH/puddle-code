@@ -17,7 +17,7 @@ import {
 import { cn } from '../../lib/utils';
 import { openBrowserLink } from '../ports/forward-link';
 import { ArtifactActionPopover, type ArtifactActionContext } from './ArtifactActionPopover';
-import { earlierLinks } from './artifact-actions';
+import { earlierLinks, sameArtifactRequest } from './artifact-actions';
 import type { Artifact, ArtifactRow as Row } from './index-parser';
 import { clearRowSend, rowSendKey, useRowSend } from './row-sends';
 
@@ -95,7 +95,10 @@ export function ArtifactRow({
   /** Null hides the actions: a remote transport or an older host. */
   actions: ArtifactActionContext | null;
 }) {
-  const [popover, setPopover] = useState(false);
+  // The row as it was when the popover opened, or null while it is closed. The request is
+  // built from this copy, so a refetch never changes what Send posts.
+  const [opened, setOpened] = useState<Row | null>(null);
+  const popover = opened !== null;
   const current = artifact.current;
   const sendKey =
     actions === null || artifact.file === null
@@ -104,10 +107,10 @@ export function ArtifactRow({
   const send = useRowSend(sendKey);
   // A send in flight keeps the popover open: Escape and an outside press do not close it.
   const setOpen = (open: boolean) => {
-    if (open) return setPopover(true);
+    if (open) return setOpened((was) => was ?? current);
     if (send?.kind === 'sending') return;
     if (sendKey !== null) clearRowSend(sendKey);
-    setPopover(false);
+    setOpened(null);
   };
   const title = current.title || 'Untitled';
   const opens = current.link?.opens ?? null;
@@ -211,7 +214,7 @@ export function ArtifactRow({
           // The popover takes the focus the menu would hand back to the row.
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
-          <ContextMenuItem data-artifact-menu-action="" onSelect={() => setPopover(true)}>
+          <ContextMenuItem data-artifact-menu-action="" onSelect={() => setOpen(true)}>
             <Upload />
             {actionName(current)}
           </ContextMenuItem>
@@ -225,11 +228,12 @@ export function ArtifactRow({
       </ContextMenu>
       <PopoverContent side="right" align="start" className="p-4">
         <ArtifactActionPopover
-          row={current}
+          row={opened ?? current}
+          changed={opened !== null && !sameArtifactRequest(opened, current)}
           sendKey={sendKey}
           context={actions}
           onClose={() => setOpen(false)}
-          onDone={() => setPopover(false)}
+          onDone={() => setOpened(null)}
         />
       </PopoverContent>
     </Popover>

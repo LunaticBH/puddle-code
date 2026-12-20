@@ -14,6 +14,7 @@ import {
 import { textAction } from '../../components/ui/recipes';
 import {
   ARTIFACT_ACTION_LABEL,
+  ARTIFACT_ROW_CHANGED,
   artifactActionPlan,
   artifactChatRequest,
   defaultArtifactAccount,
@@ -44,12 +45,16 @@ export interface ArtifactActionContext {
  */
 export function ArtifactActionPopover({
   row,
+  changed,
   sendKey,
   context,
   onClose,
   onDone,
 }: {
+  /** The row as it was when the popover opened. */
   row: ArtifactRow;
+  /** The live row would now send another request: nothing more is sent from this copy. */
+  changed: boolean;
   /** The row's send identity, or null for a row with no local file, which never sends. */
   sendKey: string | null;
   context: ArtifactActionContext;
@@ -64,7 +69,12 @@ export function ArtifactActionPopover({
   );
   const state = useRowSend(sendKey);
   useEffect(() => (sendKey === null ? undefined : watchRowSend(sendKey)), [sendKey]);
-  const plan = artifactActionPlan(row, context.accounts, accountId);
+  const planned = artifactActionPlan(row, context.accounts, accountId);
+  // A send already made keeps showing. Otherwise a changed row offers nothing to send.
+  const plan =
+    changed && state === undefined
+      ? { ...planned, blocked: ARTIFACT_ROW_CHANGED, action: null, line: null, saveLive: null }
+      : planned;
   const settled = state !== undefined;
   const sending = state?.kind === 'sending';
 

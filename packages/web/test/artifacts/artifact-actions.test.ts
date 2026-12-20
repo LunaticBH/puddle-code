@@ -25,7 +25,9 @@ const {
   artifactActionPlan,
   artifactActionsOffered,
   artifactChatRequest,
+  artifactKey,
   artifactPublisher,
+  sameArtifactRequest,
   defaultArtifactAccount,
   earlierLinks,
 } = await import('../../src/features/artifacts/artifact-actions');
@@ -329,6 +331,44 @@ describe('where the actions show', () => {
     expect(artifactActionsOffered(PROTOCOL_VERSION, true)).toBe(false);
     expect(artifactActionsOffered({ major: 28, minor: 87 }, false)).toBe(false);
     expect(artifactActionsOffered(undefined, false)).toBe(false);
+  });
+});
+
+describe('a row keeps its identity across refetches', () => {
+  const parse = (...rows: string[]) =>
+    parseArtifactIndex(
+      [
+        '| Title | Local file | Link | Publishing account |',
+        '| --- | --- | --- | --- |',
+        ...rows,
+      ].join('\n'),
+    );
+
+  it('keys an artifact by its local file, so a row added above it keeps the key', () => {
+    const plan = `| Plan | artifacts/plan.html | ${CODE_A} | work |`;
+    const before = parse(plan).artifacts[0]!;
+    const after = parse('| Notes | artifacts/notes.md |  |  |', plan).artifacts[1]!;
+    expect(after.current.line).not.toBe(before.current.line);
+    expect(artifactKey(after)).toBe(artifactKey(before));
+    // A row with no local copy has only its line.
+    expect(artifactKey(parse(`| Shelf |  | ${CODE_A} | work |`).artifacts[0]!)).toBe('line:3');
+  });
+
+  it('tells when the refetched row would send another request', () => {
+    const opened = rowOf(`| Plan | artifacts/plan.html | ${CODE_A} | work |`);
+    // The same row on another line is the same request.
+    const moved = parse(
+      '| Notes | artifacts/notes.md |  |  |',
+      `| Plan | artifacts/plan.html | ${CODE_A} | work |`,
+    ).artifacts[1]!.current;
+    expect(sameArtifactRequest(opened, moved)).toBe(true);
+    for (const now of [
+      rowOf(`| Plan | artifacts/plan.html | ${CODE_B} | work |`),
+      rowOf(`| Plan | artifacts/plan.html | ${CODE_A} | personal |`),
+      rowOf(`| Plan two | artifacts/plan.html | ${CODE_A} | work |`),
+      rowOf(`| Plan | artifacts/plan.htm | ${CODE_A} | work |`),
+    ])
+      expect(sameArtifactRequest(opened, now)).toBe(false);
   });
 });
 

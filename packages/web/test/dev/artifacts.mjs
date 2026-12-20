@@ -482,6 +482,53 @@ await run('closed-mid-send', async () => {
   await context.close();
 });
 
+await run('refetch-keeps-the-popover', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  const summer = 'artifacts/summer-list.html';
+  await selectRow(page, summer);
+  await action(page, summer).click();
+  await popover(page).waitFor();
+  const header = (rows) =>
+    [
+      '| Title | Local file | Link | Publishing account |',
+      '| --- | --- | --- | --- |',
+      ...rows,
+    ].join('\n');
+  const rewrite = (text) =>
+    page.evaluate((index) => {
+      window.__previewArtifacts.write(index);
+      window.__previewArtifacts.turnEnd('waiting_input');
+    }, text);
+  const readsBefore = await reads(page);
+  // A row added above it moves its line but not the request: the popover stays as it was.
+  await rewrite(
+    header([
+      '| New first | artifacts/new.html |  |  |',
+      '| Summer list | artifacts/summer-list.html | https://claude.ai/code/artifact/7e1d2c3b-4a5f-4e6d-8c7b-9a0f1e2d3c4b | personal |',
+    ]),
+  );
+  await row(page, 'artifacts/new.html').waitFor();
+  assert.equal(await reads(page), readsBefore + 1);
+  assert.equal(await popover(page).count(), 1, 'the refetch closed the popover');
+  assert.match(await popover(page).innerText(), /Summer list/);
+  assert.equal(await page.locator('[data-artifact-send]').isDisabled(), false);
+  assert.equal(await row(page, summer).getAttribute('data-selected'), '');
+  // A changed link would send another request: the popover says so and offers no send.
+  await rewrite(
+    header([
+      '| New first | artifacts/new.html |  |  |',
+      '| Summer list | artifacts/summer-list.html | https://claude.ai/code/artifact/0b5c2a8e-1f2d-4c3b-9a8e-7d6c5b4a3f21 | work |',
+    ]),
+  );
+  await page.locator('[data-artifact-blocked]').waitFor();
+  assert.match(await page.locator('[data-artifact-blocked]').innerText(), /This row changed/);
+  assert.equal(await page.locator('[data-artifact-send]').count(), 0);
+  assert.equal((await chats(page)).length, 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 await run('dark', async () => {
   const { context, page, errors } = await open({ scheme: 'dark' });
   await openMode(page);
