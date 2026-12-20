@@ -164,9 +164,13 @@ export class MemoryFile {
     return this.current;
   }
 
-  /** Reads the file once, aborting a read in flight. */
+  /**
+   * Reads the file once, aborting a read in flight. Does nothing while a save
+   * or the read after its 409 is in flight: a reply then would clear `saving`
+   * for a write still outstanding, or supersede the read that settles it.
+   */
   read(): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+    if (this.disposed || this.snapshot.saving) return Promise.resolve();
     return this.readOnce(false);
   }
 
@@ -192,6 +196,10 @@ export class MemoryFile {
     if (this.disposed || !this.snapshot.canSave || this.base === null) return;
     const base = this.base;
     const sent = this.current;
+    // A read already in flight is dropped: the save's own outcome settles the file.
+    this.reading?.abort();
+    this.reading = null;
+    this.readSeq++;
     this.update({ saving: true, outcome: null });
     let reply: ProjectMemoryWriteReply;
     try {
@@ -403,8 +411,11 @@ export class MemoryFile {
     const dirty = this.draft !== null;
     const problem = this.draft === null ? null : draftProblem(this.draft);
     const base = this.base;
+    const outcome = fields.outcome === undefined ? previous.outcome : fields.outcome;
+    // During the changed choice only Keep mine or Take the file's version apply.
     const canSave =
       dirty &&
+      outcome?.kind !== 'changed' &&
       problem === null &&
       !saving &&
       base !== null &&

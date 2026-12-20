@@ -419,6 +419,51 @@ describe('MemoryFile saves', () => {
     });
   });
 
+  it('read() while saving sends nothing, so the save cannot be sent twice', async () => {
+    const t = await shown();
+    t.file.edit('mine\n');
+    void t.file.save();
+    void t.file.read();
+    expect(t.src.reads).toHaveLength(1);
+    expect(t.file.getSnapshot()).toMatchObject({ saving: true, canSave: false });
+    void t.file.save();
+    expect(t.src.writes).toHaveLength(1);
+    t.src.writes[0]!.resolve({ size: 5, mtime_ms: 2, sha256: sha(2) });
+    await settle();
+    expect(t.file.getSnapshot()).toMatchObject({ saving: false, outcome: { kind: 'saved' } });
+  });
+
+  it('a read in flight when Save is pressed is dropped and cannot clear saving', async () => {
+    const t = await shown();
+    t.file.edit('mine\n');
+    void t.file.read();
+    void t.file.save();
+    expect(t.src.reads[1]!.signal.aborted).toBe(true);
+    t.src.reads[1]!.resolve(reply());
+    await settle();
+    expect(t.file.getSnapshot()).toMatchObject({ saving: true, canSave: false });
+    void t.file.save();
+    expect(t.src.writes).toHaveLength(1);
+  });
+
+  it('on memory_changed, read() cannot supersede the read that settles the save', async () => {
+    const t = await shown();
+    t.file.edit('mine\n');
+    void t.file.save();
+    t.src.writes[0]!.reject(apiError(409, 'memory_changed'));
+    await settle();
+    expect(t.src.reads).toHaveLength(2);
+    void t.file.read();
+    expect(t.src.reads).toHaveLength(2);
+    expect(t.src.reads[1]!.signal.aborted).toBe(false);
+    t.src.reads[1]!.reject(apiError(503, 'memory_unavailable'));
+    await settle();
+    expect(t.file.getSnapshot()).toMatchObject({
+      saving: false,
+      outcome: { kind: 'changed', kept: false, theirs: null },
+    });
+  });
+
   const outcomes: Array<[string, unknown, unknown]> = [
     [
       'busy, live',
@@ -521,6 +566,27 @@ describe('MemoryFile choices', () => {
     const t = await changed(busy({ text: 'theirs\n', sha256: sha(3) }));
     t.file.keepMine();
     expect(t.file.getSnapshot().outcome).toMatchObject({ kind: 'changed' });
+  });
+
+  it('cannot save during the changed choice, only after keep mine', async () => {
+    const t = await changed();
+    expect(t.file.getSnapshot()).toMatchObject({ dirty: true, canSave: false });
+    void t.file.save();
+    expect(t.src.writes).toHaveLength(1);
+    const ro = await changed(busy({ text: 'theirs\n', sha256: sha(3) }));
+    expect(ro.file.getSnapshot().canSave).toBe(false);
+    void ro.file.save();
+    expect(ro.src.writes).toHaveLength(1);
+    const read = await shown();
+    read.file.edit('mine\n');
+    void read.file.read();
+    read.src.reads[1]!.resolve(reply({ text: 'theirs\n', sha256: sha(2) }));
+    await settle();
+    expect(read.file.getSnapshot()).toMatchObject({ outcome: { kind: 'changed' }, canSave: false });
+    read.file.edit('mine\nmore\n');
+    expect(read.file.getSnapshot().canSave).toBe(false);
+    read.file.keepMine();
+    expect(read.file.getSnapshot().canSave).toBe(true);
   });
 
   it("take the file's version replaces the text and empties the store's entry", async () => {
