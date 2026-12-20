@@ -8,6 +8,8 @@ import {
   type ArtifactLinkRefusal,
   type Session,
 } from '@puddle/shared';
+import { quoteCmdArgument, UnsafeCmdArgumentError } from '@puddle/shared/node/platform';
+import type { AgentAdapter } from '../../agents/adapter.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { ProjectStore } from '../../db/stores/projects.js';
 import type { RepoStore } from '../../db/stores/repos.js';
@@ -40,6 +42,12 @@ export interface ArtifactChatDeps extends Omit<FolderTrustSourceDeps, 'accounts'
   worktrees: Pick<WorktreeManager, 'listWorktrees'>;
   launch: Pick<SessionService, 'preflightLaunch' | 'create'>;
   platform?: NodeJS.Platform;
+  /**
+   * Windows only: whether the agent starts through cmd.exe on this host
+   * (`startsThroughCmd`), which cannot carry `%`, `!` or `"` in its prompt.
+   * Absent on POSIX, where nothing is refused for this.
+   */
+  throughCmd?: (adapter: AgentAdapter) => boolean;
 }
 
 const TITLES: Record<ArtifactChatMode, string> = {
@@ -89,6 +97,7 @@ export async function startArtifactChat(
       label,
       ...(link === undefined ? {} : { link: link.url }),
     });
+  assertCmdCarries(deps, adapter, prompt(account.label));
   const preflight = await deps.launch.preflightLaunch({
     profileId: project.profile_id,
     accountId: account.id,
@@ -101,6 +110,7 @@ export async function startArtifactChat(
   // Read again after the sign-in check's wait: the label may have changed.
   deps.projects.get(projectId);
   const target = profileAccount(deps, request.account_id, project.profile_id);
+  assertCmdCarries(deps, adapter, prompt(target.label));
 
   // 3. Folder trust, decided and carried in one tick.
   const trust = carryForLaunch(deps, adapter, target, worktree.path);
@@ -137,6 +147,27 @@ function checkLink(request: ArtifactChatRequest): ArtifactLink | undefined {
   if (!link) throw refuse('not_artifact');
   if (link.kind === 'artifact' && request.mode !== 'republish') throw refuse('claude_app');
   return link;
+}
+
+/**
+ * Refuses, before anything is written, a first message the agent's launch
+ * could not carry because it starts through cmd.exe (`windows-spawn.ts`):
+ * otherwise the spawn would fail after the session row exists. The fixed
+ * prompt text holds none of these characters, so the title or the account
+ * label does.
+ */
+function assertCmdCarries(deps: ArtifactChatDeps, adapter: AgentAdapter, prompt: string): void {
+  if (!deps.throughCmd?.(adapter)) return;
+  try {
+    quoteCmdArgument(prompt);
+  } catch (error) {
+    if (!(error instanceof UnsafeCmdArgumentError)) throw error;
+    throw ApiError.badRequest(
+      'artifact_prompt_unsafe',
+      `${adapter.displayName} starts through cmd.exe on this host, so the artifact title ` +
+        `and the account label cannot contain ${error.reason}.`,
+    );
+  }
 }
 
 function profileAccount(deps: ArtifactChatDeps, id: number, profile: string): Account {

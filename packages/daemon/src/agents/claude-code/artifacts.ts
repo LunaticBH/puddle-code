@@ -21,36 +21,41 @@ import type { ArtifactChatPromptInput } from '../adapter.js';
  * version was checked for these texts.
  *
  * The fixed text holds no double quote, percent sign or exclamation mark,
- * which a Windows batch launcher refuses. Values from the index are put in as
- * they are: they were checked by the core and hold no control character.
+ * which a Windows batch launcher refuses. The core refuses a prompt holding
+ * one when the agent starts through cmd.exe. The title comes from the index,
+ * which a repository or an earlier chat may have written, so it goes inside
+ * backticks with its own backticks removed, named as the index title, and
+ * cannot read as a sentence of the request. The link is the canonical address
+ * built from its id, and the label is the owner's own name for the account.
  */
 export function claudeArtifactChatPrompt(input: ArtifactChatPromptInput): string {
   const file = `\`${input.file}\``;
+  const title = `the index title \`${input.title.replaceAll('`', '')}\``;
   const index = '`artifacts/INDEX.md`';
   switch (input.mode) {
     case 'publish':
       return [
-        `Publish ${file} as a new artifact. Its title is ${input.title}.`,
+        `Publish ${file} as a new artifact, and give it ${title}.`,
         `Then re-read ${index} just before editing it. In the row for ${file}, fill in the new link and ${input.label} as the publishing account. If the table has no row for it, add one at the end of the table.`,
         'Reply with the link.',
       ].join(' ');
     case 'republish':
       return [
-        `Publish ${file} from the local file as a new artifact. Its title is ${input.title}.`,
+        `Publish ${file} from the local file as a new artifact, and give it ${title}.`,
         'Do not read or update the earlier link: this account may not be able to open it.',
         `Then re-read ${index} just before editing it, and add one row at the end of the table with the same title and local file, the new link and ${input.label} as the publishing account. Keep the earlier row as it is.`,
         'Reply with the new link.',
       ].join(' ');
     case 'update':
       return [
-        `This account published ${input.title} at ${input.link ?? ''} from ${file}.`,
+        `This account published the artifact with ${title} at ${input.link ?? ''} from ${file}.`,
         'Read the live page first. If it has changes the local file lacks, show them to me and ask before saving over the local file.',
         `Then publish ${file} to the same link and reply with it.`,
         `Leave ${index} alone unless the publishing account of its row is not ${input.label}.`,
       ].join(' ');
     case 'save-live':
       return [
-        `Read the live page of ${input.title} at ${input.link ?? ''} and show me how it differs from ${file}.`,
+        `Read the live page of the artifact with ${title} at ${input.link ?? ''} and show me how it differs from ${file}.`,
         'Then ask before saving over the local file, and do not publish anything.',
       ].join(' ');
   }

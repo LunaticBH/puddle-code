@@ -363,6 +363,29 @@ describe('the account and the link', () => {
     }
   });
 
+  it('refuses a prompt cmd.exe cannot carry before anything is written', async () => {
+    const t = setup();
+    t.account('work', { trusts: true, activeAt: '2026-12-10T10:00:00.000Z' });
+    // Windows only, and only when the agent starts through cmd.exe: injected here.
+    t.deps.throughCmd = () => true;
+    for (const title of ['Save 100%', 'Plan!', 'The "best" plan']) {
+      const error = await refusedQuietly(t, { title }, 'artifact_prompt_unsafe');
+      expect(error.status, title).toBe(400);
+    }
+    t.f.stores.accounts.setLabel(t.target.id, 'home!');
+    await refusedQuietly(t, {}, 'artifact_prompt_unsafe');
+    expect(accepted(t.target)).toEqual([]);
+  });
+
+  it('accepts the same title when the agent does not start through cmd.exe', async () => {
+    const t = setup();
+    trusted(t);
+    t.deps.throughCmd = () => false;
+    await expect(t.start({ title: 'Save 100%' })).resolves.toMatchObject({
+      title: 'Publish: Save 100%',
+    });
+  });
+
   it('republishes from a Claude app link', async () => {
     const t = setup();
     trusted(t);

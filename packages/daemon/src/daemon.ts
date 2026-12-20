@@ -123,7 +123,7 @@ import { RuntimeReconciler } from './runtime/controller/reconcile.js';
 import { RuntimeNotifications } from './runtime/controller/notifications.js';
 import { runtimeSwitchSettled } from './runtime/controller/switch-settled.js';
 import { runtimeTurnIdle } from './runtime/controller/turn-idle.js';
-import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
+import { agentContinueRefusal, startsThroughCmd } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
 import { LimitAlerts } from './sessions/migration/limit-alert.js';
@@ -1051,6 +1051,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           runtimes,
           worktrees,
           launch: service,
+          ...(process.platform === 'win32'
+            ? {
+                throughCmd: (adapter: AgentAdapter) =>
+                  startsThroughCmd(adapter.binary, process.env),
+              }
+            : {}),
         },
       },
       ws: { gateway, upgradeWebSocket },

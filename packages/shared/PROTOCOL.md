@@ -111,6 +111,7 @@ constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
 | 400    | `invalid_artifact_link`     | `details.reason`: `required`, `not_artifact`, `claude_app` or `unexpected`               |
 | 400    | `foreign_account`           | the account belongs to another profile                                                   |
 | 400    | `artifact_chat_unsupported` | the account's agent has no artifact chat prompt                                          |
+| 400    | `artifact_prompt_unsafe`    | Windows: the agent starts through cmd.exe and the title or label holds `%`, `!` or `"`   |
 | 404    | `not_found`                 | no such project or account                                                               |
 | 409    | `account_logged_out`        | the sign-in check said logged out or did not answer, `details.login` as on 28.84         |
 | 409    | `agent_launch_failed`       | the agent refused the launch, for example its version could not be read                  |
