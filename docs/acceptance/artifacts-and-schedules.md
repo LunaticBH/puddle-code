@@ -80,7 +80,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 A0 adds no code and no test. Its gate is the existing lint and token checks.
 
 - A1: `packages/web/test/artifacts/index-parser.test.ts`, 34 tests. See "A1 INDEX.md parser (2026-12-20)" and "A1 review fixes (2026-12-20)".
-- A2: `packages/web/test/artifacts/use-artifact-index.test.ts`, 14 tests, and the browser check `packages/web/test/dev/artifacts.mjs`, 6 cases, in `test:preview`. See "A2 Artifacts navigator mode (2026-12-20)".
+- A2: `packages/web/test/artifacts/use-artifact-index.test.ts`, 14 tests, and the browser check `packages/web/test/dev/artifacts.mjs`, 7 cases, in `test:preview`. See "A2 Artifacts navigator mode (2026-12-20)" and "A2 review fixes (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -161,6 +161,21 @@ Run on 2026-12-20:
 - Browser, in WSL: `artifacts.mjs` all 6 cases passed. The kept checks `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 50/101, New agent 26/102, Layouts 12/99, host menu 17/94.
 
 Not tested for A2: no real Claude and no daemon. M3 (the panel updates when a real turn writes INDEX.md) is Not run. The hooks were not mounted in a unit test, because the web tests have no DOM, so the glue in `useArtifactIndex` and `useArtifactsOffered` is covered only by the browser check. The narrow local layout's navigator overlay offers the mode too and was not checked in a browser. Account labels are shown as written and are not matched to profile accounts (D4 matching drives A4's popover). Earlier links and row actions are A4. A file deleted or renamed through the explorer does not refresh the index until the next focus or turn end.
+
+## A2 review fixes (2026-12-20)
+
+A review of A2 found two gaps in the tests. The code was right in both. Each new check was shown to fail with the behaviour broken by hand, then to pass with it restored.
+
+- The test that a repeat of the same end status reads nothing could not fail. The repeat arrived while the second read was still running and joined it. The test now waits until the client has no fetch in flight before it sends the repeat. With the repeat check removed from `turnEndRefresher`, the three cases failed with 3 reads instead of 2. With it restored, all 14 tests pass.
+- Only the unit test covered "none for another project", with a membership function written by hand. The preview gains `__previewArtifacts.otherTurnEnd(status)`, which ends a turn for a session of the sample project. The new browser case `other-project-turn-end` sends `waiting_input` and `exited` for it, waits 1 s and asserts no index read, then ends the chat's own turn and sees one read. With `Workspace.tsx` passing every project's sessions to the navigator, the case failed with 2 reads instead of 1.
+
+Run on 2026-12-20 at the fix commits:
+
+- Windows: `use-artifact-index.test.ts`, `index-parser.test.ts`, `dev/preview.test.ts`, `dev/project-memory-fixtures.test.ts` and `dev/past-chats-fixtures.test.ts`: 5 files, 78 tests passed. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the same 5 files, 78 passed. `typecheck` and `lint` passed.
+- Browser, in WSL: `artifacts.mjs` all 7 cases passed. `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 57/103, New agent 26/102, Layouts 12/98, host menu 18/94.
+
+Not tested for the fixes: as for A2, no real Claude and no daemon. The other-project case uses one sample session and the preview's tab list, not a second chat project.
 
 ## Not tested
 
