@@ -156,7 +156,8 @@ function WorkspaceInner() {
   // PROFILE, which a within-profile switch does not change.
   const detail = useProjectDetail(validProject ? projectId : undefined);
   const projectDetail = detail.data?.project.id === projectId ? detail.data : undefined;
-  const accounts = useAccounts(detail.data?.project.profile_id).data ?? [];
+  const accountsQuery = useAccounts(detail.data?.project.profile_id);
+  const accounts = accountsQuery.data ?? [];
   const renderTitle = useSessionTitleRenderer();
   const daemonVersion = useDaemonVersion();
   const daemonProtocol = daemonVersion.data?.protocol;
@@ -955,7 +956,13 @@ function WorkspaceInner() {
           ? {
               target: artifactsTarget,
               actions: artifactActions
-                ? { projectId, accounts, sessions, onStarted: onSessionCreated }
+                ? {
+                    projectId,
+                    accounts,
+                    accountsPending: accountsQuery.isPending,
+                    sessions,
+                    onStarted: onSessionCreated,
+                  }
                 : null,
             }
           : null

@@ -41,6 +41,7 @@ const UPDATE_LINE = 'This account published it, so it can update the same link.'
 const REPUBLISH_LINE = 'Edits made to the old page in the browser are not in the local file.';
 const NOT_ARTIFACT = 'The link is not an artifact link, so it cannot be republished';
 const NO_ACCOUNT = 'Sign in to a Claude Code account to publish';
+const ACCOUNTS_PENDING = 'Reading the accounts…';
 const CONTROL_CHARACTER = 'The title or local file holds a control character';
 
 export interface ArtifactActionPlan {
@@ -103,6 +104,22 @@ export function defaultArtifactAccount(
   return latestChatAccount(choices, sessions, projectId) ?? choices[0]?.id ?? null;
 }
 
+/**
+ * The account the popover shows: the owner's choice while it is still
+ * offered, else the default as of now. Derived on every render, so accounts
+ * read after the popover opened still give it the right default.
+ */
+export function chosenArtifactAccount(
+  choice: number | null,
+  row: ArtifactRow,
+  accounts: readonly Account[],
+  sessions: readonly Session[],
+  projectId: string,
+): number | null {
+  if (choice !== null && choicesOf(accounts).some((entry) => entry.id === choice)) return choice;
+  return defaultArtifactAccount(row, accounts, sessions, projectId);
+}
+
 /** The last path segment, for a row with an empty title. */
 function fileName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
@@ -136,6 +153,7 @@ export function artifactActionPlan(
   row: ArtifactRow,
   accounts: readonly Account[],
   accountId: number | null,
+  options: { accountsPending?: boolean } = {},
 ): ArtifactActionPlan {
   const choices = choicesOf(accounts);
   const publisher = artifactPublisher(row, accounts);
@@ -145,7 +163,8 @@ export function artifactActionPlan(
   const unsendable = unsendableReason(row);
   if (unsendable !== null) return { ...none, blocked: unsendable };
   const chosen = choices.find((entry) => entry.id === accountId);
-  if (chosen === undefined) return { ...none, blocked: NO_ACCOUNT };
+  if (chosen === undefined)
+    return { ...none, blocked: options.accountsPending ? ACCOUNTS_PENDING : NO_ACCOUNT };
   if (row.link === null) return { ...none, blocked: null, action: 'publish' };
   if (publisher !== null && chosen.id === publisher.id)
     return { ...none, blocked: null, action: 'update', line: UPDATE_LINE };

@@ -17,7 +17,7 @@ import {
   ARTIFACT_ROW_CHANGED,
   artifactActionPlan,
   artifactChatRequest,
-  defaultArtifactAccount,
+  chosenArtifactAccount,
 } from './artifact-actions';
 import type { ArtifactRow } from './index-parser';
 import { artifactChatSender } from './queries';
@@ -30,6 +30,8 @@ export interface ArtifactActionContext {
   worktree: string;
   accounts: readonly Account[];
   sessions: readonly Session[];
+  /** The accounts have not been read yet: the popover says so instead of asking to sign in. */
+  accountsPending?: boolean;
   /** Opens the new chat focused, in chat view in a chat project. */
   onStarted: (session: Session) => void;
 }
@@ -64,12 +66,21 @@ export function ArtifactActionPopover({
   onDone: () => void;
 }) {
   const qc = useQueryClient();
-  const [accountId, setAccountId] = useState<number | null>(() =>
-    defaultArtifactAccount(row, context.accounts, context.sessions, context.projectId),
+  // The owner's choice only. The account shown is derived on every render, so accounts read
+  // after the popover opened still give it its default.
+  const [choice, setAccountId] = useState<number | null>(null);
+  const accountId = chosenArtifactAccount(
+    choice,
+    row,
+    context.accounts,
+    context.sessions,
+    context.projectId,
   );
   const state = useRowSend(sendKey);
   useEffect(() => (sendKey === null ? undefined : watchRowSend(sendKey)), [sendKey]);
-  const planned = artifactActionPlan(row, context.accounts, accountId);
+  const planned = artifactActionPlan(row, context.accounts, accountId, {
+    accountsPending: context.accountsPending,
+  });
   // A send already made keeps showing. Otherwise a changed row offers nothing to send.
   const plan =
     changed && state === undefined

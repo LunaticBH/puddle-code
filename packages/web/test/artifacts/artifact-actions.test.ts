@@ -33,6 +33,7 @@ const {
   artifactChatRequest,
   artifactKey,
   artifactPublisher,
+  chosenArtifactAccount,
   sameArtifactRequest,
   defaultArtifactAccount,
   earlierLinks,
@@ -127,6 +128,21 @@ describe('the publisher and the default account', () => {
     // A chat on a signed-out account is skipped.
     const signedOut = [WORK, { ...PERSONAL, logged_in: false }];
     expect(defaultArtifactAccount(row, signedOut, sessions, PROJECT)).toBe(WORK.id);
+  });
+
+  it('follows the default once the accounts arrive, and keeps a choice the owner made', () => {
+    const row = rowOf(`| Plan | artifacts/plan.html | ${CODE_A} | work |`);
+    // Opened before the accounts were read: nothing chosen, and no "Sign in" while they load.
+    expect(chosenArtifactAccount(null, row, [], [], PROJECT)).toBeNull();
+    const pending = artifactActionPlan(row, [], null, { accountsPending: true });
+    expect(pending.blocked).toBe('Reading the accounts…');
+    expect(pending.action).toBeNull();
+    // The same popover, once they arrive, defaults as if it had opened then.
+    expect(chosenArtifactAccount(null, row, ACCOUNTS, [], PROJECT)).toBe(PERSONAL.id);
+    // An owner's choice stands while it is still offered, and falls back when it is not.
+    expect(chosenArtifactAccount(WORK.id, row, ACCOUNTS, [], PROJECT)).toBe(WORK.id);
+    const signedOut = [{ ...WORK, logged_in: false }, PERSONAL];
+    expect(chosenArtifactAccount(WORK.id, row, signedOut, [], PROJECT)).toBe(PERSONAL.id);
   });
 
   it('offers only logged-in Claude Code accounts', () => {

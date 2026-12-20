@@ -29,8 +29,9 @@ const IDLE_MS = 30_000;
 const browser = await chromium.launch({ headless: true });
 const failures = [];
 
-async function open({ at = `project/${CHAT}`, scheme = 'light' } = {}) {
-  const context = await browser.newContext({ viewport: WIDE, colorScheme: scheme });
+async function open({ at = `project/${CHAT}`, scheme = 'light', viewport = WIDE, before } = {}) {
+  const context = await browser.newContext({ viewport, colorScheme: scheme });
+  if (before) await context.addInitScript(before);
   await context.addInitScript((key) => sessionStorage.setItem(key, 'on'), SCENARIO);
   await context.addInitScript((value) => {
     document.addEventListener('DOMContentLoaded', () => {
@@ -524,6 +525,35 @@ await run('refetch-keeps-the-popover', async () => {
   await page.locator('[data-artifact-blocked]').waitFor();
   assert.match(await page.locator('[data-artifact-blocked]').innerText(), /This row changed/);
   assert.equal(await page.locator('[data-artifact-send]').count(), 0);
+  assert.equal((await chats(page)).length, 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('accounts-arrive-late', async () => {
+  // The accounts read is held, so the popover opens before it answers.
+  const { context, page, errors } = await open({
+    before: () => {
+      window.__previewHold = {
+        '/api/accounts': new Promise((done) => {
+          window.__releaseAccounts = done;
+        }),
+      };
+    },
+  });
+  await openMode(page);
+  await selectRow(page, 'artifacts/notes.md');
+  await action(page, 'artifacts/notes.md').click();
+  await popover(page).waitFor();
+  assert.equal(
+    (await page.locator('[data-artifact-blocked]').innerText()).trim(),
+    'Reading the accounts…',
+  );
+  await page.evaluate(() => window.__releaseAccounts());
+  // The same popover, with no reopening, now offers Publish on the default account.
+  await page.locator('[data-artifact-send="publish"]').waitFor();
+  assert.equal(await page.locator('[data-artifact-blocked]').count(), 0);
+  assert.match(await page.locator('[data-artifact-account]').innerText(), /work/);
   assert.equal((await chats(page)).length, 0);
   assert.deepEqual(errors, []);
   await context.close();
