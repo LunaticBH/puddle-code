@@ -13,7 +13,7 @@ import {
  * whether workspace trust gates it, is fact R28 and unconfirmed: these tests
  * pin the text Puddle writes, not Claude's behaviour.
  */
-const STYLE_SHA256 = 'b54f8d3ac31a1cc1ffb194059938bbb220b9e7c5562a1111acbfbd38d6c40aa3';
+const STYLE_SHA256 = '244d067687d4578aa372173b84bf15e761d519a7e89055a262ac21398912ed5b';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -54,6 +54,9 @@ describe('assistant output style', () => {
       'first write it to a file in `artifacts/`',
       'add a row to `artifacts/INDEX.md` with its title, local file, link and the account ' +
         'that published it',
+      // Artifacts and schedules A3: re-read the index, and new rows go last.
+      'Re-read `artifacts/INDEX.md` just before editing it, and add new rows at the end of the ' +
+        'table.',
       // 4. Publish from the file, never an unpublished link.
       'Publish from that file when this account can publish artifacts.',
       'Never give a link that was not actually published.',

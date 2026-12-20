@@ -43,6 +43,7 @@ const LINES = [
   '',
   '- For anything worth keeping (a document, a page, a diagram, a plan, or code meant for reuse), first write it to a file in `artifacts/`. Write a page as an HTML file.',
   '- Then add a row to `artifacts/INDEX.md` with its title, local file, link and the account that published it. Leave the link empty until it is published.',
+  '- Re-read `artifacts/INDEX.md` just before editing it, and add new rows at the end of the table.',
   '- Publish from that file when this account can publish artifacts. Make later changes in the file and republish, never only on the live page.',
   '- Never give a link that was not actually published.',
   '',
