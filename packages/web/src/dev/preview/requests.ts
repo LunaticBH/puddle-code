@@ -20,6 +20,7 @@ import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown'
 import { pastChats } from './past-chats';
 import { previewContinueAnswer, previewContinueVersion } from './history-continue';
 import { chatLinksAnswer } from './chat-links';
+import { previewMemoryAnswer, previewMemoryVersion } from './project-memory';
 import {
   continuedChatCatalogue,
   continuedChatProjects,
@@ -90,6 +91,8 @@ export async function previewRequest(
   if (continued) return continued;
   const archive = pastChats.answer(method, url, body);
   if (archive) return archive;
+  const memory = await previewMemoryAnswer(method, url, body);
+  if (memory) return memory;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
     Object.assign(project, patchProjectRequestSchema.parse(patch));
     return json(project);
@@ -217,6 +220,7 @@ export async function previewRequest(
       return json([repo, ...continuedChatRepos()]);
     case '/api/version':
       return (
+        previewMemoryVersion() ??
         previewContinuedChatVersion() ??
         previewContinueVersion() ??
         previewConversationVersion() ??

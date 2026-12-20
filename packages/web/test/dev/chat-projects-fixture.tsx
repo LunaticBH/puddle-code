@@ -21,6 +21,7 @@ import { useAccounts, useAllSessions } from '../../src/lib/queries/queries';
 import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
+import { previewMemoryAnswer } from '../../src/dev/preview/project-memory';
 import { PreviewSocket } from '../../src/dev/preview/socket';
 import { profile } from '../../src/dev/preview/data';
 import {
@@ -39,6 +40,7 @@ import '../../src/styles/app.css';
  * string, apart, so `requests` stays a list of writes. `openChatProject` opens "New chat project" and
  * `openNewChat` the new-session dialogue seeded with the chat project.
  * `?root=<path>` stands for a profile whose `chatProjectsRoot` is set.
+ * The project memory routes answer from the memory preview fixture (memory and history M18b).
  */
 
 type Logged = { method: string; path: string; body?: unknown };
@@ -129,6 +131,8 @@ export function mountChatProjectsFixture() {
         searches.push(url.pathname + url.search);
       if (method !== 'GET')
         requests.push({ method, path: route, ...(body === undefined ? {} : { body }) });
+      const memory = await previewMemoryAnswer(method, new URL(path, 'http://fixture'), body);
+      if (memory) return memory;
       const sessionRoute = /^\/api\/sessions\/([^/]+)(\/archive)?$/.exec(route);
       if (sessionRoute && method !== 'GET') {
         const found = sessions.find((session) => session.id === sessionRoute[1]);
