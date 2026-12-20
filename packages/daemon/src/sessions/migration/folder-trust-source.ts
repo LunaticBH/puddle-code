@@ -1,9 +1,14 @@
 import type { Account } from '@puddle/shared';
-import type { AgentAdapter } from '../../agents/adapter.js';
+import type { AgentAdapter, FolderTrustHooks, FolderTrustRead } from '../../agents/adapter.js';
 import { assertPuddleOwnedConfigDir } from '../../agents/accounts/owned-dir.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
-import { accountMayBeBusy, carryFolderTrust, type FolderTrustDeps } from './folder-trust.js';
+import {
+  accountMayBeBusy,
+  carryFolderTrust,
+  OWN_FOLDER_TRUST_MAX_BYTES,
+  type FolderTrustDeps,
+} from './folder-trust.js';
 
 /**
  * Where a launch with nobody else's chat to follow takes its folder trust from
@@ -19,6 +24,11 @@ import { accountMayBeBusy, carryFolderTrust, type FolderTrustDeps } from './fold
  * nothing is launched on it. An account whose config folder Puddle did not
  * create is never read. Nothing here writes except `carryForLaunch`, through
  * the adapter's `carry`, into an idle target.
+ *
+ * Every read runs on the daemon thread, one account after another, so it goes
+ * through the adapter's capped `readWithin` at `OWN_FOLDER_TRUST_MAX_BYTES`
+ * when the adapter offers it, as `ownFolderTrust` does. A record past the cap
+ * is not a source, and a target past it refuses as one that cannot be read.
  */
 export interface FolderTrustSourceDeps extends FolderTrustDeps {
   accounts: Pick<AccountStore, 'list'>;
@@ -45,7 +55,7 @@ export function folderTrustSource(
   for (const { account } of candidates) {
     try {
       assertPuddleOwnedConfigDir(deps.paths, account.config_dir);
-      if (hooks.read(account, folder) === 'accepted') return account;
+      if (readCapped(hooks, account, folder) === 'accepted') return account;
     } catch {
       // Not Puddle's folder, or no answer: not a source.
     }
@@ -77,7 +87,9 @@ export function carryForLaunch(
   if (!hooks) return { state: 'trusted' };
   try {
     assertPuddleOwnedConfigDir(deps.paths, target.config_dir);
-    if (hooks.read(target, folder) === 'accepted') return { state: 'trusted' };
+    const held = readCapped(hooks, target, folder);
+    if (held === 'accepted') return { state: 'trusted' };
+    if (held === 'too_large') return { state: 'no_source' };
   } catch {
     return { state: 'no_source' };
   }
@@ -88,6 +100,17 @@ export function carryForLaunch(
   if (carried === 'carried') return { state: 'carried', source };
   if (carried === 'trusted') return { state: 'trusted' };
   return accountMayBeBusy(deps, target) ? { state: 'busy' } : { state: 'no_source' };
+}
+
+/** One account's answer within the cap when the adapter can read within one. */
+function readCapped(
+  hooks: FolderTrustHooks,
+  account: Account,
+  folder: string,
+): FolderTrustRead | 'too_large' {
+  return hooks.readWithin
+    ? hooks.readWithin(account, folder, OWN_FOLDER_TRUST_MAX_BYTES)
+    : hooks.read(account, folder);
 }
 
 function activity(deps: FolderTrustSourceDeps, account: Account): number {

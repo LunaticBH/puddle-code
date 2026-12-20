@@ -36,6 +36,7 @@ import { LeaseRegistry } from '../../../src/security/leases.js';
 import { bearerAuth } from '../../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../../src/security/profile-access.js';
 import { startArtifactChat, type ArtifactChatDeps } from '../../../src/sessions/artifacts/chat.js';
+import { OWN_FOLDER_TRUST_MAX_BYTES } from '../../../src/sessions/migration/folder-trust.js';
 import { registeredWorktree } from '../../../src/sessions/artifacts/file.js';
 import type { StorageMonitor } from '../../../src/storage/monitor.js';
 import {
@@ -75,6 +76,8 @@ function setup(
     hook?: boolean;
     /** Paths whose free space is refused, as a full volume would be. */
     fullPaths?: () => string[];
+    /** Offer the capped read, as Claude Code's hooks do. */
+    capped?: boolean;
   } = {},
 ) {
   clearBinaryCache();
@@ -84,9 +87,18 @@ function setup(
     writeFileSync(trustFile(target), JSON.stringify([...accepted(target), folder]));
     return 'carried';
   });
+  /** Config folders whose record is past any cap. */
+  const tooLarge = new Set<string>();
+  const read = vi.fn<FolderTrustHooks['read']>((account, folder) =>
+    accepted(account).includes(folder) ? 'accepted' : 'not_accepted',
+  );
+  const readWithin = vi.fn<NonNullable<FolderTrustHooks['readWithin']>>((account, folder) =>
+    tooLarge.has(account.config_dir) ? 'too_large' : read.getMockImplementation()!(account, folder),
+  );
   const folderTrust: FolderTrustHooks = {
-    read: (account, folder) => (accepted(account).includes(folder) ? 'accepted' : 'not_accepted'),
+    read,
     carry,
+    ...(options.capped ? { readWithin } : {}),
   };
   const adapter: AgentAdapter = {
     ...fakeAdapter(),
@@ -201,6 +213,9 @@ function setup(
     f,
     target,
     carry,
+    read,
+    readWithin,
+    tooLarge,
     launch,
     create,
     deps,
@@ -563,6 +578,28 @@ describe('folder trust', () => {
     expect(session.account_id).toBe(t.target.id);
     // The carry came before the session existed.
     expect(t.carry.mock.invocationCallOrder[0]).toBeLessThan(t.create.mock.invocationCallOrder[0]!);
+  });
+
+  it('reads every record within the 4 MiB cap and skips a larger one', async () => {
+    const t = setup({ capped: true });
+    const big = t.account('big', { trusts: true, activeAt: '2026-12-15T10:00:00.000Z' });
+    const small = t.account('small', { trusts: true, activeAt: '2026-12-10T10:00:00.000Z' });
+    t.tooLarge.add(big.config_dir);
+    await t.start();
+    expect(t.read).not.toHaveBeenCalled();
+    expect(t.readWithin).toHaveBeenCalled();
+    for (const call of t.readWithin.mock.calls) expect(call[2]).toBe(OWN_FOLDER_TRUST_MAX_BYTES);
+    expect(t.carry).toHaveBeenCalledTimes(1);
+    expect(t.carry.mock.calls[0]![0].config_dir).toBe(small.config_dir);
+  });
+
+  it('refuses with the Open a chat message when the target record is past the cap', async () => {
+    const t = setup({ capped: true });
+    t.account('work', { trusts: true, activeAt: '2026-12-10T10:00:00.000Z' });
+    t.tooLarge.add(t.target.config_dir);
+    const error = await refusedQuietly(t, {}, 'folder_trust_required');
+    expect(error.details).toEqual({ reason: 'no_source' });
+    expect(t.read).not.toHaveBeenCalled();
   });
 
   it('carries nothing when the target already trusts the folder', async () => {
