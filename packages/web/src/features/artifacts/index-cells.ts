@@ -118,20 +118,19 @@ function httpsAddress(url: string): string | null {
   }
 }
 
+/** The destination of a `[text](url)` or `<url>` form, or null when the text is neither. */
+function linkDestination(inner: string): string | null {
+  const markdown = MARKDOWN_LINK.exec(inner);
+  if (markdown) return (markdown[1] ?? markdown[2] ?? '').trim();
+  return ANGLE_LINK.exec(inner)?.[1] ?? null;
+}
+
 /** Reads a bare URL, `[text](url)` or `<url>`, each optionally in a code span. */
 export function readLinkCell(cell: string): RowLink | null {
   const written = cell.trim();
   if (written === '') return null;
   const inner = unwrapCode(written);
-  const markdown = MARKDOWN_LINK.exec(inner);
-  const angle = ANGLE_LINK.exec(inner);
-  const url = markdown
-    ? (markdown[1] ?? markdown[2] ?? '').trim()
-    : angle
-      ? angle[1]!
-      : /^\S+$/.test(inner)
-        ? inner
-        : '';
+  const url = linkDestination(inner) ?? (/^\S+$/.test(inner) ? inner : '');
   if (url === '') return { written, url: null, artifact: null, opens: null };
   const artifact = artifactLinkOf(url);
   return { written, url, artifact, opens: artifact ? artifact.url : httpsAddress(url) };
@@ -153,11 +152,15 @@ export interface LocalFile {
 /** A drive letter, a URL scheme, a POSIX or UNC root, or a home directory. */
 const ABSOLUTE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/|~)/;
 
-/** Reads a local file cell relative to the project root. Backslashes become slashes. */
+/**
+ * Reads a local file cell relative to the project root, in the same plain,
+ * `[text](path)` and `<path>` forms as a link cell. Backslashes become slashes.
+ */
 export function readLocalFileCell(cell: string): LocalFile | null {
   const written = cell.trim();
   if (written === '') return null;
-  const slashed = unwrapCode(written).replace(/\\/g, '/');
+  const inner = unwrapCode(written);
+  const slashed = (linkDestination(inner) ?? inner).replace(/\\/g, '/');
   if (slashed === '') return null;
   if (ABSOLUTE.test(slashed)) return { written, path: slashed, problem: 'absolute' };
   const parts: string[] = [];

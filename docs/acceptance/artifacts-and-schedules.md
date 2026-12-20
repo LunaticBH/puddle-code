@@ -79,7 +79,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 
 A0 adds no code and no test. Its gate is the existing lint and token checks.
 
-- A1: `packages/web/test/artifacts/index-parser.test.ts`, 30 tests. See "A1 INDEX.md parser (2026-12-20)".
+- A1: `packages/web/test/artifacts/index-parser.test.ts`, 34 tests. See "A1 INDEX.md parser (2026-12-20)" and "A1 review fixes (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -111,6 +111,21 @@ Run on 2026-12-20 at the A1 commit:
 - Linux clone: the test file, 30 passed. `typecheck` and `lint` passed.
 
 Not tested for A1: no browser check and no real Claude, as the package text says. No index written by a real Claude chat or by phase 3's continue was parsed, only fixtures shaped like them. Local files are grouped by exact path, so two rows naming one file in different letter case on Windows stay apart.
+
+## A1 review fixes (2026-12-20)
+
+A review of A1 found three gaps. Each fix has a test that failed before it.
+
+- A header with Title and Link columns over a separator row with another cell count made the whole index vanish with nothing reported. The parser now reads it, judges rows by the header and reports the separator as a malformed row. Test: "reads an index whose separator row has another cell count and reports it" (failed first: no table). A second test shows a header without those columns over a mismatched separator is still skipped.
+- A local file cell written as `[a.html](artifacts/a.html)` was read literally and blocked as not HTML. It is now read in the `[text](path)`, `[text](<path>)` and `<path>` forms, also inside a code span. Test: "reads a local file written as a Markdown or angle link" (failed first: the literal path).
+- The BOM test could not fail. The new test "strips a BOM so a fence on the first line is still a fence" puts the BOM before a fence. With the strip removed by hand it failed with the fenced table reported as not read. With the strip back it passes.
+
+Run on 2026-12-20 at the fix commit:
+
+- Windows: the test file, 34 passed. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the test file, 34 passed. `typecheck` and `lint` passed.
+
+Not tested for the fixes: as for A1, no browser and no real Claude. A Markdown link destination is not percent-decoded, so `[a](my%20file.html)` names the file `my%20file.html`.
 
 ## Not tested
 

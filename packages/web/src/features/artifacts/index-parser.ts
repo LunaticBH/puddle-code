@@ -148,6 +148,10 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
+function headerHas(columns: string[]): string {
+  return `the header has ${plural(columns.length, 'column')}: ${columns.join(', ')}`;
+}
+
 /** Groups rows by local file in order of first appearance, newest last. */
 function group(rows: ArtifactRow[]): Artifact[] {
   const artifacts: Artifact[] = [];
@@ -195,12 +199,16 @@ export function parseArtifactIndex(text: string): ArtifactIndex {
     }
     const header = splitTableLine(line);
     const next = at + 1 < lines.length ? splitTableLine(lines[at + 1]!) : null;
-    if (
-      !header.piped ||
-      next === null ||
-      !isDelimiterRow(next) ||
-      next.cells.length !== header.cells.length
-    ) {
+    if (!header.piped || next === null || !isDelimiterRow(next)) {
+      at += 1;
+      continue;
+    }
+    const roles = rolesOf(header.cells);
+    const readable = roles.title !== undefined && roles.link !== undefined;
+    // GFM reads no table when the separator's cell count differs. An index
+    // header over one is still read, judged by the header, so no row is lost.
+    const separatorMismatch = next.cells.length !== header.cells.length;
+    if (separatorMismatch && !readable) {
       at += 1;
       continue;
     }
@@ -211,13 +219,19 @@ export function parseArtifactIndex(text: string): ArtifactIndex {
       if (raw.trim() === '' || FENCE.test(raw) || BLOCK_START.test(raw)) break;
       body.push({ line: end + 1, raw, split: splitTableLine(raw) });
     }
-    const roles = rolesOf(header.cells);
-    const readable = roles.title !== undefined && roles.link !== undefined;
     if (!readable || result.table !== null) {
       result.unread.push({ line: at + 1, raw: line, reason: readable ? NOT_FIRST : NO_COLUMNS });
     } else {
       const columns = header.cells;
       result.table = { line: at + 1, columns };
+      if (separatorMismatch) {
+        result.malformed.push({
+          line: at + 2,
+          raw: lines[at + 1]!,
+          cells: next.cells.length,
+          reason: `Separator row with ${plural(next.cells.length, 'cell')}, ${headerHas(columns)}`,
+        });
+      }
       let read = 0;
       for (const { line: number, raw, split } of body) {
         if (isDelimiterRow(split)) continue;
@@ -233,7 +247,7 @@ export function parseArtifactIndex(text: string): ArtifactIndex {
             line: number,
             raw,
             cells: split.cells.length,
-            reason: `${plural(split.cells.length, 'cell')}, the header has ${plural(columns.length, 'column')}: ${columns.join(', ')}`,
+            reason: `${plural(split.cells.length, 'cell')}, ${headerHas(columns)}`,
           });
         }
       }

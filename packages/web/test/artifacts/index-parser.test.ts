@@ -359,6 +359,76 @@ describe('parseArtifactIndex', () => {
     expect(parsed.malformed[0]).toMatchObject({ line: 6, raw: '| short |' });
   });
 
+  it('strips a BOM so a fence on the first line is still a fence', () => {
+    // Without the strip the BOM hides the opening fence, the fenced table is
+    // reported as not read and the closing fence then swallows the index.
+    const parsed = parseArtifactIndex(
+      '\uFEFF```\n| A | B |\n| - | - |\n```\n\n' +
+        `| Title | Link |\n| --- | --- |\n| Plan | ${CODE_LINK} |\n`,
+    );
+    expect(parsed.unread).toEqual([]);
+    expect(parsed.table?.line).toBe(6);
+    expect(parsed.artifacts.map((a) => a.current.title)).toEqual(['Plan']);
+  });
+
+  it('reads an index whose separator row has another cell count and reports it', () => {
+    const separator = '| --- | --- | --- | --- |';
+    const parsed = parseArtifactIndex(
+      [
+        '| Title | Local file | Link | Publishing account | Notes |',
+        separator,
+        `| Plan | artifacts/plan.html | ${CODE_LINK} | Personal | draft |`,
+        '| Old | artifacts/old.html |  | Personal |',
+      ].join('\n'),
+    );
+    expect(parsed.table).toEqual({
+      line: 1,
+      columns: ['Title', 'Local file', 'Link', 'Publishing account', 'Notes'],
+    });
+    expect(parsed.artifacts.map((a) => a.current.title)).toEqual(['Plan']);
+    expect(parsed.malformed).toEqual([
+      {
+        line: 2,
+        raw: separator,
+        cells: 4,
+        reason:
+          'Separator row with 4 cells, the header has 5 columns: Title, Local file, Link, Publishing account, Notes',
+      },
+      {
+        line: 4,
+        raw: '| Old | artifacts/old.html |  | Personal |',
+        cells: 4,
+        reason:
+          '4 cells, the header has 5 columns: Title, Local file, Link, Publishing account, Notes',
+      },
+    ]);
+    expect(parsed.unread).toEqual([]);
+  });
+
+  it('still skips a mismatched separator under a header that is no index', () => {
+    const parsed = parseArtifactIndex(
+      '| Date | Change | Who |\n| --- | --- |\n| today | x | y |\n',
+    );
+    expect(parsed.table).toBeNull();
+    expect(parsed.malformed).toEqual([]);
+    expect(parsed.unread).toEqual([]);
+  });
+
+  it('reads a local file written as a Markdown or angle link', () => {
+    for (const written of [
+      '[a.html](artifacts/a.html)',
+      '[a](<artifacts/a.html>)',
+      '<artifacts/a.html>',
+      '`[a.html](artifacts\\a.html)`',
+    ]) {
+      const row = only(index(`| A | ${written} | | P |`));
+      expect(row.file).toEqual({ written, path: 'artifacts/a.html', problem: null });
+      expect(row.publishBlocked).toBeNull();
+    }
+    const outside = only(index('| A | [x](../x.html) | | P |'));
+    expect(outside.file?.problem).toBe('escapes');
+  });
+
   it('reads at most 2000 rows and counts the rest', () => {
     const body = Array.from(
       { length: 2001 },
