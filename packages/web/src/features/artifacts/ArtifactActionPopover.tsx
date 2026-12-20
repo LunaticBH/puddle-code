@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import type { Account, ArtifactChatMode, Session } from '@puddle/shared';
 import { Button } from '../../components/ui/button';
 import { Label } from '../../components/ui/label';
@@ -19,6 +20,7 @@ import {
 } from './artifact-actions';
 import type { ArtifactRow } from './index-parser';
 import { artifactChatSender } from './queries';
+import { clearRowSend, startRowSend, useRowSend, watchRowSend } from './row-sends';
 
 /** What the row actions need from the workspace, all of it already cached. */
 export interface ArtifactActionContext {
@@ -31,49 +33,62 @@ export interface ArtifactActionContext {
   onStarted: (session: Session) => void;
 }
 
-type Phase = { kind: 'idle' } | { kind: 'sending' } | { kind: 'said'; message: string };
-
 /**
  * The row action popover's body (artifacts and schedules A4, roadmap 3.3).
  * It mounts only while the popover is open and draws from the parsed row and
  * the cached accounts and sessions, so it opens at once and asks the host
- * nothing. Its one runner sends at most once: a refusal shows the daemon's
- * message, a lost reply says the chat may have started, and neither is sent
- * again. Opening the popover again is a fresh, explicit action.
+ * nothing. The row's send lives in `row-sends.ts`, not here, so closing the
+ * popover or remounting the row keeps it: while it is in flight, or after a
+ * refusal or a lost reply, opening the popover again shows that state and
+ * sends nothing. Closing a shown outcome makes the next send a fresh action.
  */
 export function ArtifactActionPopover({
   row,
+  sendKey,
   context,
   onClose,
+  onDone,
 }: {
   row: ArtifactRow;
+  /** The row's send identity, or null for a row with no local file, which never sends. */
+  sendKey: string | null;
   context: ArtifactActionContext;
+  /** The owner closes the popover. Refused while the send is in flight. */
   onClose: () => void;
+  /** The new chat opened: the popover goes away. */
+  onDone: () => void;
 }) {
   const qc = useQueryClient();
   const [accountId, setAccountId] = useState<number | null>(() =>
     defaultArtifactAccount(row, context.accounts, context.sessions, context.projectId),
   );
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const [sender] = useState(() =>
-    artifactChatSender({
+  const state = useRowSend(sendKey);
+  useEffect(() => (sendKey === null ? undefined : watchRowSend(sendKey)), [sendKey]);
+  const plan = artifactActionPlan(row, context.accounts, accountId);
+  const settled = state !== undefined;
+  const sending = state?.kind === 'sending';
+
+  const start = (mode: ArtifactChatMode, account: number) => {
+    if (sendKey === null) return;
+    const sender = artifactChatSender({
       qc,
       projectId: context.projectId,
       onStarted: (session) => {
-        onClose();
+        onDone();
         context.onStarted(session);
       },
-    }),
-  );
-  const plan = artifactActionPlan(row, context.accounts, accountId);
-  const settled = phase.kind !== 'idle';
-
-  const start = (mode: ArtifactChatMode, account: number) => {
-    setPhase({ kind: 'sending' });
-    void sender.send(artifactChatRequest(row, mode, context.worktree, account)).then((outcome) => {
-      if (outcome !== null && outcome.kind !== 'started')
-        setPhase({ kind: 'said', message: outcome.message });
     });
+    const body = artifactChatRequest(row, mode, context.worktree, account);
+    startRowSend(
+      sendKey,
+      () => sender.send(body),
+      (message) => toast.error(message),
+    );
+  };
+
+  const close = () => {
+    if (sendKey !== null) clearRowSend(sendKey);
+    onClose();
   };
 
   return (
@@ -131,14 +146,21 @@ export function ArtifactActionPopover({
           )}
         </>
       )}
-      {phase.kind === 'said' && (
+      {state?.kind === 'said' && (
         <p role="alert" data-artifact-outcome className="text-xs text-fg">
-          {phase.message}
+          {state.message}
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-          {phase.kind === 'said' ? 'Close' : 'Cancel'}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-artifact-close=""
+          disabled={sending}
+          onClick={close}
+        >
+          {state?.kind === 'said' ? 'Close' : 'Cancel'}
         </Button>
         {plan.action !== null && accountId !== null && (
           <Button
@@ -148,7 +170,7 @@ export function ArtifactActionPopover({
             disabled={settled}
             onClick={() => start(plan.action!, accountId)}
           >
-            {phase.kind === 'sending' ? 'Starting…' : ARTIFACT_ACTION_LABEL[plan.action]}
+            {sending ? 'Starting…' : ARTIFACT_ACTION_LABEL[plan.action]}
           </Button>
         )}
       </div>

@@ -15,6 +15,7 @@ import { screenshotPath } from './screenshot-path.mjs';
 // click and makes no request, the action is reachable by keyboard and from the context menu with
 // the pointer away, the reasons show, Earlier links folds under a disclosure, Publish sends once
 // and opens the new chat, and a lost reply says the chat may have started without sending again.
+// A send outlives its popover: closed mid-send, the row still shows the send and then its outcome.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const only = process.env.ARTIFACTS_CASES?.split(',').filter(Boolean) ?? null;
 const wanted = (name) => only === null || only.includes(name);
@@ -224,6 +225,7 @@ const requestCount = (page) => page.evaluate(() => (window.__previewRequestLog ?
 const chats = (page) => page.evaluate(() => window.__previewArtifactChats ?? []);
 const popover = (page) => page.locator('[data-artifact-actions]');
 const action = (page, file) => row(page, file).locator('[data-artifact-action]');
+const closeButton = (page) => popover(page).getByRole('button', { name: /^(Cancel|Close)$/ });
 
 /** Clicks the row's action and answers whether the popover was in the DOM at the next frame. */
 const clickWithinFrame = (page, file) =>
@@ -404,6 +406,78 @@ await run('lost-reply', async () => {
   assert.equal(await send.isDisabled(), true);
   await page.waitForTimeout(500);
   assert.equal((await chats(page)).length, 1, 'the request was sent again');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('closed-mid-send', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  const route = '/api/projects/00000000a1/artifacts/chats';
+  // Hold the reply, and make it a lost one when it goes.
+  await page.evaluate((path) => {
+    window.__previewHold = {
+      [path]: new Promise((done) => {
+        window.__releaseChat = done;
+      }),
+    };
+    window.__previewArtifacts.loseNext();
+  }, route);
+  const posts = () =>
+    page.evaluate(
+      (path) => (window.__previewRequestLog ?? []).filter((line) => line === `POST ${path}`).length,
+      route,
+    );
+  await selectRow(page, 'artifacts/notes.md');
+  await action(page, 'artifacts/notes.md').click();
+  const send = page.locator('[data-artifact-send]');
+  await send.click();
+  assert.equal((await send.innerText()).trim(), 'Starting…');
+  assert.equal(await closeButton(page).isDisabled(), true, 'Cancel mid-send');
+  // Escape does not close the popover while the request is in flight.
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  assert.equal(await popover(page).count(), 1, 'Escape closed the popover mid-send');
+  // Leaving the mode unmounts the row and its popover anyway.
+  await page.locator('[data-sidebar-motion="navigator-mode-files"]').first().click();
+  await popover(page).waitFor({ state: 'detached' });
+  await icon(page).click();
+  await panel(page).locator('[data-artifact-row]').first().waitFor();
+  // Opened again while in flight: the send shows, and nothing new can be sent.
+  await action(page, 'artifacts/notes.md').click();
+  await popover(page).waitFor();
+  assert.equal((await send.innerText()).trim(), 'Starting…');
+  assert.equal(await send.isDisabled(), true, 'a second send was offered while in flight');
+  // Close it again by leaving the mode, then let the reply be lost.
+  await page.locator('[data-sidebar-motion="navigator-mode-files"]').first().click();
+  await popover(page).waitFor({ state: 'detached' });
+  await page.evaluate(() => window.__releaseChat());
+  // The outcome reaches the owner as a toast with no popover open.
+  await page
+    .getByText('The request may have started a chat. Check the chat list.')
+    .first()
+    .waitFor();
+  // And the row shows it when opened again, with no send offered.
+  await icon(page).click();
+  await panel(page).locator('[data-artifact-row]').first().waitFor();
+  await action(page, 'artifacts/notes.md').click();
+  const said = page.locator('[data-artifact-outcome]');
+  await said.waitFor();
+  assert.equal(
+    (await said.innerText()).trim(),
+    'The request may have started a chat. Check the chat list.',
+  );
+  assert.equal(await send.isDisabled(), true, 'a send was offered after a lost reply');
+  await page.waitForTimeout(300);
+  assert.equal(await posts(), 1, 'the request was sent more than once');
+  assert.equal((await chats(page)).length, 1);
+  // Closing the message makes the next send a fresh, explicit action.
+  await closeButton(page).click();
+  await popover(page).waitFor({ state: 'detached' });
+  await selectRow(page, 'artifacts/notes.md');
+  await action(page, 'artifacts/notes.md').click();
+  assert.equal(await page.locator('[data-artifact-send]').isDisabled(), false);
+  assert.equal(await posts(), 1);
   assert.deepEqual(errors, []);
   await context.close();
 });

@@ -19,6 +19,7 @@ import { openBrowserLink } from '../ports/forward-link';
 import { ArtifactActionPopover, type ArtifactActionContext } from './ArtifactActionPopover';
 import { earlierLinks } from './artifact-actions';
 import type { Artifact, ArtifactRow as Row } from './index-parser';
+import { clearRowSend, rowSendKey, useRowSend } from './row-sends';
 
 const press =
   'cursor-pointer rounded-sm outline-none transition-colors focus-visible:bg-elevated focus-visible:text-fg';
@@ -96,6 +97,18 @@ export function ArtifactRow({
 }) {
   const [popover, setPopover] = useState(false);
   const current = artifact.current;
+  const sendKey =
+    actions === null || artifact.file === null
+      ? null
+      : rowSendKey(actions.projectId, actions.worktree, artifact.file);
+  const send = useRowSend(sendKey);
+  // A send in flight keeps the popover open: Escape and an outside press do not close it.
+  const setOpen = (open: boolean) => {
+    if (open) return setPopover(true);
+    if (send?.kind === 'sending') return;
+    if (sendKey !== null) clearRowSend(sendKey);
+    setPopover(false);
+  };
   const title = current.title || 'Untitled';
   const opens = current.link?.opens ?? null;
   const status = statusOf(current);
@@ -167,7 +180,7 @@ export function ArtifactRow({
             'group-hover:opacity-100 group-hover:pointer-events-auto',
             'group-focus-within:opacity-100 group-focus-within:pointer-events-auto',
             'pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto',
-            (selected || popover) && 'opacity-100 pointer-events-auto',
+            (selected || popover || send !== undefined) && 'opacity-100 pointer-events-auto',
           )}
         >
           <PopoverTrigger asChild>
@@ -188,7 +201,7 @@ export function ArtifactRow({
 
   if (actions === null) return body;
   return (
-    <Popover open={popover} onOpenChange={setPopover}>
+    <Popover open={popover} onOpenChange={setOpen}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <PopoverAnchor asChild>{body}</PopoverAnchor>
@@ -211,7 +224,13 @@ export function ArtifactRow({
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent side="right" align="start" className="p-4">
-        <ArtifactActionPopover row={current} context={actions} onClose={() => setPopover(false)} />
+        <ArtifactActionPopover
+          row={current}
+          sendKey={sendKey}
+          context={actions}
+          onClose={() => setOpen(false)}
+          onDone={() => setPopover(false)}
+        />
       </PopoverContent>
     </Popover>
   );
