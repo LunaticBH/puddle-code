@@ -559,6 +559,32 @@ await run('accounts-arrive-late', async () => {
   await context.close();
 });
 
+await run('selection-is-not-hover', async () => {
+  for (const scheme of ['light', 'dark']) {
+    const { context, page, errors } = await open({ scheme });
+    await openMode(page);
+    await selectRow(page, 'artifacts/summer-list.html');
+    await row(page, 'artifacts/notes.md').hover();
+    await page.waitForTimeout(300);
+    const fill = (file) => row(page, file).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const token = await page.evaluate(() => {
+      // The explorer's selection token, as the browser resolves it.
+      const probe = document.createElement('div');
+      probe.style.backgroundColor = 'var(--explorer-selection)';
+      document.body.append(probe);
+      const value = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return value;
+    });
+    const selected = await fill('artifacts/summer-list.html');
+    const hovered = await fill('artifacts/notes.md');
+    assert.equal(selected, token, `${scheme}: the selected row does not use the selection token`);
+    assert.notEqual(selected, hovered, `${scheme}: the selected row looks hovered`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
+
 await run('dark', async () => {
   const { context, page, errors } = await open({ scheme: 'dark' });
   await openMode(page);

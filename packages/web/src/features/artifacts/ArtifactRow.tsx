@@ -127,8 +127,11 @@ export function ArtifactRow({
       onFocus={onSelect}
       onPointerDown={onSelect}
       className={cn(
-        'group relative rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-elevated focus-within:bg-elevated',
-        selected && 'bg-elevated',
+        'group relative rounded-md px-2 py-1.5 outline-none transition-colors',
+        // The persistent selection follows the host accent like the file tree's, distinct from hover.
+        selected
+          ? 'bg-explorer-selection'
+          : 'hover:bg-explorer-hover focus-within:bg-explorer-hover',
       )}
     >
       {opens ? (
