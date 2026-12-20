@@ -2121,7 +2121,7 @@ Browser check, headless Chromium in WSL against the UI preview, `test/dev/projec
 10. Each read failure's line, and Read the file again sends one GET.
 11. A byte order mark and a text over 256 KiB disable Save with their lines, and no PUT is sent.
 12. Kept text: the row marked, kept over a collapse and a reload of the tab (by `page.goto` of the fixture page, see below), dropped at once by Discard, and kept over a change with "Puddle kept your unsaved changes, but this file changed since then.".
-13. 18 list scenarios, each with its line, and Read again sends one GET with none following (3 s for the gateway reply, 300 ms for the others).
+13. 18 list scenarios, each with its line, and Read again sends one GET with none following in 3 s (300 ms for all but the gateway reply until the review fixes).
 14. Older host: no Memory and no memory request in 2 s (a guard).
 15. 20 characters typed at the end of a 200 KiB file: no long task, median keydown to next frame 12.7 ms on the first run and 13.0 ms on the last.
 16. Screenshots of the home, below.
@@ -2157,9 +2157,29 @@ Names that differ from the brief:
 - Added exports: `memoryRowKey`, `opensAsMemoryText`, `PlaceLabel` and `projectMemoryQuery`. Added test: `queries.test.ts`.
 - `ProjectMemoryDialog` is mounted only while the item is offered, rather than always beside the colour dialogue. A closed dialogue mounts nothing either way.
 - The browser script reloads with `page.goto` of the fixture page, not `page.reload()`: the fixture page replaces its address with the shell's once it runs, so a reload loaded the shell.
-- The 3 s "none follows" waits are consolidated: case 9 waits once after all eight outcomes, and case 13 waits 3 s for the gateway reply and 300 ms for the others.
+- The 3 s "none follows" waits are consolidated: case 9 waits once after all eight outcomes. Case 13 waited 3 s for the gateway reply and 300 ms for the others, and since the review fixes waits 3 s for each.
 
 Known limits: at most 16 files' unsaved text is kept per window, the oldest dropped first. A `sessionStorage` quota refusal drops the oldest kept text and then all of it, never throwing. After a socket outage F17 invalidates queries in error, so an open view's list that failed reads once more after an outage. A collapsed disclosure's list is inactive and is not read. A file is never read again by itself. A resume from Shut down invalidates every query, so an open view reads its list once more.
+
+### M18b2 review fixes (2026-12-20)
+
+An independent review of M18b2 raised three findings. All three held and were fixed. None was rejected. No export, signature, copy key or wire shape changed.
+
+- The memory disclosure kept its state from one chat project to the next. The workspace pane keeps the chat project home mounted when the route moves to another chat project, so the disclosure stayed open with the first project's file, and the next project's list and a file under the first project's place id were read unasked. `ChatProjectHome` now keys `MemoryDisclosure` by project id, so each project's memory mounts closed. The chat projects fixture page shows a second chat project (`00000000c4`, no chats) through the same `Home` element and offers `chatProjects.go(path)`. New browser case 21 opens `MEMORY.md` in one project, moves to the other, and checks its disclosure is closed, no file heading shows and no memory request names it, then that the first project's disclosure is closed on return. It failed first with "1 !== 0" on the open disclosure count.
+- SPEC said nothing refetches on reconnect, and the known limits above said a failed file reads again. SPEC §11 now says that after a socket outage a failed list in an open view is read once more, and the known limits say that a file is never read again by itself and a collapsed disclosure's list is not read. Documents only.
+- Missing no-request checks. Case 17 now loads the code project shell on a host that offers memory, waits 1 s, opens and closes the project menu and finds no memory request. Case 18 finds no request in 1 s after the dialogue closes. Case 12 counts one list read 1 s after the collapse, before expanding again. Case 13 waits 3 s after Read again for all 18 scenarios. These are guards: each passed on the code before the fixes.
+
+Gates after the fixes. Windows 11 x64: `pnpm --filter @puddle/web typecheck` and `pnpm lint` (with check-tokens, gate lists unchanged: daemon 572, cli 75, connector 13, cli e2e 4) pass. The whole web project: 296 files, 2,675 tests, 2,672 passed and 3 failed, the known `test/ports/forward-link.test.ts` and the two `lib/transport/ws-manager.test.ts` cases recorded under M14b as failing alone on Windows and passing on Linux. They failed alone here too, and no file they import changed. WSL Ubuntu 24.04: typecheck and lint pass, and the whole web project has 2,674 passed and the one known `forward-link` failure.
+
+Browser, headless in WSL. `project-memory.mjs` whole: cases 1 to 21 pass, case 15's median keydown to frame 12.7 ms. `test:preview` whole in seven calls with `perf-popups` last: every script passes except the known `ripple-fit`, `ripple-interactions`, `ripple-input` and `workspace-actions`, each failing as before. `ripple-seam` passed this time. `chat-projects.mjs` passed with the changed fixture page. `test:windows:headless`, each of the 31 cases alone: 30 pass and `huddle-transfer` fails with a timeout, as before.
+
+Perf after the fixes, against the M18b2 entry's after numbers:
+
+- `perf-focus`: requests per focus 5 6 5 6 5 and no shell render, in light and dark, unchanged.
+- `perf-dialogs`, mount in ms light and dark: Import 85 and 93, New agent 36 and 37, Sign in 20 and 21, Remote & Sync 22 and 17. Every dialogue kept its height.
+- `perf-popups`, last, medians of mount, settle and inner in ms: Settings 61, 108, 174 (was 58, 105, 172). New agent 31, 96 (was 31, 102). Layouts 15, 98, 162 (was 12, 97, 147). The host menu 18, 93 (was 23, 101). None of these opens the changed home, and the differences are within the spread of single runs.
+
+Not tested here: no screenshot was taken or looked at again, since nothing visible changed. The production build search was not repeated, since only test pages and a key changed in `src`. `pnpm build` was not run.
 
 ## Not tested
 
