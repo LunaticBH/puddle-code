@@ -2528,7 +2528,7 @@ Gates:
 Browser, headless Chromium in WSL against the UI-only preview, one runner at a time:
 
 - The first full run took 2 min 20 s and printed `screens: 24 of 28`: the four search results pictures were not ready. With hits the search status shows no state line, so the brief's readiness test (a state line with text) never held. The script now waits for the hits and for the status with no state line.
-- The run after that fix printed `screens: 28 of 28` in 71 s by the script's own clock, and the runner reported no failure. No console error was counted.
+- There were three full runs. Run 1 is the one above. Run 2 came after that fix, but its output came back garbled and was not read, so no result is recorded for it. Run 3 printed `screens: 28 of 28` in 71 s by the script's own clock, and the runner reported no failure. No console error was counted. The wall time of run 3 was not recorded.
 - The five existing scripts `past-chats-archive.mjs`, `past-chats-archive-search.mjs`, `past-chats-conversation.mjs`, `past-chats-continue.mjs` and `continued-chat-line.mjs` passed through the same runner.
 - After each run no Vite, Chromium or Node process the run started was left in WSL.
 
@@ -2557,7 +2557,7 @@ How to run the continued-project check, for step 9:
 - The transcript folder is the one holding the continued session's `<ref>.jsonl`. For a Puddle chat project it is under `$PUDDLE_HOME/profiles/<profile>/sessions/claude-code/<key>/`, as chat mode records. The check's line `transcript folders named after the project` shows whether the folder given matches the project. The check counts every transcript in the folders given, so a folder that holds other sessions of the same project adds their reads.
 - The output holds only true, false, counts and part file names Puddle chose. The owner reads it before sharing it.
 
-Not verified: the check never ran on a real continued project or a real Claude transcript. Its 100,000-entry, 1,000-file, 8 GiB, 256 MiB and 1,000 artifacts file bounds were not reached in a test. A Windows path that `realpathSync.native` spells differently (a mapped or `subst` drive, an 8.3 name) is refused as reached through a link, which was not tried. The import report picture depends on a running import set straight into `sessionStorage`, as the brief planned, and it worked in all four runs of that screen.
+Not verified: the check never ran on a real continued project or a real Claude transcript. Its 100,000-entry, 1,000-file, 8 GiB, 256 MiB and 1,000 artifacts file bounds were not reached in a test. A Windows path that `realpathSync.native` spells differently (a mapped or `subst` drive, an 8.3 name) is refused as reached through a link, which was not tried. The import report picture depends on a running import set straight into `sessionStorage`, as the brief planned, and it worked in all four theme and size pictures of the recorded run (run 3).
 
 ## Not tested
 
