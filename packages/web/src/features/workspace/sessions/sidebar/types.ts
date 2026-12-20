@@ -11,6 +11,8 @@ export interface SessionGroup {
   /** The collapsed rail's ≤5-char label (stored abbrev, else derived — SPEC §12). */
   abbrev: string;
   colour?: Project['colour'];
+  /** The project's kind, absent from an older host: a code project. */
+  kind?: Project['kind'];
   /** The project's repository — seeds the create dialogue for "new … in project". */
   repoId: number;
   sessions: Session[];

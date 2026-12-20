@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 import { screenshotPath } from './screenshot-path.mjs';
 
 // The memory view (memory and history M18b): the chat project home's "Memory" disclosure on the
-// fixture page, against the synthetic fixture of src/dev/preview/project-memory.ts. Headless
-// Chromium, no daemon. A scenario is sessionStorage['puddle-preview-memory'] followed by a reload,
+// fixture page, and a code project's "Memory" menu item and dialogue in the preview shell, against
+// the synthetic fixture of src/dev/preview/project-memory.ts. Headless Chromium, no daemon. A scenario is sessionStorage['puddle-preview-memory'] followed by a reload,
 // and faults are the fixture's window hooks. Every case fails on a page error. Screenshots go
 // through screenshotPath when SCREENSHOT_DIR is set. MEMORY_CASES (comma-separated numbers) runs
-// only the named cases. Cases 1 and 14 are guards: they check that nothing shows and nothing is
+// only the named cases. Cases 1, 14 and 19 are guards: they check that nothing shows and nothing is
 // sent, so they would pass without the view too.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const only = process.env.MEMORY_CASES?.split(',').filter(Boolean).map(Number) ?? null;
@@ -19,6 +20,7 @@ const shots = Boolean(process.env.SCREENSHOT_DIR);
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
 const CHAT = '00000000c2';
+const CODE = '0000000002';
 const SHARED = 'previewsharedplace0001';
 const STORE = 'previewstoreplace00002';
 const ACCOUNT = 'previewaccountplace003';
@@ -57,8 +59,8 @@ async function readLines(page) {
   assert.equal(LINES.shownPart, 'Shown: the first 256 KiB of 300 KiB.');
 }
 
-async function context(viewport = WIDE) {
-  const ctx = await browser.newContext({ viewport });
+async function context(viewport = WIDE, colorScheme = 'light') {
+  const ctx = await browser.newContext({ viewport, colorScheme });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -87,6 +89,26 @@ async function home(page) {
 }
 
 const fixtureUrl = new URL('/test/dev/chat-projects-fixture.html', base).href;
+const shellUrl = new URL(`project/${CODE}`, base).href;
+const header = (page) => page.locator(`[data-sidebar-motion="sessions-project-${CODE}"]`);
+const memoryItem = (page) => page.getByRole('menuitem', { name: 'Memory', exact: true });
+
+/** The preview shell on the code project, its header shown. */
+async function shell(viewport = WIDE, colorScheme = 'light') {
+  const opened = await context(viewport, colorScheme);
+  await opened.page.goto(shellUrl);
+  await closeReleaseNotes(opened.page);
+  await header(opened.page).waitFor();
+  await readLines(opened.page);
+  return opened;
+}
+
+/** The code project's dialogue, opened from its header's menu. */
+async function openDialog(page) {
+  await header(page).click({ button: 'right' });
+  await memoryItem(page).click();
+  await view(page, CODE).waitFor();
+}
 
 /**
  * Loads the page again in the same tab, so its sessionStorage stays. The fixture page's address
@@ -719,6 +741,117 @@ if (wanted(16) && shots) {
   console.log(
     '16 screenshots: list, edited, changed, read-only and empty place, light and dark, 1440 and 390',
   );
+}
+
+// 17. The code project's menu opens the dialogue.
+if (wanted(17)) {
+  const { ctx, page, errors } = await shell();
+  await header(page).click({ button: 'right' });
+  await memoryItem(page).waitFor();
+  await hold(page, listPath(CODE));
+  const mount = await page.evaluate((project) => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (node) => node.textContent === 'Memory',
+    );
+    const start = performance.now();
+    item.click();
+    return new Promise((resolve) => {
+      const look = () => {
+        if (document.querySelector(`[data-project-memory="${project}"]`))
+          resolve(performance.now() - start);
+        else requestAnimationFrame(look);
+      };
+      look();
+    });
+  }, CODE);
+  assert.ok(mount <= 100, `the dialogue's view mounted in ${mount} ms`);
+  // The shell's request layer holds the read before the fixture logs it, so its own log shows
+  // the read is out.
+  await page.waitForFunction(
+    (e) => (window.__previewRequestLog ?? []).includes(e),
+    `GET ${listPath(CODE)}`,
+  );
+  assert.equal(await view(page, CODE).locator('button[data-memory-place]').count(), 0);
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByRole('heading').first().innerText(), LINES.summary);
+  assert.equal(await dialog.getByText('puddle', { exact: true }).count(), 1);
+  await release(page, listPath(CODE));
+  await view(page, CODE).locator('button[data-memory-place]').first().waitFor();
+  assert.equal(await count(page, `GET ${listPath(CODE)}`), 1);
+  assert.ok((await view(page, CODE).innerText()).includes(LINES.places.unknownAccount));
+  await finish(ctx, errors, 'menu');
+  console.log(
+    `17 menu: Memory in the code project's menu, view mounted ${mount.toFixed(1)} ms with the list held, title and description, unknown account label`,
+  );
+}
+
+// 18. Closing the dialogue keeps the text.
+if (wanted(18)) {
+  const { ctx, page, errors } = await shell();
+  await openDialog(page);
+  await view(page, CODE).locator('button[data-memory-place]').first().waitFor();
+  await open(page, SHARED, 'MEMORY.md', CODE);
+  await typeAtEnd(page, 'MEMORY.md', '- Kept over a close.\n', CODE);
+  const typed = await area(page, 'MEMORY.md', CODE).inputValue();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(
+    await page.evaluate(
+      (project) =>
+        document.activeElement ===
+        document.querySelector(`[data-sidebar-motion="sessions-project-${project}"]`),
+      CODE,
+    ),
+    true,
+    'focus on the project header',
+  );
+  assert.equal(await puts(page), 0);
+  await openDialog(page);
+  await view(page, CODE).locator('button[data-memory-place]').first().waitFor();
+  await open(page, SHARED, 'MEMORY.md', CODE);
+  await line(page, LINES.keptLine, CODE);
+  assert.equal(await area(page, 'MEMORY.md', CODE).inputValue(), typed);
+  assert.equal(await puts(page), 0);
+  await finish(ctx, errors, 'close keeps');
+  console.log('18 close: Escape kept the text, focus on the header, no PUT, kept line on reopen');
+}
+
+// 19. Older host (a guard).
+if (wanted(19)) {
+  const { ctx, page, errors } = await shell();
+  await scenario(page, 'old-host', shellUrl);
+  await header(page).waitFor();
+  await page.waitForTimeout(1000);
+  await header(page).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New agent', exact: true }).waitFor();
+  assert.equal(await memoryItem(page).count(), 0);
+  assert.deepEqual(await memoryLog(page), []);
+  await page.keyboard.press('Escape');
+  await scenario(page, '', shellUrl);
+  await finish(ctx, errors, 'old host menu');
+  console.log("19 older host: no Memory in the code project's menu, no memory request");
+}
+
+// 20. Screenshots of the dialogue.
+if (wanted(20) && shots) {
+  for (const [width, viewport] of [
+    ['1440', WIDE],
+    ['390', NARROW],
+  ]) {
+    for (const theme of ['light', 'dark']) {
+      const { ctx, page, errors } = await shell(viewport, theme);
+      if (!(await header(page).isVisible())) {
+        await finish(ctx, errors, `dialogue ${width}`);
+        continue;
+      }
+      await openDialog(page);
+      await view(page, CODE).locator('button[data-memory-place]').first().waitFor();
+      await settle(page, 400);
+      await page.screenshot({ path: screenshotPath(`memory-dialog-${theme}-${width}.png`) });
+      await finish(ctx, errors, `dialogue ${theme} ${width}`);
+    }
+  }
+  console.log('20 screenshots: the dialogue in light and dark, 1440 and 390');
 }
 
 await browser.close();

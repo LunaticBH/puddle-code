@@ -262,6 +262,7 @@ function WorkspaceInner() {
       name: p.name,
       abbrev: projectAbbrev(p),
       colour: p.colour,
+      kind: p.kind,
       repoId: p.repo_id,
       collapsed: !showAllSessions && p.id !== projectId,
       // Each group applies the same saved order the single-project view uses

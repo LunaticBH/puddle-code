@@ -246,6 +246,8 @@ export function SessionListBody({
                     projectId={group.projectId}
                     name={group.name}
                     colour={group.colour}
+                    kind={group.kind}
+                    accounts={accounts}
                     actions={projectActions}
                     editLabel={{
                       label: 'Change project name',
