@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser and the A2 navigator mode.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode and the A3 artifact chat route.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -11,7 +11,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A0 Design and acceptance docs | done (2026-12-20), this document | nothing |
 | A1 INDEX.md parser | done (2026-12-20), see "A1 INDEX.md parser (2026-12-20)" | A0 |
 | A2 Artifacts navigator mode | done (2026-12-20), see "A2 Artifacts navigator mode (2026-12-20)" | A1 |
-| A3 Artifact chat route | Not built | A0 |
+| A3 Artifact chat route | done (2026-12-20), see "A3 Artifact chat route (2026-12-20)" | A0 |
 | A4 Row action popover and publication history | Not built | A2, A3 |
 | A5 Folder trust before huddle spawns | Not built | A3 |
 | A6 Skip permissions on huddle spawns | Not built | A0 |
@@ -81,6 +81,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 
 - A1: `packages/web/test/artifacts/index-parser.test.ts`, 34 tests. See "A1 INDEX.md parser (2026-12-20)" and "A1 review fixes (2026-12-20)".
 - A2: `packages/web/test/artifacts/use-artifact-index.test.ts`, 14 tests, and the browser check `packages/web/test/dev/artifacts.mjs`, 7 cases, in `test:preview`. See "A2 Artifacts navigator mode (2026-12-20)" and "A2 review fixes (2026-12-20)".
+- A3: `packages/daemon/test/sessions/artifacts/chat.test.ts`, 22 tests (one POSIX only), `packages/daemon/test/agents/claude-code/artifacts.test.ts`, 7 tests, the style digest in `packages/daemon/test/agents/claude-code/chat-project.test.ts`, 5 schema tests in `packages/shared/test/artifacts.test.ts` and the connector guard `packages/connector/test/artifact-chat-policy.test.ts`, 2 tests. See "A3 Artifact chat route (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -176,6 +177,32 @@ Run on 2026-12-20 at the fix commits:
 - Browser, in WSL: `artifacts.mjs` all 7 cases passed. `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 57/103, New agent 26/102, Layouts 12/98, host menu 18/94.
 
 Not tested for the fixes: as for A2, no real Claude and no daemon. The other-project case uses one sample session and the preview's tab list, not a second chat project.
+
+## A3 Artifact chat route (2026-12-20)
+
+Built: `POST /api/projects/:id/artifacts/chats` (application 28.88), local and SSH only. The schemas `artifactChatSchema` and `artifactChatReplySchema`, the limits and the refusal reasons are in `packages/shared/src/api/artifacts.ts`, beside the link matcher. `packages/daemon/src/sessions/artifacts/chat.ts` composes the request, `file.ts` beside it checks the worktree and the file, `packages/daemon/src/sessions/migration/folder-trust-source.ts` picks the trust source and carries into an idle target, and `packages/daemon/src/http/routes/artifacts.ts` is the route. The adapter hook `artifactChatPrompt` is in `agents/adapter.ts`, and Claude Code's prompts are in `agents/claude-code/artifacts.ts`. New chat projects' assistant style gains the line "Re-read `artifacts/INDEX.md` just before editing it, and add new rows at the end of the table." No UI calls the route yet (A4).
+
+What the tests prove (`chat.test.ts`, the daemon fixture with the fake agent, the real Claude prompt hook, a fake folder trust record in the account folder, a runtime launcher that starts nothing and an injected login clock):
+
+- Each refusal leaves no session row, no create call, no launch and no carry: a file outside the worktree (`..`, `/etc/...`, `C:/...`, `a/../../b.html`), a worktree not registered for the project, a junction to a folder on the way, a file symbolic link (POSIX only), `.txt`, a folder, a missing file and a 17 MiB file. A file of exactly 16 MiB starts a chat.
+- Another profile's account is refused with `foreign_account`, an adapter without the hook with `artifact_chat_unsupported`.
+- `update`, `republish` and `save-live` without a link, or with a link that is not an artifact link, are refused with `invalid_artifact_link`. `update` and `save-live` with a Claude app link are refused, and `publish` with a link. `republish` from a Claude app link starts a chat.
+- A logged-out account (`details.login` `logged_out`), a sign-in check that does not answer (`unanswered`) and a check that throws the adapter's launch error each refuse with 409 (`account_logged_out`, `account_logged_out`, `agent_launch_failed`), with a source account that could have carried, and the target's trust record unchanged.
+- Trust is carried from the most recent accepted logged-in account. A newer account that did not accept and a still newer logged-out account are skipped, and an older accepted one is not chosen. The carry comes before `create`. A target that already trusts the folder carries nothing.
+- No accepted source refuses with 409 `folder_trust_required` and the "Open a chat" message. A target with a running session refuses with the "in use" message, and nothing is written.
+- Each mode creates one interactive session with the title per mode ("Publish: Weekly plan" and so on), `separate_branch` and `separate_worktree` false, the worktree joined, and a prompt that names the file. Publish, republish and update name the account label. Publish and republish say "end of the table". The republish prompt holds no link and no `claude.ai`. Update and save-live ask before saving over the local file, and save-live publishes nothing. A chat project's chat is created without `join_worktree`, as New chat does.
+- Over HTTP, through the bearer and profile access middleware: a remote lease of the project's profile gets 403 and reaches nothing. A local lease gets 201 with the session, and a body with an unknown field gets 400.
+
+`artifacts.test.ts` pins the prompt texts: the hook is the adapter's, every mode names the file and title, the index lines, no link in republish, and no em dash, semicolon, double quote, percent sign, exclamation mark or line break in any prompt. `chat-project.test.ts` pins the new style digest and phrase. The shared tests read every mode and refuse unknown fields, modes, bounds and control characters. The connector test refuses the path remotely.
+
+Failing first: `chat.test.ts` failed on import before the modules existed. The style test failed on its new phrase, then on the old digest. The remote lease test and the connector test are guard tests: they pass on the default deny, with no change to `profile-access.ts` or `policy.ts`.
+
+Run on 2026-12-20:
+
+- Windows: `chat.test.ts` 21 passed and 1 skipped (the file symbolic link, which needs developer mode or an elevated token there). With `chat-projects-routes.test.ts`, `folder-trust.test.ts`, `launch-preflight.test.ts`, `project-memory-access.test.ts` and `history/archive/artifacts.test.ts`: 6 files, 103 passed, 1 skipped. `claude-code/artifacts.test.ts` and `chat-project.test.ts`: 14 passed. The shared project: 88 files, 767 passed, 17 skipped. The connector test: 2 passed. The web files that import the link matcher, `index-parser.test.ts` and `use-artifact-index.test.ts`: 48 passed. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the 8 daemon files above, 118 passed. The shared project: 86 files passed and 3 skipped, 719 tests passed and 65 skipped. The connector test 2 passed, the two web files 48 passed. `typecheck` and `lint` passed.
+
+Not tested for A3: no real Claude, so F1, F3 and F13 stay open and M5 and M5b are Not run. No browser, since no UI calls the route. The trust tests use a fake record, not Claude's own `.claude.json` hooks, which `folder-trust.test.ts` covers. The route is not reached through the full daemon (`daemon.ts` and `app.ts` wiring is checked by the type checker only). A Windows prompt past the command-line budget is refused by the shared preflight, which this package did not test again. A file changed between the check and Claude's read is read as it is then. Folder trust is decided by the stored logged-in flag of the source account, with no sign-in check on it.
 
 ## Not tested
 

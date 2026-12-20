@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ARTIFACT_CARD_LIMIT, artifactLinkOf, artifactLinksIn } from '../src/api/artifacts.js';
+import {
+  ARTIFACT_CARD_LIMIT,
+  ARTIFACT_CHAT_FEATURE,
+  ARTIFACT_CHAT_LIMITS,
+  artifactChatReplySchema,
+  artifactChatSchema,
+  artifactLinkOf,
+  artifactLinksIn,
+} from '../src/api/artifacts.js';
+import * as shared from '../src/index.js';
+import { PROTOCOL_VERSION, supportsApplicationFeature } from '../src/protocol.js';
 
 const UUID = '0f8e2c3a-5b1d-4e7f-9a6b-2c4d8e0f1a3b';
 
@@ -81,5 +91,55 @@ describe('artifact links in the shared package (memory and history M2)', () => {
     expect(entry.artifactLinkOf).toBe(artifactLinkOf);
     expect(entry.artifactLinksIn).toBe(artifactLinksIn);
     expect(entry.ARTIFACT_CARD_LIMIT).toBe(ARTIFACT_CARD_LIMIT);
+  });
+});
+
+describe('the artifact chat request (artifacts and schedules A3, 28.88)', () => {
+  const body = {
+    mode: 'republish',
+    worktree: '/home/u/chat',
+    file: 'artifacts/page.html',
+    account_id: 2,
+    title: 'Weekly plan',
+    link: `https://claude.ai/code/artifact/${UUID}`,
+  };
+
+  it('arrives in 28.88 and is exported from the package', () => {
+    expect(ARTIFACT_CHAT_FEATURE).toEqual({ major: 28, minor: 88 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, ARTIFACT_CHAT_FEATURE)).toBe(true);
+    expect(supportsApplicationFeature({ major: 28, minor: 87 }, ARTIFACT_CHAT_FEATURE)).toBe(false);
+    expect(shared.artifactChatSchema).toBe(artifactChatSchema);
+  });
+
+  it('reads each mode, with the link optional', () => {
+    for (const mode of ['publish', 'republish', 'update', 'save-live'])
+      expect(artifactChatSchema.parse({ ...body, mode }).mode).toBe(mode);
+    const { link: _link, ...bare } = body;
+    expect(artifactChatSchema.parse(bare)).toEqual(bare);
+  });
+
+  it('refuses an unknown field, an unknown mode and out-of-bounds values', () => {
+    for (const bad of [
+      { ...body, extra: 1 },
+      { ...body, mode: 'delete' },
+      { ...body, account_id: 0 },
+      { ...body, title: '' },
+      { ...body, title: 'x'.repeat(ARTIFACT_CHAT_LIMITS.titleChars + 1) },
+      { ...body, title: 'two\nlines' },
+      { ...body, file: 'a\u0000.html' },
+      { ...body, file: 'x'.repeat(ARTIFACT_CHAT_LIMITS.fileChars + 1) },
+      { ...body, link: '' },
+      { ...body, worktree: '' },
+    ])
+      expect(artifactChatSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('keeps the session title within the session limit for every mode', () => {
+    // "Save live page: " is the longest prefix, and a session title holds 200.
+    expect('Save live page: '.length + ARTIFACT_CHAT_LIMITS.titleChars).toBeLessThanOrEqual(200);
+  });
+
+  it('answers with the new session', () => {
+    expect(artifactChatReplySchema.safeParse({ session: {} }).success).toBe(false);
   });
 });

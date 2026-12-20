@@ -51,6 +51,8 @@ import { profileRoutes } from './routes/profiles.js';
 import { projectRoutes } from './routes/projects.js';
 import { chatProjectRoutes } from './routes/chat-projects.js';
 import { projectMemoryRoutes } from './routes/projects-memory.js';
+import { artifactChatRoutes } from './routes/artifacts.js';
+import type { ArtifactChatDeps } from '../sessions/artifacts/chat.js';
 import type { ProjectMemory } from '../project-memory/service.js';
 import { repoRoutes } from './routes/repos.js';
 import type { MarkerFileSync } from '../sessions/onboarding.js';
@@ -144,6 +146,8 @@ export interface AppDeps {
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
     /** Project memory's places, reads and writes (28.87, M18a). */
     projectMemory?: ProjectMemory;
+    /** Artifact chats (28.88, artifacts and schedules A3). */
+    artifactChats?: ArtifactChatDeps;
   };
   ws?: {
     gateway: WsGateway;
@@ -248,6 +252,8 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/projects', historyContinuedRoutes(api));
     // Project memory (28.87): the places, one file's text and its replacement. Local and SSH only.
     if (api.projectMemory) app.route('/api/projects', projectMemoryRoutes(api.projectMemory));
+    // Artifact chats (28.88): one validated request starts a chat. Local and SSH only.
+    if (api.artifactChats) app.route('/api/projects', artifactChatRoutes(api.artifactChats));
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));

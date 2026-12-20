@@ -23,6 +23,8 @@ packages/daemon/test/agents/antigravity/login.test.ts
 packages/daemon/test/agents/antigravity/unsupported.test.ts
 packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
+packages/daemon/test/agents/claude-code/artifacts.test.ts
+packages/daemon/test/agents/claude-code/chat-project.test.ts
 packages/daemon/test/agents/claude-code/continue-build.test.ts
 packages/daemon/test/agents/claude-code/continue.test.ts
 packages/daemon/test/agents/claude-code/folder-trust.test.ts
@@ -457,6 +459,7 @@ packages/daemon/test/security/profile-access.test.ts
 packages/daemon/test/security/project-memory-access.test.ts
 packages/daemon/test/security/request-authority.test.ts
 packages/daemon/test/sessions/account-env-runtime.test.ts
+packages/daemon/test/sessions/artifacts/chat.test.ts
 packages/daemon/test/sessions/catalogue-work.test.ts
 packages/daemon/test/sessions/conversation-catalogue.test.ts
 packages/daemon/test/sessions/conversation-share.test.ts

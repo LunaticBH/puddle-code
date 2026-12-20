@@ -51,6 +51,7 @@ import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
 import { claudePromptAnswer } from './prompt-dialog.js';
+import { claudeArtifactChatPrompt } from './artifacts.js';
 import { claudeChatProjectSeed } from './chat-project.js';
 import { claudeContinueSeed } from './continue.js';
 import { claudeMemoryPlaces } from './memory.js';
@@ -334,6 +335,9 @@ export const claudeCode: AgentAdapter = {
 
   // Fixed text pinned by digest. Whether Claude honours the edit rules is fact H11, open: see continue.ts.
   continueSeed: claudeContinueSeed,
+
+  // Artifact chat prompts (A3). Whether a launch prompt counts as typed is fact F1, open: see artifacts.ts.
+  artifactChatPrompt: claudeArtifactChatPrompt,
 
   // Lists the folders that exist. Where Claude writes memory is fact H10, open: see memory.ts.
   memoryPlaces: (input) => claudeMemoryPlaces(input),

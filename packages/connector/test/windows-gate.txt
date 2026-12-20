@@ -1,3 +1,4 @@
+packages/connector/test/artifact-chat-policy.test.ts
 packages/connector/test/authority.test.ts
 packages/connector/test/history-policy.test.ts
 packages/connector/test/host-control-proof.test.ts

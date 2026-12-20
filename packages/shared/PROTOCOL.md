@@ -83,6 +83,43 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.88** (artifacts and schedules A3) adds artifact chats. Purely additive: a
+new route that no older client calls, and an older daemon answers it 404. Local/SSH only:
+the profile access middleware refuses the path for a remote lease and the connector has no
+row for it. Schemas are in `api/artifacts.ts`, beside the artifact link matcher. Feature
+constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
+
+- `POST /api/projects/:id/artifacts/chats` takes `artifactChatSchema`, strict: `mode`
+  (`publish`, `republish`, `update` or `save-live`), `worktree` (an absolute path, at most
+  4,096 units), `file` (relative, `/` separated, at most 1,024 units), `account_id`,
+  `title` (1 to 160 units) and an optional `link` (at most 2,048 units). `file` and `title`
+  hold no control character. It answers 201 with `artifactChatReplySchema`, `{ session }`,
+  the new chat's ordinary session shape. The body may be at most 64 KiB.
+- `publish` takes no link. The other modes need a link `artifactLinkOf` accepts, and
+  `update` and `save-live` refuse a Claude app link (`kind: 'artifact'`).
+- Limits: `ARTIFACT_CHAT_LIMITS` (`titleChars` 160, `fileChars` 1,024, `worktreeChars`
+  4,096, `linkChars` 2,048, `fileBytes` 16 MiB) and `ARTIFACT_SOURCE_EXTENSIONS`
+  (`.html`, `.htm`, `.md`, compared without case).
+
+| Status | Code                        | When                                                                                     |
+| ------ | --------------------------- | ---------------------------------------------------------------------------------------- |
+| 400    | `invalid_id`                | the project id is not 10 hex digits                                                      |
+| 400    | `invalid_request`           | a body out of shape                                                                      |
+| 400    | `unknown_worktree`          | the worktree is not one registered worktree of the project                               |
+| 400    | `invalid_artifact_file`     | `details.reason`: `outside`, `link`, `missing`, `not_file`, `type` or `too_large`        |
+| 400    | `invalid_artifact_link`     | `details.reason`: `required`, `not_artifact`, `claude_app` or `unexpected`               |
+| 400    | `foreign_account`           | the account belongs to another profile                                                   |
+| 400    | `artifact_chat_unsupported` | the account's agent has no artifact chat prompt                                          |
+| 404    | `not_found`                 | no such project or account                                                               |
+| 409    | `account_logged_out`        | the sign-in check said logged out or did not answer, `details.login` as on 28.84         |
+| 409    | `agent_launch_failed`       | the agent refused the launch, for example its version could not be read                  |
+| 409    | `folder_trust_required`     | `details.reason`: `no_source` (no account accepted the folder) or `busy` (target in use) |
+| 413    | `invalid_request`           | a body past 64 KiB                                                                       |
+| 403    | `profile_scope`             | a remote lease                                                                           |
+
+Any other refusal of the ordinary session create (`POST /api/sessions`) may also come, with
+its own code and status.
+
 Application **28.87** (memory and history M18a) adds project memory. Purely additive.
 Local/SSH only: the profile access middleware refuses the paths for a remote lease and the
 connector has no row for them. Schemas are in `api/workspace/memory.ts`. Feature constant

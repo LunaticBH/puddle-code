@@ -1040,6 +1040,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         transcripts,
         onboarding,
         projectMemory,
+        // Artifact chats (28.88, A3): checks, folder trust and the ordinary create.
+        artifactChats: {
+          paths,
+          projects,
+          repos,
+          accounts,
+          adapters,
+          sessions,
+          runtimes,
+          worktrees,
+          launch: service,
+        },
       },
       ws: { gateway, upgradeWebSocket },
     });

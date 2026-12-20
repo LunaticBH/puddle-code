@@ -1,6 +1,7 @@
 import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
 import type { AgentEffort, AgentLaunchOptions, AgentModel } from '@puddle/shared';
+import type { ArtifactChatMode } from '@puddle/shared';
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
@@ -606,6 +607,22 @@ export interface ContinueSeed {
   readonly digest: string;
 }
 
+/**
+ * What an artifact chat's first message is about (artifacts and schedules A3).
+ * Every value was checked by the core first: `file` is a regular HTML or
+ * Markdown file inside the worktree, `/` separated and relative to it, and
+ * `link` an artifact link, absent for `publish`.
+ */
+export interface ArtifactChatPromptInput {
+  readonly mode: ArtifactChatMode;
+  readonly file: string;
+  /** The artifact's title as the index names it. */
+  readonly title: string;
+  /** The label of the account the chat runs on, which the index records. */
+  readonly label: string;
+  readonly link?: string;
+}
+
 /** Where one project's auto memory can be on disk (memory and history M18a). */
 export interface MemoryPlacesInput {
   /** `repos.path` of the project's repository. */
@@ -971,6 +988,14 @@ export interface AgentAdapter {
    * chat text can reach it. Absent → the agent offers no "Continue this chat".
    */
   continueSeed?(): ContinueSeed;
+  /**
+   * The first message of a chat that publishes, republishes, updates or saves
+   * the live page of one artifact (artifacts and schedules A3, roadmap 3.3).
+   * Called on the daemon's thread with checked values. It reads no file and
+   * no environment. Absent → the agent offers no artifact chats, and the route
+   * refuses with 400 `artifact_chat_unsupported`.
+   */
+  artifactChatPrompt?(input: ArtifactChatPromptInput): string;
   /**
    * The folders that hold a project's auto memory now (memory and history
    * M18a). Lists only folders that exist, never creates one, and checks each

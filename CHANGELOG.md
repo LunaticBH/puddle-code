@@ -232,6 +232,7 @@ Past releases: see docs/changelogs/.
 - Answer a read-only preflight for continuing an archived chat: artifact counts, a counted cost, folder trust, the launch check, free space and earlier continued projects.
 - Mark agents that can continue an archived chat, and give the archive page header the import account's id.
 - Add project memory routes that list each folder holding a project's Claude Code memory, read a file, and replace an existing file's text while no session could be using it (local and SSH only, no view yet).
+- Add an artifact chat route that starts one new chat on a chosen account to publish, republish, update or save the live page of an artifact listed in `artifacts/INDEX.md`. It checks the file, the link and the sign-in first, and carries folder trust from the most recently active account that accepted the folder (local and SSH only, no view yet).
 - Add a `puddle-history` launcher to the past-chat search skill, installed in the skill's `bin/` folder, and two skill rules that name it by its path in the skill folder, so a rule can approve a search without a variable as the command name. The skill keeps its longer commands for when the launcher cannot run and for the PowerShell tool.
 
 #### Changed

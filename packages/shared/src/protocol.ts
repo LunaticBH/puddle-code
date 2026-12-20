@@ -474,7 +474,9 @@
 // `GET /api/projects/:id/continued` (M16d, 2026-12-19).
 // 28.87: local/SSH project memory, `GET /api/projects/:id/memory` and `GET`/`PUT
 // /api/projects/:id/memory/:place/:name` (M18a, 2026-12-19).
-export const PROTOCOL_VERSION = { major: 28, minor: 87 } as const;
+// 28.88: local/SSH artifact chats, `POST /api/projects/:id/artifacts/chats`, and the 409
+// `folder_trust_required` refusal (artifacts and schedules A3, 2026-12-20).
+export const PROTOCOL_VERSION = { major: 28, minor: 88 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

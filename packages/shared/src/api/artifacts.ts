@@ -7,9 +7,13 @@
  * opens a canonical address built from the id, never the link as written.
  *
  * Shared because the chat's artifact cards and the daemon's archive writer
- * (memory and history M2) must tell the two shapes apart the same way. Not a
- * wire shape.
+ * (memory and history M2) must tell the two shapes apart the same way. The
+ * matcher is not a wire shape. The artifact chat schemas below are.
  */
+import { z } from 'zod';
+import { sessionSchema } from './agents/sessions.js';
+import { rowId } from './common.js';
+
 export interface ArtifactLink {
   kind: 'artifact' | 'code';
   id: string;
@@ -56,6 +60,85 @@ export function artifactLinkOf(href: string): ArtifactLink | null {
   }
   return null;
 }
+
+/**
+ * `POST /api/projects/:id/artifacts/chats` (application 28.88, artifacts and
+ * schedules A3, SPEC §6). Local and SSH only: the profile access middleware
+ * refuses it for a remote lease and the connector has no row for it. One
+ * validated request starts a new chat on a chosen account whose first message
+ * asks Claude to publish, republish, update or save the live page of one
+ * artifact. Puddle itself never publishes, reads or updates an artifact.
+ *
+ * - `publish`: a row with no link. `link` must be absent.
+ * - `republish`: a new artifact from the local file. `link` is the row's
+ *   current link, checked with `artifactLinkOf` and never put in the prompt.
+ * - `update` and `save-live`: the publisher's own link, never a Claude app
+ *   link (`kind: 'artifact'`).
+ */
+export const ARTIFACT_CHAT_FEATURE = { major: 28, minor: 88 } as const;
+
+export const ARTIFACT_CHAT_LIMITS = Object.freeze({
+  /** The artifact's title, in UTF-16 units: the session title adds at most 16. */
+  titleChars: 160,
+  /** The local file, relative to the worktree, in UTF-16 units. */
+  fileChars: 1_024,
+  /** The worktree's absolute path, in UTF-16 units. */
+  worktreeChars: 4_096,
+  /** The link, in UTF-16 units. */
+  linkChars: 2_048,
+  /** The largest source Claude Code publishes, 16 MiB. */
+  fileBytes: 16 * 1024 * 1024,
+});
+
+/** The local file types Claude Code publishes, compared without case. */
+export const ARTIFACT_SOURCE_EXTENSIONS = Object.freeze(['.html', '.htm', '.md'] as const);
+
+export const artifactChatModeSchema = z.enum(['publish', 'republish', 'update', 'save-live']);
+export type ArtifactChatMode = z.infer<typeof artifactChatModeSchema>;
+
+/** No control character: the title goes into a session title and a prompt line. */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
+const NO_CONTROLS = /^[^\u0000-\u001f\u007f-\u009f]*$/;
+
+export const artifactChatSchema = z.strictObject({
+  mode: artifactChatModeSchema,
+  /** A registered worktree of the project, as an absolute path. */
+  worktree: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.worktreeChars),
+  /** The local file, `/` separated and relative to the worktree. */
+  file: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.fileChars).regex(NO_CONTROLS),
+  account_id: rowId,
+  title: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.titleChars).regex(NO_CONTROLS),
+  link: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.linkChars).optional(),
+});
+export type ArtifactChatRequest = z.infer<typeof artifactChatSchema>;
+
+/** 201: the new chat, as the session list shows it. */
+export const artifactChatReplySchema = z.object({ session: sessionSchema });
+export type ArtifactChatReply = z.infer<typeof artifactChatReplySchema>;
+
+/** `details.reason` of 400 `invalid_artifact_file`. */
+export const artifactFileRefusalSchema = z.enum([
+  'outside',
+  'link',
+  'missing',
+  'not_file',
+  'type',
+  'too_large',
+]);
+export type ArtifactFileRefusal = z.infer<typeof artifactFileRefusalSchema>;
+
+/** `details.reason` of 400 `invalid_artifact_link`. */
+export const artifactLinkRefusalSchema = z.enum([
+  'required',
+  'not_artifact',
+  'claude_app',
+  'unexpected',
+]);
+export type ArtifactLinkRefusal = z.infer<typeof artifactLinkRefusalSchema>;
+
+/** `details.reason` of 409 `folder_trust_required`. */
+export const artifactFolderTrustRefusalSchema = z.enum(['no_source', 'busy']);
+export type ArtifactFolderTrustRefusal = z.infer<typeof artifactFolderTrustRefusalSchema>;
 
 /** The artifacts among `hrefs`, each once, in order, at most the card limit. */
 export function artifactLinksIn(hrefs: Iterable<string>): ArtifactLink[] {
