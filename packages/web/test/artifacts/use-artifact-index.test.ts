@@ -203,7 +203,7 @@ describe('the turn-end refresh', () => {
     await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
     const listener = turnEndRefresher(qc, target, (id) => id === SESSION);
-    return { stop, listener };
+    return { qc, stop, listener };
   }
   const event = (session: string, status: string) =>
     ({ session, status, last_activity_at: null }) as Parameters<
@@ -213,12 +213,15 @@ describe('the turn-end refresh', () => {
   it.each(['waiting_input', 'exited', 'interrupted'])(
     'refetches once when a project session reaches %s',
     async (status) => {
-      const { stop, listener } = await mounted();
+      const { qc, stop, listener } = await mounted();
       listener(event(SESSION, 'running'));
       await Promise.resolve();
       expect(api).toHaveBeenCalledTimes(1);
       listener(event(SESSION, status));
       await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+      // Let the refetch settle first: a repeat sent while it still runs would
+      // join it (`cancelRefetch: false`) and could never show a third read.
+      await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
       // The same status again is not a new turn end.
       listener(event(SESSION, status));
       await new Promise((done) => setTimeout(done, 10));
