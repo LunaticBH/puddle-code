@@ -13,6 +13,7 @@ packages/
 ├── daemon/    # puddled: Hono HTTP/WS server, PTY manager, worktree manager, SQLite
 │   ├── scripts/transcript-shapes.mjs # structure-only Claude transcript tail for chat-mode facts
 │   ├── scripts/claude-export-shapes.mjs # structure-only Claude app export reader for history facts
+│   ├── scripts/continue-check.mjs # owner-run, counts-only check of a continued project and its transcript reads
 │   ├── src/storage/      # capacity monitoring, admission checks and bounded runtime persistence recovery
 │   ├── src/supervision/windows/ # resident Windows supervisor core: owner start/stop/reap/re-adoption on its proven pipe
 │   ├── src/security/     # private host control, process claims, connection leases and resource revocation
