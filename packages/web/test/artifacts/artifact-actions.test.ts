@@ -11,7 +11,13 @@
  */
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, type Account, type Session } from '@puddle/shared';
+import {
+  ARTIFACT_CHAT_LIMITS,
+  PROTOCOL_VERSION,
+  artifactChatSchema,
+  type Account,
+  type Session,
+} from '@puddle/shared';
 
 const api = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>();
 vi.mock('../../src/lib/transport/api', async (importOriginal) => ({
@@ -203,6 +209,36 @@ describe('the action follows the row and the account', () => {
     );
     expect(plan.blocked).toBe('The link is not an artifact link, so it cannot be republished');
     expect(plan.action).toBeNull();
+  });
+
+  it('blocks a title the route would refuse as too long, with a plain reason', () => {
+    const long = 'A'.repeat(ARTIFACT_CHAT_LIMITS.titleChars + 1);
+    const plan = artifactActionPlan(
+      rowOf(`| ${long} | artifacts/plan.html |  |  |`),
+      ACCOUNTS,
+      WORK.id,
+    );
+    expect(plan.blocked).toBe('The title is longer than 160 characters, so it cannot be sent');
+    expect(plan.action).toBeNull();
+    // At the limit it is sent, and the request passes the route's schema.
+    const fits = rowOf(
+      `| ${'A'.repeat(ARTIFACT_CHAT_LIMITS.titleChars)} | artifacts/plan.html |  |  |`,
+    );
+    expect(artifactActionPlan(fits, ACCOUNTS, WORK.id).action).toBe('publish');
+    expect(
+      artifactChatSchema.safeParse(artifactChatRequest(fits, 'publish', FOLDER, WORK.id)).success,
+    ).toBe(true);
+  });
+
+  it('blocks a title or local file holding a control character', () => {
+    for (const row of [
+      rowOf('| Plan\tdraft | artifacts/plan.html |  |  |'),
+      rowOf('| Plan | artifacts/pl\u0007an.html |  |  |'),
+    ]) {
+      const plan = artifactActionPlan(row, ACCOUNTS, WORK.id);
+      expect(plan.blocked).toBe('The title or local file holds a control character');
+      expect(plan.action).toBeNull();
+    }
   });
 
   it('has no action without an account to choose', () => {

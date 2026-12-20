@@ -15,6 +15,8 @@
  */
 import {
   ARTIFACT_CHAT_FEATURE,
+  ARTIFACT_CHAT_LIMITS,
+  hasArtifactChatControl,
   supportsApplicationFeature,
   type Account,
   type ArtifactChatMode,
@@ -39,6 +41,7 @@ const UPDATE_LINE = 'This account published it, so it can update the same link.'
 const REPUBLISH_LINE = 'Edits made to the old page in the browser are not in the local file.';
 const NOT_ARTIFACT = 'The link is not an artifact link, so it cannot be republished';
 const NO_ACCOUNT = 'Sign in to a Claude Code account to publish';
+const CONTROL_CHARACTER = 'The title or local file holds a control character';
 
 export interface ArtifactActionPlan {
   /** The accounts the select offers: logged-in Claude Code accounts. */
@@ -100,6 +103,34 @@ export function defaultArtifactAccount(
   return latestChatAccount(choices, sessions, projectId) ?? choices[0]?.id ?? null;
 }
 
+/** The last path segment, for a row with an empty title. */
+function fileName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The title a request carries: the row's, or its file name when the cell is empty. */
+function requestTitle(row: ArtifactRow, file: string): string {
+  return row.title.trim() === '' ? fileName(file) : row.title.trim();
+}
+
+/**
+ * Why the route's strict schema would refuse this row's request, in plain
+ * words, or null. A hand-written cell can hold a tab or run long.
+ */
+function unsendableReason(row: ArtifactRow): string | null {
+  if (row.file === null) return null;
+  const title = requestTitle(row, row.file.path);
+  const link = row.link?.artifact?.url ?? '';
+  if ([title, row.file.path, link].some(hasArtifactChatControl)) return CONTROL_CHARACTER;
+  if (title.length > ARTIFACT_CHAT_LIMITS.titleChars)
+    return `The title is longer than ${ARTIFACT_CHAT_LIMITS.titleChars} characters, so it cannot be sent`;
+  if (row.file.path.length > ARTIFACT_CHAT_LIMITS.fileChars)
+    return `The local file's path is longer than ${ARTIFACT_CHAT_LIMITS.fileChars} characters, so it cannot be sent`;
+  if (link.length > ARTIFACT_CHAT_LIMITS.linkChars)
+    return `The link is longer than ${ARTIFACT_CHAT_LIMITS.linkChars} characters, so it cannot be sent`;
+  return null;
+}
+
 /** The popover's content for a row and the chosen account. */
 export function artifactActionPlan(
   row: ArtifactRow,
@@ -111,6 +142,8 @@ export function artifactActionPlan(
   const none = { choices, publisher, action: null, line: null, saveLive: null };
   if (row.publishBlocked !== null) return { ...none, blocked: row.publishBlocked };
   if (row.link !== null && row.link.artifact === null) return { ...none, blocked: NOT_ARTIFACT };
+  const unsendable = unsendableReason(row);
+  if (unsendable !== null) return { ...none, blocked: unsendable };
   const chosen = choices.find((entry) => entry.id === accountId);
   if (chosen === undefined) return { ...none, blocked: NO_ACCOUNT };
   if (row.link === null) return { ...none, blocked: null, action: 'publish' };
@@ -125,11 +158,6 @@ export function artifactActionPlan(
   };
 }
 
-/** The last path segment, for a row with an empty title. */
-function fileName(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1);
-}
-
 /**
  * The request for a mode. Publish sends no link, as the route refuses one.
  * Every other mode sends the canonical artifact address, never the cell as
@@ -142,7 +170,7 @@ export function artifactChatRequest(
   accountId: number,
 ): ArtifactChatRequest {
   const file = row.file!.path;
-  const title = row.title.trim() === '' ? fileName(file) : row.title.trim();
+  const title = requestTitle(row, file);
   const link = row.link?.artifact?.url;
   return {
     mode,

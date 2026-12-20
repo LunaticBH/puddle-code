@@ -103,6 +103,11 @@ export type ArtifactChatMode = z.infer<typeof artifactChatModeSchema>;
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
 const NO_CONTROLS = /^[^\u0000-\u001f\u007f-\u009f]*$/;
 
+/** Whether `text` holds a character the route refuses in a title, file or link. */
+export function hasArtifactChatControl(text: string): boolean {
+  return !NO_CONTROLS.test(text);
+}
+
 export const artifactChatSchema = z.strictObject({
   mode: artifactChatModeSchema,
   /** A registered worktree of the project, as an absolute path. */
