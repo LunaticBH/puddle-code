@@ -203,7 +203,10 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 /** What `projectMemoryWriteRequestSchema` would refuse in `text`, first problem first, or null. */
 export function draftProblem(text: string): MemoryDraftProblem | null {
-  if (new TextEncoder().encode(text).length > PROJECT_MEMORY_LIMITS.readBytes) return 'too_long';
+  // A UTF-16 unit takes 1 to 3 UTF-8 bytes, so most texts need no encoding to judge.
+  const limit = PROJECT_MEMORY_LIMITS.readBytes;
+  if (text.length > limit) return 'too_long';
+  if (text.length * 3 > limit && new TextEncoder().encode(text).length > limit) return 'too_long';
   if (LONE_SURROGATE.test(text)) return 'broken';
   if (text.includes('\r')) return 'cr';
   if (text.startsWith('﻿')) return 'bom';
