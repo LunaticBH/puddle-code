@@ -25,12 +25,15 @@ This document records what actually ships and how it was verified. Each work pac
 | A14 Schedule dialogue and creation | Not built | A13 |
 | A15 Schedules on the chat project home | Not built | A11, A14 |
 | A16 Documentation pass | Not built | A1 to A15 |
-| A17 Windows huddle owner discovery | Not built | nothing |
+| A17 Windows huddle owner discovery | done (2026-12-20), see "Huddle owner discovery (A17, 2026-12-20)" in [windows-native.md](windows-native.md) | nothing |
 | A18 Huddle owner pipe proof on Windows | Not built | A17 |
 | A19 Lift the Windows huddle refusal | Not built | A18 |
-| A20 Worker termination on Windows | Not built | A19 |
+| A20a Huddle worker exit on Windows (split from A20 by A17) | Not built | A17 |
+| A20 Worker termination on Windows (A20b after the A17 split) | Not built | A19 |
 | A21 Restart, logoff and Fast Startup recovery on Windows | Not built | A19 |
 | A22 Windows gate for the huddle suites schedules use | Not built | A18 to A21 |
+| A23 Release metadata does not follow links on Windows | Not built | A17 |
+| A24 Windows forms of the POSIX-only huddle tests | Not built | A17 |
 
 ## Manual acceptance script
 

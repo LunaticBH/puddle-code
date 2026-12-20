@@ -3947,3 +3947,141 @@ documentation errors. No code changed.
 - Gates after these fixes: `pnpm typecheck` and `pnpm lint` pass on Windows (Node 24.14.1) and on
   Linux (Ubuntu 24.04 under WSL2). No test was added or run, since no code changed. The K8 gates
   above still describe the code.
+
+### Huddle owner discovery (A17, 2026-12-20)
+
+Package A17 of [the artifacts and schedules roadmap](../roadmap/artifacts-and-schedules.md)
+(section 10). It ran the huddle owner, lifecycle, recovery, operations and workers suites on this
+machine to size the Windows owner work. No product code and no test changed. The sizing that
+follows from it is in the roadmap's "2026-12-20, A17 result" note after A22.
+
+- Machine: Windows 11 Pro, `ver` reads `10.0.26300.10253`. Node 24.14.1. Run at `33db7ef4` on
+  branch `integration`.
+- Form: from the repository root, `node node_modules/vitest/vitest.mjs run --project daemon
+  packages/daemon/test/huddle/<folder>`, one folder at a time, with a 25 minute limit per folder.
+  The form was confirmed on `workers/imports.test.ts` first. No folder hung or reached the limit.
+  The tests ran with their own fixtures. The real platform was used except where a test injects
+  one itself.
+- None of the 31 files is in `packages/daemon/test/windows-gate.txt`.
+
+#### Results per folder
+
+| Folder       | Files | Files failed | Files passed | Files skipped | Tests passed | Tests failed | Tests skipped | Duration |
+| ------------ | ----- | ------------ | ------------ | ------------- | ------------ | ------------ | ------------- | -------- |
+| `owner`      | 2     | 2            | 0            | 0             | 17           | 11           | 0             | 126 s    |
+| `lifecycle`  | 1     | 1            | 0            | 0             | 0            | 4            | 0             | 17 s     |
+| `recovery`   | 4     | 2            | 1            | 1             | 1            | 2            | 1             | 15 s     |
+| `operations` | 21    | 17           | 4            | 0             | 53           | 52           | 0             | 666 s    |
+| `workers`    | 3     | 3            | 0            | 0             | 11           | 7            | 0             | 34 s     |
+| Total        | 31    | 25           | 5            | 1             | 82           | 76           | 1             | 858 s    |
+
+Durations are Vitest's own. The files that passed: `recovery/automatic`, `operations/agent-turns`,
+`operations/mailbox`, `operations/spawns/cleanup` and `operations/spawns/store`. Each passed in
+its folder run. They were not rerun.
+
+#### Skips
+
+Only one test never runs on Windows. `recovery/darwin.test.ts` is guarded by
+`it.runIf(process.platform === 'darwin' && process.env.PUDDLE_TEST_RUNTIME_SUPERVISOR === '1')`.
+It needs macOS resource coalitions, so it has no Windows form. A grep of the 31 files for
+`skipIf`, `runIf`, `skip(` and platform checks found no other guard. `recovery/containment.test.ts`
+injects `platform: 'linux'` through a proxy on `process` instead of skipping.
+
+#### Failure classes
+
+Paths below are from the package roots. Line numbers are as read at `33db7ef4`.
+
+1. **Owner connection refused.** 13 files, 49 tests: `owner/process` (10 tests) and 12 operations
+   files, `dispatcher` (6), `spawns/dispatcher` (7), `spawns/owner` (5), `spawns/cleanup-dispatch`
+   (6), `owner-mailbox` (5), `spawns/feedback`, `two-agents`, `spawns/retention` (2),
+   `spawns/cleanup-handoff`, `spawns/template` (3), `lifecycle/graph` and
+   `spawns/cleanup-admission`. Representative error: `Error: Huddle adoption observation timed
+   out`, at `test/helpers/huddle/agent-owner.ts:97`. In `owner/process` it reads `Huddle fixture
+   observation timed out`, at `process.test.ts:145`. In both helpers the owner process had
+   already started and written `huddle-owner.json` (the earlier wait passed), and the wait that
+   failed is the one that connects. The product points at `HuddleOwnerClient.open` in
+   `daemon/src/runtime/huddle/transport/client.ts:82-88`, which refuses every connection on
+   `win32` because the owner answers no pipe challenge. The daemon's only caller is
+   `connectHuddleOwner` in `runtime/huddle/controller/discovery.ts:23`. That this refusal is what
+   the helpers retry until their deadline is read from the code, not from a log line. Kind (a),
+   the deliberate refusal, which A18 replaces with pipe proof.
+2. **Launcher refusal.** 2 files, 5 tests: `lifecycle/launch` (4) and `recovery/reboot` (1).
+   Representative error: `ApiError: Huddles are not available on Windows hosts yet`, from
+   `refuseWindowsHuddle` in `daemon/src/runtime/lifecycle/launcher.ts:246-252`, called by
+   `launchHuddle` (`:399`) and `recoverHuddle` (`:303`). The tests that expected another refusal
+   (`/huddle capability/`, `/earlier host boot/`, `runtime_memory_unavailable`) received this one
+   first. Kind (a).
+3. **A worker does not exit after its last frame.** 3 files, 7 tests in the folder run:
+   `workers/capture` (1), `workers/process` (4) and `workers/imports` (2). Representative errors:
+   `Error: Huddle worker deadline exceeded` (`runtime/huddle/workers/process.ts:309-312`), and
+   from the archive smoke check `Huddle archive worker smoke failed:
+   {"type":"finished","outputs":{"completed":42}}` after 10,044 ms. The smoke check shows the
+   worker sent its `finished` frame and was then killed at its 10 s limit, so the frame arrived
+   and the exit did not. The worker's tests that expect a `failed` frame (`unawaited emissions`,
+   `unawaited operations`) also end at the deadline. The worker ends through `finish` in
+   `runtime/huddle/workers/runner.ts:155-167`, which writes the frame and exits only in the
+   callback of `socket.end()` on its fd 3 pipe (`:164`). The parent settles only after it sees
+   the exit (`process.ts:130`, `:266-278`). Why the exit does not come on Windows is not
+   established. That the `socket.end()` callback never fires on this pipe is a guess the runs
+   neither prove nor exclude. Kind (b), missing Windows work in the workers.
+4. **Symlinked release metadata accepted.** 1 file, 1 test: `owner/release`, the `symlink` case
+   of `refuses %s metadata/assets without executing the selected runtime`. Error: `AssertionError:
+   expected [Function] to throw an error` at `release.test.ts:108`. `resolveHuddleRuntimeRelease`
+   reads `RUNTIME_CAPABILITIES.json` through `readReleaseText` in
+   `daemon/src/host/releases/files.ts:5`, which opens with `O_NOFOLLOW | O_NONBLOCK`. On this
+   Node both `fs.constants.O_NOFOLLOW` and `O_NONBLOCK` print `undefined`, so the open follows
+   the link. `readReleaseText` has 11 callers besides its definition, so ordinary runtime release
+   reads share the gap. Kind (b), but in host release reading, outside A18 to A21.
+5. **Tests that build POSIX paths.** 3 files, 3 tests. `recovery/containment` injects `linux`
+   and then parses a Windows home path: `ZodError ... "Absolute host path required"` at
+   `containment.test.ts:48`, path `identity.canonical_worktree_path`. `operations/spawns/mailbox`
+   (`does not resolve or expose a handle after failed persistence or mismatched host results`)
+   and `operations/turn-store` (`rejects changed owner/profile/worktree/placement and rolls back
+   capacity if durable mapping fails`) use literal `/other` and `/wrong-worktree`. Both fail with
+   the same "Absolute host path required" error before the refusal they assert. Kind (c).
+6. **Spawn service fixture times out.** 3 files, 11 tests: `operations/spawns/service` (7 of 8),
+   `operations/lifecycle/service` (3) and `operations/spawns/worker-roundtrip` (1). Error:
+   `Error: Test timed out in 60000ms.` with no other line. All three use
+   `huddleSpawnServiceFixture` (`test/helpers/huddle/spawn-service.ts`), which builds a
+   `RuntimeLauncher` with `kind: 'launchd'` (`:72-81`). On Windows `startRuntimeService`
+   refuses a launchd record without a numeric user (`runtime/lifecycle/supervisor.ts:112-116`,
+   "Runtime supervision requires a host user"), and `test/runtime/lifecycle/launcher.test.ts`
+   already skips its own launchd cases on Windows for that reason. That this refusal is what the
+   tests wait out (the host spawn service waits up to 120 s for readiness) is inferred, not seen in
+   a log. Kind (c), with the exact cause not established. `test/helpers/huddle/launch.ts:114`,
+   which `lifecycle/launch` and `recovery/reboot` use, also selects `kind: 'launchd'`, so those
+   files may hit this class once class 2 is gone.
+
+No failure was of kind (d) on the evidence of these runs, apart from the one intermittent test in
+class 3 below.
+
+#### Reruns
+
+Every file whose failure was a timeout was run alone twice more, with a 6 minute limit each:
+`owner/process`, the three `workers` files and the 15 operations files of classes 1 and 6. Logs
+are kept outside the repository.
+
+- Class 1: all 13 files failed 3 of 3, with the same test count and error each time.
+- Class 3: `workers/capture` and `workers/imports` failed 3 of 3. In `workers/process` the
+  same three tests failed 3 of 3. `reuses the agent client with correlated owner calls and
+  structured replies` failed 2 of 3 and passed alone in the second run. So the exit is sometimes
+  observed in time.
+- Class 6: `operations/lifecycle/service` and `operations/spawns/worker-roundtrip` failed 3 of 3.
+  `operations/spawns/service` failed in the folder run (7 of 8 tests, 424 s for the file). Alone
+  it reached the 6 minute limit in both reruns, each time with 5 tests failed and a Vitest
+  `Worker forks emitted error`. So its reruns did not complete.
+- Classes 2, 4 and 5 failed on a fixed refusal or assertion, not on time, and were not rerun.
+
+#### Not run
+
+- `recovery/darwin` (skipped as above). No test reached a live huddle owner connection, a
+  worker tree stop or a Windows reboot, logoff or Fast Startup, so nothing here measures A20's
+  termination or A21's recovery.
+- The Linux runs of these suites were not repeated for this package.
+- No real agent, no puddled or puddler outside the tests' own fixtures, and no Windows supervisor
+  launch.
+
+#### Leftovers
+
+After the last run: 0 processes named `puddled` or `puddler`, 0 `node.exe` processes whose command
+line names this worktree or a `Temp\puddle-` folder, and 0 listeners on ports 7434 and 7453.
