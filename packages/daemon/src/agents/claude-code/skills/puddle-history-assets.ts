@@ -33,13 +33,13 @@ export const HISTORY_SKILL_FILES: readonly HistorySkillFile[] = Object.freeze([
   }),
   Object.freeze({
     name: 'bin/puddle-history',
-    text: '#!/bin/sh\n# Puddle\'s past-chat search launcher (SPEC section 5, "Past-chat search skill").\n# It runs search.mjs from the skill folder above this one on the Node that\n# Puddle chose for this session, with every argument unchanged. It never\n# tries another Node or another script.\nnode=${PUDDLE_AGENT_HELPER_NODE-}\nif [ -z "$node" ]; then\n  echo \'puddle-history: past-chat search is not set up in this session. It works only in Claude sessions that Puddle starts.\' >&2\n  exit 1\nfi\ncase $node in\n  /* | [A-Za-z]:[\\\\/]*) absolute=yes ;;\n  *) absolute=no ;;\nesac\nif [ "$absolute" = no ] || [ ! -f "$node" ] || [ ! -x "$node" ]; then\n  echo \'puddle-history: PUDDLE_AGENT_HELPER_NODE does not name a Node program by its full path, so past-chat search cannot run.\' >&2\n  exit 1\nfi\ncase $0 in\n  */*) bin=${0%/*} ;;\n  *)\n    echo \'puddle-history: it cannot find its own folder from how it was started, so past-chat search cannot run.\' >&2\n    exit 1\n    ;;\nesac\nscript=$bin/../search.mjs\nif [ ! -f "$script" ]; then\n  echo \'puddle-history: search.mjs is missing from this skill folder, so past-chat search cannot run.\' >&2\n  exit 1\nfi\nexec "$node" "$script" "$@"\n',
-    bytes: 1153,
-    sha256: 'e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6',
+    text: '#!/bin/sh\n# Puddle\'s past-chat search launcher (SPEC section 5, "Past-chat search skill").\n# It runs search.mjs from the skill folder above this one on the Node that\n# Puddle chose for this session, with every argument unchanged. It never\n# tries another Node or another script.\nnode=${PUDDLE_AGENT_HELPER_NODE-}\nif [ -z "$node" ]; then\n  echo \'puddle-history: past-chat search is not set up in this session. It works only in Claude sessions that Puddle starts.\' >&2\n  exit 1\nfi\ncase $node in\n  /*) absolute=yes ;;\n  [A-Za-z]:[\\\\/]*)\n    # A drive path is a full path only in Git Bash, MSYS or Cygwin on Windows,\n    # which all have /proc/cygdrive. Elsewhere it names a folder C: in the\n    # working folder.\n    if [ -d /proc/cygdrive ]; then absolute=yes; else absolute=no; fi\n    ;;\n  *) absolute=no ;;\nesac\nif [ "$absolute" = no ] || [ ! -f "$node" ] || [ ! -x "$node" ]; then\n  echo \'puddle-history: PUDDLE_AGENT_HELPER_NODE does not name a Node program by its full path, so past-chat search cannot run.\' >&2\n  exit 1\nfi\ncase $0 in\n  */*) bin=${0%/*} ;;\n  *)\n    echo \'puddle-history: it cannot find its own folder from how it was started, so past-chat search cannot run.\' >&2\n    exit 1\n    ;;\nesac\nscript=$bin/../search.mjs\nif [ ! -f "$script" ]; then\n  echo \'puddle-history: search.mjs is missing from this skill folder, so past-chat search cannot run.\' >&2\n  exit 1\nfi\nexec "$node" "$script" "$@"\n',
+    bytes: 1407,
+    sha256: 'cf1c1da0f5d1d885840c506306da6176abb497b0322b36356f96bb5792f7846a',
     executable: true,
   }),
 ] as const);
 
 /** SHA-256 of `<name>\0<sha256>\n` for SKILL.md, search.mjs and bin/puddle-history in that order. */
 export const HISTORY_SKILL_DIGEST =
-  '6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5';
+  'ce5c0cdf864db752298bf6bc6f1a308fbc8edcd86a047ba553bbcbd8b52154db';

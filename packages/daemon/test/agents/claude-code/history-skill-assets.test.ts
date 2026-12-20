@@ -47,10 +47,10 @@ const SKILL_MD_SHA256 = '26d7119a6c182b4fb25f05d44eb024962f5983a03a50021b44db358
 const SKILL_MD_BYTES = 4778;
 const SEARCH_MJS_SHA256 = 'be2bb416a45c33b1d3414da7d2a9420054289d99d0095dfbcb31483d43206e1d';
 const SEARCH_MJS_BYTES = 30690;
-const LAUNCHER_SHA256 = 'e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6';
-const LAUNCHER_BYTES = 1153;
+const LAUNCHER_SHA256 = 'cf1c1da0f5d1d885840c506306da6176abb497b0322b36356f96bb5792f7846a';
+const LAUNCHER_BYTES = 1407;
 const LAUNCHER = 'bin/puddle-history';
-const SET_DIGEST = '6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5';
+const SET_DIGEST = 'ce5c0cdf864db752298bf6bc6f1a308fbc8edcd86a047ba553bbcbd8b52154db';
 
 /** Lines 5 to 8 of the SKILL.md built at 80f02508: the long-form rules, kept byte for byte (F3). */
 const LONG_FORM_RULES = [

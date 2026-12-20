@@ -9,7 +9,13 @@ if [ -z "$node" ]; then
   exit 1
 fi
 case $node in
-  /* | [A-Za-z]:[\\/]*) absolute=yes ;;
+  /*) absolute=yes ;;
+  [A-Za-z]:[\\/]*)
+    # A drive path is a full path only in Git Bash, MSYS or Cygwin on Windows,
+    # which all have /proc/cygdrive. Elsewhere it names a folder C: in the
+    # working folder.
+    if [ -d /proc/cygdrive ]; then absolute=yes; else absolute=no; fi
+    ;;
   *) absolute=no ;;
 esac
 if [ "$absolute" = no ] || [ ! -f "$node" ] || [ ! -x "$node" ]; then

@@ -2303,9 +2303,9 @@ F3 adds a launcher to the past-chat search skill so that a skill rule can name t
 
 What landed, all in the daemon and the generator:
 
-- `agents/claude-code/skills/puddle-history/bin/puddle-history` (new): the POSIX sh launcher, text as in the brief, 1,153 bytes, SHA-256 `e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6`. `.gitattributes` pins it to LF.
+- `agents/claude-code/skills/puddle-history/bin/puddle-history` (new): the POSIX sh launcher, text as in the brief, 1,153 bytes, SHA-256 `e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6`. `.gitattributes` pins it to LF. The F3 review fixes below changed its text, size and digest.
 - `SKILL.md`: two new rules `Bash("${CLAUDE_SKILL_DIR}/bin/puddle-history" search *)` and its `context` twin before the four long-form rules, which are unchanged byte for byte, and the new text on which form to run. 4,778 bytes, SHA-256 `26d7119a6c182b4fb25f05d44eb024962f5983a03a50021b44db358a25bb0786`. `search.mjs` is unchanged (`be2bb416...`, 30,690 bytes).
-- `scripts/lib/history-skill.mjs`: `HISTORY_SKILL_LAUNCHER`, three files, the launcher's shebang check and each file's `executable`. The generated module gains `HISTORY_SKILL_LAUNCHER`, `HistorySkillFile.executable` and the name `bin/puddle-history`. `HISTORY_SKILL_DIGEST` is now `6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5`.
+- `scripts/lib/history-skill.mjs`: `HISTORY_SKILL_LAUNCHER`, three files, the launcher's shebang check and each file's `executable`. The generated module gains `HISTORY_SKILL_LAUNCHER`, `HistorySkillFile.executable` and the name `bin/puddle-history`. `HISTORY_SKILL_DIGEST` is now `6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5`. The F3 review fixes below changed it.
 - `history-skill/ledger.ts`: a recorded name may start with `bin/`. `history-skill/io.ts`: `writeNewFile(io, path, bytes, mode = 0o600)` sets an executable mode again after the write on POSIX. `history-skill/copy.ts`: `writeStagingCopy` makes `bin` once and writes the launcher with 0o700, and `unchanged` allows only the folder `bin` the recorded launcher needs, checks it as the top level is checked, and on POSIX requires the launcher's owner execute bit.
 
 Tests, and how each failed first (on Windows 11 x64, before the code):
@@ -2340,6 +2340,19 @@ Manual checks to run with the built skill and a real Claude in manual mode:
 - The short form with `> out.txt` inside the working folder. Expected to ask, as probe 2 saw.
 - The long PowerShell form. Expected to ask (not observed).
 - The same short form on a config folder path holding a space.
+
+### F3 review fixes (2026-12-20)
+
+An independent review of F3 found two points. Both hold and are fixed.
+
+- The launcher accepted a drive path such as `C:/node` as a full path on every system. On Linux and macOS that names a folder `C:` in the working folder, so a file there ran. The launcher now accepts a drive path only where `/proc/cygdrive` exists (Git Bash, MSYS and Cygwin on Windows), and reads no variable to decide. The launcher is now 1,407 bytes, SHA-256 `cf1c1da0f5d1d885840c506306da6176abb497b0322b36356f96bb5792f7846a`. `HISTORY_SKILL_DIGEST` is now `ce5c0cdf864db752298bf6bc6f1a308fbc8edcd86a047ba553bbcbd8b52154db`. `SKILL.md` and `search.mjs` are unchanged. SPEC §5 and a roadmap Deviation say so.
+- New in `history-skill-launcher.test.ts`: "refuses a drive-letter node path that names a file in the working folder" (POSIX only, because Windows cannot name a folder `C:` and there a drive path is a full path). In the Linux clone it failed first with `ran` in stdout, before the launcher changed. "accepts the pinned Node written with forward slashes" is a guard: it passed before the change too, and on Windows it shows that the drive path branch still accepts `C:/...`. The existing tests already show it accepts `C:\...` there.
+
+Gates on Windows 11 x64, one file at a time: launcher 10 passed and 1 skipped (the POSIX-only drive test), assets 21 passed, install 89 passed and 3 skipped, shells 7 passed and 5 skipped, history-search-script 178 passed and 2 skipped, history-skill-installer 17 passed, history-skill-routes 12 passed. `node scripts/build-history-skill.mjs --check`, `pnpm typecheck` and `pnpm lint` pass (daemon gate list 574). The skips are those of the F3 entry above.
+
+Gates in the Linux clone in WSL (Ubuntu 24.04, `/bin/sh` is dash, no zsh), one file at a time: typecheck and lint pass. Launcher 11 passed, assets 21 passed, install 90 passed and 2 skipped, shells 5 passed and 7 skipped, history-search-script 179 passed and 1 skipped, history-skill-installer 17 passed, history-skill-routes 12 passed. The other importers of the generated module: `shared-config.test.ts` passed 61 in the clone, and the web `settings/history-skill.test.ts` passed 11 on Windows. macOS was not run, so `/proc/cygdrive` being absent there is read from the platform, not observed.
+
+Not verified: the fixed launcher has not run with a real Claude, like the F3 launcher before it.
 
 ## Not tested
 

@@ -221,6 +221,42 @@ describe('the launcher', () => {
     TIMEOUT,
   );
 
+  // POSIX only: Windows cannot name a folder `C:`, and there `C:/...` is a full path.
+  const driveSkip = windows ? ' (skipped: POSIX only, Windows cannot name a folder C:)' : shSkip;
+  it.skipIf(driveSkip !== '')(
+    `refuses a drive-letter node path that names a file in the working folder${driveSkip}`,
+    async () => {
+      const work = join(root, 'work');
+      mkdirSync(join(work, 'C:'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(work, 'C:', 'fake-node'), '#!/bin/sh\necho ran\n');
+      chmodSync(join(work, 'C:', 'fake-node'), 0o755);
+      const result = await sh(
+        shortLine(['search', 'x']),
+        environment({ PUDDLE_AGENT_HELPER_NODE: 'C:/fake-node' }),
+        work,
+      );
+      expect(result.stdout.includes('ran')).toBe(false);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe(`${NOT_ABSOLUTE}\n`);
+      expect(result.code).toBe(1);
+    },
+    TIMEOUT,
+  );
+
+  it.skipIf(shSkip !== '')(
+    `accepts the pinned Node written with forward slashes${shSkip}`,
+    async () => {
+      const result = await sh(
+        shortLine(['search', 'x']),
+        environment({ PUDDLE_AGENT_HELPER_NODE: slashes(process.execPath) }),
+      );
+      expect(result.stderr).toBe('');
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(['search', 'x']);
+    },
+    TIMEOUT,
+  );
+
   it.skipIf(shSkip !== '')(
     `refuses a missing search.mjs and never runs one found elsewhere${shSkip}`,
     async () => {
