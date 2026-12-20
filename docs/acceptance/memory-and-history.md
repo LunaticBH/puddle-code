@@ -26,10 +26,10 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
 | M11b search on the chat project home and in the palette | built, no wire change (application 28.80 still): the chat project home's "In messages" and the palette's "Search past chats". Unverified against a running daemon, a real index and Electron | headless browser checks in both themes, and a headless window case, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/features/palette/PaletteSearch.tsx`, `packages/web/src/features/palette/CommandPalette.tsx`, `packages/web/src/dev/preview/socket.ts` |
 | M12a the `historySkill` setting, the grant store and the route file | built: application 28.82. M12b's routes open a token from 28.83. Claude Code declares the skill from M14a, so interactive Claude sessions the owner starts receive a grant while the setting is on | unit, fixture daemon and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/daemon/src/history/route-file.ts`, `packages/daemon/src/security/history-grants.ts`, `packages/daemon/src/security/history-token.ts`, `packages/daemon/src/db/stores/runtimes.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
-| M12b the agent history routes | built: application 28.83 (`HISTORY_AGENT_FEATURE`), `GET /agent-history/search` and `/agent-history/context`, local only and read only with a history grant's token. Unverified with a real Claude (H6) | route, lane, limit, security review and schema tests on Windows and Linux, see M12b | `packages/shared/src/api/history/agent.ts`, `packages/daemon/src/history/agent/`, `packages/daemon/src/http/routes/agent-history.ts`, `packages/daemon/src/history/search-service.ts`, `packages/daemon/src/security/middleware.ts` |
-| M13 the puddle-history skill | built, no wire change (application 28.83 still). Installed into Claude Code accounts from M14a. Unverified with a real Claude (H6) | script tests against fake servers, the generator's `--check` and pinned digests, on Windows and Linux, see M13 | `packages/daemon/src/agents/claude-code/skills/puddle-history/` (`SKILL.md`, `search.mjs`), `packages/daemon/src/agents/claude-code/skills/puddle-history-assets.ts`, `scripts/build-history-skill.mjs`, `scripts/lib/history-skill.mjs` |
-| M14a installing the skill | built, no wire change (application 28.83 still). Claude Code declares the skill. Unverified with a real Claude (H6) | unit, fault-injection, crash and route tests on fake accounts, see M14a | `packages/daemon/src/agents/accounts/history-skill-installer.ts`, `packages/daemon/src/agents/claude-code/history-skill.ts` |
-| M14b the skill report route and settings line | built: application 28.84 (`HISTORY_SKILL_FEATURE`), `GET /api/profiles/:id/history-skill`, local and SSH only, and "Let Claude search past chats" in Settings, Sessions. Unverified with a real Claude (H6) and on a native desktop or SSH frontend | route, schema, gate and copy tests on Windows and Linux, a headless browser check in both themes, see M14b | `packages/shared/src/api/history/skill.ts`, `packages/daemon/src/http/routes/history/skill.ts`, `packages/web/src/features/settings/sections/history-skill.ts`, `packages/web/src/features/settings/sections/history-skill-row.tsx`, `packages/web/src/lib/queries/history-skill-queries.ts` |
+| M12b the agent history routes | built: application 28.83 (`HISTORY_AGENT_FEATURE`), `GET /agent-history/search` and `/agent-history/context`, local only and read only with a history grant's token. A real Claude used both on native Windows on 2026-12-20, see H6 results | route, lane, limit, security review and schema tests on Windows and Linux, see M12b | `packages/shared/src/api/history/agent.ts`, `packages/daemon/src/history/agent/`, `packages/daemon/src/http/routes/agent-history.ts`, `packages/daemon/src/history/search-service.ts`, `packages/daemon/src/security/middleware.ts` |
+| M13 the puddle-history skill | built, no wire change (application 28.83 still). Installed into Claude Code accounts from M14a. A real Claude listed and used it on native Windows on 2026-12-20, and manual mode asks before every search, see H6 results | script tests against fake servers, the generator's `--check` and pinned digests, on Windows and Linux, see M13 | `packages/daemon/src/agents/claude-code/skills/puddle-history/` (`SKILL.md`, `search.mjs`), `packages/daemon/src/agents/claude-code/skills/puddle-history-assets.ts`, `scripts/build-history-skill.mjs`, `scripts/lib/history-skill.mjs` |
+| M14a installing the skill | built, no wire change (application 28.83 still). Claude Code declares the skill. Both real accounts held the skill and used it on 2026-12-20, see H6 results | unit, fault-injection, crash and route tests on fake accounts, see M14a | `packages/daemon/src/agents/accounts/history-skill-installer.ts`, `packages/daemon/src/agents/claude-code/history-skill.ts` |
+| M14b the skill report route and settings line | built: application 28.84 (`HISTORY_SKILL_FEATURE`), `GET /api/profiles/:id/history-skill`, local and SSH only, and "Let Claude search past chats" in Settings, Sessions. The line was not opened in the H6 run, and it is unverified on a native desktop or SSH frontend | route, schema, gate and copy tests on Windows and Linux, a headless browser check in both themes, see M14b | `packages/shared/src/api/history/skill.ts`, `packages/daemon/src/http/routes/history/skill.ts`, `packages/web/src/features/settings/sections/history-skill.ts`, `packages/web/src/features/settings/sections/history-skill-row.tsx`, `packages/web/src/lib/queries/history-skill-queries.ts` |
 | M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
 | M16 continue route and session start | not built | | |
 | M17 continue UI | not built | | |
@@ -49,7 +49,7 @@ The ids match section 12 of the roadmap. A fact moves to "confirmed" only with t
 | H3 | not run | none | the owner's export | from the same output: whether `memories.json` or another memory member exists, and its key paths |
 | H4 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15). Not run on an artifact made in a Claude app chat | the account that made the artifact | H2, for the address of a chat artifact | whether a file was saved, whether Claude asked before reading, where the file landed, its extension |
 | H5 | not run | either | M15 | whether the Read tool returns a 60 KB, 1,500-line Markdown file whole |
-| H6 | not run | either | M13, M14 | whether the skill is listed and used, which rules pre-approve it, which tool runs it on Windows |
+| H6 | confirmed on native Windows, Claude Code 2.1.303, auto mode and manual mode (2026-12-20), see H6 results. Not run on macOS or Linux | both | nothing | whether the skill is listed and used, which rules pre-approve it, which tool runs it on Windows |
 | H7 | not run | either | M16 | whether a launch prompt runs after the trust dialog in a fresh chat folder |
 | H8 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15) | the other account | nothing | what the Artifact tool does with the other account's private artifact |
 | H9 | not run | either | M17 (manual step 9) | whether a compacted continue resumes from `progress.md` without rereading parts |
@@ -98,6 +98,41 @@ What these results do not cover:
 - A session outside auto mode. In the default permission mode Claude Code may ask before `Artifact` or `Write`. H11 covers the rules that stop those questions.
 - Claude Code newer than 2.1.303, the version the test app pins.
 - A large artifact, an artifact of several files, and an artifact shared with the other account.
+
+### H6 results (2026-12-20)
+
+The check ran in the test app, not from a plain terminal. The host was native Windows 11 with the release built from `0f5fb126` (application 28.87) and Claude Code 2.1.303 on Haiku 5.5. It used the owner's two signed-in accounts and a test repository folder. The agent wrote every prompt and every note that was searched for. Nothing the owner wrote was involved. The skill setting was on, its default.
+
+| What | Result |
+| --- | --- |
+| Installed | After the daemon started, both account folders held `skills/puddle-history/` (`SKILL.md`, `search.mjs`) and `puddle-skills.json` |
+| Listed | Yes. Claude Code's start screen counted the skill, and on use its terminal said the skill loaded with 4 tools allowed |
+| Used unprompted | Yes, on both accounts. Asked what an earlier chat had decided, Claude loaded the skill, ran `search` (three times with different words on one account), answered correctly and gave the link exactly as the script printed it |
+| Across accounts | A new chat on the second account found a note written in a chat on the first |
+| Tool on native Windows | The Bash tool, with the Bash form. Told to use the PowerShell tool, Claude ran the PowerShell form: exit 0 and the same matches |
+| Permission question, auto mode | None, for `search` and for `context`, in either tool. The terminal said the Skill call was allowed by the auto mode classifier. This mode cannot show whether the `allowed-tools` rules or the classifier let the command run |
+| Permission question, manual mode | Asked at the first `search`. The question says "A variable in this command can't be checked before it runs" and offers Yes, "Yes, and switch to auto mode" and No. It offers no way to stop asking. So a rule whose command name is a variable does not pre-approve the command. The chat view showed its waiting line and "Show terminal". The question was left for the owner and had no answer when the run ended |
+| `/puddle-history` typed | Worked: `search`, then `context` with `--before` and `--after`, and the right answer |
+| The link | Clicked in the chat, it opened the earlier chat, which was already open in another tab, at the note, with the "Latest" button showing |
+| Accented words | `crème brûlée` and `creme brulee` both matched a note that holds the accented form, through the Bash tool. The excerpt came back intact |
+| Daemon restart | The daemon's process was stopped while three chats ran. Its supervisor started it again about 3 seconds later and the runtimes kept running. The next search in a chat that was already running exited 0 with the right answer. The page was not reloaded |
+
+Findings:
+
+- **Manual mode asks at every search.** Claude Code 2.1.303 will not check a command whose name is a variable, so none of the four rules applies there. A rule Claude Code can check needs a fixed command name, which is a design choice the roadmap records under Deviations. The skill works as designed in auto mode, the mode both test accounts start in.
+- **Every search from Claude said that not every earlier chat was looked at.** The line also printed minutes after the last message. The owner's own search in the command palette, run while no chat was writing, showed no coverage line. Run a few seconds after a turn it showed 9 of 10 chats searchable. The likely cause is that the asking chat writes its own transcript while it searches, so one known chat is always behind. This is not proven.
+- **One search missed a note written about 50 seconds before.** A search with other words one second later found it, and both then matched when repeated. The miss came with the line above, so the reply did not claim to be complete. The cause is not established.
+- **A typed slash command leaves a bubble marked "Sending".** The message stayed under Claude's reply as a pending bubble, also after the next turn, while the transcript showed the command as a small grey line above.
+
+What these results do not cover:
+
+- What happens once the manual mode question is answered, and whether `context` asks again in a later turn.
+- Permission modes other than auto and manual.
+- macOS and Linux, where the Bash tool may run in the user's own shell.
+- Accented words and excerpts through the PowerShell tool on a console with an OEM code page.
+- A skill added while a Claude session runs. The skill was installed before any chat started.
+- The "Let Claude search past chats" line in Settings, which was not opened in this run.
+- Claude Code newer than 2.1.303, the version the test app pins.
 
 ## Automated coverage
 
@@ -1490,7 +1525,7 @@ Gates:
 - Windows 11 x64: `pnpm typecheck`, `pnpm lint` (gate lists daemon 531, cli 75, connector 12, cli e2e 4), `pnpm build` and `node scripts/build-history-skill.mjs --check` pass. The three new files: 197 tests pass and 4 skip. Every file under `test/agents/claude-code`, `accounts/shared-config.test.ts`, `history/route-file.test.ts` and `http/agent-history-routes.test.ts`: 22 files, 516 tests pass, 11 skip and 4 fail. The failures are `shared-config.test.ts` "keeps the shared skill and its files when the account is deleted" and three cases of `claude-code/usage-refresh.test.ts`. Neither file is in the Windows gate list, and neither imports a module this package changed (it changed no existing source module).
 - WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint`, `pnpm build` and `--check` pass. The same named tests: 21 files pass and 1 is skipped, 524 tests pass and 7 skip. The three new files: 196 tests pass and 5 skip.
 
-Not verified (fact H6 stays open, S18):
+Not verified at the time (fact H6 ran on 2026-12-20 on native Windows, see H6 results, which answer points one to three and seven for that host, and point six for the Bash tool):
 
 - Whether Claude Code lists a skill under a Puddle `CLAUDE_CONFIG_DIR`, and whether Claude uses it unprompted.
 - Whether any of the four `allowed-tools` rules matches with no permission question. A rule whose command name is a variable is the open point.
@@ -1551,7 +1586,7 @@ T13: the runtime owner's bundle grew. Before this package no source module impor
 
 Not verified:
 
-- Fact H6 stays open: whether Claude Code lists the installed skill, runs its command without a permission question, and which shell runs it on Windows.
+- Fact H6 was open here: whether Claude Code lists the installed skill, runs its command without a permission question, and which shell runs it on Windows. It ran on 2026-12-20, see H6 results.
 - Whether a running Claude lists a skill added during its session.
 - No real `claude`, signed-in account or real config folder was used. Every account was a fake folder in a temporary home.
 - A Windows rename held busy by a real open file. Busy renames were injected (`EPERM`) only.
@@ -1600,7 +1635,7 @@ Browser, headless in WSL against the UI preview: `history-skill.mjs` and `contin
 
 Not tested in M14b:
 
-- A real Claude listing or running the skill, and whether it asks a permission question (H6, S18).
+- A real Claude listing or running the skill, and whether it asks a permission question (H6, S18). This ran on 2026-12-20, see H6 results.
 - The line on a native desktop frontend or an SSH frontend. The browser check ran headless in WSL against the UI preview with a synthetic fixture, never in Electron or against a running `puddled`.
 - The report against a profile being deleted through a running daemon. The 503 was tested with a rejecting stub.
 
