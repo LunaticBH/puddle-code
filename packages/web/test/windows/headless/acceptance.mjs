@@ -59,6 +59,10 @@ const cases = {
     'test/dev/window-transfer.mjs',
     { WINDOW_TRANSFER_KIND: 'session', WINDOW_CONVERSATION: 'notification' },
   ],
+  'continued-chat': [
+    'test/dev/window-transfer.mjs',
+    { WINDOW_TRANSFER_KIND: 'session', WINDOW_CONTINUED_CHAT: '1' },
+  ],
   'chat-reveal': [
     'test/dev/window-transfer.mjs',
     {

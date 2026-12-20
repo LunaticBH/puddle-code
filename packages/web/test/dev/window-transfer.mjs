@@ -24,6 +24,7 @@ import {
   checkConversationTransfer,
 } from './windows/conversation/checks.mjs';
 import { checkChatReveal } from './windows/chat-reveal.mjs';
+import { checkContinuedChatWindows } from './windows/continued-chat.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), 'puddle-live-window-'));
@@ -74,6 +75,9 @@ const chatReveal = process.env.WINDOW_CHAT_REVEAL;
 const chatRevealCase = process.env.WINDOW_CHAT_REVEAL_CASE;
 assert.ok([undefined, 'flag', 'none'].includes(chatReveal));
 assert.equal(chatRevealCase !== undefined, chatReveal !== undefined);
+// WINDOW_CONTINUED_CHAT (memory and history M17b): `1` runs every page under the continued chat
+// scenario and, after the session kind's transfer, moves an empty continued chat to a pane window.
+const continuedChat = process.env.WINDOW_CONTINUED_CHAT === '1';
 /** Every project route request main receives, and each answer once it settles. */
 const routeRequests = [];
 const routeAnswers = [];
@@ -334,8 +338,9 @@ async function openPage(record) {
     return coordinator[method](id, request);
   });
   await page.addInitScript(
-    ({ mode, effectsCheck, huddles, chatRevealScenario, chatRevealFlag }) => {
+    ({ mode, effectsCheck, huddles, chatRevealScenario, chatRevealFlag, continuedScenario }) => {
       if (chatRevealScenario) window.sessionStorage.setItem('puddle-preview-chat-reveal', '1');
+      if (continuedScenario) window.sessionStorage.setItem('puddle-preview-continued-chat', 'on');
       window.notificationDeliveries = [];
       window.notificationSounds = 0;
       const Audio = window.AudioContext;
@@ -479,6 +484,7 @@ async function openPage(record) {
       huddles: !!huddleBackend,
       chatRevealScenario: chatReveal !== undefined,
       chatRevealFlag: chatReveal === 'flag',
+      continuedScenario: continuedChat,
     },
   );
   await page.goto(new URL(record.route ?? '/', preview).href);
@@ -678,6 +684,16 @@ try {
       await checkConversationNotification(options);
     }
     assert.deepEqual(errors, []);
+  } else if (continuedChat) {
+    assert.equal(mode, 'session');
+    await checkContinuedChatWindows({
+      source,
+      records,
+      pages,
+      knownWindows: new Set([...records.keys()]),
+    });
+    assert.deepEqual(errors, []);
+    console.log('Continued chat line across windows passes.');
   } else if (mode === 'project') {
     await expect(target.locator('[data-path="README.md"]').first()).toBeVisible();
     await trigger.click();
