@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useQuery, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   historyContinueListSchema,
@@ -10,6 +11,7 @@ import {
   type HistoryContinueStartRequest,
   type HistoryContinued,
 } from '@puddle/shared';
+import { NO_RECONNECT_READ } from '../../../lib/queries/missed-events';
 import { api } from '../../../lib/transport/api';
 import { continuedProjectId } from './empty-chat';
 
@@ -139,6 +141,26 @@ export function projectContinuedQuery(projectId: string) {
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    // A failure stands until the view mounts again, also after an outage.
+    meta: NO_RECONNECT_READ,
+  };
+}
+
+/**
+ * Keeps the read enabled for the rest of a mounted view once it was needed
+ * for a project (M17b review). Turning `enabled` back on asks again whenever
+ * the query holds no data, so a failed read would be asked on every return
+ * of the chat to a settled status. Only the latch keeps that from happening:
+ * enabled while not needed, the query reads only on mount, focus or
+ * reconnect, and the options turn all three off for a mounted view.
+ * Changes nothing on screen: the callers still show the line only when the
+ * read is needed now.
+ */
+export function continuedReadLatch(): (projectId: string, needed: boolean) => boolean {
+  let asked: string | null = null;
+  return (projectId, needed) => {
+    if (needed) asked = projectId;
+    return asked === projectId;
   };
 }
 
@@ -146,8 +168,10 @@ export function useProjectContinued(
   projectId: string,
   enabled: boolean,
 ): UseQueryResult<HistoryContinued> {
+  const latch = useRef<ReturnType<typeof continuedReadLatch> | null>(null);
+  latch.current ??= continuedReadLatch();
   return useQuery({
     ...projectContinuedQuery(projectId),
-    enabled: enabled && continuedProjectId(projectId),
+    enabled: latch.current(projectId, enabled) && continuedProjectId(projectId),
   });
 }

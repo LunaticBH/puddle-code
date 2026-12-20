@@ -7,7 +7,10 @@
  */
 import { expect, it, vi } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { missedEventsOnConnection } from '../../../src/lib/queries/missed-events';
+import {
+  missedEventsOnConnection,
+  NO_RECONNECT_READ,
+} from '../../../src/lib/queries/missed-events';
 
 it('reads the catalogue, accounts and host facts again only after an outage', () => {
   const client = new QueryClient();
@@ -64,4 +67,27 @@ it('reads again a mounted query whose read failed, and leaves a good one alone',
   expect(reads.layouts).toBe(1);
   offFailing();
   offGood();
+});
+
+it('leaves a failed query alone when it asks to keep its failure', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  let reads = 0;
+  const kept = new QueryObserver(client, {
+    queryKey: ['kept'],
+    queryFn: () => {
+      reads++;
+      return Promise.reject(new Error('down'));
+    },
+    meta: NO_RECONNECT_READ,
+  });
+  const off = kept.subscribe(() => undefined);
+  await vi.waitFor(() => expect(client.getQueryState(['kept'])?.status).toBe('error'));
+  const onConnection = missedEventsOnConnection(client);
+  onConnection(false);
+  onConnection(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reads).toBe(1);
+  off();
 });

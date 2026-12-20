@@ -13,6 +13,7 @@ const {
   continuePreflightBase,
   continuePreflightKey,
   continuePreflightQuery,
+  continuedReadLatch,
   dropContinuePreflights,
   fetchProjectContinued,
   projectContinuedKey,
@@ -239,5 +240,74 @@ describe('the continued read (M17b)', () => {
     for (const stop of stops) stop();
     client.unmount();
     client.clear();
+  });
+
+  // Review fix: a failed read was asked again by the reconnect rule for queries in error.
+  it('leaves a failed read alone when the connection returns', async () => {
+    const { missedEventsOnConnection } = await import('../../../src/lib/queries/missed-events');
+    const client = new QueryClient();
+    client.mount();
+    api.mockRejectedValue(new ApiError(503, 'history_unavailable', 'Busy'));
+    const observer = new QueryObserver(client, projectContinuedQuery(ID));
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+    expect(api).toHaveBeenCalledTimes(1);
+    const onConnection = missedEventsOnConnection(client);
+    onConnection(false);
+    onConnection(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(observer.getCurrentResult().isError).toBe(true);
+    stop();
+    client.unmount();
+    client.clear();
+  });
+
+  // Review fix: the chat settling again turned `enabled` back on and asked again.
+  it('asks once while a view stays mounted, however often the chat settles again', async () => {
+    const client = new QueryClient();
+    client.mount();
+    api.mockRejectedValue(new ApiError(503, 'history_unavailable', 'Busy'));
+    // One latch per mounted view, as useProjectContinued keeps it.
+    const latch = continuedReadLatch();
+    const options = (needed: boolean) => ({
+      ...projectContinuedQuery(ID),
+      enabled: latch(ID, needed),
+    });
+    const observer = new QueryObserver(client, options(false));
+    const stop = observer.subscribe(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api).not.toHaveBeenCalled();
+    observer.setOptions(options(true));
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+    expect(api).toHaveBeenCalledTimes(1);
+    for (const needed of [false, true, false, true]) {
+      observer.setOptions(options(needed));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(api).toHaveBeenCalledTimes(1);
+    stop();
+
+    // The view mounted again (a new latch) asks once more.
+    const again = continuedReadLatch();
+    const remounted = new QueryObserver(client, {
+      ...projectContinuedQuery(ID),
+      enabled: again(ID, true),
+    });
+    const stopAgain = remounted.subscribe(() => {});
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    stopAgain();
+    client.unmount();
+    client.clear();
+  });
+
+  it('keeps a latch to the project it was asked for', () => {
+    const latch = continuedReadLatch();
+    expect(latch(ID, false)).toBe(false);
+    expect(latch(ID, true)).toBe(true);
+    expect(latch(ID, false)).toBe(true);
+    expect(latch('00000000d2', false)).toBe(false);
+    expect(latch('00000000d2', true)).toBe(true);
+    expect(latch(ID, false)).toBe(false);
   });
 });
