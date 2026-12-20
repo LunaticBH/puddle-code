@@ -92,11 +92,12 @@ constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
 - `POST /api/projects/:id/artifacts/chats` takes `artifactChatSchema`, strict: `mode`
   (`publish`, `republish`, `update` or `save-live`), `worktree` (an absolute path, at most
   4,096 units), `file` (relative, `/` separated, at most 1,024 units), `account_id`,
-  `title` (1 to 160 units) and an optional `link` (at most 2,048 units). `file` and `title`
-  hold no control character. It answers 201 with `artifactChatReplySchema`, `{ session }`,
+  `title` (1 to 160 units) and an optional `link` (at most 2,048 units). `file`, `title` and
+  `link` hold no control character. It answers 201 with `artifactChatReplySchema`, `{ session }`,
   the new chat's ordinary session shape. The body may be at most 64 KiB.
 - `publish` takes no link. The other modes need a link `artifactLinkOf` accepts, and
-  `update` and `save-live` refuse a Claude app link (`kind: 'artifact'`).
+  `update` and `save-live` refuse a Claude app link (`kind: 'artifact'`). The prompt holds
+  only the canonical address built from the link's id, never its query or fragment.
 - Limits: `ARTIFACT_CHAT_LIMITS` (`titleChars` 160, `fileChars` 1,024, `worktreeChars`
   4,096, `linkChars` 2,048, `fileBytes` 16 MiB) and `ARTIFACT_SOURCE_EXTENSIONS`
   (`.html`, `.htm`, `.md`, compared without case).

@@ -4,6 +4,7 @@ import {
   type ArtifactChatMode,
   type ArtifactChatRequest,
   type ArtifactFolderTrustRefusal,
+  type ArtifactLink,
   type ArtifactLinkRefusal,
   type Session,
 } from '@puddle/shared';
@@ -67,7 +68,9 @@ export async function startArtifactChat(
   // 1. The worktree, the file and the link.
   const worktree = await registeredWorktree(deps.worktrees, repo, request.worktree, platform);
   const file = await checkArtifactFile(worktree, request.file, platform);
-  checkLink(request);
+  // Only the canonical address built from the id reaches the prompt: the
+  // matcher checks the path, so the query and fragment may hold any text.
+  const link = checkLink(request);
 
   // 2. The account, its hook and the launch checks.
   const account = profileAccount(deps, request.account_id, project.profile_id);
@@ -84,7 +87,7 @@ export async function startArtifactChat(
       file,
       title: request.title,
       label,
-      ...(request.link === undefined ? {} : { link: request.link }),
+      ...(link === undefined ? {} : { link: link.url }),
     });
   const preflight = await deps.launch.preflightLaunch({
     profileId: project.profile_id,
@@ -121,17 +124,19 @@ export async function startArtifactChat(
   );
 }
 
-function checkLink(request: ArtifactChatRequest): void {
+/** The request's link as the matcher reads it, or undefined for publish. */
+function checkLink(request: ArtifactChatRequest): ArtifactLink | undefined {
   const refuse = (reason: ArtifactLinkRefusal) =>
     new ApiError(400, 'invalid_artifact_link', LINK_MESSAGES[reason], { reason });
   if (request.mode === 'publish') {
     if (request.link !== undefined) throw refuse('unexpected');
-    return;
+    return undefined;
   }
   if (request.link === undefined) throw refuse('required');
   const link = artifactLinkOf(request.link);
   if (!link) throw refuse('not_artifact');
   if (link.kind === 'artifact' && request.mode !== 'republish') throw refuse('claude_app');
+  return link;
 }
 
 function profileAccount(deps: ArtifactChatDeps, id: number, profile: string): Account {

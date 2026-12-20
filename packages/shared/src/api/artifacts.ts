@@ -96,7 +96,10 @@ export const ARTIFACT_SOURCE_EXTENSIONS = Object.freeze(['.html', '.htm', '.md']
 export const artifactChatModeSchema = z.enum(['publish', 'republish', 'update', 'save-live']);
 export type ArtifactChatMode = z.infer<typeof artifactChatModeSchema>;
 
-/** No control character: the title goes into a session title and a prompt line. */
+/**
+ * No control character: the title goes into a session title and a prompt
+ * line, and the URL parser would silently drop a tab or line break in a link.
+ */
 // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused.
 const NO_CONTROLS = /^[^\u0000-\u001f\u007f-\u009f]*$/;
 
@@ -108,7 +111,8 @@ export const artifactChatSchema = z.strictObject({
   file: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.fileChars).regex(NO_CONTROLS),
   account_id: rowId,
   title: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.titleChars).regex(NO_CONTROLS),
-  link: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.linkChars).optional(),
+  /** Checked with `artifactLinkOf`. The prompt holds only its canonical address. */
+  link: z.string().min(1).max(ARTIFACT_CHAT_LIMITS.linkChars).regex(NO_CONTROLS).optional(),
 });
 export type ArtifactChatRequest = z.infer<typeof artifactChatSchema>;
 
