@@ -1,6 +1,7 @@
 /* global window, document, sessionStorage, requestAnimationFrame */
 import { rmSync, statSync } from 'node:fs';
 import { chromium } from '@playwright/test';
+import { chooseScreens } from './past-chats-selection.mjs';
 import { closeReleaseNotes } from './release-notes.mjs';
 import { screenshotPath } from './screenshot-path.mjs';
 
@@ -9,8 +10,9 @@ import { screenshotPath } from './screenshot-path.mjs';
 // fixtures. Headless Chromium, no daemon. It takes pictures for a person to look at and
 // asserts no behaviour: each screen's own script in test:preview does that. The pictures
 // go to SCREENSHOT_DIR, which must be set. PAST_CHATS_SCREENS (comma-separated) runs only
-// the named screens, so a run can be split. Before the first picture a self-check proves
-// that a screen that never gets ready and a picture that was never written both fail.
+// the named screens, so a run can be split. An unknown name or a list that names no screen
+// fails the run. Before the first picture a self-check proves that a screen that never
+// gets ready and a picture that was never written both fail.
 const base = process.env.PREVIEW_URL ?? 'http://127.0.0.1:5174/';
 
 const WIDE = { width: 1440, height: 900 };
@@ -146,15 +148,6 @@ const SCREENS = [
   },
 ];
 
-/** The screens this run takes, or null for an unknown name. */
-function chosen() {
-  const only = process.env.PAST_CHATS_SCREENS?.split(',').filter(Boolean) ?? null;
-  if (only === null) return SCREENS;
-  const known = new Set(SCREENS.map((screen) => screen.name));
-  if (!only.every((name) => known.has(name))) return null;
-  return SCREENS.filter((screen) => only.includes(screen.name));
-}
-
 const pictureName = (screen, theme, viewport) =>
   `past-chats-${screen}-${theme}-${viewport.width}.png`;
 
@@ -221,14 +214,19 @@ async function run() {
     console.log('FAILED no SCREENSHOT_DIR');
     return 1;
   }
-  const screens = chosen();
+  const screens = chooseScreens(SCREENS, process.env.PAST_CHATS_SCREENS);
   if (screens === null) {
-    console.log('FAILED unknown screen');
+    console.log('FAILED unknown screen or none named');
     return 1;
   }
   const expected = [];
   for (const [theme, viewport] of PAIRS)
     for (const screen of screens) expected.push(pictureName(screen.name, theme, viewport));
+  // A run that expects no picture proves nothing.
+  if (expected.length === 0) {
+    console.log('FAILED no screens');
+    return 1;
+  }
   for (const name of [...expected, SELF_CHECK_MISSING])
     rmSync(screenshotPath(name), { force: true });
 
