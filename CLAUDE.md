@@ -92,6 +92,8 @@ packages/
 │   │                       # Renderer-only routes stay in their window (windows/navigation/renderer-routes.ts)
 │   ├── src/features/past-chats/links/ # puddle:// links in chat prose (28.80): the one finder, the
 │   │                       # framework-free opener and its lines, Copy link. Chat rule in markdown/history-links.ts
+│   ├── src/features/past-chats/continue/ # Continue dialog (28.86) and the empty continued chat line
+│   │                       # (empty-chat.ts). Preview fixtures in src/dev/preview/{history-continue,continued-chat}.ts
 │   ├── src/features/host-shutdown/ # Shut down dialog, entries and stopped strip, with pure models
 │   │                     # (inventory, copy, progress, offer, stopped-store) beside their React wiring
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,
