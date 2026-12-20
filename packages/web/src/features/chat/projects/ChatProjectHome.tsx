@@ -30,6 +30,8 @@ import { openableHits, type HitDestination } from '../../past-chats/search/open-
 import { searchKeyAction } from '../../past-chats/search/search-keys';
 import { SEARCH_LINES } from '../../past-chats/search/search-text';
 import { useHistorySearch } from '../../past-chats/search/use-history-search';
+import { useProjectMemoryOffered } from '../../project-memory/availability';
+import { MemoryDisclosure } from './MemoryDisclosure';
 
 /**
  * A chat project's home (chat-mode C32), shown in an empty pane of the
@@ -42,6 +44,9 @@ import { useHistorySearch } from '../../past-chats/search/use-history-search';
  * messages" lists this project's message matches under the title rows, which
  * stay in the keystroke's own render. A project with no live chats has no
  * field, so its hook is disabled and holds no controller.
+ *
+ * Memory (memory and history M18b): a closed "Memory" disclosure under the
+ * chats shows the project's memory folders and files where the host offers it.
  */
 export function ChatProjectHome({
   project,
@@ -71,6 +76,7 @@ export function ChatProjectHome({
   queryRef.current = query;
   const profileId = useCurrentProfileId();
   const offered = usePastChatsOffered();
+  const memoryOffered = useProjectMemoryOffered();
   const navigate = useNavigate();
   const idPrefix = useId();
   const headingId = `${idPrefix}-in-messages`;
@@ -220,6 +226,8 @@ export function ChatProjectHome({
             />
           </div>
         )}
+
+        {memoryOffered && <MemoryDisclosure projectId={project.id} accounts={accounts} />}
       </div>
     </section>
   );

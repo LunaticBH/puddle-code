@@ -13,6 +13,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
+- Add a Memory view to the chat project home: it lists every folder holding the project's Claude Code memory, reads its files and saves an existing file while nothing could be using it (local and SSH only).
 - Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.
 - Add "Share agent config between accounts" to Settings → Sessions, which turns on one shared CLAUDE.md, set of agents, output styles, skills, settings and per-repository memory for every Claude account of the profile and syncs between machines. It appears only for hosts on application 28.38 or later.
 - Badge an agent session in the sidebar when its account reached its usage limit, with a tooltip that points to the session menu's "Continue on…" item. The tooltip names the menu only when the profile has another account of the agent.
