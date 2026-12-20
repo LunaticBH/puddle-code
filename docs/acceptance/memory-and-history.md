@@ -2559,6 +2559,20 @@ How to run the continued-project check, for step 9:
 
 Not verified: the check never ran on a real continued project or a real Claude transcript. Its 100,000-entry, 1,000-file, 8 GiB, 256 MiB and 1,000 artifacts file bounds were not reached in a test. A Windows path that `realpathSync.native` spells differently (a mapped or `subst` drive, an 8.3 name) is refused as reached through a link, which was not tried. The import report picture depends on a running import set straight into `sessionStorage`, as the brief planned, and it worked in all four theme and size pictures of the recorded run (run 3).
 
+### M20 review fixes (2026-12-20)
+
+Two findings, both fixed. No product code, wire shape or protocol changed.
+
+- An empty or comma-only `PAST_CHATS_SCREENS` selected no screen, so the run printed `screens: 0 of 0` and exited 0. The selection moved to `packages/web/test/dev/past-chats-selection.mjs` (`chooseScreens(screens, selector)`), which returns null for an unknown name or a list that names no screen. The run prints `FAILED unknown screen or none named` and exits 1, and it also prints `FAILED no screens` and exits 1 if it ever expects no picture. The new `past-chats-selection.test.ts` (4 tests) failed first on "refuses a selector that names no screen" (expected null, got `[]`) with the old logic, and passes now.
+- The M20 entry credited `screens: 28 of 28` to the run straight after the search fix, whose output was never read. It now lists the three runs as they were seen and limits the import report claim to the four pictures of run 3.
+
+Gates:
+
+- Windows 11 x64: `past-chats-selection.test.ts` 4 passed, `pnpm lint` passes (gate lists unchanged: daemon 575, cli 75, connector 13, cli e2e 4), `pnpm typecheck` passes.
+- Linux clone in WSL: `past-chats-selection.test.ts` 4 passed, lint passes.
+- Browser, headless in WSL: with `PAST_CHATS_SCREENS=,` the script printed `FAILED unknown screen or none named` and the runner reported it failed. The full run printed `screens: 28 of 28` and `console errors: 0`, in 71 s by the script's clock and 1 min 25 s wall time by `time` around the runner (preview start included). `perf-popups.mjs` passed with medians (mount/settle in ms): Settings 57/104, New agent 29/100, Layouts 14/98, host menu 21/97. The pictures were written to a folder in the WSL home, not committed, and removed after the run. One was looked at (continue dialog, dark, 390) and matches the M20 findings.
+- Afterwards no Vite, Chromium or Node process of the runs was left in WSL, and no process naming the worktree or the shots folder was left on Windows.
+
 ## Not tested
 
 - `continue-check.mjs` ran only on synthetic projects and transcripts, never on a real continued project or a real Claude transcript.
