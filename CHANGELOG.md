@@ -78,6 +78,7 @@ Past releases: see docs/changelogs/.
 - Continue an imported Claude app chat as a new chat project from its archived view, on local and SSH hosts with application 28.86 or later.
 - Show a line in an empty continued chat saying what makes Claude start.
 - Add an Artifacts navigator to chat projects, and to any project whose folder holds `artifacts/`: it lists `artifacts/INDEX.md` with each title opening its link and each local file opening a tab, shows rows it cannot read with their line, and refreshes when a chat in the project ends a turn, with no polling.
+- Publish, republish or update an artifact from its row in the Artifacts navigator, on local and SSH hosts with application 28.88: a popover picks the account and the action, starts a new chat that asks Claude to do it, and opens that chat. Older links of an artifact fold under Earlier links.
 
 #### Changed
 

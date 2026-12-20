@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   AppWindow,
   CornerLeftUp,
@@ -166,7 +166,11 @@ export function NavigatorSidebar({
    * The Artifacts mode when this project offers it (artifacts and schedules
    * A2): where its index is read, or null while there is nothing to read.
    */
-  artifacts?: { target: ArtifactIndexTarget | null } | null;
+  artifacts?: {
+    target: ArtifactIndexTarget | null;
+    /** The row actions (A4), or null where they are hidden. */
+    actions?: ComponentProps<typeof ArtifactsNavigator>['actions'];
+  } | null;
   onModeChange: (mode: NavigatorMode) => void;
   onCollapse: () => void;
   projectId: string;
@@ -489,6 +493,7 @@ export function NavigatorSidebar({
             key={artifacts.target.directory}
             target={artifacts.target}
             sessionIds={sessions.map((entry) => entry.id)}
+            actions={artifacts.actions ?? null}
             onOpenFile={(path) => {
               const read = artifacts.target!;
               if (read.root === undefined) onOpenFile(read.sid, path);

@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode and the A3 artifact chat route.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route and the A4 row actions.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -12,7 +12,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A1 INDEX.md parser | done (2026-12-20), see "A1 INDEX.md parser (2026-12-20)" | A0 |
 | A2 Artifacts navigator mode | done (2026-12-20), see "A2 Artifacts navigator mode (2026-12-20)" | A1 |
 | A3 Artifact chat route | done (2026-12-20), see "A3 Artifact chat route (2026-12-20)" | A0 |
-| A4 Row action popover and publication history | Not built | A2, A3 |
+| A4 Row action popover and publication history | done (2026-12-20), see "A4 Row action popover and publication history (2026-12-20)" | A2, A3 |
 | A5 Folder trust before huddle spawns | Not built | A3 |
 | A6 Skip permissions on huddle spawns | Not built | A0 |
 | A7 Unattended launch environment | Not built | A0 |
@@ -82,6 +82,8 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A1: `packages/web/test/artifacts/index-parser.test.ts`, 34 tests. See "A1 INDEX.md parser (2026-12-20)" and "A1 review fixes (2026-12-20)".
 - A2: `packages/web/test/artifacts/use-artifact-index.test.ts`, 14 tests, and the browser check `packages/web/test/dev/artifacts.mjs`, 7 cases, in `test:preview`. See "A2 Artifacts navigator mode (2026-12-20)" and "A2 review fixes (2026-12-20)".
 - A3: `packages/daemon/test/sessions/artifacts/chat.test.ts`, 34 tests (one POSIX only), `packages/daemon/test/agents/claude-code/artifacts.test.ts`, 8 tests, the style digest in `packages/daemon/test/agents/claude-code/chat-project.test.ts`, 5 schema tests in `packages/shared/test/artifacts.test.ts` and the connector guard `packages/connector/test/artifact-chat-policy.test.ts`, 2 tests. See "A3 Artifact chat route (2026-12-20)" and "A3 review fixes (2026-12-20)".
+
+- A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 20 tests, and 6 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 13 cases in all. See "A4 Row action popover and publication history (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -223,8 +225,45 @@ Run on 2026-12-20, after the fixes:
 
 Not tested for these fixes: the cmd.exe refusal runs with an injected answer, and `startsThroughCmd` against a real batch launcher is not run here. No share path was given to the real file system: the test shows the refusal comes before any listing, not that no network connection was tried. A worktree changed between the checks and the create can still refuse after the carry. No real Claude, so whether Claude reads the delimited title as data is not checked.
 
+## A4 Row action popover and publication history (2026-12-20)
+
+Built: row actions in the Artifacts navigator, using A3's route. No wire shape, route, migration or protocol minor changes. `packages/web/src/features/artifacts/artifact-actions.ts` holds the plan as pure functions: the publisher a row's label names, the default account, the action, Save the live page first, the blocked reason, the request body, Earlier links and whether a window offers actions. `queries.ts` sends the one request through a runner that posts at most once, and `useArtifactActionsOffered` hides the actions on a remote transport and below 28.88. `ArtifactActionPopover.tsx` is the popover body and `ArtifactRow.tsx` is one row, moved out of `ArtifactsNavigator.tsx`, with the action tray, the context menu and the Earlier links disclosure. `Workspace.tsx` passes the project, the cached accounts and sessions and its created-session opener through `NavigatorSidebar.tsx`. The UI preview scenario gains two accounts and an answer for the route.
+
+What the unit tests prove (`artifact-actions.test.ts`, with the transport mocked and a real QueryClient):
+
+- The account defaults to another logged-in account when the label names one account, even when the latest chat was on the publisher, and otherwise to the account of the project's newest chat. Another project's newer chat and a chat on a signed-out account do not count. With no chat it is the first account offered. Only logged-in Claude Code accounts are offered.
+- Update in place on the publisher, with its line. Publish for a row with no link. Republish otherwise, with its line.
+- Save the live page first is offered on a logged-in publisher, and not on a signed-out one or with no matched publisher.
+- A Claude app row is never matched, by its ` (Claude app)` label even when an account has that exact label, or by its `claude.ai/artifact/<id>` link. It offers Republish, or Publish with no link, and never Save the live page first.
+- A `.jsx` file shows "Claude Code publishes only HTML and Markdown files" and a row with no local file "No local copy to publish from", with no action. A link that is not an artifact link and a profile with no logged-in account each show a reason too.
+- The request carries the canonical link (an upper-case id with a trailing slash and an anchor is sent canonical), no link for Publish, and the file name as title for an untitled row.
+- Building the plan and the runner makes no request.
+- The runner posts once to `/api/projects/:id/artifacts/chats`, answers null to a second send in flight and after, invalidates the session lists and hands the session to the opener once.
+- A lost reply (a network error, a reply without the error envelope, a 500) shows "The request may have started a chat. Check the chat list.", invalidates the session lists and sends nothing more. A refusal with the envelope shows the daemon's message.
+- No actions on a remote transport, on a host at 28.87 or with no version read.
+- Earlier links lists the rows before the current one that hold a link, newest first.
+
+Failing first: the file failed on import before the modules existed. Then, with the Claude app check removed from `artifactPublisher` and the once guard and the refusal test removed from the runner by hand, 5 tests failed (both Claude app cases, sends once, lost reply and the envelope case). Restored, all 20 pass.
+
+What the browser check proves (`test/dev/artifacts.mjs`, headless Chromium in WSL against the UI preview, no daemon, `window.open` recorded):
+
+- `popover-within-a-frame`: after a click on a selected row's action the popover is in the DOM at the next animation frame, and no request is made while it opens. It opens on `work` for a row `personal` published, reads Republish and offers Save the live page first on personal. Choosing personal reads Update in place without the offer. Nothing is sent.
+- `keyboard-and-context-menu`: with the pointer away, Tab from the row's file reaches the action, which is shown (opacity 1), and Enter opens the popover reading Publish. Escape closes it. A right click on a row opens its menu, whose action opens the popover with the reason for a non-artifact link and no send button.
+- `reasons`: the `.jsx` row and the row with no local copy show their reasons.
+- `earlier-links`: the republished row's Earlier links is closed, holds the older link with its account, and opens it. A row with one link has no disclosure.
+- `publish-sends-once-and-opens-the-chat`: Publish sends one request with mode `publish`, the file and no link, closes the popover and navigates to the new chat.
+- `lost-reply`: a 502 without the envelope shows the "may have started" message, the button stays disabled and nothing is sent again.
+- Screenshots of the popover in light and dark were looked at: the selected row has a fill and its action at the top right, the popover sits beside the row with the title, the file, the account select, the line with Save the live page first on personal, Cancel and Republish. Nothing in the panel draws a border.
+
+Run on 2026-12-20:
+
+- Windows: `artifact-actions.test.ts` 20 passed. With `index-parser.test.ts`, `use-artifact-index.test.ts`, `dev/preview.test.ts`, `dev/project-memory-fixtures.test.ts`, `dev/past-chats-fixtures.test.ts` and `lib/queries/focus-opt-ins.test.ts`: 7 files, 99 tests passed. `pnpm typecheck` and `pnpm lint` passed.
+- Browser, in WSL: `artifacts.mjs` all 13 cases passed.
+
+Not tested for A4: no real Claude and no daemon, so M5 and M5b are Not run and whether Claude does what each prompt asks is not checked. The popover was not mounted in a unit test, since the web tests have no DOM, so its glue is covered only by the browser check. The browser cases were not each shown to fail with the behaviour broken. A refusal reply from a real host and folder trust refusals were not shown in a browser. The narrow layout's navigator overlay was not checked. A row whose local file has a different letter case from another row's is its own artifact, as in A1. Earlier links lists only rows of the same local file, so an older link written with another file path is not folded.
+
 ## Not tested
 
-Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). Since A2 the navigator mode has unit tests and a browser check against the UI preview (above). No step of the manual script has run and no fact has been checked on a real Claude.
+Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). Since A2 the navigator mode has unit tests and a browser check against the UI preview (above). Since A4 the row actions have unit tests and browser cases against the preview, with no host. No step of the manual script has run and no fact has been checked on a real Claude.
 
 2026-12-20, after A17: A17 ran the existing huddle owner, lifecycle, recovery, operations and workers suites once on Windows, with reruns of the files that timed out. It built nothing, so it adds no coverage. Its results are in "Huddle owner discovery (A17, 2026-12-20)" in [windows-native.md](windows-native.md). No live huddle owner connection, worker tree stop, reboot, sign-out or Fast Startup was exercised.

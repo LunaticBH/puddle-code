@@ -100,7 +100,7 @@ export async function previewRequest(
   if (archive) return archive;
   const memory = await previewMemoryAnswer(method, url, body);
   if (memory) return memory;
-  const artifacts = previewArtifactsAnswer(method, url);
+  const artifacts = previewArtifactsAnswer(method, url, body);
   if (artifacts) return artifacts;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
     Object.assign(project, patchProjectRequestSchema.parse(patch));

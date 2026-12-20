@@ -1,5 +1,7 @@
 import {
   UNTITLED_SESSION,
+  accountSchema,
+  artifactChatSchema,
   projectSchema,
   repoWithOrphansSchema,
   sessionSchema,
@@ -26,6 +28,11 @@ import { previewSocketSend } from './socket';
  * when the project's chat ends a turn. `__previewArtifacts.otherTurnEnd(status)`
  * sends the same for a session of the sample project, which must read nothing
  * here. `__previewArtifactReads` counts reads of the index.
+ *
+ * Row actions (A4): the profile has two logged-in Claude Code accounts, `work`
+ * and `personal`. The artifact chat route answers with a new chat in the
+ * project and records each body in `__previewArtifactChats`.
+ * `__previewArtifacts.loseNext()` makes the next one answer as a lost reply.
  */
 const KEY = 'puddle-preview-artifacts';
 const INDEX_KEY = `${KEY}-index`;
@@ -111,7 +118,7 @@ export function artifactProjects(): Project[] {
 
 /** The scenario's chat, for `/api/sessions`. */
 export function artifactSessions(): Session[] {
-  return enabled() ? [chat()] : [];
+  return enabled() ? [chat(), ...started] : [];
 }
 
 /** The scenario's chat folder, for `/api/repos`. */
@@ -166,12 +173,60 @@ function folderTree(path: string) {
   return { path, entries: [...entries.values()].map((entry) => ({ ...entry, symlink: false })) };
 }
 
+const accounts = () =>
+  ['work', 'personal'].map((label, at) =>
+    accountSchema.parse({
+      id: 901 + at,
+      profile_id: profile.id,
+      agent_type: 'claude-code',
+      label,
+      config_dir: `/preview/accounts/${label}`,
+      skip_permissions_default: false,
+      logged_in: true,
+      created_at: AT,
+    }),
+  );
+
+/** Chats the row actions started, kept for the page's life. */
+const started: Session[] = [];
+let loseNext = false;
+
+/** A3's artifact chat route, answered with a new chat in the project. */
+function startChat(body: unknown): Response {
+  const request = artifactChatSchema.parse(body);
+  const record = globalThis as { __previewArtifactChats?: unknown[] };
+  (record.__previewArtifactChats ??= []).push(request);
+  if (loseNext) {
+    loseNext = false;
+    return new Response('upstream went away', { status: 502 });
+  }
+  const verb = {
+    publish: 'Publish',
+    republish: 'Republish',
+    update: 'Update',
+    'save-live': 'Save live page',
+  };
+  const session = sessionSchema.parse({
+    ...chat(),
+    id: `00000000-0000-4000-8000-0000000a1b${String(started.length + 1).padStart(2, '0')}`,
+    account_id: request.account_id,
+    title: `${verb[request.mode]}: ${request.title}`,
+    status: 'running',
+  });
+  started.push(session);
+  return Response.json({ session }, { status: 201 });
+}
+
 /** The scenario's own routes, else null for the preview's. */
-export function previewArtifactsAnswer(method: string, url: URL): Response | null {
-  if (!enabled() || method !== 'GET') return null;
+export function previewArtifactsAnswer(method: string, url: URL, body?: unknown): Response | null {
+  if (!enabled()) return null;
   const route = url.pathname;
+  if (route === '/api/projects/00000000a1/artifacts/chats' && method === 'POST')
+    return startChat(body);
+  if (method !== 'GET') return null;
+  if (route === '/api/accounts') return Response.json(accounts());
   if (route === '/api/projects/00000000a1')
-    return Response.json({ project: project(), sessions: [chat()] });
+    return Response.json({ project: project(), sessions: [chat(), ...started] });
   const worktree = /^\/api\/worktrees\/([^/]+)\/(file|tree)$/.exec(route);
   if (!worktree) return null;
   const directory = url.searchParams.get('root');
@@ -195,6 +250,10 @@ export function previewArtifactsAnswer(method: string, url: URL): Response | nul
 
 /** A browser check's hooks: rewrite the index, and end the chat's turn. */
 const hooks = {
+  /** The next artifact chat request answers as a lost reply. */
+  loseNext(): void {
+    loseNext = true;
+  },
   write(text: string): void {
     sessionStorage.setItem(INDEX_KEY, text);
   },

@@ -1,4 +1,4 @@
-/* global window, document, sessionStorage, getComputedStyle */
+/* global window, document, sessionStorage, getComputedStyle, requestAnimationFrame */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
@@ -11,7 +11,10 @@ import { screenshotPath } from './screenshot-path.mjs';
 // that a malformed row shows with its line, that "Not published" and "No local copy" rows read so,
 // that the title opens the current link and the file opens a tab, that a turn end refreshes the
 // rows, and that a turn end in another project reads nothing. Screenshots go through screenshotPath. ARTIFACTS_CASES (comma-separated) runs only the named
-// cases.
+// cases. The row actions (A4) are checked too: the popover is in the DOM at the frame after the
+// click and makes no request, the action is reachable by keyboard and from the context menu with
+// the pointer away, the reasons show, Earlier links folds under a disclosure, Publish sends once
+// and opens the new chat, and a lost reply says the chat may have started without sending again.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const only = process.env.ARTIFACTS_CASES?.split(',').filter(Boolean) ?? null;
 const wanted = (name) => only === null || only.includes(name);
@@ -216,11 +219,205 @@ await run('other-project-turn-end', async () => {
   await context.close();
 });
 
+// Row actions (A4) from here on.
+const requestCount = (page) => page.evaluate(() => (window.__previewRequestLog ?? []).length);
+const chats = (page) => page.evaluate(() => window.__previewArtifactChats ?? []);
+const popover = (page) => page.locator('[data-artifact-actions]');
+const action = (page, file) => row(page, file).locator('[data-artifact-action]');
+
+/** Clicks the row's action and answers whether the popover was in the DOM at the next frame. */
+const clickWithinFrame = (page, file) =>
+  page.evaluate(
+    (selector) =>
+      new Promise((done) => {
+        document.querySelector(selector).click();
+        requestAnimationFrame(() =>
+          done(document.querySelector('[data-artifact-actions]') !== null),
+        );
+      }),
+    `[data-artifact-row="${file}"] [data-artifact-action]`,
+  );
+
+/** Selects a row by pressing on its status line, then moves the pointer away. */
+async function selectRow(page, file) {
+  await row(page, file).locator('[data-artifact-status]').click();
+  await page.mouse.move(0, 0);
+}
+
+await run('popover-within-a-frame', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  await page.locator('[data-artifact-row="artifacts/summer-list.html"]').waitFor();
+  // Let the accounts and sessions reads settle: the popover must add none.
+  await page.waitForTimeout(1000);
+  const before = await requestCount(page);
+  await selectRow(page, 'artifacts/summer-list.html');
+  assert.equal(
+    await clickWithinFrame(page, 'artifacts/summer-list.html'),
+    true,
+    'not within a frame',
+  );
+  await popover(page).waitFor();
+  await page.waitForTimeout(500);
+  assert.equal((await requestCount(page)) - before, 0, 'opening the popover made a request');
+  // The publisher is personal, so the popover opens on work and reads Republish.
+  assert.match(await page.locator('[data-artifact-account]').innerText(), /work/);
+  assert.equal(
+    await page.locator('[data-artifact-send]').getAttribute('data-artifact-send'),
+    'republish',
+  );
+  assert.match(await popover(page).innerText(), /Edits made to the old page in the browser/);
+  assert.match(
+    await page.locator('[data-artifact-save-live]').locator('..').innerText(),
+    /on personal/,
+  );
+  await settle(page);
+  await page.screenshot({ path: screenshotPath('artifacts-popover-light.png') });
+  // The publisher's own account reads Update in place.
+  await page.locator('[data-artifact-account]').click();
+  await page.getByRole('option', { name: 'personal' }).click();
+  assert.equal(
+    await page.locator('[data-artifact-send]').getAttribute('data-artifact-send'),
+    'update',
+  );
+  assert.equal(await page.locator('[data-artifact-save-live]').count(), 0);
+  assert.equal((await chats(page)).length, 0, 'nothing was sent');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('keyboard-and-context-menu', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  await page.mouse.move(0, 0);
+  // Keyboard: from the file button, Tab reaches the action, which shows without hover.
+  await row(page, 'artifacts/notes.md').locator('[data-artifact-file]').focus();
+  for (let at = 0; at < 4; at += 1) {
+    const here = await page.evaluate(() =>
+      document.activeElement?.hasAttribute('data-artifact-action'),
+    );
+    if (here) break;
+    await page.keyboard.press('Tab');
+  }
+  const focused = action(page, 'artifacts/notes.md');
+  assert.equal(await focused.evaluate((el) => el === document.activeElement), true);
+  const shown = await focused.evaluate((el) => getComputedStyle(el.parentElement).opacity);
+  assert.equal(shown, '1', 'the focused row hides its action');
+  await page.keyboard.press('Enter');
+  await popover(page).waitFor();
+  assert.equal(
+    await page.locator('[data-artifact-send]').getAttribute('data-artifact-send'),
+    'publish',
+  );
+  await page.keyboard.press('Escape');
+  await popover(page).waitFor({ state: 'detached' });
+  // The context menu holds the same action.
+  await row(page, 'artifacts/hours.html')
+    .locator('[data-artifact-status]')
+    .click({ button: 'right' });
+  await page.locator('[data-artifact-menu-action]').click();
+  await popover(page).waitFor();
+  assert.match(
+    await page.locator('[data-artifact-blocked]').innerText(),
+    /The link is not an artifact link/,
+  );
+  assert.equal(await page.locator('[data-artifact-send]').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('reasons', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  await selectRow(page, 'artifacts/2-book-map.jsx');
+  await action(page, 'artifacts/2-book-map.jsx').click();
+  assert.equal(
+    (await page.locator('[data-artifact-blocked]').innerText()).trim(),
+    'Claude Code publishes only HTML and Markdown files',
+  );
+  await page.keyboard.press('Escape');
+  await popover(page).waitFor({ state: 'detached' });
+  await selectRow(page, '');
+  await action(page, '').click();
+  assert.equal(
+    (await page.locator('[data-artifact-blocked]').innerText()).trim(),
+    'No local copy to publish from',
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('earlier-links', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  const earlier = row(page, 'artifacts/summer-list.html').locator('[data-artifact-earlier]');
+  assert.equal(await earlier.evaluate((el) => el.open), false, 'Earlier links starts open');
+  await earlier.locator('summary').click();
+  const link = earlier.locator('[data-artifact-earlier-line]');
+  assert.equal(await link.count(), 1);
+  assert.match(await link.innerText(), /work/);
+  await link.locator('button').click();
+  assert.deepEqual(await page.evaluate(() => window.__opened), [
+    'https://claude.ai/code/artifact/0b5c2a8e-1f2d-4c3b-9a8e-7d6c5b4a3f21',
+  ]);
+  // A row with one link has no disclosure.
+  assert.equal(
+    await row(page, 'artifacts/hours.html').locator('[data-artifact-earlier]').count(),
+    0,
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('publish-sends-once-and-opens-the-chat', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  await selectRow(page, 'artifacts/notes.md');
+  await action(page, 'artifacts/notes.md').click();
+  const send = page.locator('[data-artifact-send]');
+  await send.click();
+  await page.waitForURL(/\/session\/00000000-0000-4000-8000-0000000a1b01/);
+  await popover(page).waitFor({ state: 'detached' });
+  const sent = await chats(page);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].mode, 'publish');
+  assert.equal(sent[0].file, 'artifacts/notes.md');
+  assert.equal('link' in sent[0], false);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('lost-reply', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  await page.evaluate(() => window.__previewArtifacts.loseNext());
+  await selectRow(page, 'artifacts/notes.md');
+  await action(page, 'artifacts/notes.md').click();
+  const send = page.locator('[data-artifact-send]');
+  await send.click();
+  const said = page.locator('[data-artifact-outcome]');
+  await said.waitFor();
+  assert.equal(
+    (await said.innerText()).trim(),
+    'The request may have started a chat. Check the chat list.',
+  );
+  assert.equal(await send.isDisabled(), true);
+  await page.waitForTimeout(500);
+  assert.equal((await chats(page)).length, 1, 'the request was sent again');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 await run('dark', async () => {
   const { context, page, errors } = await open({ scheme: 'dark' });
   await openMode(page);
   await settle(page);
   await page.screenshot({ path: screenshotPath('artifacts-dark.png') });
+  await selectRow(page, 'artifacts/summer-list.html');
+  await action(page, 'artifacts/summer-list.html').click();
+  await popover(page).waitFor();
+  await settle(page);
+  await page.screenshot({ path: screenshotPath('artifacts-popover-dark.png') });
   assert.deepEqual(errors, []);
   await context.close();
 });

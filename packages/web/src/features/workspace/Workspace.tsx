@@ -88,6 +88,7 @@ import {
   type SidebarMode,
 } from './sidebar/NavigatorSidebar';
 import { artifactIndexTarget, useArtifactsOffered } from '../artifacts/use-artifact-index';
+import { useArtifactActionsOffered } from '../artifacts/queries';
 import { chooseNavigator, leaveArtifacts, useArtifactsChosen } from '../artifacts/artifacts-choice';
 import {
   CreateSessionHost,
@@ -573,6 +574,8 @@ function WorkspaceInner() {
     session: targetSession,
     root: targetRoot,
   });
+  // Row actions (A4) start an artifact chat: local and SSH hosts at 28.88 or later.
+  const artifactActions = useArtifactActionsOffered();
   const artifactsKey = `${profileId ?? ''}:${projectId}`;
   const artifactsShown = useArtifactsChosen(artifactsKey) && artifactsOffered;
   const savedSidebarMode: SidebarMode = normalizeSidebarMode(uiState.snapshot.sidebar_mode);
@@ -947,7 +950,16 @@ function WorkspaceInner() {
   const navigatorPanel = (onCollapse: () => void) => (
     <NavigatorSidebar
       mode={sidebarMode}
-      artifacts={artifactsOffered ? { target: artifactsTarget } : null}
+      artifacts={
+        artifactsOffered
+          ? {
+              target: artifactsTarget,
+              actions: artifactActions
+                ? { projectId, accounts, sessions, onStarted: onSessionCreated }
+                : null,
+            }
+          : null
+      }
       onModeChange={(m) => {
         const patch = navigatorPatch(m);
         if (patch.sidebar_mode !== undefined) uiState.update(patch);
