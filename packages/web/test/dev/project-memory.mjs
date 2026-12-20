@@ -544,7 +544,10 @@ if (wanted(12)) {
   const typed = await area(page, 'MEMORY.md').inputValue();
   await back(page);
   assert.equal(await marked(), 1);
+  // Collapsing sends nothing.
   await summary(page).click();
+  await settle(page, 1000);
+  assert.equal(await count(page, `GET ${listPath(CHAT)}`), 1, 'no read on collapse');
   await summary(page).click();
   await page.waitForFunction(
     (entry) => window.__previewMemoryLog.filter((e) => e === entry).length === 2,
@@ -625,7 +628,7 @@ if (wanted(13)) {
       entry,
     );
     await view(page).getByText(text, { exact: true }).first().waitFor();
-    await page.waitForTimeout(name === 'list-gateway' ? 3000 : 300);
+    await page.waitForTimeout(3000);
     assert.equal(await count(page, entry), 2, `${name}: none follows`);
   }
   await scenario(page, '');
@@ -746,6 +749,14 @@ if (wanted(16) && shots) {
 // 17. The code project's menu opens the dialogue.
 if (wanted(17)) {
   const { ctx, page, errors } = await shell();
+  // On a host that offers memory, the shell and its menu send no memory request.
+  await page.waitForTimeout(1000);
+  await header(page).click({ button: 'right' });
+  await memoryItem(page).waitFor();
+  await page.keyboard.press('Escape');
+  await memoryItem(page).waitFor({ state: 'detached' });
+  await settle(page, 1000);
+  assert.deepEqual(await memoryLog(page), [], 'no memory request with the dialogue closed');
   await header(page).click({ button: 'right' });
   await memoryItem(page).waitFor();
   await hold(page, listPath(CODE));
@@ -806,6 +817,9 @@ if (wanted(18)) {
     'focus on the project header',
   );
   assert.equal(await puts(page), 0);
+  // The closed dialogue sends nothing more: one list read and one file read so far.
+  await settle(page, 1000);
+  assert.equal((await memoryLog(page)).length, 2, 'no request after the dialogue closed');
   await openDialog(page);
   await view(page, CODE).locator('button[data-memory-place]').first().waitFor();
   await open(page, SHARED, 'MEMORY.md', CODE);
