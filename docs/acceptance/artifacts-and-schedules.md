@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Nothing of phase 4 is built yet apart from this record. Written on 2026-12-20.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run and the A1 parser.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -9,7 +9,7 @@ This document records what actually ships and how it was verified. Each work pac
 | Package | Status | Waits for |
 | --- | --- | --- |
 | A0 Design and acceptance docs | done (2026-12-20), this document | nothing |
-| A1 INDEX.md parser | Not built | A0 |
+| A1 INDEX.md parser | done (2026-12-20), see "A1 INDEX.md parser (2026-12-20)" | A0 |
 | A2 Artifacts navigator mode | Not built | A1 |
 | A3 Artifact chat route | Not built | A0 |
 | A4 Row action popover and publication history | Not built | A2, A3 |
@@ -77,10 +77,43 @@ The facts are those of section 12 of the roadmap, with its own ids.
 
 ## Automated coverage
 
-None yet. A0 adds no code and no test. Its gate is the existing lint and token checks.
+A0 adds no code and no test. Its gate is the existing lint and token checks.
+
+- A1: `packages/web/test/artifacts/index-parser.test.ts`, 30 tests. See "A1 INDEX.md parser (2026-12-20)".
+
+## A1 INDEX.md parser (2026-12-20)
+
+Built: a pure web parser for `artifacts/INDEX.md`. `packages/web/src/features/artifacts/index-parser.ts` finds the tables, reads the first one with Title and Link columns, applies the 2000-row bound and groups rows by local file. `packages/web/src/features/artifacts/index-cells.ts` splits a line into cells and reads the link and local file cells. Nothing imports the parser yet. A2 mounts it. No wire shape, route, migration or protocol minor changes.
+
+What the tests prove, each against the parser's output:
+
+- The seeded header with no rows gives a found table and no artifacts. An empty file and a file without a table give no table.
+- Header aliases in another order and in any case are read, and each alias of each column maps to its column. A table with only Title and Link columns is read.
+- An extra column is tolerated and appears only in the row's raw line.
+- An escaped pipe and a pipe inside a code span stay in one cell. A pipe after an unclosed backtick splits. Rows without outer pipes are read.
+- A short row and a long row are each reported with line, raw text, cell count and the reason "3 cells, the header has 4 columns: Title, Local file, Link, Publishing account". Valid rows around a malformed one keep their order.
+- A second table with other headers is reported as not read with its line. A table before the index is reported and the index is still read. A second index table is reported as not read. A table inside a fenced code block is ignored. Separator rows in the body are skipped. A blank line ends the table.
+- `[t](u)`, `<u>`, a bare link and a link in a code span read to the same artifact link. An artifact link opens its canonical address, anchor and case removed.
+- A non-artifact link is marked and opens only when it is https. `http`, `javascript:` and prose open nothing.
+- An empty link reads as not published.
+- Two rows with an empty local file stay two artifacts, each blocked with "No local copy to publish from".
+- A `.jsx` local file is blocked with "Claude Code publishes only HTML and Markdown files". `.html`, `.HTM` and `.md` are not.
+- A row whose account ends in ` (Claude app)` and a row with a `claude.ai/artifact/<id>` link are each marked as a Claude app row. A `claude.ai/code/artifact/<uuid>` row is not.
+- `..` paths that leave the project and absolute paths (POSIX, drive letter, drive-relative, UNC, home and URL scheme) are marked and blocked with "The local file is outside the project". A `..` that stays inside is resolved.
+- Backslashes, `.` segments, doubled slashes and a wrapping code span are normalised.
+- CRLF and a BOM are accepted, and line numbers are those of the file.
+- 2001 rows give 2000 rows and one more. Malformed rows count toward the bound.
+- Two rows sharing a file, one written with backslashes, form one artifact with the newest row last and current.
+
+Run on 2026-12-20 at the A1 commit:
+
+- Windows: the test file, 30 passed. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the test file, 30 passed. `typecheck` and `lint` passed.
+
+Not tested for A1: no browser check and no real Claude, as the package text says. No index written by a real Claude chat or by phase 3's continue was parsed, only fixtures shaped like them. Local files are grouped by exact path, so two rows naming one file in different letter case on Windows stay apart.
 
 ## Not tested
 
-Nothing has been tested yet. No package of phase 4 is built, no step of the manual script has run and no fact has been checked on a real Claude.
+Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). No step of the manual script has run and no fact has been checked on a real Claude.
 
 2026-12-20, after A17: A17 ran the existing huddle owner, lifecycle, recovery, operations and workers suites once on Windows, with reruns of the files that timed out. It built nothing, so it adds no coverage. Its results are in "Huddle owner discovery (A17, 2026-12-20)" in [windows-native.md](windows-native.md). No live huddle owner connection, worker tree stop, reboot, sign-out or Fast Startup was exercised.
