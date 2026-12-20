@@ -34,7 +34,7 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M16 continue route and session start | not built | | |
 | M17 continue UI | not built | | |
 | M18a memory places and routes | done, application 28.87. No UI calls the routes yet (M18b). Unverified on a real Claude (H10) | guard, places, store lock, shape, service, route and denial tests on Windows and Linux, see M18a | `packages/daemon/src/agents/memory-places.ts`, `packages/daemon/src/agents/claude-code/memory.ts`, `packages/daemon/src/project-memory/`, `packages/daemon/src/http/routes/projects-memory.ts`, `packages/shared/src/api/workspace/memory.ts` |
-| M18b memory view | not built | | |
+| M18b memory view | done, no wire change (application 28.87 still). Built as M18b1 and M18b2: the chat project home's "Memory" disclosure and a code project's "Memory" menu item and dialogue, local and SSH only. Unverified on a real Claude (H10) and on a native desktop | unit tests on Windows and Linux, `test/dev/project-memory.mjs` (20 cases) headless in WSL against the UI preview, see M18b1 and M18b2 | `packages/web/src/features/project-memory/`, `packages/web/src/features/chat/projects/MemoryDisclosure.tsx`, `packages/web/src/features/workspace/sessions/sidebar/project-controls.tsx` |
 | M19 Claude app projects as chat projects (optional) | not built | | |
 | M20 acceptance, screenshots and manual script | not built | | |
 
@@ -2088,8 +2088,82 @@ An independent review of M18b1 raised three findings. All three held and were fi
 
 Gates after the fixes. Windows 11 x64: `pnpm typecheck`, `pnpm lint` (with check-tokens, gate lists unchanged), `pnpm build` and the whole web project, 294 files and 2,659 tests with the one known failure `test/ports/forward-link.test.ts`. WSL Ubuntu 24.04: `pnpm typecheck`, `pnpm lint`, `pnpm build` and the whole web project, the same numbers and the same one known failure. After both builds `packages/web/dist` and `packages/cli/dist/public` (932 files) held none of the six preview names. No browser or perf script was run, as for M18b1.
 
+### M18b2 (2026-12-19)
+
+M18b2 adds the memory view itself on top of M18b1's modules: the query, the list, the open file, the view, the chat home's disclosure and a code project's menu item and dialogue. Web only: no wire shape, shared schema, daemon or desktop file, migration, dependency, environment variable or protocol minor changed (the feature stays at 28.87). No M18b1 module was rewritten. One class change in `MemoryList.tsx` (M18b2's own) came from a screenshot, see below. No timer, poll, retry, watcher or `beforeunload` was added: the list is read once per opening and by "Read again", a file once per opening and by "Read the file again".
+
+What was built, under `packages/web/src/features/`:
+
+- `project-memory/queries.ts`: `projectMemoryKey(projectId: string)` (`['project-memory', projectId]`), `projectMemoryQuery(projectId: string, enabled: boolean)` (no retry, `staleTime: 0`, no refetch on focus or reconnect), `useProjectMemory(projectId: string, enabled: boolean)` and `patchListedFile(client: QueryClient, projectId: string, placeId: string, name: string, reply: ProjectMemoryWriteReply): void`, which replaces one listed file's size and time after a save and leaves every other object and an absent list as they were.
+- `project-memory/MemoryList.tsx`: `MemoryList({ data, accounts, kept, agentNames, now?, onOpen })`, `PlaceLabel`, `memoryRowKey(placeId: string, name: string): string` (joined with U+0000) and `opensAsMemoryText(name: string): boolean` (`.md`, any case). Places carry `data-memory-folder`, paths are `dir="ltr"` and monospace, and a `.md` row is a button with `data-memory-place` and `data-memory-name` whose accessible name holds the name, size, age and "Unsaved changes" when kept. Other files are plain rows with "Puddle reads only .md files.". No borders.
+- `project-memory/MemoryFilePanel.tsx`: `MemoryFilePanel({ projectId, placeId, name, draftKey, placeLabel, onLines, onBack })` over one `MemoryFile`, with the text area keyed by revision, Ctrl or Cmd+S, the actions in one `ControlTray` ("Memory file actions") and the file's current text in a labelled read-only text area during the changed choice.
+- `project-memory/MemoryView.tsx`: `MemoryView({ projectId, accounts, active })`. One `role="status"` element for the whole view, holding the list line or the open file's lines, beside "Read again". Focus goes to the file's heading on open and back to its row after "All memory files".
+- `project-memory/ProjectMemoryDialog.tsx`: `ProjectMemoryDialog({ projectId, name, accounts, open, onOpenChange })`, wide, titled "Memory" with the project name in `<bdi>` as its description. Focus goes to the content on open and to the project header on close.
+- `chat/projects/MemoryDisclosure.tsx`: `MemoryDisclosure({ projectId, accounts })`, closed on every mount, with the click handler that sets open before the native toggle.
+- `chat/projects/ChatProjectHome.tsx` renders the disclosure after "In messages" when `useProjectMemoryOffered()`. `workspace/sessions/sidebar/types.ts` gains `SessionGroup.kind?`, `Workspace.tsx` fills it, `SessionList.tsx` and `CollapsedSessionsRail.tsx` pass `kind` and `accounts`, and `ProjectMenuBody` gains `kind?` and `accounts` and offers "Memory" (Lucide `Brain`) after "Change project colour" when offered, the kind is not `chat` and the project id is not empty.
+
+Unit tests, each written before its module, and how each failed first, on Windows:
+
+- `web/test/project-memory/memory-list.test.ts`, 11 tests (`renderToStaticMarkup` over `previewMemoryAnswer` replies): the default template's labels, paths, notes, rows and counts, a hostile name escaped, the kept mark per row key, each unavailable reason's shared line, no agents and no places, an empty place, shared config off, a cut place with its more line, agent headings only for two agents, the unknown account label and no class starting with `border`. Failed first with "Cannot find module '../../src/features/project-memory/MemoryList'".
+- `web/test/project-memory/queries.test.ts`, 5 tests: the key, one read per enabling with no retry under a client default of 3 and none on focus or reconnect, a read when enabled again, the patch of one listed file and an absent list left absent. Failed first with "Cannot find module '../../src/features/project-memory/queries'".
+
+Browser check, headless Chromium in WSL against the UI preview, `test/dev/project-memory.mjs`, now in `test:preview` right after `chat-projects.mjs`. Cases 1 to 16 run on the chat projects fixture page, 17 to 20 in the preview shell on the code project `0000000002`:
+
+1. Closed: no memory request and no agents read in 1 s, nor after two blur, focus and visibility events (a guard).
+2. In the frame of the summary's click, with the list held, the status reads "Reading this project's memory…". One list read.
+3. The default list: the three labels with "Account work", the three paths, the named line on the shared place only, the busy line on the store only, `notes.txt` with no button and its line, "linked.md · link", "old · folder", "2 more entries are not shown.", the refused line and the hostile name as text with no `img`.
+4. `travel notes.md` and `50% off + more #1.md` read at `travel%20notes.md` and `50%25%20off%20%2B%20more%20%231.md`.
+5. Open puts focus on the heading, Save starts disabled, Ctrl+S sends one PUT, "Saved." shows, no download and no dialogue, the fixture holds the typed text, and "All memory files" puts focus back on the row.
+6. A change after the read: one PUT and one more GET, both texts, Keep mine then Save saves, and Take the file's version uses the file's text.
+7. Busy: a busy place's file opens read-only, and the busy and Windows refusal lines each show once with no repeat in 3 s.
+8. Read-only: a cut file with "Shown: the first 256 KiB of 300 KiB.", carriage returns, a byte order mark, and text that is not UTF-8 with no text area.
+9. Every save outcome's line once per PUT, none repeated in 3 s, and saved-offline then "The file holds your text." after Read the file again.
+10. Each read failure's line, and Read the file again sends one GET.
+11. A byte order mark and a text over 256 KiB disable Save with their lines, and no PUT is sent.
+12. Kept text: the row marked, kept over a collapse and a reload of the tab (by `page.goto` of the fixture page, see below), dropped at once by Discard, and kept over a change with "Puddle kept your unsaved changes, but this file changed since then.".
+13. 18 list scenarios, each with its line, and Read again sends one GET with none following (3 s for the gateway reply, 300 ms for the others).
+14. Older host: no Memory and no memory request in 2 s (a guard).
+15. 20 characters typed at the end of a 200 KiB file: no long task, median keydown to next frame 12.7 ms on the first run and 13.0 ms on the last.
+16. Screenshots of the home, below.
+17. The code project's menu holds "Memory". With the list held, the dialogue's view was in the page 22.0 ms after the click, the title "Memory" and the description "puddle", and after release the account place reads "An account's own folder" (the shell has no accounts).
+18. Escape with typed text: the dialogue closes, focus is on the project header, no PUT. Reopened, `MEMORY.md` shows "Puddle kept your unsaved changes to this file." and the typed text.
+19. Older host: the menu has no "Memory" and no memory request is logged (a guard).
+20. Screenshots of the dialogue, below.
+
+Cases 17 and 18 failed first, before the menu existed: "locator.waitFor: Timeout 10000ms exceeded" waiting for the "Memory" menu item. Cases 1 to 16 were written with the view, so none ran before it. Cases 1, 14 and 19 are guards that check nothing shows and nothing is sent: 19 ran before the menu and passed, and 1 and 14 would pass without the view too. Case 17 first asserted the list read in the fixture's own log while the read was held. In the shell the request layer holds the read before the fixture logs it, so the case now waits for the shell's request log and counts the fixture's log after release.
+
+Screenshots in `.reconcile/shots/M18b/`: `memory-{list,edited,changed,read-only,empty-place}-{light,dark}-{1440,390}.png` and `memory-dialog-{light,dark}-{1440,390}.png`, 24 in all. Looked at: the list in dark at 1440, the changed choice in light at 1440, the edited file in dark at 1440, the read-only cut file in dark at 390, the empty place in light at 390, and the dialogue in dark at 1440 and 390 and light at 390. No boxes or borders around rows or fields, token colours, a muted path in monospace, the hover fill on one row. The dialogue at 390 showed `notes.txt` cut to "notes.…" beside its reason, so the non-`.md` row now wraps instead (commit 6), and the dark 390 picture after the change shows the whole name with its reason on the next line.
+
+`test:preview` whole, through the runner in seven calls with `perf-popups` last, 71 scripts: 66 pass. `ripple-fit`, `ripple-seam`, `ripple-interactions`, `ripple-input` and `workspace-actions` fail, the known failures on upstream code, each the same way as before (`ripple-fit` "first native row is fully exposed", `ripple-seam` the reading view boundary box, `ripple-interactions` "Working has a breathing row", `ripple-input` a deep-equal, `workspace-actions` a timeout). `chat-projects.mjs`, `workspace-motion.mjs` and `header-menus.mjs` also passed alone after commit 6. `test:windows:headless`, each of the 31 cases alone with the Chromium preload in `NODE_OPTIONS`: 30 pass and `huddle-transfer` fails, as before. In the baseline run before any change `conversation-notification` failed once on a URL wait and passed when run again alone, and it passed here.
+
+Perf, before any change and after the last commit, headless in WSL:
+
+- `perf-focus`: requests per focus 5 6 5 6 5 and no shell render, in light and dark, both before and after. No focus reads project memory.
+- `perf-dialogs`, mount in ms before then after, light and dark: Import 83 then 80 and 93 then 79, New agent 36 then 40 and 35 then 34, Sign in 19 then 21 and 20 then 20, Remote & Sync 15 then 15 and 15 then 16. Every dialogue kept its height.
+- `perf-popups`, last, medians of mount, settle and inner in ms before then after: Settings 56, 105, 171 then 58, 105, 172. New agent 25, 103 then 31, 102. Layouts 12, 99, 149 then 12, 97, 147. The host menu 17, 96 then 23, 101. The single runs spread from 19 to 33 ms for the host menu and from 30 to 34 ms for New agent, neither of which holds the project menu.
+
+Production search. After `pnpm build`, on Windows and again in WSL, `packages/web/dist` and `packages/cli/dist/public` (934 files together) held none of `__previewMemoryLog`, `__previewMemoryChange`, `__previewMemoryRead`, `__previewMemoryWrite`, `puddle-preview-memory` and `previewsharedplace0001`, and exactly one file in each held "Puddle kept your unsaved changes to this file.".
+
+Gates on the final tree:
+
+- Windows 11 x64: `pnpm --filter @puddle/web typecheck`, `pnpm lint` (with check-tokens, gate lists unchanged: daemon 572, cli 75, connector 13, cli e2e 4) and `pnpm build` pass. The whole web project: 296 files, 2,675 tests, 2,674 passed and one failed, the known `test/ports/forward-link.test.ts`.
+- WSL Ubuntu 24.04: typecheck, lint and build pass. The whole web project: the same numbers and the same one known failure.
+
+Names that differ from the brief:
+
+- "Read again" sits in `MemoryView`'s top row beside the single status element, not in `MemoryList`, so `MemoryList` takes no `isFetching`, `error` or `onReadAgain`. List body lines (no agents, no places, unavailable, empty place) stay in the list body, where the render test reads them. The status element holds only the list's reading and failure lines and the open file's lines.
+- `MemoryFilePanel` takes an extra `onLines` prop, so the open file's lines reach the one status element.
+- With more than one agent, agent headings are `h3` and place headings `h4`.
+- Added exports: `memoryRowKey`, `opensAsMemoryText`, `PlaceLabel` and `projectMemoryQuery`. Added test: `queries.test.ts`.
+- `ProjectMemoryDialog` is mounted only while the item is offered, rather than always beside the colour dialogue. A closed dialogue mounts nothing either way.
+- The browser script reloads with `page.goto` of the fixture page, not `page.reload()`: the fixture page replaces its address with the shell's once it runs, so a reload loaded the shell.
+- The 3 s "none follows" waits are consolidated: case 9 waits once after all eight outcomes, and case 13 waits 3 s for the gateway reply and 300 ms for the others.
+
+Known limits: at most 16 files' unsaved text is kept per window, the oldest dropped first. A `sessionStorage` quota refusal drops the oldest kept text and then all of it, never throwing. After a socket outage F17 invalidates queries in error, so a mounted list or file that failed reads once more, and a resume from Shut down invalidates every query, so an open view reads its list once more.
+
 ## Not tested
 
+- M18b2's view ran only in the UI preview against synthetic replies, headless in WSL: no daemon and no real memory folder. No real Claude, and H10 was not run, so nothing shows where Claude writes. No remote transport in the browser: the preview counts as local, so the remote gate is proved by the unit test only. No Electron, no real desktop window and no `sessionStorage` quota reached (the quota path is proved by M18b1's unit tests). No screen reader.
 - M17b's line ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude, a real export, a running `puddled`, Electron, a screen reader, and anything from H7 or H11. Not known: whether Claude writes its transcript file before the first message, which decides how often the known empty line can show at all rather than the unread one.
 - M17a's dialog ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude continue (H7, H11), a running `puddled`, native desktop two-window use (covered only by the two-store unit test), a screen reader on a real platform, and remote, which never shows the action by design.
 - M10e's terminal links ran headless in WSL from an esbuild browser entry with a synthetic transport and the page clock installed, never in Electron, against a running `puddled`, a real host or a real Claude reply in a real terminal. Not verified: the `home()` rule in a desktop window, where a pane's own push lands after the click, and a session target that another desktop window handles, which follows M10d's rule as landed with no code of M10e's. Nothing measured how wide Claude Code's screen really leaves a link on one row.

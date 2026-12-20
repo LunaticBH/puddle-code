@@ -84,6 +84,7 @@ packages/
 │   │                      # prompts/ (permission prompt card: answers sent once, never retried),
 │   │                      # attachments/ (files into uploads/, paths into the draft, never sent)
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
+│   ├── src/features/project-memory/ # the memory view shared by the chat home and a code project's menu
 │   ├── src/features/past-chats/archive/ # /archive list, import dialog and read-only chat viewer
 │   │                       # (local/SSH, 28.77/28.78), preview fixtures in src/dev/preview/past-chats.ts
 │   ├── src/features/past-chats/search/ # past-chat search (28.79): framework-free controller,
@@ -471,6 +472,8 @@ supervised one.
 > **Never launch `puddled` from inside a coding-agent session** (e.g. a Claude Code terminal, including these dev sessions). The daemon inherits that agent's orchestration env vars — `CLAUDECODE=1`, `CLAUDE_CODE_*` — and passes them to the agents it spawns (PtyManager uses `{...process.env}` by design). A `claude` that sees `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION` treats itself as a nested child and **does not write a resumable conversation transcript**, so `--resume` silently fails with "no conversation found" (verified against Claude Code 2.1.209: the identical session persists a transcript with these unset and writes nothing with them set). Start the daemon from a plain shell (systemd/launchd does this in production, so real deployments are unaffected). If a session won't resume during development, check the daemon's env first (`ps eww <pid> | tr ' ' '\n' | grep CLAUDE`).
 
 ## Conventions
+
+- The memory view (M18b) lives in `web/features/project-memory/`. It reads the list once per opening and a file once per opening, never polls or retries, names files in the path with `encodeURIComponent`, saves only an editable file with its read's SHA-256, says busy as 'may be using … or Puddle could not tell', never says where Claude writes, and keeps unsaved text per window in `sessionStorage`.
 
 - Project dashboard summaries use application 28.35 `/api/projects/catalogue`.
   Count from streamed id/project/status columns with pending persistence overlays;
