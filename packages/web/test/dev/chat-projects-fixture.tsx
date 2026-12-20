@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import {
   createChatProjectRequestSchema,
   createSessionRequestSchema,
@@ -40,6 +40,7 @@ import '../../src/styles/app.css';
  * string, apart, so `requests` stays a list of writes. `openChatProject` opens "New chat project" and
  * `openNewChat` the new-session dialogue seeded with the chat project.
  * `?root=<path>` stands for a profile whose `chatProjectsRoot` is set.
+ * `go(path)` moves the router, for example to the second chat project.
  * The project memory routes answer from the memory preview fixture (memory and history M18b).
  */
 
@@ -62,14 +63,27 @@ function Location() {
   );
 }
 
+/**
+ * A second chat project with no chat, shown by the same `Home` element as the
+ * first, so moving between them keeps the home mounted as the workspace pane
+ * does (memory and history M18b review).
+ */
+const secondChatProject = projectSchema.parse({
+  ...chatProject,
+  id: '00000000c4',
+  name: 'Garden plans',
+  abbrev: 'GARD',
+});
+
 function Home({ onNewChat }: { onNewChat: () => void }) {
   const { id } = useParams();
   const all = useAllSessions();
   const accounts = useAccounts(profile.id);
-  if (id !== chatProject.id) return <p data-opened-project={id}>Another project</p>;
+  const project = [chatProject, secondChatProject].find((entry) => entry.id === id);
+  if (!project) return <p data-opened-project={id}>Another project</p>;
   return (
     <ChatProjectHome
-      project={chatProject}
+      project={project}
       sessions={all.data ?? []}
       accounts={accounts.data ?? []}
       onNewChat={onNewChat}
@@ -81,9 +95,11 @@ function Home({ onNewChat }: { onNewChat: () => void }) {
 function ChatProjectsFixture() {
   const [creatingProject, setCreatingProject] = useState(false);
   const [creatingChat, setCreatingChat] = useState(false);
+  const navigate = useNavigate();
   Object.assign(window, {
     chatProjects: {
       theme: (theme: 'light' | 'dark') => applyTheme(theme),
+      go: (path: string) => void navigate(path),
       openChatProject: () => setCreatingProject(true),
       openNewChat: () => setCreatingChat(true),
       requests: () => requests.map((request) => ({ ...request })),

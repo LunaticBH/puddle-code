@@ -854,5 +854,27 @@ if (wanted(20) && shots) {
   console.log('20 screenshots: the dialogue in light and dark, 1440 and 390');
 }
 
+// 21. Another chat project starts closed (review fix). The fixture's `Home` keeps the same
+// element across projects, as the workspace pane does, so this fails if the view carries over.
+if (wanted(21)) {
+  const { ctx, page, errors } = await fixture();
+  const OTHER = '00000000c4';
+  await expand(page);
+  await open(page, SHARED, 'MEMORY.md');
+  await page.evaluate((id) => window.chatProjects.go(`/project/${id}`), OTHER);
+  await page.locator(`[data-chat-project-home="${OTHER}"]`).waitFor();
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator(`[data-memory-disclosure="${OTHER}"]`).count(), 1);
+  assert.equal(await page.locator(`[data-memory-disclosure="${OTHER}"][open]`).count(), 0);
+  assert.equal(await page.locator(`[data-project-memory="${OTHER}"] h3`).count(), 0);
+  const named = (await memoryLog(page)).filter((e) => e.includes(`/projects/${OTHER}/`));
+  assert.deepEqual(named, [], 'no memory request names the second project');
+  await page.evaluate((id) => window.chatProjects.go(`/project/${id}`), CHAT);
+  await home(page);
+  assert.equal(await page.locator(`[data-memory-disclosure="${CHAT}"][open]`).count(), 0);
+  await finish(ctx, errors, 'another project');
+  console.log('21 another chat project: the disclosure starts closed, no memory request for it');
+}
+
 await browser.close();
 console.log('Project memory: every case passed.');

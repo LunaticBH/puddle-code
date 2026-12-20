@@ -227,7 +227,11 @@ export function ChatProjectHome({
           </div>
         )}
 
-        {memoryOffered && <MemoryDisclosure projectId={project.id} accounts={accounts} />}
+        {/* Keyed: the pane keeps this home mounted across projects, and each project's
+            memory starts closed with nothing open. */}
+        {memoryOffered && (
+          <MemoryDisclosure key={project.id} projectId={project.id} accounts={accounts} />
+        )}
       </div>
     </section>
   );
