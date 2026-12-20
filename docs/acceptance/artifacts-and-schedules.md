@@ -178,6 +178,8 @@ Run on 2026-12-20 at the fix commits:
 
 Not tested for the fixes: as for A2, no real Claude and no daemon. The other-project case uses one sample session and the preview's tab list, not a second chat project.
 
+Later on 2026-12-20, the Linux check of the batch found that A2 left `test/lib/queries/focus-opt-ins.test.ts` failing. The index read opts in to focus reads, as the roadmap asks, but the "Focus opt-ins" list in `docs/acceptance/responsiveness.md` did not name it. The list now does, and the test passes. No code changed.
+
 ## A3 Artifact chat route (2026-12-20)
 
 Built: `POST /api/projects/:id/artifacts/chats` (application 28.88), local and SSH only. The schemas `artifactChatSchema` and `artifactChatReplySchema`, the limits and the refusal reasons are in `packages/shared/src/api/artifacts.ts`, beside the link matcher. `packages/daemon/src/sessions/artifacts/chat.ts` composes the request, `file.ts` beside it checks the worktree and the file, `packages/daemon/src/sessions/migration/folder-trust-source.ts` picks the trust source and carries into an idle target, and `packages/daemon/src/http/routes/artifacts.ts` is the route. The adapter hook `artifactChatPrompt` is in `agents/adapter.ts`, and Claude Code's prompts are in `agents/claude-code/artifacts.ts`. New chat projects' assistant style gains the line "Re-read `artifacts/INDEX.md` just before editing it, and add new rows at the end of the table." No UI calls the route yet (A4).

@@ -49,6 +49,7 @@ Opted in:
 - A profile's accounts, `['accounts', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, remove or rename one, and no event says so. The account event changes only the login of an account the list already holds.
 - The repositories, `['repos']` (`lib/queries/queries.ts`). Another frontend or the CLI may add or change one, and no event says so.
 - The project list, `['projects', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, rename or archive one, and no event says so.
+- The artifact index while the Artifacts navigator mode is open, `['artifact-index', …]` (`features/artifacts/use-artifact-index.ts`). Claude or another editor changes `artifacts/INDEX.md` on disk with no event. A turn end of a project session and a save through Puddle also read it, and it has no poll.
 
 Two views read on focus through their own listener rather than the query client, and only while open: the desktop's saved layouts catalogue captures the window's layout again (`features/windows/arrangements/use-catalogue-layouts.ts`), and Settings → Notifications reads the notification permission again (`features/settings/sections/notifications.tsx`).
 
