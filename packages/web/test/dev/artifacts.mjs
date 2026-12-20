@@ -9,8 +9,8 @@ import { screenshotPath } from './screenshot-path.mjs';
 // Chromium, no daemon, no window on the desktop. It checks that showing the icon reads nothing, that
 // opening the mode reads the index once and an idle 30 s reads no file, that rows have no borders,
 // that a malformed row shows with its line, that "Not published" and "No local copy" rows read so,
-// that the title opens the current link and the file opens a tab, and that a turn end refreshes the
-// rows. Screenshots go through screenshotPath. ARTIFACTS_CASES (comma-separated) runs only the named
+// that the title opens the current link and the file opens a tab, that a turn end refreshes the
+// rows, and that a turn end in another project reads nothing. Screenshots go through screenshotPath. ARTIFACTS_CASES (comma-separated) runs only the named
 // cases.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const only = process.env.ARTIFACTS_CASES?.split(',').filter(Boolean) ?? null;
@@ -194,6 +194,24 @@ await run('idle-and-turn-end', async () => {
   });
   await row(page, 'artifacts/fresh.html').waitFor();
   assert.equal(await reads(page), readsBefore + 1, 'one read for the turn end');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await run('other-project-turn-end', async () => {
+  const { context, page, errors } = await open();
+  await openMode(page);
+  const readsBefore = await reads(page);
+  // The sample project's session is in the workspace's tab list but not in this project.
+  await page.evaluate(() => {
+    window.__previewArtifacts.otherTurnEnd('waiting_input');
+    window.__previewArtifacts.otherTurnEnd('exited');
+  });
+  await page.waitForTimeout(1000);
+  assert.equal(await reads(page), readsBefore, 'a turn end in another project read the index');
+  // The same wiring still reads for this project's own chat.
+  await page.evaluate(() => window.__previewArtifacts.turnEnd('waiting_input'));
+  await page.waitForFunction((before) => window.__previewArtifactReads === before + 1, readsBefore);
   assert.deepEqual(errors, []);
   await context.close();
 });

@@ -7,7 +7,7 @@ import {
   type Session,
   type SessionStatus,
 } from '@puddle/shared';
-import { profile } from './data';
+import { profile, sessions as sampleSessions } from './data';
 import { previewSocketSend } from './socket';
 
 /**
@@ -23,8 +23,9 @@ import { previewSocketSend } from './socket';
  * other account, a row with no local copy, a short row and a second table.
  * `__previewArtifacts.write(text)` replaces the index and
  * `__previewArtifacts.turnEnd(status)` sends the status event a host sends
- * when the project's chat ends a turn. `__previewArtifactReads` counts reads
- * of the index.
+ * when the project's chat ends a turn. `__previewArtifacts.otherTurnEnd(status)`
+ * sends the same for a session of the sample project, which must read nothing
+ * here. `__previewArtifactReads` counts reads of the index.
  */
 const KEY = 'puddle-preview-artifacts';
 const INDEX_KEY = `${KEY}-index`;
@@ -202,6 +203,12 @@ const hooks = {
     previewSocketSend({ t: 'status', session: CHAT_ID, status: 'running', last_activity_at: AT });
     chatStatus = status;
     previewSocketSend({ t: 'status', session: CHAT_ID, status, last_activity_at: AT });
+  },
+  /** The same turn end for a session of the sample project, which is not this one. */
+  otherTurnEnd(status: SessionStatus = 'waiting_input'): void {
+    const other = sampleSessions[0]!.id;
+    previewSocketSend({ t: 'status', session: other, status: 'running', last_activity_at: AT });
+    previewSocketSend({ t: 'status', session: other, status, last_activity_at: AT });
   },
 };
 
