@@ -258,7 +258,8 @@ What the browser check proves (`test/dev/artifacts.mjs`, headless Chromium in WS
 Run on 2026-12-20:
 
 - Windows: `artifact-actions.test.ts` 20 passed. With `index-parser.test.ts`, `use-artifact-index.test.ts`, `dev/preview.test.ts`, `dev/project-memory-fixtures.test.ts`, `dev/past-chats-fixtures.test.ts` and `lib/queries/focus-opt-ins.test.ts`: 7 files, 99 tests passed. `pnpm typecheck` and `pnpm lint` passed.
-- Browser, in WSL: `artifacts.mjs` all 13 cases passed.
+- Linux clone: the same 7 files, 99 passed. `typecheck` and `lint` passed.
+- Browser, in WSL: `artifacts.mjs` all 13 cases passed. The kept checks `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 57/103, New agent 26/100, Layouts 14/98, host menu 24/101.
 
 Not tested for A4: no real Claude and no daemon, so M5 and M5b are Not run and whether Claude does what each prompt asks is not checked. The popover was not mounted in a unit test, since the web tests have no DOM, so its glue is covered only by the browser check. The browser cases were not each shown to fail with the behaviour broken. A refusal reply from a real host and folder trust refusals were not shown in a browser. The narrow layout's navigator overlay was not checked. A row whose local file has a different letter case from another row's is its own artifact, as in A1. Earlier links lists only rows of the same local file, so an older link written with another file path is not folded.
 
