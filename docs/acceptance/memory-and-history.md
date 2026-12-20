@@ -1,10 +1,91 @@
 # Memory and history: acceptance
 
-Status: M1, M2 and M3 built (2026-12-15), M4, M5 and M6 built and M6 review fixes made, M7, M8a, M8b and M9a built (2026-12-16). The daemon imports a Claude app export through local/SSH routes (28.77) and reads the archive back through local/SSH routes (28.78), and the web's archive page, import dialog and read-only viewer reach both (M7). The history worker builds and catches up a profile's search index (M8a) inside a 120 s demand window the daemon opens and closes (M8b). The local/SSH search route demands that window and searches the index (M9a, 28.79), but no UI calls it yet, no route opens a conversation no chat holds (M9b), and nothing continues a chat. Design: [`docs/roadmap/memory-and-history.md`](../roadmap/memory-and-history.md). Branch: `integration`.
+Status: phase 3 is built through M20, protocol 28.87. M19 is deferred: it needs the owner's export, which is not available. The importer has not run on a real export, H1 to H3 are open and every import fixture is synthetic. See the summary below.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour.
 
 The owner's Claude app export is not available yet. Asked on 2026-12-14, the owner answered "Later". Nothing below has run on a real export.
+
+## Summary (M20, 2026-12-20)
+
+This summary points to the dated sections below. It adds no result of its own.
+
+### What shipped
+
+Each protocol minor of phase 3, with the package that took it:
+
+- 28.77, Claude app export imports: M5, see "M5".
+- 28.78, archive reads: M6, see "M6".
+- 28.79, past-chat search: M9a, see "M9a".
+- 28.80, past-chat links: M9b, see "M9b".
+- 28.81, the desktop reveal across windows: M10d, see "M10d".
+- 28.82, the `historySkill` setting: M12a, see "M12a".
+- 28.83, the agent history routes: M12b, see "M12b".
+- 28.84, the history skill report: M14b, see "M14b".
+- 28.85, the continue preflight: M16b, see "M16b".
+- 28.86, the continue operation: M16d, see "M16d".
+- 28.87, project memory: M18a, see "M18a".
+
+Packages that took no minor, each in its own section below: M1, M2, M3, M4, M7, M8a, M8b, M10a, M10b, M10c, M10e, M11a, M11b, M11c, M13, M14a, M15a ("M15a: continue builder"), M15b, M16a, M16c, M17a, M17b, M18b1, M18b2, T1 ("T1, the browser checks that stopped at the release notes"), T2 ("T2, the seven browser checks that still failed"), F1, F3 and M20, and the cross-review fixes X1 to X3 ("X1 cross-review fixes" and the sections after it). F2 has no section here. Its record is in [`docs/acceptance/chat-mode.md`](chat-mode.md): the Status row "F2 a slash command's pending bubble" and the "F2" and "F2 review fixes" entries of its automated coverage.
+
+M19 is deferred: it needs the owner's export, which is not available.
+
+### How it was tested
+
+Unit, route and subprocess tests ran on native Windows and in the Linux clone in WSL. Browser checks ran headless in WSL against the UI-only preview with synthetic data. No automated test used a real export, a real account or a real Claude. Real Claude ran only in the owner-attended runs recorded in "H4 and H8 results (2026-12-15)", "H6 results (2026-12-20)", "Manual mode probes (2026-12-20)" and "F3 recheck with a real Claude (2026-12-20)". Each package's own tests, gates and numbers are in its section under "Automated coverage".
+
+### Fact results
+
+| id | status | section |
+| --- | --- | --- |
+| H1 | not run | |
+| H2 | not run | |
+| H3 | not run | |
+| H4 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15). Not run on an artifact made in a Claude app chat | H4 and H8 results (2026-12-15) |
+| H5 | not run | |
+| H6 | confirmed on native Windows, Claude Code 2.1.303, auto mode and manual mode (2026-12-20), see H6 results. Not run on macOS or Linux | H6 results (2026-12-20), Manual mode probes (2026-12-20) |
+| H7 | not run | |
+| H8 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15) | H4 and H8 results (2026-12-15) |
+| H9 | not run | |
+| H10 | not run | |
+| H11 | not run | |
+
+### Event-loop delay
+
+All values in ms. A blank floor means the section gives none.
+
+| Package and load | System | Floor | p99 during | Max during | Section |
+| --- | --- | --- | --- | --- | --- |
+| M3, 200 MiB conversation read | Windows, 20.8 s | 10.5 | 12.2 | 14.7 | M3 |
+| M3, 200 MiB conversation read | Linux, 10.2 s | 0.1 | 0.3 | 1.8 | M3 |
+| M4, import of the large conversation | Windows, 2.3 s | 10.3 | 14.9 | 29.0 | M4 |
+| M4, import of the large conversation | Linux, 0.9 s | 0.1 | 0.2 | 0.7 | M4 |
+| M6, 60 pages | Windows | 10.8 | 12.5 | 20.9 | M6 |
+| M6, 60 pages | Linux | 0.1 | 1.0 | 2.2 | M6 |
+| M6 review, 160 pages of the 40 MiB chat | Windows | 10.8 | 11.5 | 23.3 | M6 review fixes |
+| M6 review, 160 pages of the 40 MiB chat | Linux | 0.1 | 1.5 | 2.2 | M6 review fixes |
+| M8a, catch-up of 8 transcripts of 2,000 lines | Windows | 10.4 | 13.8 | 15.3 | M8a |
+| M8a, catch-up of 8 transcripts of 2,000 lines | Linux | 0.1 | 0.6 | 6.2 | M8a |
+| M8b, 200 MiB index build | Windows, 33 s | 10.3 | 13.9 | 18.9 | M8b |
+| M8b, 200 MiB index build | Linux, 15 s | 0.1 | 0.6 | 3.5 | M8b |
+| M8b review, full 2,049 MiB build | Linux, 151.3 s | | 0.6 | 10.8 | M8b review fixes |
+| M9a, 15 searches at 32 MiB of transcripts and a 16 MiB export | Windows, 3.3 s | 10.6 | 14.9 | 15.2 | M9a |
+| M16b, 100,000-entry manifest scan | Windows | 10.7 | 10.3 | 10.3 | M16b |
+| M16b, 100,000-entry manifest scan | WSL | | 0.6 | 0.6 | M16b |
+
+The M3 control: a 100 ms loop on the calling thread gave p99 95.4 ms on Windows and 96.4 ms on Linux and failed, as it must, and the same loop in the worker gave 12.1 ms and 0.8 ms (M3). The one gate failure: in the M8b review fixes, on Windows, the loop-delay case of `prose-reads.test.ts` read p99 26.9 ms over a 10.5 ms floor with 34 test files running at once, and passed alone straight after. The Windows floor: M3 says "Windows wakes timers on its clock tick, so an idle Windows thread is 10 to 15 ms late on most samples".
+
+### Storage security review (D2)
+
+The review of the archive's storage is "Storage security review" in M12a. The review of the agent history routes is "M12b security review", points 1 to 4, in M12b.
+
+### What was not tested
+
+The importer on a real export (M19 is deferred). Facts H1 to H3, and the other facts not run: H5, H7, H9, H10 and H11. macOS, Electron and a running `puddled` for the views, as each package's lines under "Not tested" say. Every owner step of roadmap section 11. A real continued project with `continue-check.mjs`. See "Not tested" at the end.
+
+### The importer
+
+The importer has not run on a real export. H1 to H3 are open. Every import fixture is synthetic.
 
 ## Status
 
@@ -21,22 +102,41 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M8b demand window and lifecycle | done, constructed in `daemon.ts` but not reachable yet (M9's search route demands it). No wire change, application 28.78. Unverified against real transcripts and a real export | unit tests through a real worker thread with an injected clock, the update pause, shutdown and deletion tests, the loop-delay gate on a 200 MiB synthetic corpus and the loop-delay script at reduced size, on Windows and Linux, see Automated coverage | `packages/daemon/src/history/index/` (`builder.ts`, `service.ts`), `packages/daemon/src/history/worker/` (`host.ts`, `pool.ts`), `packages/daemon/src/db/stores/sessions.ts`, `packages/daemon/src/history/deletion.ts`, `packages/daemon/src/updates/maintenance/daemon.ts`, `packages/daemon/scripts/history-loop-delay.mjs` |
 | M9a search route, search worker task, `history-index` event and link grammar | done, application 28.79. The archive page calls the route since M11a, the chat project home and the palette not yet (M11b). Unverified against real transcripts and a real export | worker, service, admission, route, cursor, store, access, policy, pause and schema tests on synthetic transcripts, the loop-delay gate and script with searches, the scale script at 5 million rows, on Windows and Linux, see Automated coverage | `packages/shared/src/api/history/` (`search.ts`, `links.ts`), `packages/daemon/src/history/index/search.ts`, `packages/daemon/src/history/index/search/`, `packages/daemon/src/history/search-service.ts`, `packages/daemon/src/history/read-slots.ts`, `packages/daemon/src/http/routes/history/search.ts`, `packages/daemon/src/db/stores/sessions.ts`, `scripts/history-search-scale.mjs` |
 | M9b link resolver and the transcript of a conversation no chat holds | done, application 28.80. No UI calls the routes yet (M10, M11). Unverified against real transcripts and a real export | lookup, builder priority, route, cursor, byte-for-byte, synchronous-call, access, policy and schema tests on synthetic transcripts through a real worker thread, mutation checks, on Windows and Linux, see Automated coverage | `packages/daemon/src/history/resolve.ts`, `history/index/lookup.ts`, `history/search-service.ts`, `http/routes/history/links.ts`, `sessions/transcript/service.ts`, `packages/shared/src/api/history/resolve.ts` |
-| M10 opening a chat at a message | not built | | |
+| M10 opening a chat at a message | built as M10a to M10e, see their sections | | |
+| M10a | built, see its section | | |
+| M10b | built, see its section | | |
+| M10c | built, see its section | | |
 | M10d the chat reveal across desktop windows | done, application 28.81. Unverified in Electron, against a running `puddled` and between renderer versions | shared, desktop and web unit tests, six headless window cases in both themes, see M10d | `packages/shared/src/desktop/windows/projects.ts`, `bridge.ts`, `packages/desktop/src/preload.ts`, `packages/web/src/features/windows/navigation/` (`route-state.ts`, `reveal-route.ts`, `restore-reveal.ts`, `project-router.tsx`, `project-actions.ts`), `packages/web/src/features/windows/transfers/destination-transfer.ts`, `packages/web/src/features/windows/use-desktop-state.ts` |
+| M10e | built, see its section | | |
 | M11a search controller, results and the archive page's Titles and Messages | done, no wire change (application 28.80 still). Unverified against a running daemon and a real index | web unit tests, preview fixtures, a headless browser check in both themes at 1440 and 390 px, see M11a | `packages/web/src/features/past-chats/search/`, `packages/web/src/features/past-chats/archive/ArchiveMessages.tsx` |
 | M11b search on the chat project home and in the palette | built, no wire change (application 28.80 still): the chat project home's "In messages" and the palette's "Search past chats". Unverified against a running daemon, a real index and Electron | headless browser checks in both themes, and a headless window case, see M11b | `packages/web/src/features/chat/projects/ChatProjectHome.tsx`, `packages/web/src/features/palette/PaletteSearch.tsx`, `packages/web/src/features/palette/CommandPalette.tsx`, `packages/web/src/dev/preview/socket.ts` |
+| M11c | built, see its section | | |
+| T1 | built, see its section | | |
+| T2 | built, see its section | | |
 | M12a the `historySkill` setting, the grant store and the route file | built: application 28.82. M12b's routes open a token from 28.83. Claude Code declares the skill from M14a, so interactive Claude sessions the owner starts receive a grant while the setting is on | unit, fixture daemon and schema tests on Windows and Linux, see M12a | `packages/shared/src/api/profiles.ts`, `packages/daemon/src/history/skill-setting.ts`, `packages/daemon/src/history/route-file.ts`, `packages/daemon/src/security/history-grants.ts`, `packages/daemon/src/security/history-token.ts`, `packages/daemon/src/db/stores/runtimes.ts`, `packages/web/src/lib/settings/settings-sync-manifest.ts` |
 | M12b the agent history routes | built: application 28.83 (`HISTORY_AGENT_FEATURE`), `GET /agent-history/search` and `/agent-history/context`, local only and read only with a history grant's token. A real Claude used both on native Windows on 2026-12-20, see H6 results | route, lane, limit, security review and schema tests on Windows and Linux, see M12b | `packages/shared/src/api/history/agent.ts`, `packages/daemon/src/history/agent/`, `packages/daemon/src/http/routes/agent-history.ts`, `packages/daemon/src/history/search-service.ts`, `packages/daemon/src/security/middleware.ts` |
 | M13 the puddle-history skill | built, no wire change (application 28.83 still). Installed into Claude Code accounts from M14a. A real Claude listed and used it on native Windows on 2026-12-20, and in H6 manual mode asked before every search, see H6 results. With the F3 launcher a typed `/puddle-history` ran with no question in manual mode, and a later turn without the skill still asked (Claude Code 2.1.303, native Windows, one account), see F3 recheck with a real Claude (2026-12-20) | script tests against fake servers, the generator's `--check` and pinned digests, on Windows and Linux, see M13 | `packages/daemon/src/agents/claude-code/skills/puddle-history/` (`SKILL.md`, `search.mjs`), `packages/daemon/src/agents/claude-code/skills/puddle-history-assets.ts`, `scripts/build-history-skill.mjs`, `scripts/lib/history-skill.mjs` |
 | M14a installing the skill | built, no wire change (application 28.83 still). Claude Code declares the skill. Both real accounts held the skill and used it on 2026-12-20, see H6 results | unit, fault-injection, crash and route tests on fake accounts, see M14a | `packages/daemon/src/agents/accounts/history-skill-installer.ts`, `packages/daemon/src/agents/claude-code/history-skill.ts` |
 | M14b the skill report route and settings line | built: application 28.84 (`HISTORY_SKILL_FEATURE`), `GET /api/profiles/:id/history-skill`, local and SSH only, and "Let Claude search past chats" in Settings, Sessions. The line was not opened in the H6 run, and it is unverified on a native desktop or SSH frontend | route, schema, gate and copy tests on Windows and Linux, a headless browser check in both themes, see M14b | `packages/shared/src/api/history/skill.ts`, `packages/daemon/src/http/routes/history/skill.ts`, `packages/web/src/features/settings/sections/history-skill.ts`, `packages/web/src/features/settings/sections/history-skill-row.tsx`, `packages/web/src/lib/queries/history-skill-queries.ts` |
-| M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
-| M16 continue route and session start | not built | | |
-| M17 continue UI | not built | | |
+| M15 continue builder | built as M15a and M15b, see their sections | | |
+| M15a | built, see its section | | |
+| M15b | built, see its section | | |
+| M16 continue route and session start | built as M16a to M16d, see their sections | | |
+| M16a | built, see its section | | |
+| M16b | built, see its section | | |
+| M16c | built, see its section | | |
+| M16d | built, see its section | | |
+| M17 continue UI | built as M17a and M17b, see their sections | | |
+| M17a | built, see its section | | |
+| M17b | built, see its section | | |
 | M18a memory places and routes | done, application 28.87. No UI calls the routes yet (M18b). Unverified on a real Claude (H10) | guard, places, store lock, shape, service, route and denial tests on Windows and Linux, see M18a | `packages/daemon/src/agents/memory-places.ts`, `packages/daemon/src/agents/claude-code/memory.ts`, `packages/daemon/src/project-memory/`, `packages/daemon/src/http/routes/projects-memory.ts`, `packages/shared/src/api/workspace/memory.ts` |
 | M18b memory view | done, no wire change (application 28.87 still). Built as M18b1 and M18b2: the chat project home's "Memory" disclosure and a code project's "Memory" menu item and dialogue, local and SSH only. Unverified on a real Claude (H10) and on a native desktop | unit tests on Windows and Linux, `test/dev/project-memory.mjs` (20 cases) headless in WSL against the UI preview, see M18b1 and M18b2 | `packages/web/src/features/project-memory/`, `packages/web/src/features/chat/projects/MemoryDisclosure.tsx`, `packages/web/src/features/workspace/sessions/sidebar/project-controls.tsx` |
-| M19 Claude app projects as chat projects (optional) | not built | | |
-| M20 acceptance, screenshots and manual script | not built | | |
+| M19 Claude app projects as chat projects (optional) | deferred: it needs the owner's export, which is not available | | |
+| M20 acceptance, screenshots and manual script | built, see M20 | | |
+| F1 | built, see its section | | |
+| F2 | built, recorded in `docs/acceptance/chat-mode.md` | | |
+| F3 | built, see its section | | |
+| X1 to X3 cross-review fixes | done, see their sections | | |
 
 ## Facts to confirm
 
@@ -48,13 +148,13 @@ The ids match section 12 of the roadmap. A fact moves to "confirmed" only with t
 | H2 | not run | none | the owner's export | from the same output: `tool_use` names and the artifact tool's input keys and commands, `<antArtifact` counts, attributes and types, `claude.ai` URL shapes, and any member that lists artifacts |
 | H3 | not run | none | the owner's export | from the same output: whether `memories.json` or another memory member exists, and its key paths |
 | H4 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15). Not run on an artifact made in a Claude app chat | the account that made the artifact | H2, for the address of a chat artifact | whether a file was saved, whether Claude asked before reading, where the file landed, its extension |
-| H5 | not run | either | M15 | whether the Read tool returns a 60 KB, 1,500-line Markdown file whole |
+| H5 | not run | either | the owner, run on its own (roadmap section 12) | whether the Read tool returns a 60 KB, 1,500-line Markdown file whole |
 | H6 | confirmed on native Windows, Claude Code 2.1.303, auto mode and manual mode (2026-12-20), see H6 results. Not run on macOS or Linux | both | nothing | whether the skill is listed and used, which rules pre-approve it, which tool runs it on Windows |
-| H7 | not run | either | M16 | whether a launch prompt runs after the trust dialog in a fresh chat folder |
+| H7 | not run | either | manual step 9 | whether a launch prompt runs after the trust dialog in a fresh chat folder |
 | H8 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15) | the other account | nothing | what the Artifact tool does with the other account's private artifact |
-| H9 | not run | either | M17 (manual step 9) | whether a compacted continue resumes from `progress.md` without rereading parts |
-| H10 | not run | both | M18 | where auto memory lands for a chat project with shared config off and on |
-| H11 | not run | either | M16 (manual step 9) | which permission mode a continued session starts in, whether the continue seed's four `Edit` rules stop the write questions for `HANDOFF.md`, `history/progress.md`, `docs/` and `artifacts/` in a folder trusted moments before, whether an Artifact read asks, and whether the rules match case-insensitively on Windows |
+| H9 | not run | either | manual step 9 | whether a compacted continue resumes from `progress.md` without rereading parts |
+| H10 | not run | both | manual step 12 | where auto memory lands for a chat project with shared config off and on |
+| H11 | not run | either | manual step 9 | which permission mode a continued session starts in, whether the continue seed's four `Edit` rules stop the write questions for `HANDOFF.md`, `history/progress.md`, `docs/` and `artifacts/` in a folder trusted moments before, whether an Artifact read asks, and whether the rules match case-insensitively on Windows |
 
 ### Running the export script (H1 to H3)
 
@@ -2396,8 +2496,73 @@ Not tested:
 
 Teardown: three runtimes proven stopped, daemon and supervisor stopped, 0 processes naming the run folder, 0 listeners. The three chats stay un-archived in the test home, the first two at an unanswered question.
 
+### M20 (2026-12-20)
+
+M20 adds no product behaviour. No wire shape, application minor, runtime protocol, migration, setting, dependency or product environment variable changed (protocol 28.87 still). Nothing under `packages/daemon/src/` or `packages/web/src/` changed, no preview data was added, and the importer was not touched. No real Claude, real account, real config folder or real export was used, and no step of roadmap section 11 was run.
+
+What landed:
+
+- `packages/daemon/scripts/continue-check.mjs` (new): a counts-only check of one continued project and, with `--transcripts <folder>` (up to four), of the Read calls the continued session made on its record. It imports only `node:` modules. Exports: `parseArgs(args)`, `checkProject(options)`, `formatReport(report)`, `partPath(n)`, `LIMITS`, `NAMES` and `HANDOFF_HEADINGS`. It prints `continue-check 1` and fixed `<label>: <true, false or a count>` lines, and each refusal as one fixed line on stderr with exit 2 (or 1 for a read failure or an unexpected error). It never follows a link inside the project or a transcript folder, opens a file only after lstat says it is a regular file and the open handle is the same file, and writes nothing. A later fix commit makes a transcript listing cut at 100,000 entries say `transcripts cut: true`.
+- `packages/daemon/test/scripts/continue-check.test.ts` (new, 18 tests, 2 of them POSIX only), added to the daemon Windows gate list (575 files).
+- `packages/web/test/dev/past-chats-screens.mjs` (new): pictures of the seven past-chat screens (archive list, archived chat, import report, search results, conversation view, continue dialog, the empty continued chat line) in light and dark at 1440 by 900 and 390 by 844, 28 in all, headless against the UI-only preview. Not added to `test:preview`, see the roadmap's Deviations. `PAST_CHATS_SCREENS` (comma-separated) runs only the named screens. It needs `SCREENSHOT_DIR`, removes this run's expected pictures first, and runs a self-check before the first picture.
+- `CLAUDE.md`'s repo map names the new script.
+
+Tests, and how each failed first, on Windows 11 x64 before the script existed:
+
+- Tests 1 and 2 (names and headings) failed with "Cannot find module" on the script's import.
+- Tests 3, 4, 6 to 15 (each runs the script as a child) failed because the child could not find the script: exit 1 where 0 or 2 was expected, or a Node error on stderr where a fixed line was expected.
+- Test 16 (imports only `node:` modules) failed with `ENOENT` reading the script.
+- Test 5, the canary check, is a guard: it passed before the script.
+- The two POSIX-only cases (a `HANDOFF.md` without read permission, and a transcript folder that cannot be listed) were skipped on Windows and first ran in the Linux clone after the script existed, so they were not seen failing first.
+
+The leak proof, after all tests passed. One change made the script print the first `HANDOFF.md` heading it read as `handoff goal: <heading>`. Test 4 then failed with "the output holds the canary". A second change removed the canary word from that heading. Test 4 then failed with "line 44 has the wrong shape". The script was restored from its commit and all tests passed again. Neither change was committed.
+
+The screenshot self-check proof. With the ready-wait helper made a no-op, the run printed `FAILED self-check` and the runner reported the script failed (exit 1), before any picture. The helper was restored before the commit.
+
+Gates:
+
+- Windows 11 x64, one file at a time: `continue-check.test.ts` 16 passed and 2 skipped, `claude-export-shapes.test.ts` 14 passed. `pnpm lint` passes (gate lists: daemon 575, cli 75, connector 13, cli e2e 4).
+- Linux clone in WSL (Ubuntu 24.04), one file at a time: `continue-check.test.ts` 18 passed, `claude-export-shapes.test.ts` 14 passed, `transcript-shapes.test.ts` 14 passed. Lint passes.
+- Skips: on Windows, "a HANDOFF without read permission" and "a transcript folder it cannot list", because Windows has no mode bits. They are also skipped when run as root, who reads everything. The file link parts of tests 13 and 15 skip only when Windows refuses a file link with `EPERM`. On this machine Windows allowed the links, so nothing was skipped there.
+
+Browser, headless Chromium in WSL against the UI-only preview, one runner at a time:
+
+- The first full run took 2 min 20 s and printed `screens: 24 of 28`: the four search results pictures were not ready. With hits the search status shows no state line, so the brief's readiness test (a state line with text) never held. The script now waits for the hits and for the status with no state line.
+- The run after that fix printed `screens: 28 of 28` in 71 s by the script's own clock, and the runner reported no failure. No console error was counted.
+- The five existing scripts `past-chats-archive.mjs`, `past-chats-archive-search.mjs`, `past-chats-conversation.mjs`, `past-chats-continue.mjs` and `continued-chat-line.mjs` passed through the same runner.
+- After each run no Vite, Chromium or Node process the run started was left in WSL.
+
+The 28 pictures were saved outside the repository, not committed, and each was looked at. Findings against the product, by picture and place, none fixed in M20:
+
+- Every 390 picture: the top bar's centre title ("Puddle" or the project name, with its shortcut) runs under the icons on its right, so the title is overlapped and cut.
+- `conversation`, both themes at 1440: a thin rule under the header row stops at about half the column's width. It is not an island edge.
+- `conversation`, both themes at 390: the line in the `ts` code block runs past the block's right edge and is cut there.
+- `continued-line`, both themes at 390: the session menu shows the raw state word `waiting_input`, the right rail's label "PUDDL" is cut, and "Review" is a filled box beside the unboxed icon controls.
+- `archived-chat`, both themes at 390: "Continue this chat" wraps to its own line a few pixels in from the left edge. A small misalignment, not one of the listed kinds.
+
+None seen in the other pictures: no box or border around a control, no content past the 390 width and no horizontal scroll bar, no unreadable contrast in either theme, and the import report and continue dialog overlays keep enough backing to stay legible. The `continued-line` pictures also show the preview's line "Reconnecting. Your draft stays here.", which comes from the preview's lack of a live socket. All text in the pictures is the preview's synthetic fixtures.
+
+Names that differ from the brief:
+
+- Search results are ready when `[data-history-hit]` is visible and `[data-history-search-status]` holds no `[data-history-search-line]`. The brief asked for that line to have text, which the landed code shows only while searching or on failure (`searchLines` in `search-text.ts`).
+- The screenshot script also prints `console errors: <n>` and `run time: <n> s` before its `screens:` line.
+- `NAMES` keys: `history`, `parts`, `transcript`, `outline`, `artifactsFile`, `progress`, `guide`, `source`, `artifacts`, `index`, `indexName`, `handoff`, `docs`, `progressMark` and `indexHeader`. `LIMITS` keys: `transcriptFolders`, `sourceBytes`, `handoffBytes`, `progressBytes`, `chunkBytes`, `tableLineBytes`, `tableFileBytes`, `artifactsFiles`, `listingEntries`, `treeDepth`, `transcriptFiles`, `transcriptBytes`, `transcriptLineBytes`, `projectKeyChars` and `partReadLines`.
+- `history/source.json` that cannot be opened or read gives "this folder is not a continued project". `history` that cannot be looked at or listed for a reason other than its absence gives "the project folder could not be read".
+- Pulled files and the `INDEX.md` exclusion are counted at the top of `artifacts/` only. `parts read at least once` counts every part number read, also one above `source parts`. A `subagents` folder that cannot be listed is passed over without a count. `docs/` or `artifacts/` deeper than eight levels sets its listing cut line.
+- Test 4 also asserts `transcript files: 2`, test 13 asserts `artifacts links`, and test 14 also tries an unknown option after the project folder.
+
+How to run the continued-project check, for step 9:
+
+- Run `node packages/daemon/scripts/continue-check.mjs <project folder> --transcripts <folder>` from a Puddle checkout, in a plain terminal, after the continued session has ended.
+- The transcript folder is the one holding the continued session's `<ref>.jsonl`. For a Puddle chat project it is under `$PUDDLE_HOME/profiles/<profile>/sessions/claude-code/<key>/`, as chat mode records. The check's line `transcript folders named after the project` shows whether the folder given matches the project. The check counts every transcript in the folders given, so a folder that holds other sessions of the same project adds their reads.
+- The output holds only true, false, counts and part file names Puddle chose. The owner reads it before sharing it.
+
+Not verified: the check never ran on a real continued project or a real Claude transcript. Its 100,000-entry, 1,000-file, 8 GiB, 256 MiB and 1,000 artifacts file bounds were not reached in a test. A Windows path that `realpathSync.native` spells differently (a mapped or `subst` drive, an 8.3 name) is refused as reached through a link, which was not tried. The import report picture depends on a running import set straight into `sessionStorage`, as the brief planned, and it worked in all four runs of that screen.
+
 ## Not tested
 
+- `continue-check.mjs` ran only on synthetic projects and transcripts, never on a real continued project or a real Claude transcript.
+- The M20 pictures are of the UI-only preview with synthetic data, at two sizes and two themes, in headless Chromium in WSL only, never in Electron or against a running `puddled`.
 - F3's launcher ran only through Git Bash, dash as `/bin/sh` and bash in tests, never with a real Claude, so whether manual mode asks before it is not known. Its zsh tests exist but were skipped on both systems, because no zsh was present. (Amended 2026-12-20: a real Claude ran it through the Bash tool on native Windows in manual mode. A typed `/puddle-history` ran `search` and `context` with no question, and a later turn that ran `context` without loading the skill asked. The PowerShell tool, macOS, Linux and any answer to a question were not tested. See F3 recheck with a real Claude.)
 - F1's wait and repass ran only against stand-in workers and a synthetic index, never with a real Claude or a running `puddled`. A pass's length on a real host is not measured, so how often the 5 second bound runs out is not known. (Amended 2026-12-20: in the F3 recheck none of five searches from a real Claude printed the partial line, and searches found chats written two to five minutes before. One run only, and a note inside the 60 second repass window was not tried.)
 - M18b2's view ran only in the UI preview against synthetic replies, headless in WSL: no daemon and no real memory folder. No real Claude, and H10 was not run, so nothing shows where Claude writes. No remote transport in the browser: the preview counts as local, so the remote gate is proved by the unit test only. No Electron, no real desktop window and no `sessionStorage` quota reached (the quota path is proved by M18b1's unit tests). No screen reader.
@@ -2468,7 +2633,7 @@ Teardown: three runtimes proven stopped, daemon and supervisor stopped, 0 proces
 - A stranded leftover whose `profiles/<id>` was made again before the next deletion stays aside while the profile exists, and goes with the profile when it is deleted. That case was tested only in `profile-folder.test.ts`.
 - The dialog staying open while a deletion is pending was not driven in the browser check, which answers at once. It was checked by the code path and the hook test.
 - An older client receiving 200 `{files_left: true}` was not run. It reads a 2xx as success by status, which the web's `api` helper does.
-- H1 to H11 have not run.
+- H1 to H3, H5, H7 and H9 to H11 have not run. H4 and H8 ran on a test page on 2026-12-15 and H6 on native Windows on 2026-12-20, see their results.
 - The documentation makes auto mode the built-in starting mode for interactive sessions from Claude Code v2.1.283, and the H4 run was in auto mode, so a continue may run with no permission question at all. Which mode the owner's accounts start in, whether the continue seed's rules then change anything, and whether an Artifact read asks are part of H11. Whether Claude's search tools skip `history/` is not known, and `CONTINUE.md` does not depend on it.
 - M7 never ran against a running daemon or a real upload. Its requests, events and the multipart form were checked against the shared schemas, the unit tests and the UI preview's fixture, which follows the routes' contract by hand.
 - A second profile's import waiting for a history thread shows the phase the daemon reports (`reading`) as it is. No browser check waits behind another profile's import.
