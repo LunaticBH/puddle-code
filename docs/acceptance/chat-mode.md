@@ -46,7 +46,7 @@ This document records what actually shipped and how it was verified. Each work p
 | C34 session-only /model and /effort | conditional on R26 | | |
 | C35 question and plan answers | conditional on R11 | | |
 | C36 screenshots, accessibility and acceptance | not started | | |
-| F2 a slash command's pending bubble | done, no wire change. A bubble whose text starts with a slash settles on the `command` entry Claude records for it, once, and a bubble goes in the same render as its entry. Not run with a real Claude | unit tests on Windows and Linux, and `test/dev/chat-slash.mjs` in headless Chromium against the UI-only preview in WSL (Linux), see Automated coverage | `packages/web/src/features/chat/composer/` (`pending.ts`, `use-pending.ts`), `test/dev/chat-fixture.tsx`, `test/dev/chat-slash.mjs` |
+| F2 a slash command's pending bubble | done, no wire change. A bubble whose text starts with a slash settles on the `command` entry Claude records for it, once, and a bubble goes in the same render as its entry. Not run with a real Claude (amended 2026-12-20: seen working once with a real Claude, Claude Code 2.1.303 on native Windows, when a slash command sent from the composer showed as its small grey line and no bubble stayed, see the F3 recheck in `memory-and-history.md`) | unit tests on Windows and Linux, and `test/dev/chat-slash.mjs` in headless Chromium against the UI-only preview in WSL (Linux), see Automated coverage | `packages/web/src/features/chat/composer/` (`pending.ts`, `use-pending.ts`), `test/dev/chat-fixture.tsx`, `test/dev/chat-slash.mjs` |
 
 ## Claude Code facts
 
