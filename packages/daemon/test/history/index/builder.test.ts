@@ -16,6 +16,7 @@ import {
   INDEX_PRIORITY_WAITING,
   INDEX_RECENT_PLACEMENTS,
   INDEX_WINDOW_MS,
+  IndexBuilder,
   type IndexClock,
 } from '../../../src/history/index/builder.js';
 import { INDEX_SOURCE_PAGE } from '../../../src/history/worker/tasks/index-contracts.js';
@@ -671,6 +672,37 @@ describe('coverage and demand (M9a)', () => {
     s.service.demand(P);
     await s.service.settled();
     expect(s.catchUps()).toBe(1);
+  });
+
+  it('runs a pass asked for while its loop was ending (F1 review)', async () => {
+    // A demand that lands after the loop's last step returned but before the
+    // loop let go of its handle. The wrapper makes it at exactly that moment.
+    const proto = IndexBuilder.prototype as unknown as { drive(): Promise<void> };
+    const drive = proto.drive;
+    let strand = true;
+    proto.drive = async function (this: IndexBuilder) {
+      await drive.call(this);
+      if (strand) {
+        strand = false;
+        this.demand(true);
+      }
+    };
+    cleanups.push(() => {
+      proto.drive = drive;
+    });
+    const s = standIn(() => catchUpReply({}));
+    s.service.demand(P, { repass: false });
+    await s.service.settled();
+    expect(strand).toBe(false);
+    // The pass asked for in that gap ran, and nothing is left asked for.
+    expect(s.catchUps()).toBe(2);
+    expect(s.service.onPassEnd(P, () => {})).toBeNull();
+    // An agent demand a minute later still starts its pass.
+    s.clock.advance(60_000);
+    expect(s.service.demand(P, { repass: false })).toBe(true);
+    await s.service.settled();
+    expect(s.catchUps()).toBe(3);
+    expect(s.service.onPassEnd(P, () => {})).toBeNull();
   });
 
   it('calls a pass-end listener once, when the pass ends, with building already false', async () => {

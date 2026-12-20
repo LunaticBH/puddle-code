@@ -374,6 +374,11 @@ export class IndexBuilder {
     if (!this.again && this.priorities.length === 0) return;
     this.loop = this.drive().finally(() => {
       this.loop = null;
+      // A pass or priority asked for after the loop's last step returned, but
+      // before this ran, found the loop still held and started nothing (F1
+      // review). Without this it would wait for the next owner demand, and an
+      // agent's demand never starts a pass while one is asked for.
+      this.kick(false);
     });
   }
 

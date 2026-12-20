@@ -68,6 +68,8 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
     building: false,
     asked: 0,
     listeners: new Set<() => void>(),
+    /** Runs inside each `windowOpen` check, so a test can act right after one. */
+    onCheck: null as (() => void) | null,
   };
   let getByRef: () => AgentConversation | undefined = () => conversation;
   const workers = {
@@ -134,7 +136,10 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
           pass.listeners.delete(listener);
         };
       },
-      windowOpen: () => pass.open,
+      windowOpen: () => {
+        pass.onCheck?.();
+        return pass.open;
+      },
     },
     sessions: { linkedPlacements: () => new Map(), projectConversations: () => [] },
     links: {
@@ -613,6 +618,85 @@ describe('waiting for a running index pass (F1)', () => {
     expect((await answer).v).toBe(1);
     expect(s.events).toEqual(['cursor', 'lookup', 'page agent before', 'page agent after']);
     nothingLeft(s);
+  });
+
+  describe("a chat link's wait ends as a search's does (F1 review)", () => {
+    const context = (s: ReturnType<typeof setup>, signal?: AbortSignal) =>
+      code(s.search.agentContext(PROFILE, 'runtime-1', chatLink, 4, 5, signal));
+    /** The wait left nothing, and the call never reached its lookup. */
+    const untouched = (s: ReturnType<typeof setup>) => {
+      expect(s.events).toEqual([]);
+      expect(s.search.inspectLinks().links).toBe(0);
+      nothingLeft(s);
+    };
+
+    it('pause ends it at once and drain needs no clock', async () => {
+      const s = setup();
+      s.pass.running = true;
+      const answer = context(s);
+      await flush();
+      expect(s.search.inspectPassWaits()).toBe(1);
+      const hold = s.search.pause();
+      expect(await answer).toBe('history_busy');
+      await hold.drain(30_000);
+      untouched(s);
+      hold.release();
+    });
+
+    it('a request that goes away ends it', async () => {
+      const s = setup();
+      s.pass.running = true;
+      const controller = new AbortController();
+      const answer = context(s, controller.signal);
+      await flush();
+      controller.abort();
+      expect(await answer).toBe('history_worker_cancelled');
+      untouched(s);
+    });
+
+    it('profile deletion ends it', async () => {
+      const s = setup();
+      s.pass.running = true;
+      const answer = context(s);
+      await flush();
+      const ended = s.search.end(PROFILE);
+      expect(await answer).toBe('history_worker_draining');
+      (await ended)();
+      untouched(s);
+    });
+
+    it('a pause right after the pass ends still refuses', async () => {
+      const s = setup();
+      s.pass.running = true;
+      const answer = context(s);
+      await flush();
+      // In one synchronous run, before any continuation of the wait.
+      s.endPass();
+      const hold = s.search.pause();
+      expect(await answer).toBe('history_busy');
+      await hold.drain(30_000);
+      untouched(s);
+      hold.release();
+    });
+
+    it('a pause in the first microtask after the recheck still stops the lookup', async () => {
+      const s = setup();
+      s.pass.running = true;
+      const answer = context(s);
+      await flush();
+      let hold: ReturnType<HistorySearch['pause']> | null = null;
+      // The recheck is the last step before the slot: a pause queued from it
+      // must find the call already tracked, so it is stopped and never looks up.
+      s.pass.onCheck = () => queueMicrotask(() => (hold = s.search.pause()));
+      s.endPass();
+      expect(await answer).toBe('history_busy');
+      expect(hold).not.toBeNull();
+      await hold!.drain(30_000);
+      expect(s.events.filter((event) => event === 'lookup')).toEqual([]);
+      expect(s.search.inspectLinks().links).toBe(0);
+      nothingLeft(s);
+      hold!.release();
+    });
   });
 
   it('never waits for an archive link or a missing conversation', async () => {
