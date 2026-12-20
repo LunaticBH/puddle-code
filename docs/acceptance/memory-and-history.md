@@ -2253,6 +2253,10 @@ An independent review of F1 raised two findings. Both held. None was rejected. N
 
 Gates on Windows 11 x64, one file at a time: builder 44 passed, agent-lane 28 passed, search 32, agent-pass-wait 6, search-service 15, agent-context 11, agent-history-routes 30, history-search-routes 10, history-link-cursor 1, history-link-routes 20, history-search-cursor 1, profile-delete-history 28 passed and 1 skipped, maintenance pause 11, history-search-script 178 passed and 2 skipped. `pnpm typecheck` and `pnpm lint` pass (daemon gate list 573, unchanged). `node scripts/build-history-skill.mjs --check` passes.
 
+Gates in the Linux clone in WSL (Ubuntu 24.04), one file at a time on the fix commit: typecheck and lint pass. Builder 44, agent-lane 28, search 32, agent-pass-wait 6, search-service 15, agent-context 11, agent-history-routes 30, history-search-routes 10, history-link-cursor 1, history-link-routes 20, history-search-cursor 1, profile-delete-history 29 and maintenance pause 11 passed. History-search-script 179 passed and 1 skipped (the Windows-only junction case). No node process was left in WSL or on Windows afterwards.
+
+Not verified: the fix has not run with a real Claude or a running `puddled`. The stranded state is reached in the test through a wrapper on the private `drive`, not through the resolver's priority path the review described.
+
 ## Not tested
 
 - F1's wait and repass ran only against stand-in workers and a synthetic index, never with a real Claude or a running `puddled`. A pass's length on a real host is not measured, so how often the 5 second bound runs out is not known.
