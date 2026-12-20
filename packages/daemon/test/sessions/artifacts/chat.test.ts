@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account, ArtifactChatRequest, SessionStatus } from '@puddle/shared';
@@ -36,6 +36,7 @@ import { LeaseRegistry } from '../../../src/security/leases.js';
 import { bearerAuth } from '../../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../../src/security/profile-access.js';
 import { startArtifactChat, type ArtifactChatDeps } from '../../../src/sessions/artifacts/chat.js';
+import { registeredWorktree } from '../../../src/sessions/artifacts/file.js';
 import {
   disposeFixture,
   fakeAdapter,
@@ -230,6 +231,36 @@ describe('the source file', () => {
     const elsewhere = mkdtempSync(join(tmpdir(), 'puddle-artifact-elsewhere-'));
     dirs.push(elsewhere);
     await refusedQuietly(t, { worktree: elsewhere }, 'unknown_worktree');
+  });
+
+  it('refuses a relative worktree, which would resolve against the daemon folder', async () => {
+    const t = setup();
+    const relativeTo = relative(process.cwd(), t.f.repoPath);
+    // Both live on one drive here, so the relative form really is relative.
+    expect(isAbsolute(relativeTo)).toBe(false);
+    await refusedQuietly(t, { worktree: relativeTo }, 'unknown_worktree');
+  });
+
+  it('refuses a Windows share or device path before anything is listed or resolved', async () => {
+    const t = setup();
+    const listWorktrees = vi.fn(t.f.worktrees.listWorktrees.bind(t.f.worktrees));
+    const repo = t.f.stores.repos.get(t.f.stores.projects.get(t.f.ids.project).repo_id);
+    for (const wanted of ['\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\C:\\repo', '.']) {
+      const error = await registeredWorktree({ listWorktrees }, repo, wanted, 'win32').then(
+        () => null,
+        (caught: unknown) => caught as ApiError,
+      );
+      expect(error?.code, wanted).toBe('unknown_worktree');
+    }
+    expect(listWorktrees).not.toHaveBeenCalled();
+  });
+
+  it('accepts the listed worktree in another spelling of the same path', async () => {
+    const t = setup();
+    trusted(t);
+    await expect(t.start({ worktree: `${t.f.repoPath}${sep}` })).resolves.toMatchObject({
+      title: 'Publish: Weekly plan',
+    });
   });
 
   it('refuses a folder link on the way', async () => {

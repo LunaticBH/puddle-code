@@ -106,7 +106,7 @@ constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
 | ------ | --------------------------- | ---------------------------------------------------------------------------------------- |
 | 400    | `invalid_id`                | the project id is not 10 hex digits                                                      |
 | 400    | `invalid_request`           | a body out of shape                                                                      |
-| 400    | `unknown_worktree`          | the worktree is not one registered worktree of the project                               |
+| 400    | `unknown_worktree`          | not absolute, a Windows share or device path, or not a registered worktree's spelling    |
 | 400    | `invalid_artifact_file`     | `details.reason`: `outside`, `link`, `missing`, `not_file`, `type` or `too_large`        |
 | 400    | `invalid_artifact_link`     | `details.reason`: `required`, `not_artifact`, `claude_app` or `unexpected`               |
 | 400    | `foreign_account`           | the account belongs to another profile                                                   |

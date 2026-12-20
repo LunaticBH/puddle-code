@@ -4,9 +4,10 @@ import {
   ARTIFACT_CHAT_LIMITS,
   ARTIFACT_SOURCE_EXTENSIONS,
   type ArtifactFileRefusal,
+  normaliseHostPath,
   type Repo,
 } from '@puddle/shared';
-import { canonicalHostPath } from '../../host-path.js';
+import { canonicalHostPath, isNativeAbsolute } from '../../host-path.js';
 import { ApiError } from '../../http/errors.js';
 import type { WorktreeManager } from '../../worktrees/manager.js';
 
@@ -33,14 +34,23 @@ export async function registeredWorktree(
 ): Promise<ArtifactWorktree> {
   const unknown = () =>
     ApiError.badRequest('unknown_worktree', 'Choose a registered worktree of this project');
-  const target = await realpath(wanted).catch(() => null);
-  if (target === null) throw unknown();
-  const identity = (path: string) =>
-    platform === 'win32' ? canonicalHostPath(path, 'win32').toLowerCase() : path;
+  // The request is never resolved on disk: a relative path would resolve
+  // against the daemon's folder, and on Windows a share (`\\host\share`) or a
+  // device path (`\\?\`, `\\.\`) would open a network or device handle first.
+  // Only a listed worktree is resolved, and only when its spelling matches.
+  if (!isNativeAbsolute(wanted, platform)) throw unknown();
+  if (platform === 'win32' && /^[\\/]{2}/.test(wanted)) throw unknown();
+  // A trailing separator and, on Windows, case and separator style do not count.
+  const identity = (path: string) => {
+    const spelling = normaliseHostPath(path).replace(/[\\/]+$/, '');
+    return platform === 'win32' ? spelling.toLowerCase() : spelling;
+  };
+  const asked = identity(wanted);
   const matches: ArtifactWorktree[] = [];
   for (const listed of await worktrees.listWorktrees(repo)) {
     const real = await realpath(listed.path).catch(() => null);
-    if (real !== null && identity(real) === identity(target))
+    if (real === null) continue;
+    if (identity(listed.path) === asked || identity(real) === asked)
       matches.push({ path: listed.path, is_primary: listed.is_primary, real });
   }
   if (matches.length !== 1) throw unknown();
