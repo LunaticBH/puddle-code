@@ -1,4 +1,4 @@
-/* global window, document, sessionStorage, Event */
+/* global window, document, sessionStorage, Event, requestAnimationFrame */
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -120,9 +120,39 @@ async function shows(page, variant, notice) {
   }
 }
 
-/** No line once the state has settled, with time for a read to answer. */
+/** Resolves once the page has run three rounds of pending tasks and painted twice. */
+const quiet = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let left = 3;
+        const tick = () =>
+          left-- > 0
+            ? setTimeout(tick, 0)
+            : requestAnimationFrame(() => requestAnimationFrame(resolve));
+        tick();
+      }),
+  );
+
+/**
+ * Waits until the preview has answered a project's continued read `times` times, then until the
+ * page has handled that answer. The positive controls in the waiting and home cases show that
+ * this is long enough for a whole answer to put its line on screen.
+ */
+async function answered(page, project, times = 1) {
+  await page.waitForFunction(
+    ([p, n]) => (window.__previewContinuedAnswered?.[p] ?? 0) >= n,
+    [project, times],
+  );
+  await quiet(page);
+}
+
+/**
+ * No line now. The caller first makes sure nothing can still bring one: the read was answered
+ * (`answered`), is held, is already kept, or was never asked (checked in the request log).
+ */
 async function none(page) {
-  await page.waitForTimeout(400);
+  await quiet(page);
   assert.equal(await anyLine(page).count(), 0, 'no line');
 }
 
@@ -147,6 +177,9 @@ for (const scheme of ['light', 'dark']) {
     await run(`waiting-${scheme}-${width}`, async () => {
       const opened = await open({ scheme, viewport });
       await settled(opened.page, 'd1-wait');
+      // Positive control for `answered`: once it returns, a whole answer's line is on screen.
+      await answered(opened.page, D1);
+      assert.equal(await line(opened.page, 'waiting').count(), 1, 'the line after answered');
       await shows(opened.page, 'waiting', EMPTY_NOTICE);
       await shot(opened.page, `continued-chat-waiting-${scheme}-${width}`);
       await finish(opened);
@@ -169,6 +202,8 @@ await run('no-line', async () => {
   const { page } = opened;
   await settled(page, 'd1-msgs');
   await none(page);
+  // No read was asked, so no line can come later.
+  assert.equal(await count(page, continuedRead(D1)), 0, 'no continued read');
   for (const [name, status] of [
     ['d1-hidden', 'ready'],
     ['d1-unsup', 'unavailable'],
@@ -178,6 +213,7 @@ await run('no-line', async () => {
     await push(page, sessionPath(name));
     await settled(page, name, status);
     await none(page);
+    assert.equal(await count(page, continuedRead(D1)), 0, `no continued read for ${name}`);
   }
   await finish(opened);
 });
@@ -240,6 +276,9 @@ for (const scheme of ['light', 'dark']) {
     const opened = await open({ scheme, at: 'project/00000000d2' });
     const { page } = opened;
     await home(page, '00000000d2').waitFor();
+    // Positive control for `answered`, as in the waiting case.
+    await answered(page, '00000000d2');
+    assert.equal(await line(page, 'home').count(), 1, 'the line after answered');
     await shows(page, 'home');
     const text = await home(page, '00000000d2').textContent();
     assert.ok(text.indexOf('No chats yet.') < text.indexOf(LINES.home), 'under "No chats yet."');
@@ -256,6 +295,8 @@ await run('home-none', async () => {
     if (project !== '00000000d3') await push(page, `project/${project}`);
     await home(page, project).waitFor();
     await home(page, project).getByText('No chats yet.').waitFor();
+    // Wait for the refusal or answer to land. The archived-only project asks nothing (below).
+    if (project !== '00000000d4') await answered(page, project);
     await none(page);
   }
   for (const project of ['00000000d3', '00000000d5', '00000000d6', '00000000d7']) {
@@ -311,9 +352,16 @@ await run('once', async () => {
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
   });
-  await page.waitForTimeout(600);
+  // A later read of another project, asked after the events, has landed: a read those events
+  // had started would be in the log before it.
+  await push(page, 'project/00000000d3');
+  await home(page, '00000000d3').waitFor();
+  await answered(page, '00000000d3');
   const rows = (await log(page)).filter((row) => row.endsWith('/continued'));
-  assert.deepEqual(rows.sort(), [continuedRead(D1), continuedRead('00000000d2')].sort());
+  assert.deepEqual(
+    rows.sort(),
+    [continuedRead(D1), continuedRead('00000000d2'), continuedRead('00000000d3')].sort(),
+  );
   assert.ok(!rows.some((row) => row.includes('0000000002')), 'a code project asks nothing');
   await finish(opened);
 });
@@ -348,6 +396,7 @@ await run('old-host', async () => {
   await push(page, 'project/00000000d2');
   await home(page, '00000000d2').waitFor();
   await none(page);
+  // No read was asked, so no line can come later.
   assert.ok(!(await log(page)).some((row) => row.endsWith('/continued')), 'no continued read');
   await finish(opened);
 });

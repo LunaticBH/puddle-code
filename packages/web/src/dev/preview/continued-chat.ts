@@ -247,6 +247,12 @@ async function transcript(name: string, search: URLSearchParams): Promise<Respon
 }
 
 function continued(projectId: string): Response {
+  // Counted per project, so a browser check can wait for a refusal to land before it asserts
+  // that no line shows.
+  const answered = ((
+    globalThis as { __previewContinuedAnswered?: Record<string, number> }
+  ).__previewContinuedAnswered ??= {});
+  answered[projectId] = (answered[projectId] ?? 0) + 1;
   const entry = PROJECTS.find((candidate) => candidate.id === projectId);
   // Any other project is not a chat project here: answered at once, as a host does.
   if (!entry || entry.read === 'null')
