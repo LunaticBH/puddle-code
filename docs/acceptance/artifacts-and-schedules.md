@@ -31,7 +31,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A20a Huddle worker exit on Windows (split from A20 by A17) | Not built | A17 |
 | A20 Worker termination on Windows (A20b after the A17 split) | Not built | A19 |
 | A21 Restart, logoff and Fast Startup recovery on Windows | Not built | A19 |
-| A22 Windows gate for the huddle suites schedules use | Not built | A18 to A21 |
+| A22 Windows gate for the huddle suites schedules use | Not built | A18 to A21 as split (A20a and A20b), A23 and A24. Files join the gate as they pass |
 | A23 Release metadata does not follow links on Windows | Not built | A17 |
 | A24 Windows forms of the POSIX-only huddle tests | Not built | A17 |
 
@@ -65,7 +65,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 | F2 | Links use `https://claude.ai/code/artifact/<uuid>` on both accounts | Open |
 | F3 | Account B cannot update A's artifact, and republishing from the local file gives a new link | Open |
 | F4 | What the interactive ask observes when a turn ends at a usage limit, and so whether the execution succeeds or fails | Open |
-| F5 | The trust dialog appears for an untrusted account and not after a carry | Open |
+| F5 | The trust dialogue appears for an untrusted account and not after a carry | Open |
 | F6 | A Write to `artifacts/` prompts in default mode, and skip removes the prompt | Open |
 | F7 | The interactive ask works on Windows through the node hook dispatcher | Open |
 | F8 | Resume after a Puddle stop restores the chat on the same account and on the other one | Open |
@@ -82,3 +82,5 @@ None yet. A0 adds no code and no test. Its gate is the existing lint and token c
 ## Not tested
 
 Nothing has been tested yet. No package of phase 4 is built, no step of the manual script has run and no fact has been checked on a real Claude.
+
+2026-12-20, after A17: A17 ran the existing huddle owner, lifecycle, recovery, operations and workers suites once on Windows, with reruns of the files that timed out. It built nothing, so it adds no coverage. Its results are in "Huddle owner discovery (A17, 2026-12-20)" in [windows-native.md](windows-native.md). No live huddle owner connection, worker tree stop, reboot, sign-out or Fast Startup was exercised.
