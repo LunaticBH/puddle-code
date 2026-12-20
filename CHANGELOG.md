@@ -77,6 +77,7 @@ Past releases: see docs/changelogs/.
 - Add a Let Claude search past chats switch to Settings, Sessions, listing each Claude account where Puddle could not add or remove its history skill.
 - Continue an imported Claude app chat as a new chat project from its archived view, on local and SSH hosts with application 28.86 or later.
 - Show a line in an empty continued chat saying what makes Claude start.
+- Add an Artifacts navigator to chat projects, and to any project whose folder holds `artifacts/`: it lists `artifacts/INDEX.md` with each title opening its link and each local file opening a tab, shows rows it cannot read with their line, and refreshes when a chat in the project ends a turn, with no polling.
 
 #### Changed
 

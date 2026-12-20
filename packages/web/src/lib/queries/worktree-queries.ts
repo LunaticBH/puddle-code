@@ -4,7 +4,9 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from '@tanstack/react-query';
+import { artifactIndexKey, isArtifactIndexPath } from '../../features/artifacts/index-key';
 import type {
   DiffResponse,
   FileAtResponse,
@@ -73,24 +75,32 @@ function keepPrevious<T>(enabled: boolean): {
   return enabled ? { placeholderData: (previous) => previous } : {};
 }
 
-export function useWorktreeTree(sid: string | undefined, path: string, root?: string) {
-  const enabled = sid !== undefined;
-  return useQuery<TreeResponse>({
+/**
+ * One directory listing's query. Shared by the tree and by readers of the cached
+ * listing (the Artifacts mode reads the root's with `enabled: false`), so every
+ * observer of a key carries the same request.
+ */
+export function worktreeTreeQuery(sid: string | undefined, path: string, root?: string) {
+  return {
     // The extra key element only when overridden keeps every existing
     // `['wt-tree', sid, …]` invalidation prefix working unchanged.
     queryKey: root === undefined ? ['wt-tree', sid, path] : ['wt-tree', sid, path, root],
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
       api<TreeResponse>(
         'GET',
         `/api/worktrees/${sid}/tree?path=${encodeURIComponent(path)}${rootParam(root)}`,
         undefined,
         signal,
       ),
-    enabled,
+    enabled: sid !== undefined,
     // Opted in to focus (D5): files appear on disk with no event to say so.
     refetchOnWindowFocus: true,
-    ...keepPrevious<TreeResponse>(enabled),
-  });
+  };
+}
+
+export function useWorktreeTree(sid: string | undefined, path: string, root?: string) {
+  const options = worktreeTreeQuery(sid, path, root);
+  return useQuery<TreeResponse>({ ...options, ...keepPrevious<TreeResponse>(options.enabled) });
 }
 
 export function useWorktreeFile(
@@ -128,7 +138,12 @@ export function useWorktreeFile(
 
 export function useSaveWorktreeFile(sid: string | undefined, root?: string) {
   const qc = useQueryClient();
-  return useMutation({
+  return useMutation(saveWorktreeFileMutation(qc, sid, root));
+}
+
+/** The file save's mutation, apart from the hook so a test can run it through a real client. */
+export function saveWorktreeFileMutation(qc: QueryClient, sid: string | undefined, root?: string) {
+  return {
     mutationFn: ({ path, ...body }: { path: string } & PutFileRequest) => {
       if (body.expected_mtime_ms === -1) {
         const version = qc.getQueryData<VersionResponse>(['version']);
@@ -141,13 +156,16 @@ export function useSaveWorktreeFile(sid: string | undefined, root?: string) {
         body,
       );
     },
-    onSuccess: (_res, { path }) => {
+    onSuccess: (_res: PutFileResponse, { path }: { path: string }) => {
       void qc.invalidateQueries({
         queryKey: root === undefined ? ['wt-file', sid, path] : ['wt-file', sid, path, root],
       });
       void qc.invalidateQueries({ queryKey: ['wt-diff', sid] });
+      // The Artifacts navigator reads its own copy (artifacts and schedules A2).
+      // Only a mounted one refetches, so this costs nothing while it is closed.
+      if (isArtifactIndexPath(path)) void qc.invalidateQueries({ queryKey: artifactIndexKey() });
     },
-  });
+  };
 }
 
 /**

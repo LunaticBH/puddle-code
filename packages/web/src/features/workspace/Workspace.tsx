@@ -84,8 +84,11 @@ import {
   CollapsedSidebarRail,
   NavigatorSidebar,
   normalizeSidebarMode,
+  type NavigatorMode,
   type SidebarMode,
 } from './sidebar/NavigatorSidebar';
+import { artifactIndexTarget, useArtifactsOffered } from '../artifacts/use-artifact-index';
+import { chooseNavigator, leaveArtifacts, useArtifactsChosen } from '../artifacts/artifacts-choice';
 import {
   CreateSessionHost,
   type CreateSessionOpener,
@@ -540,7 +543,14 @@ function WorkspaceInner() {
 
   const { browseRequest, filetreeRoot, rememberFiletreeRoot, revealFileTab, openFromTerminal } =
     useWorkspaceFileNavigation({
-      uiState,
+      // Revealing a file names a navigator, so it leaves the Artifacts mode.
+      uiState: {
+        ...uiState,
+        update: (patch) => {
+          if (patch.sidebar_mode !== undefined) leaveArtifacts(`${profileId ?? ''}:${projectId}`);
+          uiState.update(patch);
+        },
+      },
       sidebarTarget,
       tabSessions,
       openFile,
@@ -548,7 +558,28 @@ function WorkspaceInner() {
       isNarrow,
       showNavigator: () => setNarrowNav(true),
     });
-  const sidebarMode: SidebarMode = normalizeSidebarMode(uiState.snapshot.sidebar_mode);
+  // The Artifacts mode (artifacts and schedules A2, D23): offered from the
+  // cache alone, chosen per project for this window's life and never saved in
+  // `sidebar_mode`, which keeps `files` while it shows.
+  const chatProject = isChatProject(project);
+  const artifactsOffered = useArtifactsOffered({
+    chatProject,
+    sid: targetSession?.id,
+    root: targetRoot,
+  });
+  const artifactsTarget = artifactIndexTarget({
+    chatProject,
+    projectDirectory: projectDirectory?.path ?? null,
+    session: targetSession,
+    root: targetRoot,
+  });
+  const artifactsKey = `${profileId ?? ''}:${projectId}`;
+  const artifactsShown = useArtifactsChosen(artifactsKey) && artifactsOffered;
+  const savedSidebarMode: SidebarMode = normalizeSidebarMode(uiState.snapshot.sidebar_mode);
+  const sidebarMode: NavigatorMode = artifactsShown ? 'artifacts' : savedSidebarMode;
+  /** Every navigator choice goes through here, so Artifacts is never saved. */
+  const navigatorPatch = (mode: NavigatorMode): { sidebar_mode?: SidebarMode } =>
+    chooseNavigator(artifactsKey, mode, uiStateRef.current.current().sidebar_mode) ?? {};
   const sidebarCollapsed = uiState.snapshot.sidebar_collapsed;
   const sessionsCollapsed = uiState.snapshot.sessions_collapsed;
   const [searchingSessions, setSearchingSessions] = useState(false);
@@ -663,10 +694,10 @@ function WorkspaceInner() {
   useEffect(() => registerCommandSource(() => paletteViewRef.current()), []);
   const openNavigator = (mode: SidebarMode) => {
     if (isNarrow) {
-      uiState.update({ sidebar_mode: mode });
+      uiState.update(navigatorPatch(mode));
       animateSidebar(() => setNarrowNav(true));
     } else {
-      uiState.update({ sidebar_mode: mode, sidebar_collapsed: false });
+      uiState.update({ ...navigatorPatch(mode), sidebar_collapsed: false });
     }
   };
   hkRef.current = {
@@ -916,7 +947,11 @@ function WorkspaceInner() {
   const navigatorPanel = (onCollapse: () => void) => (
     <NavigatorSidebar
       mode={sidebarMode}
-      onModeChange={(m) => uiState.update({ sidebar_mode: m })}
+      artifacts={artifactsOffered ? { target: artifactsTarget } : null}
+      onModeChange={(m) => {
+        const patch = navigatorPatch(m);
+        if (patch.sidebar_mode !== undefined) uiState.update(patch);
+      }}
       onCollapse={onCollapse}
       projectId={projectId}
       repoId={project.repo_id}
@@ -1083,9 +1118,11 @@ function WorkspaceInner() {
             <>
               <CollapsedSidebarRail
                 mode={sidebarMode}
+                artifactsOffered={artifactsOffered}
                 onExpand={() => animateSidebar(() => setNarrowNav(true))}
                 onSelect={(m) => {
-                  uiState.update({ sidebar_mode: m });
+                  const patch = navigatorPatch(m);
+                  if (patch.sidebar_mode !== undefined) uiState.update(patch);
                   animateSidebar(() => setNarrowNav(true));
                 }}
               />
@@ -1160,12 +1197,13 @@ function WorkspaceInner() {
                 >
                   <CollapsedSidebarRail
                     mode={sidebarMode}
+                    artifactsOffered={artifactsOffered}
                     onExpand={() =>
                       animateSidebar(() => uiState.update({ sidebar_collapsed: false }))
                     }
                     onSelect={(m) =>
                       animateSidebar(() =>
-                        uiState.update({ sidebar_collapsed: false, sidebar_mode: m }),
+                        uiState.update({ sidebar_collapsed: false, ...navigatorPatch(m) }),
                       )
                     }
                   />

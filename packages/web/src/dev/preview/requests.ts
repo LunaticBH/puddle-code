@@ -22,6 +22,13 @@ import { previewContinueAnswer, previewContinueVersion } from './history-continu
 import { chatLinksAnswer } from './chat-links';
 import { previewMemoryAnswer, previewMemoryVersion } from './project-memory';
 import {
+  artifactCatalogue,
+  artifactProjects,
+  artifactRepos,
+  artifactSessions,
+  previewArtifactsAnswer,
+} from './artifacts';
+import {
   continuedChatCatalogue,
   continuedChatProjects,
   continuedChatRepos,
@@ -93,6 +100,8 @@ export async function previewRequest(
   if (archive) return archive;
   const memory = await previewMemoryAnswer(method, url, body);
   if (memory) return memory;
+  const artifacts = previewArtifactsAnswer(method, url);
+  if (artifacts) return artifacts;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
     Object.assign(project, patchProjectRequestSchema.parse(patch));
     return json(project);
@@ -189,7 +198,7 @@ export async function previewRequest(
     case '/api/profiles':
       return json([profile, ...shutdownProfiles()]);
     case '/api/projects':
-      return json([project, ...continuedChatProjects()]);
+      return json([project, ...continuedChatProjects(), ...artifactProjects()]);
     case '/api/projects/catalogue':
       return json({
         projects: [
@@ -204,6 +213,7 @@ export async function previewRequest(
             },
           },
           ...continuedChatCatalogue(),
+          ...artifactCatalogue(),
         ],
         project_order: { [profile.id]: settings.projectOrder ?? [] },
       });
@@ -217,7 +227,7 @@ export async function previewRequest(
         ],
       });
     case '/api/repos':
-      return json([repo, ...continuedChatRepos()]);
+      return json([repo, ...continuedChatRepos(), ...artifactRepos()]);
     case '/api/version':
       return (
         previewMemoryVersion() ??
@@ -241,6 +251,7 @@ export async function previewRequest(
           ...shutdownSessions(),
           ...chatRevealSessions(),
           ...continuedChatSessions(),
+          ...artifactSessions(),
         ].filter((s) => !scope || s.project_id === scope),
       );
     }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AppWindow,
   CornerLeftUp,
   GitBranch,
   FolderGit2,
@@ -27,17 +28,28 @@ import {
   type ExplorerTarget,
 } from '../../explorer/use-explorer-target';
 import { SearchNav } from '../../search/SearchNav';
+import { ArtifactsNavigator } from '../../artifacts/ArtifactsNavigator';
+import type { NavigatorMode, SavedNavigatorMode } from '../../artifacts/artifacts-choice';
+import type { ArtifactIndexTarget } from '../../artifacts/use-artifact-index';
 import { WorktreesNav } from '../../worktrees/WorktreesNav';
 import { SidebarTargetHeader } from './SidebarTargetHeader';
 
-export type SidebarMode = 'files' | 'changes' | 'search' | 'worktrees';
+export type SidebarMode = SavedNavigatorMode;
+export type { NavigatorMode };
 
-const MODES: { key: SidebarMode; label: string; icon: LucideIcon }[] = [
+const MODES: { key: NavigatorMode; label: string; icon: LucideIcon }[] = [
   { key: 'files', label: 'Files', icon: FolderTree },
   { key: 'search', label: 'Search', icon: Search },
   { key: 'changes', label: 'Changes', icon: GitBranch },
   { key: 'worktrees', label: 'Worktrees', icon: FolderGit2 },
 ];
+// Last, so the other icons keep their places when it appears (artifacts and schedules A2).
+const ARTIFACTS_MODE = { key: 'artifacts' as const, label: 'Artifacts', icon: AppWindow };
+
+/** The modes a navigator shows: Artifacts only where it is offered. */
+function modesOf(artifactsOffered: boolean) {
+  return artifactsOffered ? [...MODES, ARTIFACTS_MODE] : MODES;
+}
 
 /**
  * Maps a stored `sidebar_mode` onto a live navigator: the pre-unification
@@ -61,12 +73,15 @@ export function normalizeSidebarMode(mode: string): SidebarMode {
  */
 export function CollapsedSidebarRail({
   mode,
+  artifactsOffered = false,
   onExpand,
   onSelect,
 }: {
-  mode: SidebarMode;
+  mode: NavigatorMode;
+  /** Shows the Artifacts mode (a chat project, or a cached root with `artifacts/`). */
+  artifactsOffered?: boolean;
   onExpand: () => void;
-  onSelect: (mode: SidebarMode) => void;
+  onSelect: (mode: NavigatorMode) => void;
 }) {
   return (
     <div className="workspace-surface relative flex w-9 shrink-0 self-start flex-col items-center gap-1">
@@ -86,7 +101,7 @@ export function CollapsedSidebarRail({
           <TooltipContent side="right">Show sidebar</TooltipContent>
         </Tooltip>
         <div aria-hidden="true" className="mx-1 h-px self-stretch bg-border" />
-        {MODES.map(({ key, label, icon: Icon }) => (
+        {modesOf(artifactsOffered).map(({ key, label, icon: Icon }) => (
           <Tooltip key={key}>
             <TooltipTrigger asChild>
               <button
@@ -125,6 +140,7 @@ export function CollapsedSidebarRail({
  */
 export function NavigatorSidebar({
   mode,
+  artifacts = null,
   onModeChange,
   onCollapse,
   projectId,
@@ -145,8 +161,13 @@ export function NavigatorSidebar({
   onOpenCommitFile,
   onOpenSearchFile,
 }: {
-  mode: SidebarMode;
-  onModeChange: (mode: SidebarMode) => void;
+  mode: NavigatorMode;
+  /**
+   * The Artifacts mode when this project offers it (artifacts and schedules
+   * A2): where its index is read, or null while there is nothing to read.
+   */
+  artifacts?: { target: ArtifactIndexTarget | null } | null;
+  onModeChange: (mode: NavigatorMode) => void;
   onCollapse: () => void;
   projectId: string;
   repoId: number;
@@ -280,7 +301,7 @@ export function NavigatorSidebar({
   const controls = (
     <div className="flex items-center gap-1 px-2 py-1.5">
       <ControlTray motionId="workspace-navigators" label="Navigators" variant="selection">
-        {MODES.map(({ key, label, icon: Icon }) => (
+        {modesOf(artifacts !== null).map(({ key, label, icon: Icon }) => (
           <Tooltip key={key}>
             <TooltipTrigger asChild>
               <button
@@ -461,6 +482,22 @@ export function NavigatorSidebar({
       {mode === 'changes' && (
         <div className="px-3 py-2 text-xs text-fg-muted">No worktree to show.</div>
       )}
+
+      {mode === 'artifacts' &&
+        (artifacts?.target ? (
+          <ArtifactsNavigator
+            key={artifacts.target.directory}
+            target={artifacts.target}
+            sessionIds={sessions.map((entry) => entry.id)}
+            onOpenFile={(path) => {
+              const read = artifacts.target!;
+              if (read.root === undefined) onOpenFile(read.sid, path);
+              else onOpenExternalFile(read.sid, path, read.root);
+            }}
+          />
+        ) : (
+          <div className="px-3 py-2 text-xs text-fg-muted">No folder to read.</div>
+        ))}
 
       {mode === 'search' &&
         (session ? (

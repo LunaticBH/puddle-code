@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run and the A1 parser.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser and the A2 navigator mode.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -10,7 +10,7 @@ This document records what actually ships and how it was verified. Each work pac
 | --- | --- | --- |
 | A0 Design and acceptance docs | done (2026-12-20), this document | nothing |
 | A1 INDEX.md parser | done (2026-12-20), see "A1 INDEX.md parser (2026-12-20)" | A0 |
-| A2 Artifacts navigator mode | Not built | A1 |
+| A2 Artifacts navigator mode | done (2026-12-20), see "A2 Artifacts navigator mode (2026-12-20)" | A1 |
 | A3 Artifact chat route | Not built | A0 |
 | A4 Row action popover and publication history | Not built | A2, A3 |
 | A5 Folder trust before huddle spawns | Not built | A3 |
@@ -80,6 +80,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 A0 adds no code and no test. Its gate is the existing lint and token checks.
 
 - A1: `packages/web/test/artifacts/index-parser.test.ts`, 34 tests. See "A1 INDEX.md parser (2026-12-20)" and "A1 review fixes (2026-12-20)".
+- A2: `packages/web/test/artifacts/use-artifact-index.test.ts`, 14 tests, and the browser check `packages/web/test/dev/artifacts.mjs`, 6 cases, in `test:preview`. See "A2 Artifacts navigator mode (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -127,8 +128,42 @@ Run on 2026-12-20 at the fix commit:
 
 Not tested for the fixes: as for A1, no browser and no real Claude. A Markdown link destination is not percent-decoded, so `[a](my%20file.html)` names the file `my%20file.html`.
 
+## A2 Artifacts navigator mode (2026-12-20)
+
+Built: the Artifacts navigator mode in the desktop workspace. `packages/web/src/features/artifacts/use-artifact-index.ts` holds the read target, the index query, the mode offer and the turn-end listener. `ArtifactsNavigator.tsx` draws the rows. `artifacts-choice.ts` keeps the per-window choice. `index-key.ts` holds the index path and query key, so the file save can invalidate the read without importing the panel. `NavigatorSidebar.tsx` and `Workspace.tsx` show the mode, last in both trays, only where it is offered. `lib/queries/worktree-queries.ts` exports the tree query and the save mutation as functions, and a save of `artifacts/INDEX.md` invalidates the index. The UI preview gains a scenario, `src/dev/preview/artifacts.ts`, with a phase 3 shaped index. No wire shape, route, migration or protocol minor changes.
+
+What the unit tests prove (`use-artifact-index.test.ts`, through a real QueryClient and its observers, with the transport mocked):
+
+- A chat project offers the mode. Another project offers it only when the cached root listing holds an `artifacts` directory, read with a disabled observer. A listing without one, or with an `artifacts` file, does not. No request is made.
+- A chat project reads through the nil session with its folder as root. Another project reads through the bound session. No session and no folder gives no target.
+- Choosing Artifacts saves `files` when the snapshot held another mode, saves nothing when it held `files`, round-trips through `uiStateSnapshotSchema`, is remembered per project and is left by choosing another mode.
+- The read happens once on mount, with the expected file route and root. A missing file (404) reads as no index. Another error is shown with its message. Neither is retried.
+- Over 60 fake seconds nothing is read again, and the query has no interval.
+- A status event reaching `waiting_input`, `exited` or `interrupted` for a project session reads once more. `running`, a repeat of the same end status, and sessions of another project read nothing.
+- A save of `artifacts/INDEX.md` through the real save mutation, under the directory target or a session id, reads the index again. A save of another file does not.
+- The desktop workspace's import graph reaches the mode, and PhoneWorkspace's does not reach it or `NavigatorSidebar`.
+
+What the browser check proves (`test/dev/artifacts.mjs`, headless Chromium in WSL against the UI preview, no daemon):
+
+- The icon shows in the chat project with no read of the index. Opening the mode reads it once and selects the icon.
+- The sample code project, whose root has no `artifacts` folder, shows no icon.
+- Line 12 (a short row) shows its line, its raw text and "2 cells, the header has 4 columns: Title, Local file, Link, Publishing account". Line 14 (another table) shows as not read.
+- "Not published", "No local copy" and "Not an artifact link" rows read so. The republished artifact shows once, with the newest row's account.
+- No element in the panel has a border.
+- The title opens the newest link (window.open is recorded, nothing opens). A row with no link has no title button. The local file opens a tab.
+- Idle for 30 s: zero file requests. A turn end after the index changed reads once and shows the new row.
+- Screenshots in light and dark were looked at: five icons with Artifacts selected, rows as text with no boxes.
+
+Run on 2026-12-20:
+
+- Windows: `use-artifact-index.test.ts` 14 passed, with `index-parser.test.ts`, `workspace/ui-state.test.ts`, `dev/preview.test.ts`, `dev/project-memory-fixtures.test.ts`, `dev/past-chats-fixtures.test.ts`, `lib/navigation/editor-links.test.ts` and `lib/queries/worktree-queries.test.ts`: 8 files, 119 tests passed. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the same 8 files passed. `typecheck` and `lint` passed.
+- Browser, in WSL: `artifacts.mjs` all 6 cases passed. The kept checks `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 50/101, New agent 26/102, Layouts 12/99, host menu 17/94.
+
+Not tested for A2: no real Claude and no daemon. M3 (the panel updates when a real turn writes INDEX.md) is Not run. The hooks were not mounted in a unit test, because the web tests have no DOM, so the glue in `useArtifactIndex` and `useArtifactsOffered` is covered only by the browser check. The narrow local layout's navigator overlay offers the mode too and was not checked in a browser. Account labels are shown as written and are not matched to profile accounts (D4 matching drives A4's popover). Earlier links and row actions are A4. A file deleted or renamed through the explorer does not refresh the index until the next focus or turn end.
+
 ## Not tested
 
-Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). No step of the manual script has run and no fact has been checked on a real Claude.
+Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). Since A2 the navigator mode has unit tests and a browser check against the UI preview (above). No step of the manual script has run and no fact has been checked on a real Claude.
 
 2026-12-20, after A17: A17 ran the existing huddle owner, lifecycle, recovery, operations and workers suites once on Windows, with reruns of the files that timed out. It built nothing, so it adds no coverage. Its results are in "Huddle owner discovery (A17, 2026-12-20)" in [windows-native.md](windows-native.md). No live huddle owner connection, worker tree stop, reboot, sign-out or Fast Startup was exercised.
