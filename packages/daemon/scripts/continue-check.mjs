@@ -769,7 +769,7 @@ async function scanTranscripts(roots, project, report) {
     if (key.length <= LIMITS.projectKeyChars && basename(root) === key) report.namedFolders++;
     let names;
     try {
-      names = await listOnce(root, { cut: false });
+      names = await listOnce(root, budget);
     } catch {
       refuse('transcriptsUnreadable');
     }
@@ -796,7 +796,7 @@ async function scanTranscripts(roots, project, report) {
       if (!sub.isDirectory()) continue;
       let agentNames;
       try {
-        agentNames = await listOnce(subagents, { cut: false });
+        agentNames = await listOnce(subagents, budget);
       } catch {
         continue;
       }
