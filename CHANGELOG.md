@@ -141,6 +141,7 @@ Past releases: see docs/changelogs/.
 - Send Ctrl+C to the program in a terminal whenever nothing visible is selected: a Ctrl+C copy now clears the selection, so the next Ctrl+C interrupts, a selection of only blank rows no longer counts, and text a program copied itself is copied only by ⌘C or Ctrl+Shift+C.
 - Offer an existing config folder in the add-account dialog only for an agent that can import one, with that agent's own example folder: a Gemini CLI, Codex or OpenCode account no longer suggests `~/.claude`, which its host would refuse. An older host keeps the field without an example.
 - Say in the Continue on dialog when a switch of a session without permission prompts would be refused, as Codex 0.154+ is when the other account or the profile would ask (Codex keeps running the conversation without them), and keep Move session disabled, instead of promising that prompts return (protocol 28.76). The line waits for the dialog's check only for such an agent, so other agents still warn at once.
+- Settle a chat message sent as a slash command once Claude records the command, so it no longer stays as a pending bubble.
 
 ### Daemon
 

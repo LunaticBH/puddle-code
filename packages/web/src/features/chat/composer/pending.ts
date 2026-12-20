@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import type { SessionStatus, TranscriptEntry, TranscriptEvent } from '@puddle/shared';
+import {
+  TRANSCRIPT_LIMITS,
+  type SessionStatus,
+  type TranscriptEntry,
+  type TranscriptEvent,
+} from '@puddle/shared';
 import { browserScope } from '../../../lib/transport/browser-transport';
 
 /**
@@ -18,6 +23,13 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  * user record with the same text, rather than a "Pasted text" placeholder.
  * If it does not, the bubble turns overdue after 30 s and the owner checks
  * the terminal, which loses nothing.
+ *
+ * A text that starts with a slash also matches the `command` entry Claude
+ * records for it (F2): the same name, with or without its slash, and the same
+ * arguments, both normalised. A name or arguments the daemon cut at their
+ * byte limits match by their head. A command that writes no record, opens a
+ * menu or starts a new conversation is never matched, and its bubble turns
+ * overdue as any other.
  *
  * An account switch (F16, 28.67): a message that was pending when the switch
  * began, and still is when that switch's marker appears, never reached Claude
@@ -160,6 +172,71 @@ function sameMessage(
   return false;
 }
 
+const utf8 = new TextEncoder();
+const bytesOf = (text: string) => utf8.encode(text).length;
+
+/**
+ * A sent text read as a slash command (F2): its first word, which starts with a slash and
+ * has more after it, and the rest, both normalised. `rawArgsBytes` is the UTF-8 size of the
+ * rest before normalising, to tell whether the daemon may have cut the recorded arguments.
+ * Null for any other text.
+ */
+export function typedCommand(
+  text: string,
+): { name: string; args: string; rawArgsBytes: number } | null {
+  const trimmed = text.trim();
+  const found = /^(\S+)\s*([\s\S]*)$/.exec(trimmed);
+  if (!found) return null;
+  const first = found[1]!;
+  const rest = found[2]!;
+  if (!first.startsWith('/') || first === '/') return null;
+  return {
+    name: normaliseMessage(first),
+    args: normaliseMessage(rest),
+    rawArgsBytes: bytesOf(rest),
+  };
+}
+
+/** Whether a command entry is the record of this sent slash command (F2). */
+function commandAnswers(
+  message: { text: string; after?: string },
+  entry: TranscriptEntry,
+): boolean {
+  // A "Send after it" join keeps the text rule only.
+  if (message.after !== undefined) return false;
+  if (entry.kind !== 'command' || entry.name === null || entry.branch === true) return false;
+  const wanted = typedCommand(message.text);
+  if (!wanted) return false;
+  const shown = normaliseMessage(entry.name);
+  if (shown.length === 0) return false;
+  // The record may name the command without its slash, and the daemon cuts a long name.
+  const cutName = bytesOf(entry.name) > TRANSCRIPT_LIMITS.commandNameChars - 4;
+  const named = [wanted.name, wanted.name.slice(1)].some(
+    (candidate) =>
+      shown === candidate ||
+      (bytesOf(candidate) > TRANSCRIPT_LIMITS.commandNameChars &&
+        cutName &&
+        candidate.startsWith(shown)),
+  );
+  if (!named) return false;
+  const recorded = entry.args === null ? '' : normaliseMessage(entry.args);
+  if (recorded === wanted.args) return true;
+  // Arguments the daemon cut at their byte limit match by their head.
+  return (
+    wanted.rawArgsBytes > TRANSCRIPT_LIMITS.commandArgsBytes &&
+    entry.args !== null &&
+    bytesOf(entry.args) > TRANSCRIPT_LIMITS.commandArgsBytes - 4 &&
+    wanted.args.startsWith(recorded)
+  );
+}
+
+/** Whether an entry is the record of this message: its user text, or its slash command (F2). */
+function answers(message: { text: string; after?: string }, entry: TranscriptEntry): boolean {
+  const shown = userText(entry);
+  if (shown) return shown.text.length > 0 && sameMessage(message, shown);
+  return commandAnswers(message, entry);
+}
+
 /**
  * The record for a message about to be written, or null when the newest
  * record's time is unknown. The baseline is the newest of the entries shown
@@ -204,8 +281,7 @@ export function createPending({
       baseline = at;
       baselineAt = entry.at;
     }
-    const shown = userText(entry);
-    if (shown && sameMessage(message, shown)) seen.push(entry.id);
+    if (answers(message, entry)) seen.push(entry.id);
   }
   const newest = timeOf(newestAt);
   if (!atEnd && newest === null) return null;
@@ -327,7 +403,7 @@ export function matchPending(
   };
 }
 
-/** Each pending message with the user entry that answers it, oldest first. */
+/** Each pending message with the user or command entry that answers it, oldest first. */
 function claimPending(
   pending: readonly PendingMessage[],
   entries: readonly TranscriptEntry[],
@@ -339,8 +415,7 @@ function claimPending(
     const baseline = timeOf(message.baselineAt);
     const found = entries.find((entry) => {
       if (claimed.has(entry.id) || message.seen.includes(entry.id)) return false;
-      const shown = userText(entry);
-      if (!shown || shown.text.length === 0 || !sameMessage(message, shown)) return false;
+      if (!answers(message, entry)) return false;
       const at = timeOf(entry.at);
       if (baseline === null) return true;
       if (message.strict === true) return at !== null && at > baseline;

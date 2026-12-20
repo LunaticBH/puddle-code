@@ -131,6 +131,12 @@ export function usePendingMessages(
     useCallback((listener: () => void) => pendingStore.subscribe(key, listener), [key]),
     () => pendingStore.get(key),
   );
+  // A bubble whose record is shown goes in the same render as that record, before the effect
+  // below stores the match, so the message never shows twice (F2).
+  const shown = useMemo(() => {
+    const result = matchPending(pending, entries);
+    return result.matched.length === 0 ? pending : result.pending;
+  }, [pending, entries]);
   // Ticks when a pending message turns overdue, so its bubble says so.
   const [now, setNow] = useState(() => Date.now());
 
@@ -198,7 +204,14 @@ export function usePendingMessages(
     },
     [key, commit],
   );
-  return { pending, now, add, remove, putBackInto, full: pending.length >= PENDING_LIMITS.count };
+  return {
+    pending: shown,
+    now,
+    add,
+    remove,
+    putBackInto,
+    full: pending.length >= PENDING_LIMITS.count,
+  };
 }
 
 export type PendingMessages = ReturnType<typeof usePendingMessages>;

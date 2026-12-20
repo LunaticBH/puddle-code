@@ -70,6 +70,9 @@ import '../../src/styles/app.css';
  * Both answer the limit banner's continue capacity read (28.71, K19): "Home"
  * has capacity left until `capacity` says otherwise, `capacity('hold')`
  * keeps the next answers back and `capacity('fail')` refuses them.
+ * With `?slash` it reads a short conversation with a slash command and a plain
+ * message starting with a slash still pending (F2), and `slash` records what
+ * Claude writes for each.
  */
 function ChatFixture({
   initial,
@@ -200,6 +203,14 @@ function ChatFixture({
         conversation.stoppedTurn?.();
         changed();
       },
+      /**
+       * Records what Claude writes for one of the `?slash` conversation's pending messages,
+       * then hints (F2): `skill` its slash command and a reply, `plain` the plain message.
+       */
+      slash: (step: 'skill' | 'plain') => {
+        conversation.slash?.(step);
+        changed();
+      },
       /** Takes the switch's marker back, then hints (K3). */
       withdraw: () => {
         conversation.withdraw?.();
@@ -264,6 +275,11 @@ interface LongConversation {
   typedLater?(): void;
   /** A switch by hand that stopped a running command (the switch conversation only, K20). */
   stoppedTurn?(): void;
+  /**
+   * Records what Claude writes for a pending message (the slash conversation only, F2):
+   * `skill` the command entry of a slash command and a reply, `plain` a user message.
+   */
+  slash?(step: 'skill' | 'plain'): void;
   requests: ChatPageQuery[];
 }
 
@@ -1080,6 +1096,74 @@ function subagentEntries(): TranscriptEntry[] {
   return entries;
 }
 
+const SLASH_SKILL = '/puddle-history search cache decision';
+const SLASH_PLAIN = '/etc/hosts has a stray line';
+
+/**
+ * A short conversation with two messages sent from the chat still pending (F2), their
+ * records stored before the pane mounts: a slash command with arguments, which Claude
+ * records as a `command` entry, and a plain message that starts with a slash. `slash`
+ * appends what Claude writes for each.
+ */
+function holdSlashConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('sq0', 0, 'What did we decide about the cache?'),
+    chatEntry.assistant('sa1', 1, 'I will look through the earlier chats.', 'msg-s1'),
+    chatEntry.user('sq2', 2, 'Search them for it.'),
+  ];
+  const sent = (id: string, text: string) =>
+    createPending({
+      id,
+      text,
+      now: Date.now(),
+      status: 'waiting_input',
+      entries,
+      atEnd: true,
+      newestAt: entries.at(-1)!.at,
+    });
+  const pending = [sent('slash-skill', SLASH_SKILL), sent('slash-plain', SLASH_PLAIN)];
+  storePending(
+    pendingKey(chatSession.id, 'agent'),
+    pending.flatMap((message) => (message ? [message] : [])),
+  );
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return {
+    requests,
+    append: () => undefined,
+    replace: () => undefined,
+    slash: (step) => {
+      const line = entries.length;
+      if (step === 'plain') {
+        entries.push(chatEntry.user(`sq${line}`, line, SLASH_PLAIN));
+        return;
+      }
+      entries.push(
+        chatEntry.command(`sc${line}`, line, '/puddle-history', 'search cache decision'),
+        chatEntry.assistant(
+          `sa${line + 1}`,
+          line + 1,
+          'An earlier chat chose to keep the cache per account.',
+          `msg-s${line + 1}`,
+        ),
+      );
+    },
+  };
+}
+
 /** Serves a subagent page, or null for any other request. */
 function subagentReply(path: string): Response | null {
   const url = new URL(path, 'http://fixture');
@@ -1179,6 +1263,7 @@ export function mountChatFixture() {
     ['code', holdCodeConversation],
     ['states', holdStatesConversation],
     ['switch', holdSwitchConversation],
+    ['slash', holdSlashConversation],
     ['subagent', holdSubagentConversation],
     [
       'frames',

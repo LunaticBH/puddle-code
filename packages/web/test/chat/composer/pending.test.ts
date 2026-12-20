@@ -8,10 +8,12 @@ import {
   matchPending,
   normaliseMessage,
   observeStatus,
+  ownClaims,
   pendingKey,
   pendingState,
   putBack,
   storePending,
+  typedCommand,
 } from '../../../src/features/chat/composer/pending';
 
 /**
@@ -181,6 +183,116 @@ describe('Send after it', () => {
 
   it('puts back only the chat’s own text', () => {
     expect(putBack([joined()], 'p1', '').draft).toBe('the rest');
+  });
+});
+
+describe('slash commands (F2)', () => {
+  const matched = (text: string, entries: Parameters<typeof matchPending>[1]) =>
+    matchPending([quick('p1', text)], entries).matched;
+
+  it('reads a sent text as a slash command only when its first word is one', () => {
+    expect(typedCommand('/x a  b')).toEqual({ name: '/x', args: 'a b', rawArgsBytes: 4 });
+    expect(typedCommand('  /x\n')).toEqual({ name: '/x', args: '', rawArgsBytes: 0 });
+    expect(typedCommand('/')).toBeNull();
+    expect(typedCommand('/ x')).toBeNull();
+    expect(typedCommand('hello /x')).toBeNull();
+  });
+
+  it('settles on the command entry with its name and arguments', () => {
+    const result = matchPending(
+      [quick('p1', '/puddle-history search cache')],
+      [e.command('c1', 1, '/puddle-history', 'search cache')],
+    );
+    expect(result).toEqual({ matched: ['p1'], entries: ['c1'], pending: [] });
+  });
+
+  it('settles a command without arguments, named with or without its slash', () => {
+    expect(matched('/cost', [e.command('c1', 1, '/cost', null)])).toEqual(['p1']);
+    expect(matched('/compact', [e.command('c1', 1, 'compact', null)])).toEqual(['p1']);
+  });
+
+  it('compares the arguments normalised', () => {
+    const entries = [e.command('c1', 1, '/puddle-history', 'search cache')];
+    expect(matched('/puddle-history   search\ncache ', entries)).toEqual(['p1']);
+  });
+
+  it('never settles on another command, other arguments or an entry that is not one', () => {
+    expect(matched('/cost', [e.command('c1', 1, '/model', null)])).toEqual([]);
+    expect(matched('/note a', [e.command('c1', 1, '/note', 'b')])).toEqual([]);
+    expect(matched('/cost', [e.command('c1', 1, '/cost', 'x')])).toEqual([]);
+    expect(matched('/cost', [e.command('c1', 1, null, null, 'output only')])).toEqual([]);
+    expect(matched('/cost', [e.command('c1', 1, '/cost', null, null, { branch: true })])).toEqual(
+      [],
+    );
+    expect(matched('/cost', [e.assistant('a1', 1, '/cost', 'm1')])).toEqual([]);
+  });
+
+  it('never settles on a command shown at the send', () => {
+    const pending = make({ id: 'p1', text: '/cost', entries: [e.command('c1', 1, '/cost', null)] });
+    expect(pending.seen).toEqual(['c1']);
+    expect(matchPending([pending], [e.command('c1', 1, '/cost', null)]).matched).toEqual([]);
+    const later = [e.command('c1', 1, '/cost', null), e.command('c2', 2, '/cost', null)];
+    expect(matchPending([pending], later).entries).toEqual(['c2']);
+  });
+
+  it('lets each command entry answer one bubble, oldest first', () => {
+    const twice = [quick('p1', '/cost'), quick('p2', '/cost')];
+    expect(matchPending(twice, [e.command('c1', 1, '/cost', null)]).matched).toEqual(['p1']);
+    const both = matchPending(twice, [
+      e.command('c1', 1, '/cost', null),
+      e.command('c2', 2, '/cost', null),
+    ]);
+    expect(both.matched).toEqual(['p1', 'p2']);
+    expect(both.entries).toEqual(['c1', 'c2']);
+  });
+
+  it('settles a plain message starting with a slash by its text or as a command', () => {
+    const text = '/etc/hosts is wrong';
+    expect(matched(text, [e.user('u1', 1, text)])).toEqual(['p1']);
+    expect(matched(text, [e.command('c1', 1, '/etc/hosts', 'is wrong')])).toEqual(['p1']);
+  });
+
+  it('keeps the text rule only for a message sent after a terminal draft', () => {
+    const joined = make({ id: 'p1', text: '/cost', after: 'half' });
+    expect(matchPending([joined], [e.command('c1', 1, '/cost', null)]).matched).toEqual([]);
+  });
+
+  it('matches arguments the daemon cut by their head', () => {
+    const long = '/note ' + 'a'.repeat(600);
+    expect(matched(long, [e.command('c1', 1, '/note', 'a'.repeat(512))])).toEqual(['p1']);
+    expect(matched(long, [e.command('c1', 1, '/note', 'a'.repeat(100))])).toEqual([]);
+    const short = '/note ' + 'a'.repeat(100);
+    expect(matched(short, [e.command('c1', 1, '/note', 'a'.repeat(50))])).toEqual([]);
+  });
+
+  it('matches a name the daemon cut by its head', () => {
+    const cut = [e.command('c1', 1, '/' + 'n'.repeat(63), null)];
+    expect(matched('/' + 'n'.repeat(69), cut)).toEqual(['p1']);
+    expect(matched('/' + 'n'.repeat(10), [e.command('c1', 1, '/' + 'n'.repeat(5), null)])).toEqual(
+      [],
+    );
+  });
+
+  it('never settles on a command older than the newest record at the send', () => {
+    const pending = make({ id: 'p1', text: '/cost', newestAt: fixtureAt(5) });
+    const older = [e.command('c1', 3, '/cost', null), e.command('c2', 5, '/cost', null)];
+    expect(matchPending([pending], older).matched).toEqual([]);
+  });
+
+  it('counts a settled command as this window’s own', () => {
+    expect(ownClaims([quick('p1', '/cost')], [e.command('c1', 1, '/cost', null)], [])).toEqual([
+      'c1',
+    ]);
+  });
+
+  it('turns overdue when no record answers, as any other message', () => {
+    for (const status of ['waiting_input', 'exited'] as const) {
+      const sent = make({ id: 'p1', text: '/no-such-command', now: 0, status: 'starting' });
+      const [pending] = observeStatus([sent], status, 5_000);
+      expect(matchPending([pending!], history).matched).toEqual([]);
+      expect(pendingState(pending!, 5_000 + PENDING_LIMITS.overdueMs - 1)).toBe('sending');
+      expect(pendingState(pending!, 5_000 + PENDING_LIMITS.overdueMs)).toBe('overdue');
+    }
   });
 });
 
