@@ -1,5 +1,6 @@
 import {
   PROJECT_MEMORY_LIMITS,
+  PROJECT_MEMORY_SCAN_ENTRIES,
   projectMemoryReadOnlyReasonSchema,
   type Account,
   type ProjectMemoryFile,
@@ -23,6 +24,9 @@ import { relativeTime } from '../history/history-logic';
  */
 
 const number = (n: number) => n.toLocaleString('en-GB');
+
+/** The cut-scan line, its number from M18a's scan bound. */
+const NOT_IN_SCAN = `Puddle did not find this file in the first ${number(PROJECT_MEMORY_SCAN_ENTRIES)} entries of its folder.`;
 
 const REASON_LINES: Readonly<Record<ProjectMemoryReadOnlyReason, string>> = Object.freeze({
   cut: 'This file is longer than 256 KiB, so Puddle shows only its start and cannot change it.',
@@ -77,7 +81,7 @@ export const MEMORY_LINES = Object.freeze({
   fileUnreachable: 'Could not reach the host.',
   fileUnavailable: "Puddle could not reach this project's memory folder just now.",
   fileMissing: 'This file is not there now.',
-  fileMissingCut: 'Puddle did not find this file in the first 4,096 entries of its folder.',
+  fileMissingCut: NOT_IN_SCAN,
   fileFailed: 'Puddle could not read this file.',
   readFileAgain: 'Read the file again',
   theirsLabel: 'The file now holds',
@@ -110,8 +114,7 @@ export const MEMORY_LINES = Object.freeze({
       'Windows would not replace the file just now, often because another program has it open. Nothing was saved.',
     readOnly: 'This file cannot be changed in Puddle now. Nothing was saved.',
     gone: 'This file is not there now. Nothing was saved.',
-    goneCut:
-      'Puddle did not find this file in the first 4,096 entries of its folder. Nothing was saved.',
+    goneCut: `${NOT_IN_SCAN} Nothing was saved.`,
     noRoom: 'The host had no room to write the file. Nothing was saved.',
     refused: 'The host refused this save. Nothing was saved.',
     // A 503 or a lost reply on a write is never said as "Nothing was saved":

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PROJECT_MEMORY_SCAN_ENTRIES,
   PROJECT_MEMORY_UNAVAILABLE_LINES,
   projectMemoryReadOnlyReasonSchema,
   projectMemoryWriteRequestSchema,
@@ -26,6 +27,7 @@ import {
 } from '../../src/features/project-memory/memory-text';
 
 const SHA = '0'.repeat(64);
+const NOT_IN_SCAN = `Puddle did not find this file in the first ${PROJECT_MEMORY_SCAN_ENTRIES.toLocaleString('en-GB')} entries of its folder.`;
 const accounts = [
   { id: 1, label: 'work' },
   { id: 2, label: 'personal' },
@@ -79,9 +81,7 @@ describe('MEMORY_LINES', () => {
       "Puddle could not reach this project's memory folder just now.",
     );
     expect(MEMORY_LINES.fileMissing).toBe('This file is not there now.');
-    expect(MEMORY_LINES.fileMissingCut).toBe(
-      'Puddle did not find this file in the first 4,096 entries of its folder.',
-    );
+    expect(MEMORY_LINES.fileMissingCut).toBe(NOT_IN_SCAN);
     expect(MEMORY_LINES.fileFailed).toBe('Puddle could not read this file.');
     expect(MEMORY_LINES.readFileAgain).toBe('Read the file again');
     expect(MEMORY_LINES.theirsLabel).toBe('The file now holds');
@@ -127,8 +127,7 @@ describe('MEMORY_LINES', () => {
         'Windows would not replace the file just now, often because another program has it open. Nothing was saved.',
       readOnly: 'This file cannot be changed in Puddle now. Nothing was saved.',
       gone: 'This file is not there now. Nothing was saved.',
-      goneCut:
-        'Puddle did not find this file in the first 4,096 entries of its folder. Nothing was saved.',
+      goneCut: `${NOT_IN_SCAN} Nothing was saved.`,
       noRoom: 'The host had no room to write the file. Nothing was saved.',
       refused: 'The host refused this save. Nothing was saved.',
       uncertainUnreachable:
