@@ -37,13 +37,14 @@ import { bearerAuth } from '../../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../../src/security/profile-access.js';
 import { startArtifactChat, type ArtifactChatDeps } from '../../../src/sessions/artifacts/chat.js';
 import { registeredWorktree } from '../../../src/sessions/artifacts/file.js';
+import type { StorageMonitor } from '../../../src/storage/monitor.js';
 import {
   disposeFixture,
   fakeAdapter,
   fixture,
   type Fixture,
 } from '../../helpers/daemon-fixtures.js';
-import { initRepo } from '../../helpers/git-fixtures.js';
+import { initRepo, sh } from '../../helpers/git-fixtures.js';
 
 const open: Fixture[] = [];
 const dirs: string[] = [];
@@ -68,7 +69,14 @@ function accepted(account: Pick<Account, 'config_dir'>): string[] {
   return JSON.parse(readFileSync(file, 'utf8')) as string[];
 }
 
-function setup(options: { checkLoggedIn?: AgentAdapter['checkLoggedIn']; hook?: boolean } = {}) {
+function setup(
+  options: {
+    checkLoggedIn?: AgentAdapter['checkLoggedIn'];
+    hook?: boolean;
+    /** Paths whose free space is refused, as a full volume would be. */
+    fullPaths?: () => string[];
+  } = {},
+) {
   clearBinaryCache();
   const carry = vi.fn<FolderTrustHooks['carry']>((source, target, folder) => {
     if (!accepted(source).includes(folder)) return 'source_not_accepted';
@@ -89,8 +97,15 @@ function setup(options: { checkLoggedIn?: AgentAdapter['checkLoggedIn']; hook?: 
   const launch = vi.fn<RuntimeLauncher['launch']>(async (_session, _command, opts = {}) => {
     opts.beforeIntent?.();
   });
+  const storage = {
+    assertAdmission: async (paths: string[]) => {
+      if (paths.some((path) => options.fullPaths?.().includes(path)))
+        throw new ApiError(507, 'storage_full', 'the volume is full');
+    },
+  } as unknown as StorageMonitor;
   const f = fixture({
     adapter,
+    storage,
     loginAnswers: new LoginAnswers({ now: () => 1_000_000 }),
     runtimeLauncher: {
       launch,
@@ -109,6 +124,7 @@ function setup(options: { checkLoggedIn?: AgentAdapter['checkLoggedIn']; hook?: 
   const deps: ArtifactChatDeps = {
     paths: f.paths,
     projects: f.stores.projects,
+    profiles: f.stores.profiles,
     repos: f.stores.repos,
     accounts: f.stores.accounts,
     adapters: f.adapters,
@@ -460,6 +476,73 @@ describe('the launch checks, before any trust is carried', () => {
     const error = await refusedQuietly(t, {}, 'agent_launch_failed');
     expect(error.status).toBe(409);
     expect(accepted(t.target)).toEqual([]);
+  });
+});
+
+describe('the create refusals, before any trust is carried', () => {
+  it('refuses a full volume for the repository before the carry', async () => {
+    let repoPath = '';
+    const t = setup({ fullPaths: () => [repoPath] });
+    repoPath = t.f.repoPath;
+    t.account('work', { trusts: true, activeAt: '2026-12-10T10:00:00.000Z' });
+    const error = await refusedQuietly(t, {}, 'storage_full');
+    expect(error.status).toBe(507);
+    expect(accepted(t.target)).toEqual([]);
+  });
+
+  it('refuses a worktree on no branch before the carry', async () => {
+    const t = setup();
+    t.account('work', { trusts: true, activeAt: '2026-12-10T10:00:00.000Z' });
+    sh(t.f.repoPath, 'checkout', '-q', '--detach');
+    await refusedQuietly(t, {}, 'detached_worktree');
+    expect(accepted(t.target)).toEqual([]);
+  });
+
+  it('refuses a chat folder on no branch before the carry', async () => {
+    const t = setup();
+    const folder = initRepo();
+    dirs.push(folder);
+    mkdirSync(join(folder, 'artifacts'));
+    writeFileSync(join(folder, 'artifacts', 'note.md'), '# Note\n');
+    sh(folder, 'checkout', '-q', '--detach');
+    const repo = t.f.stores.repos.create({
+      path: folder,
+      default_base_branch: '',
+      onboarding_notes: null,
+      fetch_enabled: false,
+    });
+    const project = t.f.stores.projects.create(
+      { profile_id: t.f.ids.profile, repo_id: repo.id, name: 'chat one' },
+      'chat',
+    );
+    const work = t.account('work', { activeAt: '2026-12-10T10:00:00.000Z' });
+    writeFileSync(trustFile(work), JSON.stringify([folder]));
+    const error = await startArtifactChat(t.deps, project.id, {
+      mode: 'publish',
+      worktree: folder,
+      file: 'artifacts/note.md',
+      account_id: t.target.id,
+      title: 'Note',
+    }).then(
+      () => null,
+      (caught: unknown) => caught as ApiError,
+    );
+    expect(error?.code).toBe('chat_folder_off_branch');
+    expect(error?.status).toBe(409);
+    expect(t.carry).not.toHaveBeenCalled();
+    expect(t.create).not.toHaveBeenCalled();
+    expect(accepted(t.target)).toEqual([]);
+  });
+
+  it('measures the same first message the create sends, launch text included', async () => {
+    const t = setup();
+    trusted(t);
+    const preflight = vi.spyOn(t.f.service, 'preflightLaunch');
+    await t.start();
+    // The route's own check, then the create's.
+    expect(preflight).toHaveBeenCalledTimes(2);
+    const measured = preflight.mock.calls.map(([input]) => input.prompts());
+    expect(measured[0]).toEqual(measured[1]);
   });
 });
 

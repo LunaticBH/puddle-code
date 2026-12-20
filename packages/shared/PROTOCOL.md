@@ -120,7 +120,10 @@ constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
 | 403    | `profile_scope`             | a remote lease                                                                           |
 
 Any other refusal of the ordinary session create (`POST /api/sessions`) may also come, with
-its own code and status.
+its own code and status. These come before folder trust is carried: 400 `detached_worktree`
+and `chat_project_shared`, 409 `chat_folder_off_branch`, the Windows prompt budget measured
+on the text the create sends, and 507 `storage_full`. A worktree changed between the checks
+and the create can still refuse after the carry.
 
 Application **28.87** (memory and history M18a) adds project memory. Purely additive.
 Local/SSH only: the profile access middleware refuses the paths for a remote lease and the

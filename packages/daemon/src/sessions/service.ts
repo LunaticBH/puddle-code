@@ -791,7 +791,7 @@ export class SessionService extends EventEmitter {
     const repo = this.deps.repos.get(project.repo_id);
     const chat = project.kind === 'chat';
     assertChatShared(project.kind, repo.path, input);
-    await this.deps.storage?.assertAdmission([...(this.deps.storagePaths ?? []), repo.path]);
+    await this.admitCreateStorage(repo.path);
 
     // A terminal session has no account/agent — it forks off into its own path
     // (a shell in the worktree, no onboarding, no conversation — SPEC §4).
@@ -1071,6 +1071,14 @@ export class SessionService extends EventEmitter {
   }
 
   /** Internal one-shot execution; resume always starts an ordinary shell. */
+  /**
+   * The free-space admission `create` meets first, for a caller that must
+   * refuse before a write of its own (the artifact chat's folder trust, A3).
+   */
+  async admitCreateStorage(repoPath: string): Promise<void> {
+    await this.deps.storage?.assertAdmission([...(this.deps.storagePaths ?? []), repoPath]);
+  }
+
   async createCommandTerminal(
     input: CreateSessionRequest,
     command: TerminalCommand,

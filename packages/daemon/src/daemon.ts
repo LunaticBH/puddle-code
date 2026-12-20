@@ -1044,6 +1044,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         artifactChats: {
           paths,
           projects,
+          profiles,
           repos,
           accounts,
           adapters,

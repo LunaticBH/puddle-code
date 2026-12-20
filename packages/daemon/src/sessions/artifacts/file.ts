@@ -22,6 +22,8 @@ export interface ArtifactWorktree {
   /** The listed form, which session rows and `join_worktree` use. */
   path: string;
   is_primary: boolean;
+  /** The branch checked out there, or null on a detached head. */
+  branch: string | null;
   real: string;
 }
 
@@ -51,7 +53,12 @@ export async function registeredWorktree(
     const real = await realpath(listed.path).catch(() => null);
     if (real === null) continue;
     if (identity(listed.path) === asked || identity(real) === asked)
-      matches.push({ path: listed.path, is_primary: listed.is_primary, real });
+      matches.push({
+        path: listed.path,
+        is_primary: listed.is_primary,
+        branch: listed.branch ?? null,
+        real,
+      });
   }
   if (matches.length !== 1) throw unknown();
   return matches[0]!;

@@ -11,10 +11,13 @@ import {
 import { quoteCmdArgument, UnsafeCmdArgumentError } from '@puddle/shared/node/platform';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
+import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { ProjectStore } from '../../db/stores/projects.js';
 import type { RepoStore } from '../../db/stores/repos.js';
 import { ApiError } from '../../http/errors.js';
+import { assertChatShared } from '../../worktrees/chat-project.js';
 import type { WorktreeManager } from '../../worktrees/manager.js';
+import { launchPrompt } from '../launch-prompt.js';
 import { carryForLaunch, type FolderTrustSourceDeps } from '../migration/folder-trust-source.js';
 import type { SessionService } from '../service.js';
 import { checkArtifactFile, registeredWorktree } from './file.js';
@@ -27,20 +30,23 @@ import { checkArtifactFile, registeredWorktree } from './file.js';
  * never touches the artifact itself.
  *
  * The order is the roadmap's. Every refusal that needs no write comes first:
- * the worktree, the file and the link, then the account and the hook, then the
- * launch checks of `SessionService.preflightLaunch` with `recordLogin` true.
- * Only then is folder trust decided, and carried from the source account into
+ * the worktree, the file and the link, the worktree's branch as the create
+ * needs it, then the account and the hook, then the launch checks of
+ * `SessionService.preflightLaunch` with `recordLogin` true, measuring the text
+ * the create will send, and the create's free-space admission. Only then is
+ * folder trust decided, and carried from the source account into
  * an idle target when it can be (D12). `create` runs its own checks again
  * before the session row exists. It reuses the sign-in answer, which is kept
  * 60 s. Nothing is retried, and a lost reply is the caller's to observe.
  */
 export interface ArtifactChatDeps extends Omit<FolderTrustSourceDeps, 'accounts'> {
   projects: Pick<ProjectStore, 'get'>;
+  profiles: Pick<ProfileStore, 'getSettings'>;
   repos: Pick<RepoStore, 'get'>;
   accounts: FolderTrustSourceDeps['accounts'] & { get(id: number): Account };
   adapters: Pick<AdapterRegistry, 'get'>;
   worktrees: Pick<WorktreeManager, 'listWorktrees'>;
-  launch: Pick<SessionService, 'preflightLaunch' | 'create'>;
+  launch: Pick<SessionService, 'preflightLaunch' | 'create' | 'admitCreateStorage'>;
   platform?: NodeJS.Platform;
   /**
    * Windows only: whether the agent starts through cmd.exe on this host
@@ -79,6 +85,18 @@ export async function startArtifactChat(
   // Only the canonical address built from the id reaches the prompt: the
   // matcher checks the path, so the query and fragment may hold any text.
   const link = checkLink(request);
+  // The refusals of the create's worktree step that need no write: the chat
+  // lands in a chat project's own folder on its branch, or joins a worktree
+  // that is on a branch.
+  const chat = project.kind === 'chat';
+  if (chat) assertChatShared(project.kind, repo.path, { join_worktree: worktree.path });
+  if (worktree.branch === null)
+    throw chat
+      ? ApiError.conflict(
+          'chat_folder_off_branch',
+          'The chat folder is not on a branch, so a chat cannot start in it.',
+        )
+      : ApiError.badRequest('detached_worktree', 'that worktree is not on a branch');
 
   // 2. The account, its hook and the launch checks.
   const account = profileAccount(deps, request.account_id, project.profile_id);
@@ -97,20 +115,34 @@ export async function startArtifactChat(
       label,
       ...(link === undefined ? {} : { link: link.url }),
     });
-  assertCmdCarries(deps, adapter, prompt(account.label));
+  // What the create will send: a chat's first message alone, and in a code
+  // project the same message after the concurrency note of a joined worktree.
+  const launchText = (label: string) =>
+    chat
+      ? prompt(label)
+      : launchPrompt(
+          deps.profiles.getSettings(project.profile_id),
+          repo.onboarding_notes,
+          prompt(label),
+          false,
+        );
+  assertCmdCarries(deps, adapter, launchText(account.label));
   const preflight = await deps.launch.preflightLaunch({
     profileId: project.profile_id,
     accountId: account.id,
-    prompts: () => [prompt(account.label)],
+    prompts: () => [launchText(account.label)],
     recordLogin: true,
   });
   if (!preflight.ok)
     throw new ApiError(preflight.status, preflight.code, preflight.message, preflight.details);
 
-  // Read again after the sign-in check's wait: the label may have changed.
+  // The create's free-space admission, the last refusal before the carry writes.
+  await deps.launch.admitCreateStorage(repo.path);
+
+  // Read again after these waits: the label may have changed.
   deps.projects.get(projectId);
   const target = profileAccount(deps, request.account_id, project.profile_id);
-  assertCmdCarries(deps, adapter, prompt(target.label));
+  assertCmdCarries(deps, adapter, launchText(target.label));
 
   // 3. Folder trust, decided and carried in one tick.
   const trust = carryForLaunch(deps, adapter, target, worktree.path);
@@ -126,7 +158,7 @@ export async function startArtifactChat(
       separate_branch: false,
       separate_worktree: false,
       // A chat project's chat lands in its folder as New chat does.
-      ...(project.kind === 'chat' ? {} : { join_worktree: worktree.path }),
+      ...(chat ? {} : { join_worktree: worktree.path }),
       title: `${TITLES[request.mode]}: ${request.title}`,
       prompt: prompt(target.label),
     },
