@@ -121,17 +121,19 @@ export async function catchUp(
 /**
  * Sources waiting for work, those set aside after repeated passing faults, and
  * those the index holds that are not gone, counted in one scan. Search (M9a)
- * reports the same counts.
+ * reports the same counts. `exceptChat`, the catalogue id of an agent
+ * search's own conversation (F1), leaves that chat source out of all three.
  */
-export function waiting(db: IndexDatabase): Queue {
-  const row = db
-    .prepare(
-      `SELECT coalesce(sum(dirty = 1), 0) AS waiting,
+export function waiting(db: IndexDatabase, exceptChat?: string): Queue {
+  const columns = `SELECT coalesce(sum(dirty = 1), 0) AS waiting,
               coalesce(sum(dirty = 0 AND tries >= ${INDEX_DEFER_TRIES}), 0) AS parked,
               coalesce(sum(state != 'gone'), 0) AS known
-         FROM sources`,
-    )
-    .get() as Queue;
+         FROM sources`;
+  const row = (
+    exceptChat === undefined
+      ? db.prepare(columns).get()
+      : db.prepare(`${columns} WHERE NOT (kind = 'chat' AND key = ?)`).get(exceptChat)
+  ) as Queue;
   return { waiting: row.waiting, parked: row.parked, known: row.known };
 }
 

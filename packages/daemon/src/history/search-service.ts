@@ -43,14 +43,18 @@
  *   profile waits (`AgentGate`), and an owner search or resolve pushes queued
  *   agent searches back out (`yieldAgents`). A started agent search is
  *   cancelled at its next check.
- * - Agent demands never start a repass (contract S9), and an agent cursor
- *   lookup never prioritises a source.
+ * - Agent demands start a pass only when none runs or waits and the last began
+ *   at least `AGENT_REPASS_MS` ago (S9 as amended by F1), and an agent cursor
+ *   lookup never prioritises a source. An agent search, or a context call on a
+ *   chat link, first waits up to `AGENT_PASS_WAIT_MS` for a running pass,
+ *   holding no slot (`agent/pass-wait.ts`).
  * - The request limits (`agent/limits.ts`) are kept here, so the route calls
  *   only this service.
  *
  * Nothing here logs: the query is what the owner typed, a link holds a ref
  * and a record uuid, and a reply holds titles and snippets. The only timers
- * are each search's and resolve's wait, cleared when it starts or ends.
+ * are each search's and resolve's wait, cleared when it starts or ends, and
+ * an agent request's pass wait, cleared at its every exit.
  */
 import {
   AGENT_HISTORY_LIMITS,
@@ -71,6 +75,7 @@ import { agentContextReply, type AgentContextPages } from './agent/context.js';
 import { AgentLinkGone } from './agent/errors.js';
 import { AGENT_LANE, AgentGate } from './agent/gate.js';
 import { AgentRequestLimits } from './agent/limits.js';
+import { AgentPassWaits } from './agent/pass-wait.js';
 import { agentSearchReply } from './agent/search-reply.js';
 import type { AgentConversation } from '../db/stores/conversations.js';
 import {
@@ -108,6 +113,13 @@ export interface HistorySearchOptions {
   index: {
     demand(profile: string, options?: { now?: boolean; repass?: boolean }): boolean;
     coverage(profile: string): IndexCoverage;
+    /**
+     * The index pass an agent request waits for (F1): see
+     * `HistoryIndexService.onPassEnd`. Without both hooks no agent waits.
+     */
+    onPassEnd?(profile: string, listener: () => void): (() => void) | null;
+    /** Whether the profile's window is open now, starting nothing (F1). */
+    windowOpen?(profile: string): boolean;
   };
   sessions: {
     linkedPlacements(
@@ -217,11 +229,13 @@ export class HistorySearch {
   private readonly agentSlots = new ReadSlots(AGENT_LANE.running, AGENT_LANE.waiting);
   private readonly gate = new AgentGate((profile) => this.ownerWaiting(profile));
   private readonly limits: AgentRequestLimits;
+  private readonly passWaits: AgentPassWaits;
   private paused = false;
   private closed = false;
 
   constructor(private readonly options: HistorySearchOptions) {
     this.clock = options.clock ?? realHistoryClock;
+    this.passWaits = new AgentPassWaits(this.clock);
     this.limits = new AgentRequestLimits(options.now ?? Date.now);
   }
 
@@ -368,8 +382,47 @@ export class HistorySearch {
     if (this.ending.has(profile))
       return Promise.reject(new HistoryError('history_worker_draining'));
     if (this.paused || this.closed) return Promise.reject(busy());
-    // A window, never a repass (S9): an agent's search never makes the index read again.
+    // A window, and a pass only under the agent rule (S9 as amended by F1).
     if (!this.options.index.demand(profile, { repass: false })) return Promise.reject(busy());
+    const waited = this.passWait(profile, signal);
+    // No pass runs: on at once, with today's timing to the microtask.
+    if (waited === null) return this.agentRun(profile, runtime, query, signal);
+    // The recheck and the slot take run in one synchronous callback.
+    return waited.then(() => {
+      this.afterPassWait(profile);
+      return this.agentRun(profile, runtime, query, signal);
+    });
+  }
+
+  /**
+   * The wait for a running index pass (F1), or null when there is none or the
+   * index gives no hooks for it. Synchronous: see `afterPassWait`.
+   */
+  private passWait(profile: string, signal: AbortSignal | undefined): Promise<void> | null {
+    const index = this.options.index;
+    if (!index.onPassEnd || !index.windowOpen) return null;
+    return this.passWaits.wait(profile, { onPassEnd: (p, l) => index.onPassEnd!(p, l) }, signal);
+  }
+
+  /**
+   * After a pass wait: refuses as a new request would be, and without an open
+   * window (M9a: no search reaches the worker outside one). Synchronous, and
+   * the caller takes its slot in the same run, so a pause, shutdown or profile
+   * end between the two cannot be missed.
+   */
+  private afterPassWait(profile: string): void {
+    if (this.ending.has(profile)) throw new HistoryError('history_worker_draining');
+    if (this.paused || this.closed) throw busy();
+    if (this.options.index.windowOpen?.(profile) === false) throw busy();
+  }
+
+  /** An agent search after its demand and any pass wait (M12b). */
+  private agentRun(
+    profile: string,
+    runtime: string,
+    query: AgentHistorySearchQuery,
+    signal?: AbortSignal,
+  ): Promise<AgentHistorySearchResponse> {
     // Read before the slot is taken: a failed read must never keep one, or the
     // profile's lane stays full until the daemon restarts.
     let own: number | null;
@@ -509,6 +562,21 @@ export class HistorySearch {
     if (this.paused || this.closed) throw busy();
     const links = this.options.links;
     if (!links) throw new HistoryError('history_unavailable');
+    if (link.kind === 'chat') {
+      // A chat link the catalogue holds waits for a running pass before its
+      // slot (F1), so a record written since the last pass can be found. A
+      // missing conversation is answered by `cursor`, with no window opened.
+      const held = links.conversations.getByRef(profile, link.agent, link.ref);
+      if (held && !held.missing) {
+        if (!this.options.index.demand(profile, { repass: false })) throw busy();
+        const waited = this.passWait(profile, signal);
+        if (waited !== null) {
+          await waited;
+          this.afterPassWait(profile);
+        }
+      }
+    }
+    // No await from here to the slot and the tracking: see `afterPassWait`.
     const slot = this.agentSlots.take(profile);
     if (!slot) throw busy();
     const controller = new AbortController();
@@ -900,6 +968,7 @@ export class HistorySearch {
     this.ending.set(profile, (this.ending.get(profile) ?? 0) + 1);
     this.limits.forget(profile);
     this.gate.refuse(profile, () => new HistoryError('history_worker_draining'));
+    this.passWaits.refuse(profile, () => new HistoryError('history_worker_draining'));
     this.stopWaiting(
       (search) => search.profile === profile,
       () => new HistoryError('history_worker_draining'),
@@ -928,6 +997,7 @@ export class HistorySearch {
    */
   pause(): SearchPauseHold {
     this.paused = true;
+    this.passWaits.refuse(null, busy);
     this.stopWaiting(() => true, busy);
     for (const work of this.links) this.stop(work, busy());
     this.gate.refuse(null, busy);
@@ -946,6 +1016,7 @@ export class HistorySearch {
   async close(): Promise<void> {
     this.closed = true;
     this.paused = true;
+    this.passWaits.refuse(null, busy);
     for (const search of [...this.searches]) this.cancel(search, busy());
     for (const work of this.links) this.stop(work, busy());
     this.gate.refuse(null, busy);
@@ -963,6 +1034,11 @@ export class HistorySearch {
   /** Resolves and conversation pages in flight, and resolve slot keys held. For tests (M9b). */
   inspectLinks(): { links: number; slots: number } {
     return { links: this.links.size, slots: this.resolveSlots.size };
+  }
+
+  /** Agent requests waiting for an index pass (F1). Counts only, for tests. */
+  inspectPassWaits(): number {
+    return this.passWaits.size;
   }
 
   /** The agent lane's slot keys, gate waiters and rate entries held. For tests (M12b). */

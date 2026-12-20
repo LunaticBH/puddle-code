@@ -631,26 +631,113 @@ describe('coverage and demand (M9a)', () => {
     expect(s.catchUps()).toBe(passes + 1);
   });
 
-  it('opens a window with one pass on an agent demand, then never repasses for one (M12b)', async () => {
+  it('starts a pass on an agent demand only when none runs and the last began 60 s ago (F1)', async () => {
     const s = standIn(() => catchUpReply({}));
     expect(s.service.demand(P, { repass: false })).toBe(true);
     await s.service.settled();
-    // Opening the window is not a repass: its first pass runs.
+    // A new window's first agent demand starts its first pass.
     expect(s.catchUps()).toBe(1);
-    // Thirty more over 60 s start none and keep the window open past its first end.
-    for (let i = 0; i < 30; i++) {
+    // Agent demands every 2 s up to 58 s start none and keep the window open.
+    for (let at = 2_000; at <= 58_000; at += 2_000) {
       s.clock.advance(2_000);
       expect(s.service.demand(P, { repass: false })).toBe(true);
       await s.service.settled();
     }
     expect(s.catchUps()).toBe(1);
-    s.clock.advance(INDEX_WINDOW_MS - 1);
-    expect(s.service.inspect().windows).toBe(1);
-    expect(s.catchUps()).toBe(1);
-    // The window was extended, never let go: an owner demand 10 s after the last pass starts one.
+    // At 60 s after the pass began, one more.
+    s.clock.advance(2_000);
+    expect(s.service.demand(P, { repass: false })).toBe(true);
+    await s.service.settled();
+    expect(s.catchUps()).toBe(2);
+    // The owner's own rule is unchanged: within 10 s of that pass, none.
+    s.clock.advance(9_000);
     expect(s.service.demand(P)).toBe(true);
     await s.service.settled();
     expect(s.catchUps()).toBe(2);
+  });
+
+  it('never queues an agent pass behind a running one', async () => {
+    let service: HistoryIndexService | null = null;
+    let first = true;
+    const s = standIn(() => {
+      if (first) {
+        first = false;
+        // 61 s into the owner's running pass.
+        service!.demand(P, { repass: false });
+      }
+      return catchUpReply({});
+    }, 61_000);
+    service = s.service;
+    s.service.demand(P);
+    await s.service.settled();
+    expect(s.catchUps()).toBe(1);
+  });
+
+  it('calls a pass-end listener once, when the pass ends, with building already false', async () => {
+    const s = standIn(() => catchUpReply({ known: 2 }));
+    expect(s.service.onPassEnd(P, () => {})).toBeNull();
+    s.service.demand(P);
+    const seen: boolean[] = [];
+    const remove = s.service.onPassEnd(P, () => seen.push(s.service.coverage(P).building));
+    expect(remove).not.toBeNull();
+    let removedCalls = 0;
+    const removed = s.service.onPassEnd(P, () => (removedCalls += 1));
+    removed!();
+    removed!();
+    await s.service.settled();
+    expect(seen).toEqual([false]);
+    expect(removedCalls).toBe(0);
+    remove!();
+    expect(s.service.onPassEnd(P, () => {})).toBeNull();
+    // The builder holds nothing after the pass.
+    const held = (s.service as unknown as { windows: Map<string, { passEndsHeld: number }> })
+      .windows;
+    expect(held.get(P)!.passEndsHeld).toBe(0);
+  });
+
+  it('calls pass-end listeners at once when the window ends', async () => {
+    for (const stop of ['pause', 'end', 'close'] as const) {
+      const s = standIn(() => catchUpReply({}));
+      s.service.demand(P);
+      let called = 0;
+      expect(s.service.onPassEnd(P, () => (called += 1))).not.toBeNull();
+      const done =
+        stop === 'pause'
+          ? s.service.pause().drain(30_000)
+          : stop === 'end'
+            ? s.service.end(P)
+            : s.service.close();
+      expect(called).toBe(1);
+      expect(s.service.onPassEnd(P, () => {})).toBeNull();
+      await done;
+      expect(called).toBe(1);
+    }
+  });
+
+  it('says whether a window is open', async () => {
+    const s = standIn(() => catchUpReply({}));
+    expect(s.service.windowOpen(P)).toBe(false);
+    s.service.demand(P);
+    expect(s.service.windowOpen(P)).toBe(true);
+    await s.service.settled();
+    expect(s.service.windowOpen(P)).toBe(true);
+    const hold = s.service.pause();
+    expect(s.service.windowOpen(P)).toBe(false);
+    await hold.drain(30_000);
+    hold.release();
+    s.service.demand(P);
+    await s.service.settled();
+    expect(s.service.windowOpen(P)).toBe(true);
+    const ending = s.service.end(P);
+    expect(s.service.windowOpen(P)).toBe(false);
+    const release = await ending;
+    expect(s.service.windowOpen(P)).toBe(false);
+    release();
+    s.service.demand(P);
+    expect(s.service.windowOpen(P)).toBe(true);
+    await s.service.settled();
+    await s.service.close();
+    expect(s.service.windowOpen(P)).toBe(false);
   });
 
   it('keeps parked sources through the end of a window', async () => {

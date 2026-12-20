@@ -112,7 +112,8 @@ export async function searchIndex(
     context.throwIfCancelled();
     const counts = (): IndexQueue => {
       const started = performance.now();
-      const queue = waiting(db);
+      // An agent's own conversation is left out of the counts as of the hits (F1).
+      const queue = waiting(db, input.exclude?.[0]);
       deps.observe?.('counts', performance.now() - started);
       return queue;
     };

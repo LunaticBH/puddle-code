@@ -4712,7 +4712,8 @@ at any level is refused.
   after the daemon starts checks every source once; later ones check only conversations whose
   catalogue updated time moved and those recent placements, so a line written a few seconds before
   a search is found by it although the catalogue lags behind. A demand in an open window starts
-  another pass when the last one began at least 10 seconds before. The work goes one slice at a
+  another pass when the last one began at least 10 seconds before. An agent's demand starts one
+  only when no pass runs or waits and the last began at least 60 seconds before. The work goes one slice at a
   time (at most 4,096 lines or 8 MiB), the next sent only after the last settled, so a read queued
   for the same worker waits for at most the slice already running, and another profile's read
   finds a thread within one slice. A slice queued behind a running import waits without failing.
@@ -4772,12 +4773,15 @@ at any level is refused.
   resolve is in flight (`AgentGate`, no timer of its own). An owner search or resolve that arrives
   sends a queued agent search back to the gate, keeping its clock, and cancels a started one at its
   next check. Every wait has the owner's 2 s clock and answers 503 `history_busy` past it. Agent
-  demands open or extend the window but never start a repass, only the first pass of a window that
-  ran none (contract S9). An agent's cursor lookup never prioritises a source, so a record not
-  indexed yet is `history_link_gone`. Context pages use transcript slots of their own (two running,
+  demands open or extend the window, and start a pass only when none runs or waits and the last
+  began at least 60 seconds before (S9 as amended by F1). An agent search, and a context call on a
+  chat link the catalogue holds, first waits up to 5 seconds for a pass that runs or waits, holding
+  no slot. A pause, shutdown, profile deletion or the request's end ends the wait at once with its
+  usual answer. An agent's cursor lookup never prioritises a source, so a record still not indexed
+  after that wait is `history_link_gone`. Context pages use transcript slots of their own (two running,
   eight waiting) and archive pages wait at the gate first, since an offsets rebuild may use the
   worker. A search reads every chat and archive of the profile and leaves out the conversation the
-  caller's runtime holds now. It returns up to ten conversations with three excerpts each and a
+  caller's runtime holds now from its hits and from its coverage counts. It returns up to ten conversations with three excerpts each and a
   link built only by `formatHistoryLink`, and drops whole hits from the end to stay within 64 KiB
   (`trimmed`). A context read shows only user and assistant text, at most 20 messages and 20 KiB of
   escaped text shared smallest first, never tool input or output, thinking, commands, attachments

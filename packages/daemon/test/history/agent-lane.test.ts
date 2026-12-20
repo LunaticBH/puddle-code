@@ -61,6 +61,15 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
   const events: string[] = [];
   const pageHolds: Array<() => void> = [];
   let holdPages = false;
+  /** The index pass (F1): `running` makes `onPassEnd` keep its listener. */
+  const pass = {
+    running: false,
+    open: true,
+    building: false,
+    asked: 0,
+    listeners: new Set<() => void>(),
+  };
+  let getByRef: () => AgentConversation | undefined = () => conversation;
   const workers = {
     run(
       _profile: string,
@@ -114,9 +123,18 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
           caughtUp: 4,
           parked: 0,
           waiting: 0,
-          building: false,
-          stopped: 'caught_up',
+          building: pass.building,
+          stopped: pass.building ? null : 'caught_up',
         }) as IndexCoverage,
+      onPassEnd(_profile, listener) {
+        pass.asked += 1;
+        if (!pass.running) return null;
+        pass.listeners.add(listener);
+        return () => {
+          pass.listeners.delete(listener);
+        };
+      },
+      windowOpen: () => pass.open,
     },
     sessions: { linkedPlacements: () => new Map(), projectConversations: () => [] },
     links: {
@@ -129,7 +147,14 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
           return { cursor: 'c1', conversation };
         },
       },
-      conversations: { getByRef: () => conversation },
+      conversations: { getByRef: () => getByRef() },
+      // An archive link (F1) never demands or waits: its page answers gone here.
+      archive: {
+        page: () => {
+          events.push('archive page');
+          return Promise.reject(new HistoryError('history_archive_missing'));
+        },
+      },
       catalogue: {
         ...rules,
         conversations: { indexPage: () => [] },
@@ -163,6 +188,17 @@ function setup(over: { own?: number | null | (() => number | null) } = {}) {
     demands,
     time,
     events,
+    pass,
+    /** Ends the running pass: every listener is told once. */
+    endPass() {
+      pass.running = false;
+      const listeners = [...pass.listeners];
+      pass.listeners.clear();
+      for (const listener of listeners) listener();
+    },
+    setConversation(get: () => AgentConversation | undefined) {
+      getByRef = get;
+    },
     holdPages: () => (holdPages = true),
     releasePages: () => pageHolds.splice(0).forEach((go) => go()),
   };
@@ -297,8 +333,8 @@ describe('the agent lane (M12b)', () => {
     expect(answer.v).toBe(1);
     expect(events).toEqual(['cursor', 'lookup', 'page agent before', 'page agent after']);
     expect(search.inspectLinks().links).toBe(0);
-    // The resolver is stubbed here: the search service itself makes no demand for a context call.
-    expect(demands).toEqual([]);
+    // The resolver is stubbed here: the search service demands for a chat link itself (F1).
+    expect(demands).toEqual([{ now: false, repass: false }]);
   });
 
   it('demands without a repass, leaves out its own conversation and searches every source', async () => {
@@ -406,5 +442,216 @@ describe('the agent lane (M12b)', () => {
     expect(() => search.agentAdmit(PROFILE, 'runtime-1')).toThrow(AgentHistoryLimited);
     one.release();
     search.agentAdmit(PROFILE, 'runtime-1');
+  });
+});
+
+describe('waiting for a running index pass (F1)', () => {
+  /** Nothing of a wait is left: no timer, wait, slot or search. */
+  const nothingLeft = (s: ReturnType<typeof setup>) => {
+    expect(s.time.pending()).toBe(0);
+    expect(s.search.inspectPassWaits()).toBe(0);
+    expect(s.search.inspectAgents().slots).toBe(0);
+    expect(s.search.inspect().searches).toBe(0);
+    expect(s.pass.listeners.size).toBe(0);
+  };
+
+  it('waits for a running pass before its slot, then searches', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = agent(s.search);
+    await flush();
+    expect(s.calls).toHaveLength(0);
+    expect(s.search.inspectAgents().slots).toBe(0);
+    expect(s.search.inspect().searches).toBe(0);
+    expect(s.search.inspectPassWaits()).toBe(1);
+    s.endPass();
+    await flush();
+    expect(s.calls).toHaveLength(1);
+    s.calls[0]!.start();
+    s.calls[0]!.finish();
+    expect((await answer).coverage.building).toBe(false);
+    nothingLeft(s);
+  });
+
+  it('searches after 5 s when the pass runs on, saying building', async () => {
+    const s = setup();
+    s.pass.running = true;
+    s.pass.building = true;
+    const answer = agent(s.search);
+    await flush();
+    s.time.advance(4_999);
+    await flush();
+    expect(s.calls).toHaveLength(0);
+    s.time.advance(1);
+    await flush();
+    expect(s.calls).toHaveLength(1);
+    s.calls[0]!.start();
+    s.calls[0]!.finish();
+    expect((await answer).coverage).toEqual({ known: 4, searched: 4, building: true });
+    expect(s.time.pending()).toBe(0);
+    expect(s.search.inspectPassWaits()).toBe(0);
+    expect(s.pass.listeners.size).toBe(0);
+  });
+
+  it('never delays the owner', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const agentAnswer = code(agent(s.search));
+    await flush();
+    const ownerAnswer = owner(s.search);
+    await flush();
+    // The owner is handed in at once, while the agent still waits for the pass.
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]!.input.q).toBe('owner words');
+    expect(s.pass.asked).toBe(1);
+    s.calls[0]!.start();
+    s.calls[0]!.finish();
+    await ownerAnswer;
+    s.endPass();
+    await flush();
+    expect(s.calls).toHaveLength(2);
+    s.calls[1]!.start();
+    s.calls[1]!.finish();
+    expect(await agentAnswer).toBe('ok');
+    nothingLeft(s);
+  });
+
+  it('pause ends a wait at once', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = code(agent(s.search));
+    await flush();
+    const hold = s.search.pause();
+    expect(await answer).toBe('history_busy');
+    expect(s.calls).toHaveLength(0);
+    await hold.drain(30_000);
+    nothingLeft(s);
+    hold.release();
+  });
+
+  it('close ends a wait at once', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = code(agent(s.search));
+    await flush();
+    const closed = s.search.close();
+    expect(await answer).toBe('history_busy');
+    await closed;
+    expect(s.calls).toHaveLength(0);
+    nothingLeft(s);
+  });
+
+  it('profile deletion ends a wait', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = code(agent(s.search));
+    await flush();
+    const ended = s.search.end(PROFILE);
+    expect(await answer).toBe('history_worker_draining');
+    (await ended)();
+    expect(s.calls).toHaveLength(0);
+    nothingLeft(s);
+  });
+
+  it('a request that goes away ends its wait', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const controller = new AbortController();
+    const answer = code(
+      s.search.agentSearch(
+        PROFILE,
+        'runtime-1',
+        { q: 'agent words', limit: 10 },
+        controller.signal,
+      ),
+    );
+    await flush();
+    controller.abort();
+    expect(await answer).toBe('history_worker_cancelled');
+    expect(s.calls).toHaveLength(0);
+    nothingLeft(s);
+  });
+
+  it('answers busy when the window ended during the wait', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = code(agent(s.search));
+    await flush();
+    s.pass.open = false;
+    s.endPass();
+    expect(await answer).toBe('history_busy');
+    expect(s.calls).toHaveLength(0);
+    nothingLeft(s);
+  });
+
+  it('a pause right after the pass ends still refuses', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = code(agent(s.search));
+    await flush();
+    // In one synchronous run, before any continuation of the wait.
+    s.endPass();
+    const hold = s.search.pause();
+    expect(await answer).toBe('history_busy');
+    expect(s.calls).toHaveLength(0);
+    expect(s.search.inspectAgents().slots).toBe(0);
+    expect(s.search.inspect().searches).toBe(0);
+    await hold.drain(30_000);
+    nothingLeft(s);
+    hold.release();
+  });
+
+  it('waits before its slot for a chat link', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const answer = s.search.agentContext(PROFILE, 'runtime-1', chatLink, 4, 5);
+    await flush();
+    expect(s.events).toEqual([]);
+    expect(s.search.inspectAgents().slots).toBe(0);
+    expect(s.search.inspectLinks().links).toBe(0);
+    s.endPass();
+    expect((await answer).v).toBe(1);
+    expect(s.events).toEqual(['cursor', 'lookup', 'page agent before', 'page agent after']);
+    nothingLeft(s);
+  });
+
+  it('never waits for an archive link or a missing conversation', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const archiveLink = {
+      kind: 'archive' as const,
+      profile: PROFILE,
+      uuid: '1a2b3c4d-0000-4000-8000-000000000002',
+      message: 3,
+    };
+    await code(s.search.agentContext(PROFILE, 'runtime-1', archiveLink, 4, 5));
+    expect(s.events).toEqual(['archive page']);
+    s.setConversation(() => undefined);
+    await code(s.search.agentContext(PROFILE, 'runtime-1', chatLink, 4, 5));
+    expect(s.pass.asked).toBe(0);
+    expect(s.demands).toEqual([]);
+    nothingLeft(s);
+  });
+
+  it('releases every search waiting on one pass', async () => {
+    const s = setup();
+    s.pass.running = true;
+    const first = s.search.agentSearch(PROFILE, 'runtime-1', { q: 'first words', limit: 10 });
+    const second = s.search.agentSearch(PROFILE, 'runtime-2', { q: 'second words', limit: 10 });
+    await flush();
+    expect(s.calls).toHaveLength(0);
+    expect(s.search.inspectPassWaits()).toBe(2);
+    s.endPass();
+    await flush();
+    expect(s.calls.map((call) => call.input.q)).toEqual(['first words']);
+    s.calls[0]!.start();
+    s.calls[0]!.finish();
+    expect((await first).v).toBe(1);
+    await flush();
+    expect(s.calls.map((call) => call.input.q)).toEqual(['first words', 'second words']);
+    s.calls[1]!.start();
+    s.calls[1]!.finish();
+    expect((await second).v).toBe(1);
+    nothingLeft(s);
   });
 });

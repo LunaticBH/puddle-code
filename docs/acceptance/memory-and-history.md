@@ -2216,8 +2216,35 @@ Perf after the fixes, against the M18b2 entry's after numbers:
 
 Not tested here: no screenshot was taken or looked at again, since nothing visible changed. The production build search was not repeated, since only test pages and a key changed in `src`. `pnpm build` was not run.
 
+### F1 (2026-12-20)
+
+F1 fixes the two findings of H6 about searches from Claude. No wire shape, application minor, migration, script or `SKILL.md` changed. The skill's digests are unchanged.
+
+What landed, all in the daemon:
+
+- `history/index/builder.ts`: `AGENT_REPASS_MS = 60_000`. An agent's demand (`repass: false`) starts a pass only when no pass runs or waits and the last began at least that long ago. A new window's first agent demand still starts one. `onPassEnd(listener)` and `passEndsHeld`: a listener is told once when the running or asked-for pass ends, or at once when the window starts to close.
+- `history/index/service.ts`: `onPassEnd(profile, listener)` and `windowOpen(profile)`.
+- `history/agent/pass-wait.ts` (new): `AGENT_PASS_WAIT_MS = 5_000`, `PassSource` and `AgentPassWaits` with `wait`, `refuse` and `size`.
+- `history/search-service.ts`: an agent search waits up to 5 s for a running pass before its lane slot, then rechecks pause, shutdown, profile end and the open window in the same synchronous run as the slot take. A context call on a chat link the catalogue holds, and not missing, demands and waits the same way before its slot. `pause()`, `close()` and `end(profile)` end the waits at once. `inspectPassWaits()` is new. The owner's search is unchanged.
+- `history/index/catch-up.ts` `waiting(db, exceptChat?)` and `history/index/search.ts`: an agent search's counts leave out its own conversation, as its hits do.
+
+Tests, and how each failed first:
+
+- `test/history/index/builder.test.ts`: "starts a pass on an agent demand only when none runs and the last began 60 s ago (F1)" replaces the M12b test and failed with one pass at 60 s ("expected 1 to be 2"). "never queues an agent pass behind a running one" is a guard: it passed before the code. "calls a pass-end listener once ...", "calls pass-end listeners at once when the window ends" and "says whether a window is open" failed with "onPassEnd is not a function" and "windowOpen is not a function".
+- `test/history/index/search.test.ts`: "leaves the excluded conversation out of the counts too (F1)" failed with `{ waiting: 1, parked: 0, known: 3 }` where 0 and 2 were expected. "changes no count for an excluded id with no source" is a guard.
+- `test/history/agent-pass-wait.test.ts` (new, six tests, in the Windows gate list): failed first because the module did not exist.
+- `test/history/agent-lane.test.ts`: the stub index gained `onPassEnd`, `windowOpen` and `endPass()`. "reaches a context lookup at once ..." now expects one `{ now: false, repass: false }` demand and failed with `[]`. The twelve new F1 tests failed first: the searches reached the worker at once ("expected length 0 but got 1", and two in place of one for "never delays the owner"), the chat context call ran its cursor at once, and "answers busy when the window ended during the wait" hung to its 60 s test timeout because the search ran and its stand-in worker never answered. "never waits for an archive link or a missing conversation" failed only on the new `inspectPassWaits`: its archive half is a guard.
+- `test/http/agent-history-routes.test.ts`: "finds a note written after the last pass once a minute has gone, and counts without the caller’s chat (F1)" failed with `{ known: 3, searched: 3, building: true }` on its first search, where `{ known: 2, searched: 2, building: false }` was expected. `real()` now returns its index `clock`.
+
+Gates on Windows 11 x64, one file at a time: builder 43 passed, search 32 passed, agent-pass-wait 6 passed, agent-lane 23 passed, search-service 15 passed, agent-context 11 passed, agent-history-routes 30 passed, history-search-routes 10 passed, history-link-cursor 1 passed, profile-delete-history 28 passed and 1 skipped, maintenance pause 11 passed, history-search-script 178 passed and 2 skipped. The skips are the files' own platform skips and did not change. `pnpm typecheck` and `pnpm lint` pass (daemon gate list 573). `node scripts/build-history-skill.mjs --check` passes.
+
+Names that differ from the brief: none. The service passes its index to `AgentPassWaits.wait` through a small wrapper, because the hook is optional in `HistorySearchOptions`.
+
+Not verified: the fix has not run with a real Claude or a running `puddled`, so whether the H6 partial line stops showing on a real host is not known. How long a pass takes on a real host is still not measured. Inside the minute after a pass began a note written since is still missed. A release collection pass on Linux or macOS may wait up to 5 s more while an agent waits, and no test covers that. A pass queued behind a priority's small loop has no test of its own.
+
 ## Not tested
 
+- F1's wait and repass ran only against stand-in workers and a synthetic index, never with a real Claude or a running `puddled`. A pass's length on a real host is not measured, so how often the 5 second bound runs out is not known.
 - M18b2's view ran only in the UI preview against synthetic replies, headless in WSL: no daemon and no real memory folder. No real Claude, and H10 was not run, so nothing shows where Claude writes. No remote transport in the browser: the preview counts as local, so the remote gate is proved by the unit test only. No Electron, no real desktop window and no `sessionStorage` quota reached (the quota path is proved by M18b1's unit tests). No screen reader.
 - M17b's line ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude, a real export, a running `puddled`, Electron, a screen reader, and anything from H7 or H11. Not known: whether Claude writes its transcript file before the first message, which decides how often the known empty line can show at all rather than the unread one.
 - M17a's dialog ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude continue (H7, H11), a running `puddled`, native desktop two-window use (covered only by the two-store unit test), a screen reader on a real platform, and remote, which never shows the action by design.

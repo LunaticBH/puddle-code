@@ -15,6 +15,7 @@ import {
 } from '../../../src/history/worker/tasks/index-contracts.js';
 import { SEARCH_LOCATES, SEARCH_READS } from '../../../src/history/index/search/read-back.js';
 import { cutSnippet, parseMarks } from '../../../src/history/index/search/snippet.js';
+import { INDEX_DEFER_TRIES } from '../../../src/history/index/slice.js';
 import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcript.js';
 import { archiveWorld, chat, NOW } from '../../helpers/history-archive.js';
 import { indexWorld, type IndexWorld } from '../../helpers/history-index.js';
@@ -514,6 +515,34 @@ describe('the record and exclude an agent search needs (M12b)', () => {
     expect(found(await search(w, 'kiwi', { exclude: [] }))).toEqual([1, 2, 3]);
     const again = await search(w, 'kiwi');
     expect(again.conversations).toEqual(before.conversations);
+  });
+
+  it('leaves the excluded conversation out of the counts too (F1)', async () => {
+    const w = await recorded([RECORD(1), RECORD(2), RECORD(3)]);
+    const set = (sql: string) =>
+      w.run(testIndexExecContract, { profilesDir: w.profilesDir, profile: w.profile, sql });
+    await set(`UPDATE sources SET dirty = 1 WHERE kind = 'chat' AND key = '2'`);
+    expect((await search(w, 'kiwi')).counts).toEqual({ waiting: 1, parked: 0, known: 3 });
+    expect((await search(w, 'kiwi', { exclude: ['2'] })).counts).toEqual({
+      waiting: 0,
+      parked: 0,
+      known: 2,
+    });
+    await set(
+      `UPDATE sources SET dirty = 0, tries = ${String(INDEX_DEFER_TRIES)} WHERE kind = 'chat' AND key = '2'`,
+    );
+    expect((await search(w, 'kiwi')).counts).toEqual({ waiting: 0, parked: 1, known: 3 });
+    expect((await search(w, 'kiwi', { exclude: ['2'] })).counts).toEqual({
+      waiting: 0,
+      parked: 0,
+      known: 2,
+    });
+  });
+
+  it('changes no count for an excluded id with no source', async () => {
+    const w = await recorded([RECORD(1), RECORD(2), RECORD(3)]);
+    const plain = (await search(w, 'kiwi')).counts;
+    expect((await search(w, 'kiwi', { exclude: ['9'] })).counts).toEqual(plain);
   });
 
   it('refuses more than one excluded conversation and one that is not a catalogue id', async () => {

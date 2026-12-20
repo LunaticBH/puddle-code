@@ -114,7 +114,10 @@ export const agentHistorySearchResponseSchema = z
   .object({
     v: version,
     conversations: z.array(agentHistoryConversationSchema).max(L.conversations),
-    /** Sources the index knows, those it has read to their end, and whether it is building. */
+    /**
+     * Sources the index knows, other than the asking chat's own conversation,
+     * those it has read to their end, and whether it is building.
+     */
     coverage: z.object({ known: count, searched: count, building: z.boolean() }).strict(),
     /** The search could not look at everything. */
     incomplete: z.boolean(),

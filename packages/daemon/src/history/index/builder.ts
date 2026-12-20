@@ -57,6 +57,13 @@ export const INDEX_RECENT_MS = 24 * 60 * 60 * 1000;
 export const INDEX_REPASS_MS = 10_000;
 
 /**
+ * An agent's demand (M12b, F1) starts a pass when no pass runs or waits and the
+ * last one began at least this long ago. So a window only agents keep open is
+ * at most about a minute stale, and agents cause at most one pass a minute.
+ */
+export const AGENT_REPASS_MS = 60_000;
+
+/**
  * Priorities (M9b) one window holds waiting at once. The resolver's own
  * admission keeps far fewer: this only bounds a caller that has none.
  */
@@ -159,6 +166,8 @@ export class IndexBuilder {
   private stopped: IndexStopReason | null = null;
   /** Priorities waiting to be served, oldest first (M9b). */
   private readonly priorities: Priority[] = [];
+  /** Told once when the pass running or asked for ends, or the window closes (F1). */
+  private readonly passEnds = new Set<() => void>();
   /** The priority being served, so a window's end can answer it. */
   private serving: Priority | null = null;
   /**
@@ -203,8 +212,10 @@ export class IndexBuilder {
    * Opens the window or moves its end, and starts a pass when none ran lately.
    * With `now` (a search that reset a source, M9a) a pass starts whatever
    * `INDEX_REPASS_MS` says, or runs again after the one running. With `repass`
-   * false (an agent's demand, M12b) a pass starts only when this window never
-   * ran one: opening the window is not a repass.
+   * false (an agent's demand, M12b, F1) a pass starts only when none runs or
+   * waits and the last began at least `AGENT_REPASS_MS` ago, so a new window's
+   * first agent demand starts one and an agent never queues a pass behind
+   * another.
    */
   demand(now = false, repass = true): void {
     if (this.closing !== null) {
@@ -218,7 +229,7 @@ export class IndexBuilder {
       now ||
       (repass
         ? at - this.passStarted >= INDEX_REPASS_MS
-        : this.passStarted === Number.NEGATIVE_INFINITY);
+        : !this.passing && !this.again && at - this.passStarted >= AGENT_REPASS_MS);
     if (due) this.kick(true);
   }
 
@@ -258,6 +269,27 @@ export class IndexBuilder {
     });
   }
 
+  /**
+   * Calls `listener` once, when the pass that runs now, or the one asked for and
+   * not yet started, has ended, or when the window starts to close. Null, with
+   * nothing kept, when no pass runs or waits or the window is closing. The
+   * function returned removes the listener and may be called more than once.
+   */
+  onPassEnd(listener: () => void): (() => void) | null {
+    if (this.closing !== null || (!this.passing && !this.again)) return null;
+    // A wrapper of its own, so the same listener added twice is held twice.
+    const held = () => listener();
+    this.passEnds.add(held);
+    return () => {
+      this.passEnds.delete(held);
+    };
+  }
+
+  /** Listeners held. Counts only, for tests. */
+  get passEndsHeld(): number {
+    return this.passEnds.size;
+  }
+
   /** Priorities waiting or being served. Counts only, for tests. */
   get prioritiesHeld(): number {
     return this.priorities.length + (this.serving && !this.serving.settled ? 1 : 0);
@@ -275,6 +307,7 @@ export class IndexBuilder {
       return this.ending;
     }
     this.closing = reason;
+    this.endPasses();
     this.clearTimer();
     // No priority is served while the window closes: every one is answered now.
     for (const waiting of [...this.priorities]) waiting.settle('not_done');
@@ -298,6 +331,20 @@ export class IndexBuilder {
   /** Whether a pass runs or the window is closing. */
   get busy(): boolean {
     return this.loop !== null || this.closing !== null;
+  }
+
+  /** Tells and forgets every pass-end listener. One that throws is its own failure. */
+  private endPasses(): void {
+    if (this.passEnds.size === 0) return;
+    const listeners = [...this.passEnds];
+    this.passEnds.clear();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
   }
 
   private arm(ms: number): void {
@@ -345,6 +392,7 @@ export class IndexBuilder {
           this.again = false;
         } finally {
           this.passing = false;
+          this.endPasses();
         }
         continue;
       }

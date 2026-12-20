@@ -268,6 +268,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Let a past-chat search from Claude wait up to 5 seconds for an index pass that is running, start a pass when the last began a minute ago, and leave the asking chat out of its coverage, so its answer is current and says partial only when it is.
 - Answer 201 with the new chat project when the conversation catalogue fails to refresh after its rows are written, instead of 500, and remove a chat folder whose registration fails through the bounded folder walk.
 - Delete a profile's folder without stalling the daemon: the folder is moved aside first, with no new folder made so a full disk does not stop it, and refused with 409 `profile_folder_busy` (507 `storage_full` on a full disk) with nothing changed when it cannot be, the rows go next, and files that cannot be removed make the reply 200 `{files_left: true}` instead of a 500 after the profile is gone. The next profile deletion or a host purge removes them. A refused deletion that could not put the folder back says so with 500 `profile_folder_stranded`, and the next deletion puts it back. Shutdown and a host update stop a long removal instead of waiting for it, and two deletions at once no longer refuse each other (protocol 28.77).
 - Count a link or other entry where a profile's archive goes as history, and count an archive's chat files when an ended import left its manifest behind, so the profile deletion asks instead of reading zero.

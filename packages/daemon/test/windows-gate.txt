@@ -117,6 +117,7 @@ packages/daemon/test/helpers/process-guard.test.ts
 packages/daemon/test/history/agent-context.test.ts
 packages/daemon/test/history/agent-lane.test.ts
 packages/daemon/test/history/agent-limits.test.ts
+packages/daemon/test/history/agent-pass-wait.test.ts
 packages/daemon/test/history/archive/artifact-binding.test.ts
 packages/daemon/test/history/archive/artifacts.test.ts
 packages/daemon/test/history/archive/continue-reads.test.ts

@@ -163,7 +163,8 @@ export class HistoryResolver {
    * The transcript cursor of a chat link's message, for an agent's context
    * read (M12b). It is `chat()`'s first half with one lookup: never
    * `prioritise`, so an agent never makes the index catch a source up ahead
-   * of the owner's work, and the demand never starts a repass (S9). `ready`
+   * of the owner's work, and the demand starts a pass only under the agent
+   * rule (S9 as amended by F1). `ready`
    * waits until no owner request of the profile waits. Null when the
    * conversation is gone, refused, or the record is not indexed now.
    */

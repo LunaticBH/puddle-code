@@ -254,7 +254,7 @@ export const indexSearchContract = defineContract({
       /**
        * Catalogue ids, as decimal strings, whose chat rows are left out (M12b):
        * an agent's search leaves out its runtime's own conversation. Absent for
-       * the owner's search.
+       * the owner's search. The counts leave it out too (F1).
        */
       exclude: z
         .array(z.string().regex(/^[1-9][0-9]{0,15}$/))

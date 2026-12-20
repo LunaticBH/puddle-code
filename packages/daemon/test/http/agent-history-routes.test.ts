@@ -718,6 +718,8 @@ interface Real {
   a: ArchiveWorld;
   g: GrantWorld;
   index: HistoryIndexService;
+  /** The index service's clock: windows and repasses run on it. */
+  clock: ReturnType<typeof indexClock>;
   rows: AgentConversation[];
   app: Hono;
   add(n: number, builder: ClaudeTranscriptBuilder): Promise<void>;
@@ -756,13 +758,14 @@ function real(): Real {
           row.profile_id === profile && row.agent_type === agent && row.agent_session_ref === ref,
       ),
   };
+  const clock = indexClock();
   const index = new HistoryIndexService({
     profilesDir: w.profilesDir,
     workers: pool,
     catalogue,
     recent: () => [],
     profileExists: (id) => id === w.profile,
-    clock: indexClock(),
+    clock,
   });
   const archive = new HistoryArchive({ profilesDir: w.profilesDir, workers: pool });
   const transcripts = new TranscriptService({
@@ -834,6 +837,7 @@ function real(): Real {
     a,
     g,
     index,
+    clock,
     rows,
     app,
     async add(n, builder) {
@@ -944,6 +948,41 @@ describe('agent searches and context reads over a real index (M12b)', () => {
       token,
     );
     expect(own.status).toBe(200);
+  });
+
+  it('finds a note written after the last pass once a minute has gone, and counts without the caller’s chat (F1)', async () => {
+    const l = real();
+    for (const n of [1, 2, 3]) await l.add(n, five(n, 'needle'));
+    await l.indexAll();
+    const { token } = await l.g.runtime(l.w.profile, { conversation: 1 });
+    const search = async (q: string) => {
+      const reply = await l.agent(`/agent-history/search?q=${q}`, token);
+      expect(reply.status).toBe(200);
+      return agentHistorySearchResponseSchema.parse(reply.body);
+    };
+    // The window's first pass is waited for, and the caller's own chat is not counted.
+    expect((await search('needle')).coverage).toEqual({ known: 2, searched: 2, building: false });
+    // A note written since, in another chat, and a line in the caller's own.
+    const later = (n: number, line: string) => {
+      const builder = five(n, 'needle');
+      builder.user(line, { uuid: recordFor(n * 100 + 6) });
+      return builder;
+    };
+    await l.w.write(refFor(2), later(2, 'the kumquat note'));
+    await l.w.write(refFor(1), later(1, 'one more line'));
+    for (const row of l.rows.filter((r) => r.id === 1 || r.id === 2))
+      row.native_updated_at = new Date(Date.UTC(2026, 0, 2) + row.id * 1000).toISOString();
+    // Inside the minute after the last pass began, nothing new is read (S9's limit).
+    l.clock.advance(30_000);
+    expect((await search('kumquat')).conversations).toEqual([]);
+    // A minute after it, an agent demand starts a pass and the search waits for it.
+    l.clock.advance(30_000);
+    const found = await search('kumquat');
+    expect(found.conversations.map((c) => c.source)).toEqual(['chat']);
+    expect(parseHistoryLink(found.conversations[0]!.hits[0]!.link!)).toMatchObject({
+      ref: refFor(2),
+    });
+    expect(found.coverage).toEqual({ known: 2, searched: 2, building: false });
   });
 
   it('marks the linked message and gives its neighbours, and one 404 body for every link it cannot read', async () => {
