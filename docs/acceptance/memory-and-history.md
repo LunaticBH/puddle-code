@@ -2238,6 +2238,8 @@ Tests, and how each failed first:
 
 Gates on Windows 11 x64, one file at a time: builder 43 passed, search 32 passed, agent-pass-wait 6 passed, agent-lane 23 passed, search-service 15 passed, agent-context 11 passed, agent-history-routes 30 passed, history-search-routes 10 passed, history-link-cursor 1 passed, profile-delete-history 28 passed and 1 skipped, maintenance pause 11 passed, history-search-script 178 passed and 2 skipped. The skips are the files' own platform skips and did not change. `pnpm typecheck` and `pnpm lint` pass (daemon gate list 573). `node scripts/build-history-skill.mjs --check` passes.
 
+Gates in the Linux clone in WSL (Ubuntu 24.04), one file at a time on the F1 commit: typecheck and lint pass. Builder 43, search 32, agent-pass-wait 6, agent-lane 23, search-service 15, agent-context 11, agent-history-routes 30, history-search-routes 10, history-link-cursor 1, profile-delete-history 29 and maintenance pause 11 passed. History-search-script 179 passed and 1 skipped (the Windows-only junction case). The skill check was run on Windows only.
+
 Names that differ from the brief: none. The service passes its index to `AgentPassWaits.wait` through a small wrapper, because the hook is optional in `HistorySearchOptions`.
 
 Not verified: the fix has not run with a real Claude or a running `puddled`, so whether the H6 partial line stops showing on a real host is not known. How long a pass takes on a real host is still not measured. Inside the minute after a pass began a note written since is still missed. A release collection pass on Linux or macOS may wait up to 5 s more while an agent waits, and no test covers that. A pass queued behind a priority's small loop has no test of its own.
