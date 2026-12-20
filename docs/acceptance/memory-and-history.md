@@ -111,7 +111,7 @@ The check ran in the test app, not from a plain terminal. The host was native Wi
 | Across accounts | A new chat on the second account found a note written in a chat on the first |
 | Tool on native Windows | The Bash tool, with the Bash form. Told to use the PowerShell tool, Claude ran the PowerShell form: exit 0 and the same matches |
 | Permission question, auto mode | None, for `search` and for `context`, in either tool. The terminal said the Skill call was allowed by the auto mode classifier. This mode cannot show whether the `allowed-tools` rules or the classifier let the command run |
-| Permission question, manual mode | Asked at the first `search`. The question says "A variable in this command can't be checked before it runs" and offers Yes, "Yes, and switch to auto mode" and No. It offers no way to stop asking. So a rule whose command name is a variable does not pre-approve the command. The chat view showed its waiting line and "Show terminal". The question was left for the owner and had no answer when the run ended |
+| Permission question, manual mode | Asked at the first `search`. The question says "A variable in this command can't be checked before it runs" and offers Yes, "Yes, and switch to auto mode" and No. It offers no way to stop asking. So a rule whose command name is a variable does not pre-approve the command. The chat view showed its waiting line and "Show terminal". The question was left for the owner and had no answer when the run ended. F3 adds a launcher that a skill rule names through the skill folder variable, see F3 and the manual mode probes. It has not been run with a real Claude, so whether manual mode still asks before a search is not known. |
 | `/puddle-history` typed | Worked: `search`, then `context` with `--before` and `--after`, and the right answer |
 | The link | Clicked in the chat, it opened the earlier chat, which was already open in another tab, at the note, with the "Latest" button showing |
 | Accented words | `crème brûlée` and `creme brulee` both matched a note that holds the accented form, through the Bash tool. The excerpt came back intact |
@@ -119,7 +119,7 @@ The check ran in the test app, not from a plain terminal. The host was native Wi
 
 Findings:
 
-- **Manual mode asks at every search.** Claude Code 2.1.303 will not check a command whose name is a variable, so none of the four rules applies there. A rule Claude Code can check needs a fixed command name, which is a design choice the roadmap records under Deviations. The skill works as designed in auto mode, the mode both test accounts start in.
+- **Manual mode asks at every search.** Claude Code 2.1.303 will not check a command whose name is a variable, so none of the four rules applies there. A rule Claude Code can check needs a fixed command name, which is a design choice the roadmap records under Deviations. The skill works as designed in auto mode, the mode both test accounts start in. F3 adds a launcher that a skill rule names through the skill folder variable, see F3 and the manual mode probes. It has not been run with a real Claude, so whether manual mode still asks before a search is not known.
 - **Every search from Claude said that not every earlier chat was looked at.** The line also printed minutes after the last message. The owner's own search in the command palette showed 9 of 10 chats searchable while the pass it had started was running, and no coverage line about 15 seconds later. Read from the code afterwards: the index reads transcripts only in a pass, a pass starts only on a demand, and the window closes 120 seconds after the last demand (`INDEX_WINDOW_MS`). A search from Claude opens a window and starts that window's first pass, then answers from the index as it stands, with `building` still true. Each search in this run either opened a new window or came seconds after one that did, which fits a partial line every time. The asking chat is left out of the hits but still counts in the coverage totals. How long a pass takes on this host was not measured, so the fit is not proven.
 - **One search missed a note written about 50 seconds before.** A search with other words one second later found it, and both then matched when repeated. The miss came with the line above, so the reply did not claim to be complete. The same code explains it: the first search answered before its window's first pass had read the new message. A demand from Claude never asks for another pass (contract S9), and it keeps an open window open. So inside one window, searches from Claude do not see a message written after the last pass until the owner searches.
 - **A typed slash command leaves a bubble marked "Sending".** The message stayed under Claude's reply as a pending bubble, also after the next turn, while the transcript showed the command as a small grey line above. Fixed in the chat view by F2 on 2026-12-20, not yet run with a real Claude.
@@ -133,6 +133,46 @@ What these results do not cover:
 - A skill added while a Claude session runs. The skill was installed before any chat started.
 - The "Let Claude search past chats" line in Settings, which was not opened in this run.
 - Claude Code newer than 2.1.303, the version the test app pins.
+
+### Manual mode probes (2026-12-20)
+
+Both probes ran on native Windows with Claude Code 2.1.303, one account and a test copy of Puddle. They used a throwaway skill and a throwaway launcher `puddle-probe`, not Puddle's skill, script or installer. The owner typed the slash command with a tool name and one command line.
+
+#### Probe 1
+
+The launcher's folder was on the session's PATH, first in auto mode, then in manual mode.
+
+| Mode | Rule | Command | Result |
+| --- | --- | --- | --- |
+| Auto | none needed | `puddle-probe one alpha` | ran |
+| Manual | `Bash(puddle-probe one *)` | `puddle-probe one ...` | no question |
+| Manual | `PowerShell(puddle-probe four *)` | `puddle-probe four ...` | no question. The terminal did not show which tool ran it |
+| Manual | the absolute path, unquoted, with its rule | the absolute path, unquoted | no question |
+| Manual | the absolute path, quoted, with its rule | the absolute path, quoted | no question |
+| Manual | none | `puddle-probe zero beta` | asked "This command requires approval" and offered "Yes, and don't ask again for: puddle-probe zero \*". Left unanswered |
+
+Reading: in manual mode, on this one Claude Code version, host and account, a command that matched a skill rule and held no variable expansion ran with no question, and a command no rule covered asked.
+
+Gaps: one Claude Code version, Windows only, one account, a throwaway skill and launcher, no PowerShell control row, and the folder held an sh script and a `.cmd` with the same output, so which one ran was not seen. Probe 2 closed that last gap for the sh script.
+
+#### Probe 2
+
+Manual mode, three fresh chats. The skill folder held `SKILL.md` and `bin/puddle-probe`, one sh script with LF endings and no `.cmd`. Its `allowed-tools` held exactly `'Bash(puddle-probe one *)'`, `'Bash("${CLAUDE_SKILL_DIR}/bin/puddle-probe" five *)'` and `'Bash(${CLAUDE_SKILL_DIR}/bin/puddle-probe six *)'`.
+
+| Command | Rule it matches | Result |
+| --- | --- | --- |
+| `puddle-probe one beta` | `Bash(puddle-probe one *)` | ran, no question |
+| `"<full path>/bin/puddle-probe" five beta` | the quoted variable rule | ran, no question. The detailed transcript showed the full path in double quotes |
+| `<full path>/bin/puddle-probe six beta` | the unquoted variable rule | ran, no question |
+| `"<full path>/bin/puddle-probe" five $(puddle-probe zero beta)` | the quoted variable rule, then a nested command | asked "A nested command in this command can't be checked before it runs" |
+| `"<full path>/bin/puddle-probe" five gamma > probe-out.txt` | the quoted variable rule, then a redirect | asked. The choices included always allowing access to the project folder. No file was written |
+| the backtick form of the nested command | the quoted variable rule, then a nested command | asked, with the same nested command line |
+
+The skill text Claude saw had the skill folder's full path in place of `${CLAUDE_SKILL_DIR}`, with forward slashes and a drive letter first. Nobody answered the three questions.
+
+Reading of probe 2, limited to that version, that host and that account: Claude Code replaces `${CLAUDE_SKILL_DIR}` in the skill text, a rule written with it approves the command it stands for, and a rule with a trailing wildcard does not approve a nested command or an output redirect after the matched words.
+
+Gaps of probe 2: one Claude Code version, Windows only, one account, a folder path with no space in it, a throwaway skill and launcher (not Puddle's skill, script or installer), the rule was not shown to be replaced other than by its effect, no compound command (`;`, `&&`, `|`) was tried, the PowerShell tool was not tried, and what happens on a Claude Code that does not know the variable was not tried.
 
 ## Automated coverage
 
@@ -2257,8 +2297,51 @@ Gates in the Linux clone in WSL (Ubuntu 24.04), one file at a time on the fix co
 
 Not verified: the fix has not run with a real Claude or a running `puddled`. The stranded state is reached in the test through a wrapper on the private `drive`, not through the resolver's priority path the review described.
 
+### F3 (2026-12-20)
+
+F3 adds a launcher to the past-chat search skill so that a skill rule can name the search command without a variable as its command name. No wire shape, application minor, runtime protocol, migration, setting, environment variable or dependency changed. Nothing under `packages/daemon/src/runtime/`, `packages/shared/` or `packages/web/` changed. Puddle adds no PATH entry and changes no session's environment. The built launcher has not been run with a real Claude, so whether manual mode stops asking before a search is not known. The PowerShell tool keeps the long form, whose command name is a variable, and is expected to ask in manual mode (not observed).
+
+What landed, all in the daemon and the generator:
+
+- `agents/claude-code/skills/puddle-history/bin/puddle-history` (new): the POSIX sh launcher, text as in the brief, 1,153 bytes, SHA-256 `e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6`. `.gitattributes` pins it to LF.
+- `SKILL.md`: two new rules `Bash("${CLAUDE_SKILL_DIR}/bin/puddle-history" search *)` and its `context` twin before the four long-form rules, which are unchanged byte for byte, and the new text on which form to run. 4,778 bytes, SHA-256 `26d7119a6c182b4fb25f05d44eb024962f5983a03a50021b44db358a25bb0786`. `search.mjs` is unchanged (`be2bb416...`, 30,690 bytes).
+- `scripts/lib/history-skill.mjs`: `HISTORY_SKILL_LAUNCHER`, three files, the launcher's shebang check and each file's `executable`. The generated module gains `HISTORY_SKILL_LAUNCHER`, `HistorySkillFile.executable` and the name `bin/puddle-history`. `HISTORY_SKILL_DIGEST` is now `6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5`.
+- `history-skill/ledger.ts`: a recorded name may start with `bin/`. `history-skill/io.ts`: `writeNewFile(io, path, bytes, mode = 0o600)` sets an executable mode again after the write on POSIX. `history-skill/copy.ts`: `writeStagingCopy` makes `bin` once and writes the launcher with 0o700, and `unchanged` allows only the folder `bin` the recorded launcher needs, checks it as the top level is checked, and on POSIX requires the launcher's owner execute bit.
+
+Tests, and how each failed first (on Windows 11 x64, before the code):
+
+- `history-skill-assets.test.ts`: "holds the three files with their pinned digests, sizes and modes" failed with `HISTORY_SKILL_LAUNCHER` undefined. "keeps search.mjs at its M13 digest and size" is a guard. "starts the launcher with #!/bin/sh, and it is ASCII with LF" failed with "no bin/puddle-history". "refuses a launcher without its shebang or with CR" failed because `historySkillFiles` resolved. "sees drift in the launcher" failed because the launcher was not read, so the module was equal. "has exactly the name, the description and six rules", "allows exactly the body commands, short Bash, long Bash, PowerShell, search then context" and "pins the six rules" failed on the fifth rule line, which was still `---`. The changed assertion in "holds no substitution Claude Code would expand" failed with 0 where 4 was expected. "keeps the launcher's line ends pinned in .gitattributes" failed because the line was absent. The `.cmd`, `.bat` and `.ps1` part of "pins the six rules" is a guard.
+- `history-skill-install.test.ts`: "installs the launcher with the skill" failed with no `bin/puddle-history`. "updates a copy that has no launcher" failed with two ledger keys where three were expected. "removes the launcher with the copy" and the five Windows cases of "keeps a changed launcher folder as edited" failed at the check that the launcher exists. "accepts bin/ in the ledger and refuses other paths" failed with `ledger_unreadable` for `bin/puddle-history`. "writes no mode change on Windows (Windows only)" and the generated crash-point and recovery tests are guards. The two POSIX-only tests are reported with the Linux gates below.
+- `history-skill-launcher.test.ts` (new, nine tests, in the Windows gate list): every test failed first with "no launcher text in the module".
+- `history-search-shells.test.ts`: the three new short-form tests per Bash-fence shell ("runs the short form with the skill folder put in", "sends single-quoted words unexpanded through the short form", "reports a short form whose variable was not put in as not found") failed with "no short bash search line".
+
+Gates on Windows 11 x64, one file at a time: assets 21 passed, install 89 passed and 3 skipped, launcher 9 passed, shells 7 passed and 5 skipped, history-search-script 178 passed and 2 skipped, history-skill-installer 17 passed, history-skill-routes 12 passed. `node scripts/build-history-skill.mjs --check`, `pnpm typecheck` and `pnpm lint` pass (daemon gate list 574). Skips on Windows: in install, "makes the launcher executable for its owner only (POSIX only: Windows has no exec bit)", "the launcher at 0o600 (POSIX only)" and the existing Linux-only case-name test. In shells, every zsh test (zsh is checked on POSIX only). In history-search-script, its existing two.
+
+Names that differ from the brief: none. The brief's test 23 is two tests here, one without a route file and one with a fake server.
+
+Not verified:
+
+- No real Claude ran the built launcher or the new skill text. Both probes used a throwaway launcher and skill.
+- Nested commands and redirects after the matched words were seen to ask only in probe 2. Compound commands come from the public documentation only.
+- Which leading variable assignments an allow rule matches past, and whether Claude Code keeps an `export` between Bash calls or passes project settings `env` to the Bash tool.
+- The PowerShell tool in manual mode with the long form.
+- A Claude Code that does not replace `${CLAUDE_SKILL_DIR}`, whether Claude Code sets that name in the Bash tool's environment, and whether it ever writes the substituted path with `\`.
+- A config folder path holding a space, `$`, a backtick or `"`, with a real Claude.
+- macOS and Linux with a real Claude, and Claude Code versions other than 2.1.303.
+- Whether Claude Code guards its own config folder, where the launcher lives, against Claude's file tools.
+
+Manual checks to run with the built skill and a real Claude in manual mode:
+
+- The short form `search` in the Bash tool. Expected to run with no question. Record the question if one appears.
+- The short form `context`. The same.
+- The short form followed by `$(echo x)`, and the same with backticks. Expected to ask, as probe 2 saw with a throwaway launcher.
+- The short form with `> out.txt` inside the working folder. Expected to ask, as probe 2 saw.
+- The long PowerShell form. Expected to ask (not observed).
+- The same short form on a config folder path holding a space.
+
 ## Not tested
 
+- F3's launcher ran only through Git Bash, `/bin/sh`, bash and zsh in tests, never with a real Claude, so whether manual mode asks before it is not known.
 - F1's wait and repass ran only against stand-in workers and a synthetic index, never with a real Claude or a running `puddled`. A pass's length on a real host is not measured, so how often the 5 second bound runs out is not known.
 - M18b2's view ran only in the UI preview against synthetic replies, headless in WSL: no daemon and no real memory folder. No real Claude, and H10 was not run, so nothing shows where Claude writes. No remote transport in the browser: the preview counts as local, so the remote gate is proved by the unit test only. No Electron, no real desktop window and no `sessionStorage` quota reached (the quota path is proved by M18b1's unit tests). No screen reader.
 - M17b's line ran only in the UI preview against synthetic replies, headless in WSL. Not verified: a real Claude, a real export, a running `puddled`, Electron, a screen reader, and anything from H7 or H11. Not known: whether Claude writes its transcript file before the first message, which decides how often the known empty line can show at all rather than the unread one.

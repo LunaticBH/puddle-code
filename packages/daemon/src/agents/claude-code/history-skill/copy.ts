@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { Dir } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { HISTORY_SKILL_FILES, HISTORY_SKILL_NAME } from '../skills/puddle-history-assets.js';
+import {
+  HISTORY_SKILL_FILES,
+  HISTORY_SKILL_LAUNCHER,
+  HISTORY_SKILL_NAME,
+} from '../skills/puddle-history-assets.js';
 import {
   entryKind,
   errorCode,
@@ -70,9 +74,12 @@ export async function ensureFolder(
 /**
  * The full check (S14): the folder holds exactly the names `files` records,
  * compared exactly, and nothing else, each a regular file of at most 256 KiB
- * with its recorded digest. A link, a missing or extra entry, a subfolder,
- * an oversized file or another digest means changed. ENOENT means changed.
- * Any other error is thrown.
+ * with its recorded digest. One folder `bin` is allowed when a recorded name
+ * needs it (F3's launcher), and it is checked the same way: a real folder,
+ * not a link, holding exactly its recorded names. On POSIX a recorded
+ * launcher must keep its owner's execute bit. A link, a missing or extra
+ * entry, any other subfolder, an oversized file or another digest means
+ * changed. ENOENT means changed. Any other error is thrown.
  */
 export async function unchanged(
   io: HistorySkillIo,
@@ -81,20 +88,68 @@ export async function unchanged(
 ): Promise<boolean> {
   try {
     if ((await entryKind(io, folder)) !== 'dir') return false;
-    const names = await listNames(io, folder, HISTORY_SKILL_MAX_FILES + 1);
-    const recorded = Object.keys(files);
-    if (names.length !== recorded.length || !recorded.every((name) => names.includes(name)))
-      return false;
-    for (const name of recorded) {
-      const read = await readBounded(io, join(folder, name), HISTORY_SKILL_FILE_MAX_BYTES);
+    const expected = expectedTree(files);
+    if (expected === null) return false;
+    if (!(await holdsExactly(io, folder, expected.top))) return false;
+    for (const [name, children] of expected.folders) {
+      const path = join(folder, name);
+      if ((await entryKind(io, path)) !== 'dir') return false;
+      if (!(await holdsExactly(io, path, children))) return false;
+    }
+    for (const name of Object.keys(files)) {
+      const read = await readBounded(io, inCopy(folder, name), HISTORY_SKILL_FILE_MAX_BYTES);
       if (read.kind !== 'bytes') return false;
       if (createHash('sha256').update(read.bytes).digest('hex') !== files[name]) return false;
+    }
+    if (io.platform !== 'win32' && Object.hasOwn(files, HISTORY_SKILL_LAUNCHER)) {
+      const stats = await io.lstat(inCopy(folder, HISTORY_SKILL_LAUNCHER));
+      if ((stats.mode & 0o100) === 0) return false;
     }
     return true;
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return false;
     throw error;
   }
+}
+
+/** A recorded name's path inside a copy: `bin/x` is the file `x` in the folder `bin`. */
+function inCopy(folder: string, name: string): string {
+  return join(folder, ...name.split('/'));
+}
+
+/**
+ * The names a copy's top level must hold and each recorded folder's names.
+ * Null when a recorded name is both a file and a folder: no copy can match.
+ */
+function expectedTree(files: DigestMap): { top: string[]; folders: Map<string, string[]> } | null {
+  const top = new Set<string>();
+  const flat = new Set<string>();
+  const folders = new Map<string, string[]>();
+  for (const name of Object.keys(files)) {
+    const slash = name.indexOf('/');
+    if (slash < 0) {
+      top.add(name);
+      flat.add(name);
+      continue;
+    }
+    const parent = name.slice(0, slash);
+    top.add(parent);
+    const children = folders.get(parent) ?? [];
+    children.push(name.slice(slash + 1));
+    folders.set(parent, children);
+  }
+  for (const parent of folders.keys()) if (flat.has(parent)) return null;
+  return { top: [...top], folders };
+}
+
+/** Whether a folder lists exactly `names`, compared exactly. */
+async function holdsExactly(
+  io: HistorySkillIo,
+  folder: string,
+  names: readonly string[],
+): Promise<boolean> {
+  const listed = await listNames(io, folder, HISTORY_SKILL_MAX_FILES + 1);
+  return listed.length === names.length && names.every((name) => listed.includes(name));
 }
 
 async function listNames(io: HistorySkillIo, folder: string, limit: number): Promise<string[]> {
@@ -118,13 +173,23 @@ async function listNames(io: HistorySkillIo, folder: string, limit: number): Pro
 /**
  * Writes the shipped copy into a fresh staging folder: an exclusive mkdir
  * (EEXIST fails), then each file created exclusively, written and synced.
+ * The launcher goes into the folder `bin`, made once before it, with mode
+ * 0o700 on POSIX (F3). Every other file is 0o600.
  * On POSIX the folder is synced after the last file, so a power loss can
  * never put a folder with missing files under `skills/`.
  */
 export async function writeStagingCopy(io: HistorySkillIo, folder: string): Promise<void> {
   await io.mkdir(folder, 0o700);
-  for (const file of HISTORY_SKILL_FILES)
-    await writeNewFile(io, join(folder, file.name), Buffer.from(file.text, 'utf8'));
+  let bin: string | null = null;
+  for (const file of HISTORY_SKILL_FILES) {
+    if (file.name.includes('/') && bin === null) {
+      bin = join(folder, 'bin');
+      await io.mkdir(bin, 0o700);
+    }
+    const bytes = Buffer.from(file.text, 'utf8');
+    await writeNewFile(io, inCopy(folder, file.name), bytes, file.executable ? 0o700 : 0o600);
+  }
+  if (bin !== null) await syncFolder(io, bin);
   await syncFolder(io, folder);
 }
 

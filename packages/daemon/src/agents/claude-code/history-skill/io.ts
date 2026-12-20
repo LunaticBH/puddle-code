@@ -137,15 +137,26 @@ async function readOpen(handle: FileHandle, max: number): Promise<BoundedRead> {
   return { kind: 'bytes', bytes: buffer.subarray(0, length) };
 }
 
-/** Creates a private file exclusively and writes all of `bytes`, synced. */
-export async function writeNewFile(io: HistorySkillIo, path: string, bytes: Buffer): Promise<void> {
-  const handle = await io.open(path, 'wx', 0o600);
+/**
+ * Creates a file exclusively with `mode` (private by default) and writes all
+ * of `bytes`, synced. On POSIX a mode with an execute bit is set again after
+ * the write, so no umask can take the bit away (F3's launcher). Windows has
+ * no execute bit and gets no mode change.
+ */
+export async function writeNewFile(
+  io: HistorySkillIo,
+  path: string,
+  bytes: Buffer,
+  mode = 0o600,
+): Promise<void> {
+  const handle = await io.open(path, 'wx', mode);
   try {
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset, offset);
       offset += bytesWritten;
     }
+    if (io.platform !== 'win32' && (mode & 0o111) !== 0) await handle.chmod(mode);
     await handle.sync();
   } catch (error) {
     await handle.close().catch(() => undefined);

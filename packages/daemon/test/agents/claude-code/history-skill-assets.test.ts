@@ -6,13 +6,13 @@
  * value to what M12a and M12b built, because the script imports nothing.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as acorn from 'acorn';
 import { build } from 'esbuild';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AGENT_HISTORY_ERRORS,
   AGENT_HISTORY_LIMITS,
@@ -24,6 +24,7 @@ import {
 import {
   HISTORY_SKILL_DIGEST,
   HISTORY_SKILL_FILES,
+  HISTORY_SKILL_LAUNCHER,
   HISTORY_SKILL_NAME,
 } from '../../../src/agents/claude-code/skills/puddle-history-assets.js';
 import {
@@ -38,18 +39,34 @@ import {
 import {
   HISTORY_SKILL_MODULE,
   HISTORY_SKILL_SOURCE_DIR,
+  historySkillFiles,
   historySkillModule,
 } from '../../../../../scripts/lib/history-skill.mjs';
 
-const SKILL_MD_SHA256 = '5db08e1196e7508fda22e3443cdf858af0cf712b7f2da696fecc1ea49d58a6c8';
-const SKILL_MD_BYTES = 3552;
+const SKILL_MD_SHA256 = '26d7119a6c182b4fb25f05d44eb024962f5983a03a50021b44db358a25bb0786';
+const SKILL_MD_BYTES = 4778;
 const SEARCH_MJS_SHA256 = 'be2bb416a45c33b1d3414da7d2a9420054289d99d0095dfbcb31483d43206e1d';
 const SEARCH_MJS_BYTES = 30690;
+const LAUNCHER_SHA256 = 'e35e361bae9d08a1faef1872aab4fab19fef510014ea6fde7ddfcae10233fbc6';
+const LAUNCHER_BYTES = 1153;
+const LAUNCHER = 'bin/puddle-history';
+const SET_DIGEST = '6c9f5780fceb8d48d0c1a22f53e410a202303559ca5c8925eb707c9c927fc8f5';
+
+/** Lines 5 to 8 of the SKILL.md built at 80f02508: the long-form rules, kept byte for byte (F3). */
+const LONG_FORM_RULES = [
+  `  - 'Bash("$PUDDLE_AGENT_HELPER_NODE" "$CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" search *)'`,
+  `  - 'Bash("$PUDDLE_AGENT_HELPER_NODE" "$CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" context *)'`,
+  `  - 'PowerShell(& $env:PUDDLE_AGENT_HELPER_NODE "$env:CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" search *)'`,
+  `  - 'PowerShell(& $env:PUDDLE_AGENT_HELPER_NODE "$env:CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" context *)'`,
+];
+/** The launcher's line in .gitattributes. */
+const GITATTRIBUTES_LINE =
+  'packages/daemon/src/agents/claude-code/skills/puddle-history/bin/puddle-history text eol=lf';
 
 const root = fileURLToPath(new URL('../../../../../', import.meta.url));
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
-function file(name: 'SKILL.md' | 'search.mjs'): string {
+function file(name: 'SKILL.md' | 'search.mjs' | 'bin/puddle-history'): string {
   const found = HISTORY_SKILL_FILES.find((entry) => entry.name === name);
   if (found === undefined) throw new Error(`no ${name}`);
   return found.text;
@@ -96,14 +113,29 @@ const regexConstant = (name: string) => {
 };
 
 describe('pins', () => {
-  it('holds both files with their pinned digests and sizes', () => {
+  it('keeps search.mjs at its M13 digest and size', () => {
+    // A guard: F3 changes no byte of the script.
+    const mjs = HISTORY_SKILL_FILES.find((entry) => entry.name === 'search.mjs');
+    expect(mjs?.sha256).toBe(SEARCH_MJS_SHA256);
+    expect(mjs?.bytes).toBe(SEARCH_MJS_BYTES);
+  });
+
+  it('holds the three files with their pinned digests, sizes and modes', () => {
     expect(HISTORY_SKILL_NAME).toBe('puddle-history');
-    expect(HISTORY_SKILL_FILES.map((entry) => entry.name)).toEqual(['SKILL.md', 'search.mjs']);
-    const [md, mjs] = HISTORY_SKILL_FILES;
+    expect(HISTORY_SKILL_LAUNCHER).toBe(LAUNCHER);
+    expect(HISTORY_SKILL_FILES.map((entry) => entry.name)).toEqual([
+      'SKILL.md',
+      'search.mjs',
+      LAUNCHER,
+    ]);
+    expect(HISTORY_SKILL_FILES.map((entry) => entry.executable)).toEqual([false, false, true]);
+    const [md, mjs, launcher] = HISTORY_SKILL_FILES;
     expect(md!.sha256).toBe(SKILL_MD_SHA256);
     expect(md!.bytes).toBe(SKILL_MD_BYTES);
     expect(mjs!.sha256).toBe(SEARCH_MJS_SHA256);
     expect(mjs!.bytes).toBe(SEARCH_MJS_BYTES);
+    expect(launcher!.sha256).toBe(LAUNCHER_SHA256);
+    expect(launcher!.bytes).toBe(LAUNCHER_BYTES);
     for (const entry of HISTORY_SKILL_FILES) {
       expect(sha256(entry.text)).toBe(entry.sha256);
       expect(Buffer.byteLength(entry.text)).toBe(entry.bytes);
@@ -111,6 +143,7 @@ describe('pins', () => {
     const digest = createHash('sha256');
     for (const entry of HISTORY_SKILL_FILES) digest.update(`${entry.name}\0${entry.sha256}\n`);
     expect(HISTORY_SKILL_DIGEST).toBe(digest.digest('hex'));
+    expect(HISTORY_SKILL_DIGEST).toBe(SET_DIGEST);
   });
 
   it('is ASCII with LF only and ends with exactly one LF', () => {
@@ -133,6 +166,58 @@ describe('pins', () => {
       const bytes = readFileSync(join(root, HISTORY_SKILL_SOURCE_DIR, entry.name));
       expect(bytes.equals(Buffer.from(entry.text, 'utf8'))).toBe(true);
     }
+  });
+
+  it('starts the launcher with #!/bin/sh, and it is ASCII with LF', () => {
+    const text = file(LAUNCHER);
+    expect(text.startsWith('#!/bin/sh\n')).toBe(true);
+    expect(text.includes('\r')).toBe(false);
+    expect(/^[\n\x20-\x7e]*$/.test(text)).toBe(true);
+    expect(text.endsWith('\n')).toBe(true);
+    expect(text.endsWith('\n\n')).toBe(false);
+  });
+
+  describe('with the sources copied into a temporary root', () => {
+    let temporary: string;
+    const launcherPath = () => join(temporary, HISTORY_SKILL_SOURCE_DIR, LAUNCHER);
+
+    beforeEach(() => {
+      temporary = mkdtempSync(join(tmpdir(), 'puddle-history-skill-sources-'));
+      for (const name of ['SKILL.md', 'search.mjs', LAUNCHER]) {
+        const target = join(temporary, HISTORY_SKILL_SOURCE_DIR, name);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, readFileSync(join(root, HISTORY_SKILL_SOURCE_DIR, name)));
+      }
+    });
+
+    afterEach(() => {
+      rmSync(temporary, { recursive: true, force: true });
+    });
+
+    it('refuses a launcher without its shebang or with CR', async () => {
+      const original = readFileSync(launcherPath(), 'latin1');
+      writeFileSync(launcherPath(), original.replace('#!/bin/sh\n', '#!/bin/bash\n'));
+      await expect(historySkillFiles(temporary)).rejects.toThrow(
+        'bin/puddle-history must start with #!/bin/sh',
+      );
+      writeFileSync(launcherPath(), original.replace('\n', '\r\n'));
+      await expect(historySkillFiles(temporary)).rejects.toThrow(
+        'bin/puddle-history must be ASCII with LF line ends and end with one LF',
+      );
+    });
+
+    it('sees drift in the launcher', async () => {
+      const original = readFileSync(launcherPath(), 'latin1');
+      writeFileSync(launcherPath(), original.replace('exec "$node"', 'exec  "$node"'));
+      const onDisk = readFileSync(join(root, HISTORY_SKILL_MODULE), 'utf8');
+      expect(await historySkillModule(temporary)).not.toBe(onDisk);
+    });
+  });
+
+  it("keeps the launcher's line ends pinned in .gitattributes", () => {
+    const lines = readFileSync(join(root, '.gitattributes'), 'utf8').split('\n');
+    expect(lines).toContain(GITATTRIBUTES_LINE);
+    expect(lines.indexOf(GITATTRIBUTES_LINE)).toBeGreaterThan(lines.indexOf('* text=auto eol=lf'));
   });
 
   it('bundles with esbuild unchanged', async () => {
@@ -178,24 +263,30 @@ describe('SKILL.md', () => {
     const description = JSON.parse(lines[2]!.slice('description: '.length)) as unknown;
     expect(typeof description).toBe('string');
     expect(lines[3]).toBe('allowed-tools:');
-    const rules = lines.slice(4, 8).map((line) => {
+    const rules = lines.slice(4, 10).map((line) => {
       const match = RULE.exec(line);
       expect(match, line).not.toBeNull();
       return match![1]!;
     });
-    expect(lines[8]).toBe('---');
-    return { description: description as string, rules, body: lines.slice(9).join('\n') };
+    expect(lines[10]).toBe('---');
+    return {
+      description: description as string,
+      rules,
+      ruleLines: lines.slice(4, 10),
+      body: lines.slice(11).join('\n'),
+    };
   }
 
-  it('has exactly the name, the description and four rules, within the listing bounds', () => {
+  it('has exactly the name, the description and six rules, within the listing bounds', () => {
     const { description } = frontmatter();
     expect(description.length).toBeLessThanOrEqual(1536);
     expect(skill().includes('\t')).toBe(false);
     expect(skill().split('\n').length).toBeLessThan(500);
   });
 
-  it('allows exactly the body commands, Bash then PowerShell, search then context', () => {
+  it('allows exactly the body commands, short Bash, long Bash, PowerShell, search then context', () => {
     const { rules, body } = frontmatter();
+    const short = '"${CLAUDE_SKILL_DIR}/bin/puddle-history" ';
     const bash =
       '"$PUDDLE_AGENT_HELPER_NODE" "$CLAUDE_CONFIG_DIR/skills/puddle-history/search.mjs" ';
     const pwsh =
@@ -205,13 +296,17 @@ describe('SKILL.md', () => {
         (match) => match[1]!,
       );
     const expected: [string, string, string, string[]][] = [
+      ['Bash(', 'search', short, fenced('bash')],
+      ['Bash(', 'context', short, fenced('bash')],
       ['Bash(', 'search', bash, fenced('bash')],
       ['Bash(', 'context', bash, fenced('bash')],
       ['PowerShell(', 'search', pwsh, fenced('powershell')],
       ['PowerShell(', 'context', pwsh, fenced('powershell')],
     ];
-    expect(fenced('bash')).toHaveLength(2);
+    expect(rules).toHaveLength(6);
+    expect(fenced('bash')).toHaveLength(4);
     expect(fenced('powershell')).toHaveLength(2);
+    expect(fenced('bash').filter((line) => line.startsWith(short))).toHaveLength(2);
     rules.forEach((rule, i) => {
       const [tool, sub, start, lines] = expected[i]!;
       expect(rule.startsWith(tool)).toBe(true);
@@ -224,11 +319,32 @@ describe('SKILL.md', () => {
     });
   });
 
+  it('pins the six rules', () => {
+    const { rules, ruleLines } = frontmatter();
+    expect(rules.slice(0, 2)).toEqual([
+      'Bash("${CLAUDE_SKILL_DIR}/bin/puddle-history" search *)',
+      'Bash("${CLAUDE_SKILL_DIR}/bin/puddle-history" context *)',
+    ]);
+    expect(ruleLines.slice(2)).toEqual(LONG_FORM_RULES);
+    const batch = /\.(cmd|bat|ps1)\b/i;
+    for (const rule of rules) expect(batch.test(rule), rule).toBe(false);
+    for (const line of skill().split('\n')) expect(batch.test(line), line).toBe(false);
+    for (const entry of HISTORY_SKILL_FILES) expect(batch.test(entry.name), entry.name).toBe(false);
+    for (const rule of rules.slice(0, 2)) {
+      expect(rule.split('$').length - 1, rule).toBe(rule.split('${CLAUDE_SKILL_DIR}').length - 1);
+      expect(rule.includes('`'), rule).toBe(false);
+      expect(rule.includes('$('), rule).toBe(false);
+      expect(rule.includes('%'), rule).toBe(false);
+    }
+  });
+
   it('holds no substitution Claude Code would expand and no other frontmatter key', () => {
     const text = skill();
     expect(text.includes('$ARGUMENTS')).toBe(false);
     expect(/\$[0-9]/.test(text)).toBe(false);
-    expect(text.includes('${')).toBe(false);
+    // F3: the only substitution is the skill folder, in the two short-form rules and lines.
+    expect(text.split('${').length - 1).toBe(4);
+    expect(text.split('${CLAUDE_SKILL_DIR}').length - 1).toBe(4);
     expect(/(^|\s)!`/m.test(text)).toBe(false);
     expect(/^```!/m.test(text)).toBe(false);
     const keys = text

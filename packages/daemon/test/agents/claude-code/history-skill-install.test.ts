@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '@puddle/shared';
 import { loginFingerprint } from '../../../src/agents/accounts/login-watch.js';
@@ -26,6 +28,7 @@ import {
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import {
   HISTORY_SKILL_FILES,
+  HISTORY_SKILL_LAUNCHER,
   HISTORY_SKILL_NAME,
 } from '../../../src/agents/claude-code/skills/puddle-history-assets.js';
 import {
@@ -72,9 +75,14 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** Writes a copy. A name `bin/x` goes into the folder `bin`, the launcher with mode 0o700 (F3). */
 function writeCopy(texts: Record<string, string>, folder = copy): void {
   mkdirSync(folder, { recursive: true });
-  for (const [name, text] of Object.entries(texts)) writeFileSync(join(folder, name), text);
+  for (const [name, text] of Object.entries(texts)) {
+    const path = join(folder, ...name.split('/'));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text, { mode: name === HISTORY_SKILL_LAUNCHER ? 0o700 : 0o600 });
+  }
 }
 
 function writeLedger(entry: unknown, extra: Record<string, unknown> = {}): void {
@@ -92,9 +100,16 @@ function ledger(): { version: number; skills: Record<string, unknown> } {
   };
 }
 
+/** Every file of a copy by name, one `bin/` level included as `bin/<name>`. */
 function folderTexts(folder: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const name of readdirSync(folder)) out[name] = readFileSync(join(folder, name), 'utf8');
+  for (const name of readdirSync(folder)) {
+    const path = join(folder, name);
+    if (lstatSync(path).isDirectory())
+      for (const inner of readdirSync(path))
+        out[`${name}/${inner}`] = readFileSync(join(path, inner), 'utf8');
+    else out[name] = readFileSync(path, 'utf8');
+  }
   return out;
 }
 
@@ -134,7 +149,7 @@ describe('the shipped files and the declaration', () => {
     for (const file of HISTORY_SKILL_FILES) {
       expect(file.sha256).toBe(sha256(Buffer.from(file.text, 'utf8')));
       expect(Buffer.byteLength(file.text)).toBeLessThanOrEqual(HISTORY_SKILL_FILE_MAX_BYTES);
-      expect(file.name).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+      expect(file.name).toMatch(/^(?:bin\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
       expect(file.name).not.toContain('..');
     }
   });
@@ -979,4 +994,119 @@ describe('names that differ only in case', () => {
       expect(folderTexts(copy)).toEqual(SHIPPED_TEXTS);
     },
   );
+});
+
+describe('the launcher (F3)', () => {
+  const windows = process.platform === 'win32';
+  const launcher = () => join(copy, 'bin', 'puddle-history');
+  const chmods = (calls: IoCall[]) => calls.filter((call) => call.op === 'chmod');
+
+  it('installs the launcher with the skill', async () => {
+    const { outcome } = await run(true);
+    expect(outcome.state).toBe('installed');
+    expect(folderTexts(copy)).toEqual(SHIPPED_TEXTS);
+    expect(Object.keys(folderTexts(copy))).toContain('bin/puddle-history');
+    const entry = ledger().skills[HISTORY_SKILL_NAME] as { files: Record<string, string> };
+    expect(Object.keys(entry.files)).toHaveLength(3);
+  });
+
+  it.skipIf(windows)(
+    'makes the launcher executable for its owner only (POSIX only: Windows has no exec bit)',
+    async () => {
+      const { calls } = await run(true);
+      expect(lstatSync(launcher()).mode & 0o777).toBe(0o700);
+      expect(lstatSync(join(copy, 'bin')).mode & 0o777).toBe(0o700);
+      expect(lstatSync(join(copy, 'SKILL.md')).mode & 0o777).toBe(0o600);
+      const made = chmods(calls);
+      expect(made).toHaveLength(1);
+      expect(made[0]!.path.startsWith(staging)).toBe(true);
+      expect(made[0]!.path.endsWith(join('bin', 'puddle-history'))).toBe(true);
+      expect(made[0]!.value).toBe(0o700);
+    },
+  );
+
+  it.skipIf(!windows)('writes no mode change on Windows (Windows only)', async () => {
+    const { outcome, calls } = await run(true);
+    expect(outcome.state).toBe('installed');
+    expect(chmods(calls)).toEqual([]);
+  });
+
+  it('updates a copy that has no launcher', async () => {
+    writeCopy(OLD_TEXTS);
+    writeLedger({ files: OLD });
+    const { outcome } = await run(true);
+    expect(outcome.state).toBe('installed');
+    expect(folderTexts(copy)).toEqual(SHIPPED_TEXTS);
+    const entry = ledger().skills[HISTORY_SKILL_NAME] as Record<string, unknown>;
+    expect(Object.keys(entry.files as Record<string, string>)).toHaveLength(3);
+    expect(entry.pending).toBeUndefined();
+    expect(entry).toEqual({ files: SHIPPED });
+  });
+
+  it('removes the launcher with the copy', async () => {
+    await run(true);
+    expect(existsSync(launcher())).toBe(true);
+    const { outcome } = await run(false);
+    expect(outcome.state).toBe('off');
+    expect(existsSync(copy)).toBe(false);
+    expect(ledger()).toEqual({ version: 1, skills: {} });
+  });
+
+  describe('keeps a changed launcher folder as edited', () => {
+    const edits: Array<[string, boolean, () => void]> = [
+      [
+        'an edited launcher byte',
+        true,
+        () => writeFileSync(launcher(), `${readFileSync(launcher(), 'utf8')}# mine\n`),
+      ],
+      ['an extra file in bin', true, () => writeFileSync(join(copy, 'bin', 'extra'), 'mine')],
+      [
+        'bin as a file',
+        true,
+        () => {
+          rmSync(join(copy, 'bin'), { recursive: true });
+          writeFileSync(join(copy, 'bin'), 'a file');
+        },
+      ],
+      [
+        'bin as a link or junction',
+        true,
+        () => {
+          const target = join(root, 'bin-target');
+          mkdirSync(target);
+          writeFileSync(join(target, 'puddle-history'), readFileSync(launcher()), { mode: 0o700 });
+          rmSync(join(copy, 'bin'), { recursive: true });
+          linkDirectory(target, join(copy, 'bin'));
+        },
+      ],
+      ['the launcher missing', true, () => rmSync(launcher())],
+      ['the launcher at 0o600 (POSIX only)', !windows, () => chmodSync(launcher(), 0o600)],
+    ];
+    for (const [name, runs, edit] of edits) {
+      it.skipIf(!runs)(name, async () => {
+        await run(true);
+        expect(existsSync(launcher())).toBe(true);
+        edit();
+        const before = treeSnapshot(root);
+        const inspected = await run(true, {}, true);
+        expect(inspected.outcome.state).toBe('edited');
+        expect(mutatingCalls(inspected.calls)).toEqual([]);
+        await untouched(false, 'edited');
+        expect(treeSnapshot(root)).toEqual(before);
+        expect(ledger().skills[HISTORY_SKILL_NAME]).toEqual({ files: SHIPPED });
+      });
+    }
+  });
+
+  it('accepts bin/ in the ledger and refuses other paths', async () => {
+    const digest = sha256('x');
+    writeLedger({ files: { 'SKILL.md': digest, 'bin/puddle-history': digest } });
+    expect((await run(false, {}, true)).outcome.state).toBe('off');
+    for (const name of ['bin/../x', 'other/x', 'bin/a/b', '/x', 'bin\\x']) {
+      writeLedger({ files: { 'SKILL.md': digest, [name]: digest } });
+      const { outcome, calls } = await run(false, {}, true);
+      expect(outcome.state, name).toBe('ledger_unreadable');
+      expect(mutatingCalls(calls), name).toEqual([]);
+    }
+  });
 });

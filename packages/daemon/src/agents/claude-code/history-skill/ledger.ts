@@ -18,9 +18,10 @@ export const HISTORY_SKILL_RENAME_TRIES = 3;
 export const HISTORY_SKILL_RENAME_PAUSE_MS = 50;
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
+/** A recorded file name: flat, or the launcher's one `bin/` level (F3). Never `..`. */
 const fileName = z
   .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+  .regex(/^(?:bin\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
   .refine((name) => !name.includes('..'));
 const digestMap = z.record(fileName, digest).refine((files) => {
   const count = Object.keys(files).length;

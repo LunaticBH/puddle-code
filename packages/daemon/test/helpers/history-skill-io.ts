@@ -19,7 +19,7 @@ import {
 export interface IoCall {
   readonly op: string;
   readonly path: string;
-  /** Bytes a handle read returned, or the pause in ms. */
+  /** Bytes a handle read returned, the pause in ms, or the mode a chmod set. */
   readonly value?: number;
   readonly mutating: boolean;
 }
@@ -61,8 +61,10 @@ export function recordingIo(options: RecordingIoOptions = {}): RecordingIo {
     path: string,
     mutating: boolean,
     run: () => Promise<T>,
+    value?: number,
   ): Promise<T> {
-    const call: IoCall = { op, path, mutating };
+    const call: IoCall =
+      value === undefined ? { op, path, mutating } : { op, path, value, mutating };
     calls.push(call);
     if (dead) throw failure('ECRASHED', path);
     if (mutating) {
@@ -90,6 +92,8 @@ export function recordingIo(options: RecordingIoOptions = {}): RecordingIo {
       write: (buffer: Buffer, offset: number, length: number, position: number) =>
         step('write', path, true, () => handle.write(buffer, offset, length, position)),
       sync: () => step('sync', path, true, () => handle.sync()),
+      // The mode is the call's value, so a test can read what was set (F3).
+      chmod: (mode: number) => step('chmod', path, true, () => handle.chmod(mode), mode),
       close: async () => {
         try {
           await step('close', path, false, async () => undefined);

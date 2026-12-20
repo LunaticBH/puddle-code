@@ -1,0 +1,31 @@
+#!/bin/sh
+# Puddle's past-chat search launcher (SPEC section 5, "Past-chat search skill").
+# It runs search.mjs from the skill folder above this one on the Node that
+# Puddle chose for this session, with every argument unchanged. It never
+# tries another Node or another script.
+node=${PUDDLE_AGENT_HELPER_NODE-}
+if [ -z "$node" ]; then
+  echo 'puddle-history: past-chat search is not set up in this session. It works only in Claude sessions that Puddle starts.' >&2
+  exit 1
+fi
+case $node in
+  /* | [A-Za-z]:[\\/]*) absolute=yes ;;
+  *) absolute=no ;;
+esac
+if [ "$absolute" = no ] || [ ! -f "$node" ] || [ ! -x "$node" ]; then
+  echo 'puddle-history: PUDDLE_AGENT_HELPER_NODE does not name a Node program by its full path, so past-chat search cannot run.' >&2
+  exit 1
+fi
+case $0 in
+  */*) bin=${0%/*} ;;
+  *)
+    echo 'puddle-history: it cannot find its own folder from how it was started, so past-chat search cannot run.' >&2
+    exit 1
+    ;;
+esac
+script=$bin/../search.mjs
+if [ ! -f "$script" ]; then
+  echo 'puddle-history: search.mjs is missing from this skill folder, so past-chat search cannot run.' >&2
+  exit 1
+fi
+exec "$node" "$script" "$@"

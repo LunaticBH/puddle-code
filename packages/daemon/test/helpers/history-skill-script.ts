@@ -16,18 +16,30 @@ import {
 } from 'node:http';
 import { createServer as createNetServer, type Server as NetServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { HISTORY_SKILL_FILES } from '../../src/agents/claude-code/skills/puddle-history-assets.js';
 import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
 
-/** A config folder whose path holds a space and an apostrophe, as an account folder may. */
-export function installHistorySkillCopy(root: string): { configDir: string; script: string } {
+/**
+ * A config folder whose path holds a space and an apostrophe, as an account
+ * folder may. A name `bin/x` goes into the folder `bin`, and an executable
+ * file gets mode 0o700 (F3).
+ */
+export function installHistorySkillCopy(root: string): {
+  configDir: string;
+  skillDir: string;
+  script: string;
+} {
   const configDir = join(root, "config dir with 'quote'");
   const skill = join(configDir, 'skills', 'puddle-history');
   mkdirSync(skill, { recursive: true });
-  for (const file of HISTORY_SKILL_FILES) writeFileSync(join(skill, file.name), file.text, 'utf8');
-  return { configDir, script: join(skill, 'search.mjs') };
+  for (const file of HISTORY_SKILL_FILES) {
+    const path = join(skill, ...file.name.split('/'));
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, file.text, { encoding: 'utf8', mode: file.executable ? 0o700 : 0o600 });
+  }
+  return { configDir, skillDir: skill, script: join(skill, 'search.mjs') };
 }
 
 /** A temporary home with one runtime folder, as the runtime owner makes it. */

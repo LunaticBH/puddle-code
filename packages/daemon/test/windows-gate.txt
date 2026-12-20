@@ -30,6 +30,7 @@ packages/daemon/test/agents/claude-code/history-search-script.test.ts
 packages/daemon/test/agents/claude-code/history-search-shells.test.ts
 packages/daemon/test/agents/claude-code/history-skill-assets.test.ts
 packages/daemon/test/agents/claude-code/history-skill-install.test.ts
+packages/daemon/test/agents/claude-code/history-skill-launcher.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/memory.test.ts

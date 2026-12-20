@@ -61,17 +61,28 @@ function shells(): Shell[] {
   ];
 }
 
-/** The search command line inside SKILL.md's fence of that kind. */
-function searchLine(fence: 'bash' | 'powershell'): string {
+const SHORT_START = '"${CLAUDE_SKILL_DIR}/bin/puddle-history" ';
+const LONG_START = '"$PUDDLE_AGENT_HELPER_NODE" ';
+
+/**
+ * The search command line inside SKILL.md's fence of that kind: the short
+ * form (Bash only, F3) or the long form. PowerShell has the long form only.
+ */
+function searchLine(fence: 'bash' | 'powershell', form: 'short' | 'long' = 'long'): string {
   const skill = HISTORY_SKILL_FILES.find((file) => file.name === 'SKILL.md');
   if (!skill) throw new Error('SKILL.md is missing');
   const lines = skill.text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     if (lines[i] !== `\`\`\`${fence}`) continue;
     const line = lines[i + 1] ?? '';
-    if (line.includes(' search ')) return line;
+    if (!line.includes(' search ')) continue;
+    if (fence === 'powershell') {
+      if (form === 'long') return line;
+      continue;
+    }
+    if (line.startsWith(form === 'short' ? SHORT_START : LONG_START)) return line;
   }
-  throw new Error(`no ${fence} search line`);
+  throw new Error(`no ${form} ${fence} search line`);
 }
 
 interface ShellRun {
@@ -108,12 +119,13 @@ function runShell(
 
 let copyRoot: string;
 let configDir: string;
+let skillDir: string;
 const created: string[] = [];
 const servers: FakeHistoryServer[] = [];
 
 beforeAll(() => {
   copyRoot = mkdtempSync(join(tmpdir(), 'puddle-history-shells-'));
-  configDir = installHistorySkillCopy(copyRoot).configDir;
+  ({ configDir, skillDir } = installHistorySkillCopy(copyRoot));
 });
 
 afterAll(() => {
@@ -203,3 +215,95 @@ describe.each(shells())('the $name search line', (shell) => {
     },
   );
 });
+
+/**
+ * The short form (F3) as Claude Code runs it after putting the skill folder
+ * in place of `${CLAUDE_SKILL_DIR}`, with forward slashes, as probe 2 saw.
+ * The copy's folder name holds a space and an apostrophe.
+ */
+describe.each(shells().filter((shell) => shell.fence === 'bash'))(
+  'the $name short search line',
+  (shell) => {
+    const command = shell.command;
+    const skip = 'skip' in command ? command.skip : null;
+    const withFolder = () =>
+      searchLine('bash', 'short').replace('${CLAUDE_SKILL_DIR}', skillDir.replaceAll('\\', '/'));
+
+    it.skipIf(skip !== null)(
+      `runs the short form with the skill folder put in${skip ? ` (${skip})` : ''}`,
+      async () => {
+        if ('skip' in command) return;
+        const { home, helperDir } = historyRuntimeHome();
+        created.push(home);
+        const line = withFolder().replace("'<words>'", "'two words'");
+        expect(line).toContain("'two words'");
+        expect(line.includes('${')).toBe(false);
+        const result = await runShell(command.file, command.args, line, shellEnv(helperDir));
+        expect(result.stderr).toBe('');
+        expect(result.code).toBe(0);
+        expect(result.stdout).toBe(`${U2}\n`);
+      },
+    );
+
+    it.skipIf(skip !== null)(
+      `sends single-quoted words unexpanded through the short form${skip ? ` (${skip})` : ''}`,
+      async () => {
+        if ('skip' in command) return;
+        const { home, id, helperDir } = historyRuntimeHome();
+        created.push(home);
+        const token = `ph_${randomBytes(32).toString('hex')}`;
+        const reply = `phr_${randomBytes(32).toString('hex')}`;
+        const server = await fakeHistoryServer(
+          (_req, _res, context) => {
+            context.send({
+              status: 200,
+              body: {
+                v: 1,
+                conversations: [],
+                coverage: { known: 1, searched: 1, building: false },
+                incomplete: false,
+                trimmed: false,
+              },
+            });
+          },
+          { reply: () => reply },
+        );
+        servers.push(server);
+        const written = await writeHistoryRoute(
+          home,
+          id,
+          { version: 1, url: historyRouteUrl(server.port), token, reply },
+          { current: () => true },
+        );
+        expect(written).toBe('written');
+        const line = withFolder().replace("'<words>'", `'${INJECTION}'`);
+        expect(line).toContain(`'${INJECTION}'`);
+        const result = await runShell(command.file, command.args, line, shellEnv(helperDir));
+        expect(result.stderr).toBe('');
+        expect(result.code).toBe(0);
+        expect(result.stdout).toBe(`${NO_MATCH}\n`);
+        expect(server.requests).toHaveLength(2);
+        const sent = new URL(server.requests[1]!.url, 'http://127.0.0.1');
+        expect(sent.pathname).toBe('/agent-history/search');
+        expect(sent.searchParams.get('q')).toBe(INJECTION);
+      },
+    );
+
+    it.skipIf(skip !== null)(
+      `reports a short form whose variable was not put in as not found${skip ? ` (${skip})` : ''}`,
+      async () => {
+        if ('skip' in command) return;
+        const { home, helperDir } = historyRuntimeHome();
+        created.push(home);
+        const line = searchLine('bash', 'short').replace("'<words>'", "'two words'");
+        expect(line.startsWith('"${CLAUDE_SKILL_DIR}/bin/puddle-history" ')).toBe(true);
+        const env = shellEnv(helperDir);
+        delete env.CLAUDE_SKILL_DIR;
+        // The shell's own message depends on the locale, so only its effect is checked.
+        const result = await runShell(command.file, command.args, line, env);
+        expect(result.stdout).toBe('');
+        expect(result.code).toBe(127);
+      },
+    );
+  },
+);
