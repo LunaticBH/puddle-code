@@ -3973,9 +3973,10 @@ follows from it is in the roadmap's "2026-12-20, A17 result" note after A22.
 | `recovery`   | 4     | 2            | 1            | 1             | 1            | 2            | 1             | 15 s     |
 | `operations` | 21    | 17           | 4            | 0             | 53           | 52           | 0             | 666 s    |
 | `workers`    | 3     | 3            | 0            | 0             | 11           | 7            | 0             | 34 s     |
-| Total        | 31    | 25           | 5            | 1             | 82           | 76           | 1             | 858 s    |
+| Total        | 31    | 25           | 5            | 1             | 82           | 76           | 1             | 859 s    |
 
-Durations are Vitest's own. The files that passed: `recovery/automatic`, `operations/agent-turns`,
+Durations are Vitest's own, rounded per folder. The total is their unrounded sum, 859.32 s.
+The files that passed: `recovery/automatic`, `operations/agent-turns`,
 `operations/mailbox`, `operations/spawns/cleanup` and `operations/spawns/store`. Each passed in
 its folder run. They were not rerun.
 
@@ -4017,8 +4018,9 @@ Paths below are from the package roots. Line numbers are as read at `33db7ef4`.
    from the archive smoke check `Huddle archive worker smoke failed:
    {"type":"finished","outputs":{"completed":42}}` after 10,044 ms. The smoke check shows the
    worker sent its `finished` frame and was then killed at its 10 s limit, so the frame arrived
-   and the exit did not. The worker's tests that expect a `failed` frame (`unawaited emissions`,
-   `unawaited operations`) also end at the deadline. The worker ends through `finish` in
+   and the child's `close` did not. The worker's tests that expect a `failed` frame (`unawaited
+   emissions`, `unawaited operations`) also end at the deadline. There the parent did not receive
+   the `failed` frame either, as the review below explains. The worker ends through `finish` in
    `runtime/huddle/workers/runner.ts:155-167`, which writes the frame and exits only in the
    callback of `socket.end()` on its fd 3 pipe (`:164`). The parent settles only after it sees
    the exit (`process.ts:130`, `:266-278`). Why the exit does not come on Windows is not
@@ -4030,8 +4032,8 @@ Paths below are from the package roots. Line numbers are as read at `33db7ef4`.
    reads `RUNTIME_CAPABILITIES.json` through `readReleaseText` in
    `daemon/src/host/releases/files.ts:5`, which opens with `O_NOFOLLOW | O_NONBLOCK`. On this
    Node both `fs.constants.O_NOFOLLOW` and `O_NONBLOCK` print `undefined`, so the open follows
-   the link. `readReleaseText` has 11 callers besides its definition, so ordinary runtime release
-   reads share the gap. Kind (b), but in host release reading, outside A18 to A21.
+   the link. `readReleaseText` has 6 call sites in 5 files besides its definition, so ordinary
+   runtime release reads share the gap. Kind (b), but in host release reading, outside A18 to A21.
 5. **Tests that build POSIX paths.** 3 files, 3 tests. `recovery/containment` injects `linux`
    and then parses a Windows home path: `ZodError ... "Absolute host path required"` at
    `containment.test.ts:48`, path `identity.canonical_worktree_path`. `operations/spawns/mailbox`
@@ -4085,3 +4087,40 @@ are kept outside the repository.
 
 After the last run: 0 processes named `puddled` or `puddler`, 0 `node.exe` processes whose command
 line names this worktree or a `Temp\puddle-` folder, and 0 listeners on ports 7434 and 7453.
+
+#### Review of A17 (2026-12-20)
+
+An independent review checked every count above against the run logs, and each class against
+the code it names. What it found:
+
+- Counts. Every folder's file and test counts match the Vitest summary lines, and the 31 files
+  are all placed in a class, among the passes or as the skip. The total duration read 858 s,
+  which was the sum of the rounded folder durations. The unrounded sum is 859.32 s. Fixed above.
+- Class 4. `readReleaseText` was said to have 11 callers. A grep finds 11 lines, but 5 of them
+  are imports. It has 6 call sites in 5 files. Fixed above and in the roadmap note.
+- Class 3, earlier evidence. "S4-6 Windowless launcher and a development Windows host archive"
+  in this document already records, as measured there, that the worker's final `socket.end`
+  callback on the fd 3 pipe never runs. A17 did not measure it again.
+- Class 3, scope. The class is wider than a missing exit. When the parent receives a `failed`
+  frame it stops the worker and rejects with that frame's message (`process.ts:138-166`,
+  `:185`). A `deadline exceeded` error therefore means the parent saw neither a `failed` frame
+  nor an exit. So in the two `unawaited` tests the `failed` frame itself did not arrive. Both of
+  those workers had first sent an owner request. A review run of `workers/imports.test.ts` alone
+  had 2 failed and 6 passed, the same 2 tests as before. Five of the 6 passing tests end with an
+  error the worker raises itself (`outside the captured component`, `different contract`)
+  before any owner traffic, and each passed in 955 to 1043 ms. So a `failed` frame sent with no
+  earlier owner request reached the parent in time. The runs do not show whether the success
+  path and the request path share one cause in the fd 3 pipe. A20a's probe has to cover both.
+- Class 6, sizing. By the code, `huddleSpawnServiceFixture` starts no huddle owner.
+  `huddleTurnScope` (`test/helpers/huddle/agent-turns.ts`) records a running huddle binding with
+  no process, and the fixture launches only ordinary agent runtimes. Neither the client refusal
+  of class 1 nor `refuseWindowsHuddle` of class 2 is on that path. So the three class 6 files
+  wait on A24, not on A19. `operations/spawns/worker-roundtrip` also runs a real node worker, so
+  it may need A20a too. None of this was run.
+- The acceptance record's "Not tested" section still said nothing had been tested. It now names
+  A17's runs.
+
+Checked and found as stated: the machine version and Node version, the skips (a grep of the five
+folders for `skipIf`, `runIf`, `skip(` and platform checks finds only `recovery/darwin`), the
+errors and line numbers of classes 1, 2, 4 and 5, the per-file failure counts and the rerun
+results in the rerun status file. The one review run is the only test run of this review.
