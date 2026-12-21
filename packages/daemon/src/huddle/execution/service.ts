@@ -74,6 +74,11 @@ import { huddleExecutionBindings } from './bindings.js';
 import { huddleHostIdentity } from './host.js';
 import { requireHuddleSource } from './source.js';
 import { huddleResourceBindings, type HuddleResourceStores } from './resources.js';
+import {
+  carryHuddleFolderTrust,
+  checkHuddleFolderTrust,
+  type HuddleFolderTrustDeps,
+} from './folder-trust.js';
 
 type Authority = () => boolean;
 interface Dependencies extends HuddleResourceStores {
@@ -96,6 +101,8 @@ interface Dependencies extends HuddleResourceStores {
     Partial<Pick<RuntimeLauncher, 'recoverHuddle'>>;
   offlineReadouts?: HuddleOfflineReadouts;
   storage?: Pick<StorageMonitor, 'assertAdmission'>;
+  /** Folder trust for spawned agents (A5). Needed once a spawn's agent asks about folders. */
+  folderTrust?: HuddleFolderTrustDeps;
   agentBinding?: (
     profile: string,
     project: string,
@@ -358,6 +365,14 @@ export class HuddleExecutionService {
         };
         await this.deps.storage?.assertAdmission([this.deps.home, location.worktree]);
         recheck();
+        // Folder trust refuses here, before anything is written. Start and
+        // Apply carry it later, after their own refusals (A5).
+        checkHuddleFolderTrust(
+          this.deps.folderTrust,
+          this.deps,
+          snapshot,
+          prepared.activation.bindings,
+        );
         return use(prepared, () => {
           try {
             recheck();
@@ -427,6 +442,7 @@ export class HuddleExecutionService {
             'huddle_owned',
             'Inspect and re-arm the existing owner before starting another',
           );
+        carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation.bindings);
         await launcher.launchHuddle(id, {
           snapshot,
           hostId: huddleHostIdentity(this.deps.home),
@@ -474,6 +490,7 @@ export class HuddleExecutionService {
           );
         }
         scope.check();
+        carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation.bindings);
         new HuddleRevisionStore(
           this.deps.home,
           input.target.runtimeId,

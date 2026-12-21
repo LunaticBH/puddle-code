@@ -476,7 +476,9 @@
 // /api/projects/:id/memory/:place/:name` (M18a, 2026-12-19).
 // 28.88: local/SSH artifact chats, `POST /api/projects/:id/artifacts/chats`, and the 409
 // `folder_trust_required` refusal (artifacts and schedules A3, 2026-12-20).
-export const PROTOCOL_VERSION = { major: 28, minor: 88 } as const;
+// 28.89: the 409 `huddle_folder_trust_required` refusal of huddle Start and Apply, with
+// `details` {reason, account_id} (artifacts and schedules A5, 2026-12-20).
+export const PROTOCOL_VERSION = { major: 28, minor: 89 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

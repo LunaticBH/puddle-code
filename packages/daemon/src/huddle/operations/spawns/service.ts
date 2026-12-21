@@ -15,6 +15,10 @@ import type { RuntimeConnections } from '../../../runtime/transport/connections.
 import { runtimeBindingIdentity } from '../../../runtime/transport/connections.js';
 import type { RuntimeControls } from '../../../runtime/controller/controls.js';
 import { ApiError } from '../../../http/errors.js';
+import type { AgentAdapter } from '../../../agents/adapter.js';
+import type { AccountStore } from '../../../db/stores/accounts.js';
+import type { PuddlePaths } from '../../../paths.js';
+import { ownFolderTrust } from '../../../sessions/migration/folder-trust.js';
 import { HuddleSpawnStore, type HuddleSpawnAuthority } from './store.js';
 
 interface Pending {
@@ -34,6 +38,8 @@ export class HuddleAgentSpawns {
       turns: Pick<RuntimeProgrammeTurns, 'inspect'>;
       connections: Pick<RuntimeConnections, 'get'>;
       controls: Pick<RuntimeControls, 'stop'>;
+      accounts: Pick<AccountStore, 'get'>;
+      paths: Pick<PuddlePaths, 'profilesDir'>;
     },
     private readonly readyTimeoutMs = 120_000,
   ) {
@@ -62,8 +68,10 @@ export class HuddleAgentSpawns {
         'Huddle spawn was already admitted; observe it without creating another agent',
       );
     bound.caller.check();
-    if (!this.deps.adapters.get(bound.request.agent).scriptedTurns)
+    const adapter = this.deps.adapters.get(bound.request.agent);
+    if (!adapter.scriptedTurns)
       throw new Error('Selected provider does not support exact huddle turns');
+    this.assertFolderTrusted(adapter, bound.request);
     this.pending.set(key, { intent: bound.caller.identity, abort });
     try {
       const value = bound.request;
@@ -194,6 +202,23 @@ export class HuddleAgentSpawns {
     if (this.exact(identity).state !== 'exited')
       throw new Error('Spawned runtime clean shutdown is not confirmed');
     return { state: 'stopped' as const };
+  }
+
+  /**
+   * Folder trust at spawn time (artifacts and schedules A5, roadmap 3.9): only
+   * the spawn account's own recorded answer is read, within the capped read,
+   * and nothing is carried, so no agent file is written while nobody is
+   * present. Start and Apply carry trust when the owner is there. Anything but
+   * an accepted answer fails the run before any session or mapping exists,
+   * where a trust question would otherwise hold readiness until its deadline.
+   */
+  private assertFolderTrusted(adapter: AgentAdapter, request: HuddleSpawnRequest) {
+    if (!adapter.folderTrust) return;
+    const account = this.deps.accounts.get(request.accountId);
+    if (ownFolderTrust(this.deps, adapter, account, request.worktree).state !== 'trusted')
+      throw new Error(
+        `Folder trust for ${account.label} is missing. Open the schedule and press Resume to record it.`,
+      );
   }
 
   private exact(identity: RuntimeIdentity) {

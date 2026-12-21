@@ -76,13 +76,25 @@ export type LaunchFolderTrust =
   | { state: 'no_source' }
   | { state: 'busy' };
 
-/** Decides and, when it can, carries. Synchronous, so its checks and its write share one tick. */
-export function carryForLaunch(
+/**
+ * What `carryForLaunch` would meet, without the write (A5): `carries` names
+ * the source it would carry from. A caller with refusals still to run reads
+ * this first, so a refusal comes before anything is written, and then calls
+ * `carryForLaunch`, which decides again in the tick of its write.
+ */
+export type LaunchFolderTrustOutlook =
+  | { state: 'trusted' }
+  | { state: 'carries'; source: Account }
+  | { state: 'no_source' }
+  | { state: 'busy' };
+
+/** Reads only. */
+export function launchFolderTrust(
   deps: FolderTrustSourceDeps,
   adapter: AgentAdapter,
   target: Account,
   folder: string,
-): LaunchFolderTrust {
+): LaunchFolderTrustOutlook {
   const hooks = adapter.folderTrust;
   if (!hooks) return { state: 'trusted' };
   try {
@@ -96,6 +108,19 @@ export function carryForLaunch(
   const source = folderTrustSource(deps, adapter, target, folder);
   if (!source) return { state: 'no_source' };
   if (accountMayBeBusy(deps, target)) return { state: 'busy' };
+  return { state: 'carries', source };
+}
+
+/** Decides and, when it can, carries. Synchronous, so its checks and its write share one tick. */
+export function carryForLaunch(
+  deps: FolderTrustSourceDeps,
+  adapter: AgentAdapter,
+  target: Account,
+  folder: string,
+): LaunchFolderTrust {
+  const outlook = launchFolderTrust(deps, adapter, target, folder);
+  if (outlook.state !== 'carries') return outlook;
+  const { source } = outlook;
   const carried = carryFolderTrust(deps, adapter, source, target, folder);
   if (carried === 'carried') return { state: 'carried', source };
   if (carried === 'trusted') return { state: 'trusted' };

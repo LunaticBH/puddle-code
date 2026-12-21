@@ -83,6 +83,25 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.89** (artifacts and schedules A5) adds folder trust before huddle spawns.
+Additive: one new refusal of the existing local/SSH huddle Start and Apply routes,
+`POST /api/huddle/:profile/sessions/:sid/start` and `.../apply`. Older clients already read
+any 409 through `errorResponseSchema` and show its message. The schema of its `details` is
+`huddleFolderTrustRefusalSchema` in `api/huddle/folder-trust.ts`, with feature constant
+`HUDDLE_FOLDER_TRUST_FEATURE` (28.89). No reply, request or WS shape changes, and no runtime
+capability or migration is added.
+
+| Status | Code                           | When                                                                                                          |
+| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| 409    | `huddle_folder_trust_required` | `details`: `reason` `no_source` (no account accepted the folder) or `busy` (account in use), and `account_id` |
+
+A node that binds an account and a worktree is checked for each pair whose agent has folder
+trust hooks. When the account has not accepted the folder, Start and Apply carry the answer
+of the most recently active logged-in account of the same agent that accepted it, as artifact
+chats do (28.88), or refuse. The check reads only and comes before anything is written, and
+the carry comes after every other refusal. A spawn reads only the account's own answer and
+fails the run when it is missing. That failure is a worker error, not a wire shape.
+
 Application **28.88** (artifacts and schedules A3) adds artifact chats. Purely additive: a
 new route that no older client calls, and an older daemon answers it 404. Local/SSH only:
 the profile access middleware refuses the path for a remote lease and the connector has no

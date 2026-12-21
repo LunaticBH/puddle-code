@@ -112,7 +112,17 @@ export function huddleSpawnServiceFixture(
     runtimeProgrammeTurns: turns,
   });
   const store = new HuddleSpawnStore(f.db);
-  const deps = { store, service, adapters, runtimes: f.runtimes, turns, connections, controls };
+  const deps = {
+    store,
+    service,
+    adapters,
+    runtimes: f.runtimes,
+    turns,
+    connections,
+    controls,
+    accounts,
+    paths: f.paths,
+  };
   const spawns = new HuddleAgentSpawns(deps, timeout);
   const request = {
     projectId: f.project.id,

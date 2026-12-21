@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route and the A4 row actions.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions and A5's folder trust before huddle spawns.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -13,7 +13,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A2 Artifacts navigator mode | done (2026-12-20), see "A2 Artifacts navigator mode (2026-12-20)" | A1 |
 | A3 Artifact chat route | done (2026-12-20), see "A3 Artifact chat route (2026-12-20)" | A0 |
 | A4 Row action popover and publication history | done (2026-12-20), see "A4 Row action popover and publication history (2026-12-20)" | A2, A3 |
-| A5 Folder trust before huddle spawns | Not built | A3 |
+| A5 Folder trust before huddle spawns | done (2026-12-20), see "A5 Folder trust before huddle spawns (2026-12-20)" | A3 |
 | A6 Skip permissions on huddle spawns | Not built | A0 |
 | A7 Unattended launch environment | Not built | A0 |
 | A8 `stop-completed` cleanup | Not built | A0 |
@@ -65,7 +65,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 | F2 | Links use `https://claude.ai/code/artifact/<uuid>` on both accounts | Open |
 | F3 | Account B cannot update A's artifact, and republishing from the local file gives a new link | Open |
 | F4 | What the interactive ask observes when a turn ends at a usage limit, and so whether the execution succeeds or fails | Open |
-| F5 | The trust dialogue appears for an untrusted account and not after a carry | Open |
+| F5 | The trust dialogue appears for an untrusted account and not after a carry | Open (A5 built on it, not checked) |
 | F6 | A Write to `artifacts/` prompts in default mode, and skip removes the prompt | Open |
 | F7 | The interactive ask works on Windows through the node hook dispatcher | Open |
 | F8 | Resume after a Puddle stop restores the chat on the same account and on the other one | Open |
@@ -84,6 +84,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A3: `packages/daemon/test/sessions/artifacts/chat.test.ts`, 34 tests (one POSIX only), `packages/daemon/test/agents/claude-code/artifacts.test.ts`, 8 tests, the style digest in `packages/daemon/test/agents/claude-code/chat-project.test.ts`, 5 schema tests in `packages/shared/test/artifacts.test.ts` and the connector guard `packages/connector/test/artifact-chat-policy.test.ts`, 2 tests. See "A3 Artifact chat route (2026-12-20)" and "A3 review fixes (2026-12-20)".
 
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
+- A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 14 tests, and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -287,6 +288,28 @@ Run on 2026-12-20 at `aeea57ac`:
 - Browser, in WSL: `artifacts.mjs` all 18 cases passed. `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed. perf-popups medians (mount/settle ms): Settings 50/104, New agent 25/103, Layouts 12/100, host menu 18/94.
 
 Not tested for the fixes: as for A4, no real Claude and no daemon, and the popover is not mounted in a unit test. The toast was checked by its text only. A popover closed by an outside click mid-send was not driven, only Escape and leaving the mode. The 390-wide pass uses the preview's narrow layout, not a phone.
+
+## A5 Folder trust before huddle spawns (2026-12-20)
+
+Built: application 28.89. Huddle Start and Apply check folder trust for every node that binds an account and a worktree, when the account's agent has folder trust hooks (`packages/daemon/src/huddle/execution/folder-trust.ts`). The check reads only, in the shared Start and Apply path after the bindings and the storage admission, and refuses with 409 `huddle_folder_trust_required`, `details` `{reason, account_id}`. The carry comes after every other refusal: just before Start's launch and before Apply publishes its revision. It uses A3's source rule through a new read-only `launchFolderTrust` in `sessions/migration/folder-trust-source.ts`, which `carryForLaunch` now calls before its write. At spawn time `HuddleAgentSpawns.spawn` reads only the spawn account's own answer through `ownFolderTrust` (the capped read) and fails the run before `create` when it is not accepted. The shared schema and feature constant are in `packages/shared/src/api/huddle/folder-trust.ts`.
+
+What the tests prove (`folder-trust.test.ts`, a fake agent whose trust record is a JSON list in its Puddle-made config folder):
+
+- Start and Apply, each: trust is carried from the most recently active accepted account, not an older accepted one, into the target for the node's canonical worktree, before the launch or the owner's Apply command. A target that already accepted carries nothing and goes on. No accepted account refuses with 409, the "Open a chat" message and `details` `{reason: "no_source", account_id}`, with no carry, no launch and no owner command. A target with a running session refuses with 409, the "in use" message and `reason: "busy"`, and its record is unchanged.
+- A target that turns busy while Start waits on the runtime check is refused at the carry, with no carry and no launch.
+- At spawn time: an accepted target reaches `create`, with no carry. A target that did not accept fails with "Folder trust for Personal is missing. Open the schedule and press Resume to record it.", even with an accepted source present: no `create`, no `carry`, no new session row, no spawn mapping, and `unused` reports a definite refusal. A config folder Puddle did not create fails the same way without being read. The read is the capped one, never the uncapped one. An agent with no folder trust hooks reaches `create` as before.
+- The shared test reads both reasons with `account_id`, refuses a missing or invalid id and an unknown reason, drops an unknown key, and checks the 28.89 feature floor.
+
+The Start and Apply tests use the real huddle execution fixture with its real definition service, stores and bindings, a launcher that stops at the launch, and owner controls whose inspect returns a capable owner and whose Apply stops there. So no huddle owner starts, which is why the file runs on Windows, where the real launcher refuses huddles until A19. The spawn tests use the real spawn store and a create that stops there.
+
+Failing first: before the code, 10 of the 14 tests failed for the right reason (Start reached the launch and Apply the owner command with no carry or refusal, and the spawn reached `create`). The 4 that passed are the guards: a target that already accepted (Start and Apply), an accepted target at spawn time, and an agent without hooks. The shared test was written with its module and was not run before it existed.
+
+Run on 2026-12-20:
+
+- Windows: `folder-trust.test.ts` 14 passed, now in the Windows gate. `sessions/artifacts/chat.test.ts` and `sessions/migration/folder-trust.test.ts`: 60 passed, 1 skipped. The shared project: 89 files passed and 1 skipped, 770 passed and 17 skipped. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: `folder-trust.test.ts`, `huddle/control/resources.test.ts`, `operations/spawns/service.test.ts`, `sessions/artifacts/chat.test.ts` and `sessions/migration/folder-trust.test.ts`, 86 passed. The other importers of the spawn service fixture (`spawns/cleanup-dispatch`, `cleanup-handoff`, `dispatcher`, `owner`, `worker-roundtrip` and `operations/lifecycle/service`), 23 passed. The execution suites that go through Start and Apply (`control/execution`, `cli-execution`, `review`, `retained-history`, `retained-revision`, `readouts/execution`, `triggers/completions/execution` and `triggers/custom/execution`), 26 passed. The shared project: 87 files passed and 3 skipped, 722 passed and 65 skipped. `typecheck` and `lint` passed.
+
+Not tested for A5: no real Claude, so F5 stays open. The trust record is a fake, not Claude's own `.claude.json` hooks, which `sessions/migration/folder-trust.test.ts` covers. No real huddle owner ran a spawn through the dispatcher with folder trust hooks, so the run's failure text is shown at the spawn service, not in huddle history. The daemon wiring in `daemon.ts` is checked by the type checker only. A node binding several accounts or worktrees is handled pair by pair, but only one pair was tested. A carry for a second pair can still be refused after a first pair was carried.
 
 ## Not tested
 

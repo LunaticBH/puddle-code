@@ -659,6 +659,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         turns: runtimeProgrammeTurns,
         connections: runtimeConnections,
         controls: runtimeControls,
+        // A5: a spawn reads its account's folder trust and never carries it.
+        accounts,
+        paths,
       }),
     });
     failedStartup.push(() => huddleDispatcher.close());
@@ -703,6 +706,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       controls: runtimeControls.huddles,
       launcher: runtimeLauncher,
       storage,
+      // A5: Start and Apply carry folder trust for the accounts a graph spawns on.
+      folderTrust: { paths, accounts, sessions, runtimes },
     });
     const updateInspection = new HostUpdateInspection({
       connector: new HostUpdateConnector(paths.home),

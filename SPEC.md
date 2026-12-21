@@ -1886,6 +1886,29 @@ project; account labels and implicit current/default selections are unavailable.
 Admission rechecks these choices after asynchronous preparation and before dispatch;
 Apply retains earlier activations' bindings. Launch, Apply and independent owner
 admission reject graphs declaring these resource editors without `spawns: 1`.
+**Folder trust before huddle spawns (application 28.89, artifacts and schedules A5).**
+A node that binds an account and a worktree may spawn a chat on that account in that
+folder. An agent that asks once per folder and account whether to trust it would hold
+such a chat at its question until the 120 s readiness deadline and fail the run. So
+Start and Apply, which run while the owner is present, check every such pair whose
+agent has folder trust hooks (§5 "Folder trust", `huddle/execution/folder-trust.ts`).
+The check reads only and runs after the bindings and the storage admission. When the
+account already accepted the folder, nothing happens. Otherwise the source is the one
+artifact chats use: the most recently active logged-in account of the same agent in the
+profile whose recorded answer accepts the folder, each record read within the 4 MiB cap.
+No source refuses with 409 `huddle_folder_trust_required`, `details` `{reason: "no_source",
+account_id}` and "Open a chat in this project on <label> once and answer the trust
+question." An account that may be in use is never written and refuses with `reason:
+"busy"` and "Puddle cannot record folder trust for <label> while it is in use. Answer the
+trust question in a chat on <label>, or try again when it is idle." The carry itself
+comes after every other refusal, just before Start's launch and before Apply publishes
+its revision, and decides again in the tick of its write. At spawn time
+(`huddle/operations/spawns/service.ts`) the host only reads the spawn account's own
+answer through the capped read and never carries. Anything but an accepted answer, a
+config folder Puddle did not create included, fails the spawn before any session row or
+spawn mapping exists with "Folder trust for <label> is missing. Open the schedule and
+press Resume to record it." That is a definite refusal, so the run fails and nothing is
+created later for it. An agent without folder trust hooks is not affected.
 Owned-agent cleanup is now retained separately from readiness under owner ledger
 `spawn-cleanup` records, reserved atomically with each spawn. Successful executions
 retain agents; failed/cancelled executions request their own cleanup, while explicit
