@@ -86,7 +86,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
 - A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
 - A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
-- A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 15 tests. See "A7 Unattended launch environment (2026-12-21)".
+- A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 17 tests. See "A7 Unattended launch environment (2026-12-21)" and "A7 review fixes (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -400,6 +400,22 @@ Run on 2026-12-21:
 - Linux clone: `unattended-env.test.ts` 15 passed. Every file under `huddle/operations/spawns/` with `operations/lifecycle/service`: 16 files, 125 passed. The session route tests, `network/ports`, `test/db` and `sessions/runtime`: 27 files, 170 passed, 2 skipped and the 3 column-list failures above, fixed. Then `test/db`, `huddle/control/authoring`, `runtime/ownership/store` and `updates/continuity/historical-first-upgrade`: 14 files passed and 1 skipped by its own guard, 78 passed and 2 skipped. `sessions/migration/` with `launch-preflight`, `session-service`, `skip-downgrade`, `account-env-runtime`, `prompt-answer-service`, `unstarted-resume`, `snapshot-launch` and `launch-options`: 40 files, 642 passed and 5 skipped. Every file under `agents/claude-code/`: 24 files passed and 1 skipped, 648 passed and 12 skipped. `typecheck` and `lint` passed.
 
 Not tested for A7: no real Claude, so M4 stays Not run and whether `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0` stops the browser was not seen on a binary. No real huddle owner ran a spawn through the dispatcher. The boot loop in `daemon.ts` and the `AutoContinue` coordinator were not run: the tests make the calls they make. `continueOnSource`, a runtime restart and a huddle lifecycle resume carry the mark by the code and were not tested. The gateway's call into `observeInput` is wired in `daemon.ts` and checked by the type checker only. The owner process test wrote the service's command env into a fixture launch, not through the real launcher. No Windows e2e ran, since no archive was rebuilt. The legacy backend does not add the values, by design.
+
+## A7 review fixes (2026-12-21)
+
+An independent review raised two findings. Both held and were fixed.
+
+- A failed write that clears the mark threw out of `observeInput`, so the gateway sent an error and never forwarded the keystroke, and every later keystroke did the same while the disk stayed full. `answerPrompt` refused the answer the same way. Both now go through one `SessionService.clearUnattended`, which catches the error and logs only its name. A new test stubs the store's clear to throw a `SqliteError`: the keystroke does not throw, the answer is sent, the warning names the error but not its message, the mark stays, and the next keystroke clears it. It failed before the fix with the thrown `SqliteError`.
+- Nothing tested the gateway's path into `observeInput`. The closure in `daemon.ts` is now `ownerInputHandler` in `sessions/owner-input.ts`, which the daemon uses. A new test drives one keystroke through a real `WsGateway` wired with it to the real session service, and checks that the mark is already cleared when the fake terminal receives the write, and cleared after. The wiring was already right, so it passed at once. It guards against a later change that moves the call after forwarding or drops it.
+
+Run on 2026-12-21:
+
+- Windows: `unattended-env.test.ts` 17 passed. With `ws/owner-input`, `sessions/prompt-answer-service`, `sessions/snapshot-launch`, `http/session-prompt-answer-route` and `runtime/controller/prompt-answer`, the files that call the changed paths: 6 files, 54 passed. The last two were not in the Windows gate and now are. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: the same 6 files, 54 passed. `typecheck` and `lint` passed.
+
+The first version of the new failed-clear test created its chat through `create` on the legacy backend, which started a fake agent that the test left running. The process guard stopped it and reported it. The test now stores the row without a launch, and the reruns left nothing.
+
+Not tested for the fixes: no real disk filled, the store's write was stubbed. The gateway test used a legacy terminal path with a fake PTY, not an independent owner's view.
 
 ## Not tested
 

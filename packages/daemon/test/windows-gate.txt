@@ -242,6 +242,7 @@ packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts
+packages/daemon/test/http/session-prompt-answer-route.test.ts
 packages/daemon/test/http/session-transcript-bytes.test.ts
 packages/daemon/test/http/tree-removal.test.ts
 packages/daemon/test/http/windows-file-listing.test.ts
@@ -365,6 +366,7 @@ packages/daemon/test/runtime/controller/programmes/programme-spawn-store.test.ts
 packages/daemon/test/runtime/controller/programmes/programme-turns.test.ts
 packages/daemon/test/runtime/controller/programmes/scripted-providers.test.ts
 packages/daemon/test/runtime/controller/programmes/turn-retention.test.ts
+packages/daemon/test/runtime/controller/prompt-answer.test.ts
 packages/daemon/test/runtime/controller/reconcile.test.ts
 packages/daemon/test/runtime/controller/recovery.test.ts
 packages/daemon/test/runtime/controller/session-limit.test.ts

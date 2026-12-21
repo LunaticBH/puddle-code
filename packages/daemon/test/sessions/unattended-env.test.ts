@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Hono } from 'hono';
+import type { WSContext } from 'hono/ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeCommand } from '@puddle/shared';
-import { atomicPrivateJson } from '@puddle/shared/node';
+import { atomicPrivateJson, secret } from '@puddle/shared/node';
 import { deleteEnvNames } from '@puddle/shared/node/platform';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
@@ -22,7 +24,14 @@ import {
   HuddleAgentSpawns,
   huddleSpawnCreateInput,
 } from '../../src/huddle/operations/spawns/service.js';
+import { HostAdmission } from '../../src/host/lifecycle/admission.js';
+import type { LogStore } from '../../src/logs/log-store.js';
 import type { PortScanner } from '../../src/ports/scanner.js';
+import type { PtyManager } from '../../src/pty/pty-manager.js';
+import type { TerminalTheme } from '../../src/pty/terminal-theme.js';
+import { LeaseRegistry } from '../../src/security/leases.js';
+import { ownerInputHandler } from '../../src/sessions/owner-input.js';
+import { WsGateway } from '../../src/ws/gateway.js';
 import type { RuntimeControls } from '../../src/runtime/controller/controls.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import { RuntimeClient } from '../../src/runtime/transport/client.js';
@@ -368,6 +377,106 @@ describe('the owner taking over', () => {
       () => true,
     );
     expect(answerPrompt).toHaveBeenCalledOnce();
+    expect(f.stores.sessions.unattended(run.id)).toBe(false);
+  });
+
+  it('a failed clear never stops a keystroke or a prompt answer (A7 review)', async () => {
+    const answerPrompt = vi.fn(async () => {});
+    const f = fixture({
+      adapter: unattendedAdapter(),
+      runtimeControls: { answerPrompt } as unknown as RuntimeControls,
+    });
+    closers.push(() => {
+      f.service.beginShutdown();
+      f.onboarding.dispose();
+    });
+    // Stored as a run chat stands, with no launch: nothing here starts a process.
+    const run = f.stores.sessions.create({
+      id: randomUUID(),
+      project_id: f.ids.project,
+      account_id: f.ids.account,
+      worktree_path: f.repoPath,
+      base_branch: 'main',
+      branch: 'main',
+      separate_branch: false,
+      kind: 'agent',
+      agent_type: 'fake',
+      title: null,
+      skip_permissions: false,
+      status: 'waiting_input',
+      unattended: true,
+    });
+    // A full disk under the database: the write throws.
+    const full = Object.assign(new Error('database or disk is full'), { name: 'SqliteError' });
+    const clear = vi.spyOn(f.stores.sessions, 'clearUnattended').mockImplementation(() => {
+      throw full;
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => f.service.observeInput(run.id, 'h', 'agent')).not.toThrow();
+      vi.spyOn(f.stores.runtimes, 'ownerOf').mockReturnValue({
+        runtime_id: 'runtime',
+      } as RuntimeBinding);
+      await expect(
+        f.service.answerPrompt(run.id, { prompt_id: randomUUID(), choice: 'approve' }, () => true),
+      ).resolves.toEqual({ sent: true });
+      expect(answerPrompt).toHaveBeenCalledOnce();
+      // Only the error's name is logged, never its message or the input.
+      expect(warn).toHaveBeenCalledTimes(2);
+      for (const [line] of warn.mock.calls) {
+        expect(line).toContain('SqliteError');
+        expect(line).not.toContain('disk is full');
+      }
+      // The mark stays, so the next keystroke that can write clears it.
+      expect(f.stores.sessions.unattended(run.id)).toBe(true);
+      clear.mockRestore();
+      f.service.observeInput(run.id, 'i', 'agent');
+      expect(f.stores.sessions.unattended(run.id)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a keystroke through the gateway clears it before the terminal receives it (A7 review)', async () => {
+    const { f, create } = setup();
+    const run = await create(true);
+    const activity = { input: vi.fn() };
+    const ptys = Object.assign(new EventEmitter(), {
+      resize: vi.fn(),
+      write: vi.fn(() => {
+        // The mark is gone by the time the keystroke is forwarded.
+        expect(f.stores.sessions.unattended(run.id)).toBe(false);
+      }),
+      snapshot: vi.fn(async () => 'screen'),
+      size: vi.fn(() => ({ cols: 100, rows: 30 })),
+    });
+    const gatewayService = Object.assign(new EventEmitter(), {
+      get: vi.fn(() => ({})),
+      assertLegacyRuntime: vi.fn(),
+      expectExit: vi.fn(),
+    });
+    const authority = new LeaseRegistry();
+    const gateway = new WsGateway({
+      admission: new HostAdmission(),
+      authority,
+      ptys: ptys as unknown as PtyManager,
+      logs: { readTail: vi.fn(() => '') } as unknown as LogStore,
+      service: gatewayService as unknown as SessionService,
+      theme: { set: vi.fn() } as unknown as TerminalTheme,
+      // The daemon's own wiring, with the real session service behind it.
+      ownerInput: ownerInputHandler({ activity, service: f.service }),
+    });
+    const ws = { readyState: 1, send: vi.fn(), close: vi.fn() } as unknown as WSContext;
+    const connection = gateway.connection();
+    const receive = (message: object) =>
+      connection.onMessage({ data: JSON.stringify(message) }, ws);
+    receive({ t: 'auth', token: authority.create().token, resource: secret() });
+    receive({ t: 'attach', session: run.id, term: 'agent', cols: 80, rows: 24 });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(f.stores.sessions.unattended(run.id)).toBe(true);
+    receive({ t: 'stdin', session: run.id, term: 'agent', data: 'h' });
+    expect(activity.input).toHaveBeenCalledWith(run.id, 'h');
+    expect(ptys.write).toHaveBeenCalledWith(run.id, 'agent', 'h');
     expect(f.stores.sessions.unattended(run.id)).toBe(false);
   });
 });

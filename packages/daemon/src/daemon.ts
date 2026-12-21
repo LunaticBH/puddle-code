@@ -136,6 +136,7 @@ import {
   type ContinueTargetDeps,
 } from './sessions/migration/target.js';
 import { OwnerActivity } from './sessions/migration/owner-activity.js';
+import { ownerInputHandler } from './sessions/owner-input.js';
 import { resetTimeReader } from './sessions/migration/reset-time.js';
 import { folderTrustOutlook } from './sessions/migration/folder-trust.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
@@ -864,10 +865,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       catalogue,
       theme: terminalTheme,
       transcripts: transcriptFollowers,
-      ownerInput: (id, data, term) => {
-        ownerActivity.input(id, data);
-        service.observeInput(id, data, term);
-      },
+      ownerInput: ownerInputHandler({ activity: ownerActivity, service }),
     });
     late.gateway = gateway;
     // Login verification lands after the login PTY exits, when no request is in

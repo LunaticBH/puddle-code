@@ -1956,7 +1956,9 @@ the adapter's `unsetEnv`, prefix entries included. The owner's own input ends th
 good: his first input to the chat's agent terminal that `ownerTyped` counts (one keystroke
 is enough, terminal replies and focus reports are not, and typing in an extra shell is not
 input to the chat), a permission prompt answer, or his explicit Resume
-(`POST /api/sessions/:id/resume`). Input clears it before the input is forwarded. The Resume
+(`POST /api/sessions/:id/resume`). Input clears it before the input is forwarded. A failed
+clear (a full disk, a closing database) never stops the keystroke or the answer: the mark
+stays, only the error's name is logged, and the next input that can write clears it. The Resume
 launches without the values and clears the mark at its last step before durable launch
 intent, so a refused Resume keeps it. A running agent keeps the environment it launched
 with until its next launch. A switch by hand keeps the mark. The mark follows an exact native

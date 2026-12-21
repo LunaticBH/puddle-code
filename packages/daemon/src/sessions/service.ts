@@ -535,7 +535,7 @@ export class SessionService extends EventEmitter {
     if (term !== 'agent') return;
     // The owner's first own input to the chat ends its unattended mark (A7),
     // before the input is forwarded. Terminal replies are not his input.
-    if (ownerTyped(data)) this.deps.sessions.clearUnattended(sessionId);
+    if (ownerTyped(data)) this.clearUnattended(sessionId);
     if (!/[\r\n]/.test(data)) return;
     if (this.snapshotTarget(sessionId) !== null) this.snapshotCapture.burst(sessionId);
   }
@@ -2655,9 +2655,24 @@ export class SessionService extends EventEmitter {
     // The owner answered: automatic continue never types into this session now.
     this.deps.ownerActivity?.answered(id);
     // His answer is his input to the chat: it ends an unattended mark (A7).
-    this.deps.sessions.clearUnattended(id);
+    this.clearUnattended(id);
     await this.deps.runtimeControls.answerPrompt(id, body.prompt_id, body.choice, authorised);
     return { sent: true };
+  }
+
+  /**
+   * Ends the unattended mark for the owner's own input (A7 review). A failed
+   * write (a full disk, a closing database) never stops his keystroke or his
+   * answer: the mark stays, and the next input that can write clears it.
+   */
+  private clearUnattended(sessionId: string): void {
+    try {
+      this.deps.sessions.clearUnattended(sessionId);
+    } catch (error) {
+      console.warn(
+        `unattended: clearing the mark failed (${error instanceof Error ? error.name : 'unknown'})`,
+      );
+    }
   }
 
   /**
