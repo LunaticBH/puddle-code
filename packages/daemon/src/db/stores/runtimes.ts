@@ -191,12 +191,15 @@ export class RuntimeStore {
 
   /**
    * Whether a puddlang programme, a huddle spawn or a huddle lifecycle node
-   * launched this runtime, or it runs a chat another chat started or
-   * continued (`peer`, peer agents X8), from committed rows only.
-   * `launchSessionId` is the binding's `launch_session_id`. The runtime id
-   * reads come first, then the placement reads, which also name every later
-   * runtime of a spawned or peer placement, whoever resumed it. Each column is
-   * unique, so each read is one index lookup.
+   * launched this runtime, or it runs a chat a peer started (`peer`, peer
+   * agents X8): a child, or a continuation of a chat that has a caller. The
+   * owner's own root chat handed over (a move row with no caller) and a chat
+   * the owner started that a caller adopted stay the owner's (roadmap 3.18,
+   * open question 9). Read from committed rows only. `launchSessionId` is the
+   * binding's `launch_session_id`. The runtime id reads come first, then the
+   * placement reads, which also name every later runtime of a spawned or peer
+   * placement, whoever resumed it. Each read is one primary or unique index
+   * lookup.
    */
   automatedLaunch(
     runtimeId: string,
@@ -212,7 +215,12 @@ export class RuntimeStore {
       ],
       ['SELECT 1 FROM puddlang_runtime_spawns WHERE session_id = ?', launchSessionId, 'programme'],
       ['SELECT 1 FROM huddle_runtime_spawns WHERE session_id = ?', launchSessionId, 'huddle_spawn'],
-      ['SELECT 1 FROM peer_links WHERE session_id = ?', launchSessionId, 'peer'],
+      [
+        `SELECT 1 FROM peer_links WHERE session_id = ?
+        AND (kind = 'child' OR (kind = 'move' AND caller_session_id IS NOT NULL))`,
+        launchSessionId,
+        'peer',
+      ],
     ] as const;
     for (const [sql, value, kind] of reads) if (this.db.prepare(sql).get(value)) return kind;
     return null;

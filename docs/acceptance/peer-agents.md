@@ -145,7 +145,7 @@ Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `helper-a
 
 ### X8, 2026-12-21
 
-Built: migration 061 adds `peer_links` with the columns of roadmap section 9. `PeerLinkStore` (`packages/daemon/src/db/stores/peer-links.ts`) reads a row, a chat's position (no row: its own root at depth 0), a caller's row by request id, and the starts and moves of a tree in the 24 hours before a given time. `peerCreationCaller` (`packages/daemon/src/peers/creation-caller.ts`) is the `SessionCreationCaller` of a peer start or hand-over move: it writes the row inside the session insert transaction and binds only a runtime of that placement and profile. `RuntimeStore.automatedLaunch` names a placement with a row `peer`, so its runtimes get no history grant. No wire change, no application minor and no runtime change. Nothing writes a row yet: the start and move routes are X12 and X16. Where this differs from the plan is in the roadmap's X8 deviation note.
+Built: migration 061 adds `peer_links` with the columns of roadmap section 9. `PeerLinkStore` (`packages/daemon/src/db/stores/peer-links.ts`) reads a row, a chat's position (no row: its own root at depth 0), a caller's row by request id, and the starts and moves of a tree in the 24 hours before a given time. `peerCreationCaller` (`packages/daemon/src/peers/creation-caller.ts`) is the `SessionCreationCaller` of a peer start or hand-over move: it writes the row inside the session insert transaction and binds only a runtime of that placement and profile. `RuntimeStore.automatedLaunch` names a chat a peer started `peer` (since the review fixes below, a `child` row or a `move` row with a caller), so its runtimes get no history grant. No wire change, no application minor and no runtime change. Nothing writes a row yet: the start and move routes are X12 and X16. Where this differs from the plan is in the roadmap's X8 deviation note.
 
 Tests and what each proves:
 
@@ -153,11 +153,24 @@ Tests and what each proves:
 - `daemon/test/history/peer-launch-no-grant.test.ts` (1 test, in the daemon Windows gate). Real stores and a real `HistoryGrants`: a child created through the peer creation caller, first launched with the caller bound and then resumed without it, is `peer` for both runtimes and gets no route file, while the owner's chat that started it gets its grant. Before `automatedLaunch` read `peer_links` it failed with `expected null to be 'peer'`.
 - `daemon/test/db/runtime-automated-launch.test.ts` gains a case: every runtime of a peer placement is `peer`, the caller stays the owner's, and a spawn row of the same placement is read first.
 
-Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The three files above with the migration tests in the gate (agent mode, compilation defaults, db, default base, huddle, huddle session feed, window arrangements), history grants, history launch-unchanged and profile deletion pass, 13 files, 109 passed and 2 skipped.
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The three files above with the migration tests in the gate (agent mode, compilation defaults, db, default base, huddle, huddle session feed, window arrangements), history grants, history launch-unchanged and profile deletion pass, 13 files, 109 passed and 2 skipped. Linux clone (Ubuntu 24.04 in WSL): typecheck and lint pass, and the three files with the migration tests, history grants and profile deletion pass, 18 files, 178 tests.
+
+### X8 review fixes, 2026-12-21
+
+Four review findings were checked against the code and all four were real.
+
+- A `move` row stored its request id under the caller it inherits from its source, which did not send the move. Two siblings moving with the same id collided, a parent's start with an id a child used for a move was deduplicated against that move, and a root's move had no key. A move row now keeps `request_id` null, and `PeerCreationIntent` takes `requestId` on `child` only. `peer_moves` (X16) keeps a move's requester and request id. No migration was needed, because SQLite never matches a null in the unique pair.
+- `automatedLaunch` named every chat with a row `peer`, which went beyond "chats a peer started" (roadmap 3.18, open question 9). It now names only a `child` row or a `move` row with a caller. The owner's root chat handed over and an `adopted` chat keep their history grant.
+- SPEC said every row is written through the creation caller. It now says child and move rows are, and adopted rows (X31) are written by the adopt route for a chat that already exists. The store's comments say the same.
+- This record left out the Linux run of X8 and said nothing had run on Linux. The run above is from its log, and "Not tested" now names what has not.
+
+Tests: `peer-links.test.ts` gains "keeps no request id on a continuation" (two siblings move with one id, a parent's start and a move reuse each other's id, a root's move has no id). Before the fix it failed with `Peer request id already used by this caller`. `runtime-automated-launch.test.ts` gains a case where a child's continuation is `peer` and a root `move` row and an `adopted` row are not. Before the fix it failed with `expected 'peer' to be null`.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `peer-links.test.ts` (13 tests), `runtime-automated-launch.test.ts` (8 tests), `peer-launch-no-grant.test.ts`, `security/history-grants.test.ts`, `history/launch-unchanged.test.ts` and `runtime/controller/history-grants.test.ts` pass, 6 files, 59 passed and 1 skipped. Linux clone: typecheck and lint pass, and the same 6 files pass, 60 tests.
 
 ## Not tested
 
-Everything but the automated tests of X8 and X9. No other package has been built and no manual step has been run. No route writes a `peer_links` row yet, so the store has run only in tests, and the remote-lease column rule 9 of roadmap 3.3 needs is not built (X10). The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
+Everything but the automated tests of X8 and X9. No other package has been built and no manual step has been run. No route writes a `peer_links` row yet, so the store has run only in tests, and the remote-lease column rule 9 of roadmap 3.3 needs is not built (X10). The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open. X8's and X9's automated tests ran on Linux too, but no fact of "Facts to confirm on real CLIs" has been checked on Linux, and the helper has not run against a real agent CLI there.
 
 Known limits of the design itself, to be restated in SPEC by X24:
 

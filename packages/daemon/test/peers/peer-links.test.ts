@@ -269,6 +269,34 @@ it("copies the source's caller, depth and root into a continuation", () => {
   expect(f.links.get(f.move(movedRoot))).toMatchObject({ root_session_id: root, depth: 0 });
 });
 
+it('keeps no request id on a continuation, so it never meets a request of its source caller', () => {
+  const f = fixture();
+  const parent = f.chat();
+  const first = f.child(parent);
+  const second = f.child(parent);
+  // Two siblings hand themselves over with the same request id: both rows are written.
+  const movedFirst = f.move(first, { requestId: 'move-1' });
+  const movedSecond = f.move(second, { requestId: 'move-1' });
+  for (const id of [movedFirst, movedSecond])
+    expect(f.links.get(id)).toMatchObject({
+      kind: 'move',
+      caller_session_id: parent,
+      request_id: null,
+    });
+  // The parent's start with an id a child used for a move is its own, never that move.
+  const started = f.child(parent, { requestId: 'move-1' });
+  expect(f.links.byRequest(parent, 'move-1')?.session_id).toBe(started);
+  // And a move with an id the parent already used for a start is not refused.
+  const reused = f.move(started, { requestId: 'move-1' });
+  expect(f.links.get(reused)).toMatchObject({ caller_session_id: parent, request_id: null });
+  expect(f.links.byRequest(parent, 'move-1')?.session_id).toBe(started);
+  // A root's continuation has no caller and no request id either.
+  expect(f.links.get(f.move(parent, { requestId: 'move-1' }))).toMatchObject({
+    caller_session_id: null,
+    request_id: null,
+  });
+});
+
 it('treats a chat with no row as its own root at depth 0', () => {
   const f = fixture();
   const chat = f.chat();

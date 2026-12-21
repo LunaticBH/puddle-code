@@ -216,3 +216,45 @@ it('names every runtime of a peer placement, read after the spawn rows (peer age
     huddleSpawn(f, spawned, null);
     expect(f.runtimes.automatedLaunch(randomUUID(), spawned)).toBe('huddle_spawn');
   }));
+
+function link(
+  f: Fixture,
+  sessionId: string,
+  kind: 'move' | 'adopted',
+  callerSessionId: string | null,
+): void {
+  f.db
+    .prepare(
+      `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id, depth,
+      kind, pattern, access, lifetime, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'read', 'caller', ?)`,
+    )
+    .run(
+      sessionId,
+      f.profile.id,
+      callerSessionId,
+      f.session.id,
+      callerSessionId === null ? 0 : 1,
+      kind,
+      kind,
+      new Date().toISOString(),
+    );
+}
+
+it("names a continuation of a peer's chat 'peer', never the owner's own continued or adopted chat", () =>
+  withFixture((f) => {
+    // A continuation of a chat a peer started has a caller: it is a peer chat.
+    const movedChild = placement(f);
+    link(f, movedChild, 'move', f.session.id);
+    expect(automated(f, launch(f, movedChild))).toBe('peer');
+    // The owner's root chat handed over: no caller, still the owner's chat.
+    const movedRoot = placement(f);
+    link(f, movedRoot, 'move', null);
+    expect(automated(f, launch(f, movedRoot))).toBeNull();
+    expect(f.runtimes.automatedLaunch(randomUUID(), movedRoot)).toBeNull();
+    // A chat the owner started and a caller later adopted stays the owner's.
+    const adopted = placement(f);
+    link(f, adopted, 'adopted', f.session.id);
+    expect(automated(f, launch(f, adopted))).toBeNull();
+    expect(f.runtimes.automatedLaunch(randomUUID(), adopted)).toBeNull();
+  }));

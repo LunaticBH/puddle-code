@@ -3,9 +3,11 @@ import type { Db } from '../db.js';
 /**
  * Provenance of peer chats (SPEC §3, "peer_links"; peer agents X8). A row
  * says who started or continued a chat, at what depth and under which root.
- * A chat with no row is its own root at depth 0. Rows are written only inside
- * the session insert transaction (`peers/creation-caller.ts`), and the
- * schema refuses any change to a row's root, depth, kind, profile or time.
+ * A chat with no row is its own root at depth 0. Child and move rows are
+ * written only inside the session insert transaction
+ * (`peers/creation-caller.ts`). Adopted rows (X31) are written for a chat
+ * that already exists. The schema refuses any change to a row's root, depth,
+ * kind, profile or time.
  */
 export type PeerLinkKind = 'child' | 'move' | 'adopted';
 export type PeerPattern = 'consult' | 'delegate' | 'review' | 'move' | 'adopted';
@@ -44,19 +46,27 @@ interface Common {
   profile_id: string;
   access: PeerAccess;
   lifetime: PeerLifetime;
-  request_id: string | null;
   intent_digest: string | null;
   created_at: Date;
 }
 
 /**
  * `child` and `adopted` sit one level below `caller_session_id`, under its
- * root. `move` takes the source's caller, depth and root, so a continuation
- * is never a new root and a move never resets a budget (roadmap 3.5).
+ * root, and keep the request id that caller sent. `move` takes the source's
+ * caller, depth and root, so a continuation is never a new root and a move
+ * never resets a budget (roadmap 3.5). A move row keeps no request id: the
+ * inherited caller did not send the move, so its id would share that caller's
+ * key space with the caller's own starts. `peer_moves` (X16) keeps the
+ * requester and request id of a move.
  */
 export type NewPeerLink =
-  | (Common & { kind: 'child'; caller_session_id: string; pattern: PeerChildPattern })
-  | (Common & { kind: 'adopted'; caller_session_id: string })
+  | (Common & {
+      kind: 'child';
+      caller_session_id: string;
+      pattern: PeerChildPattern;
+      request_id: string | null;
+    })
+  | (Common & { kind: 'adopted'; caller_session_id: string; request_id: string | null })
   | (Common & { kind: 'move'; source_session_id: string });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -81,7 +91,7 @@ export class PeerLinkStore {
     return this.profileOf(sessionId) === null ? null : { root_session_id: sessionId, depth: 0 };
   }
 
-  /** The row a caller's request created, for request id deduplication. */
+  /** The child or adopted row a caller's request created, for request id deduplication. */
   byRequest(callerSessionId: string, requestId: string): PeerLink | null {
     const row = this.db
       .prepare('SELECT session_id FROM peer_links WHERE caller_session_id = ? AND request_id = ?')
@@ -103,7 +113,8 @@ export class PeerLinkStore {
   }
 
   /**
-   * Writes one row. Call it inside the session insert transaction only. Throws,
+   * Writes one row. Call it inside the session insert transaction for a child
+   * or a move, and in the adopt route's transaction for an adopted chat. Throws,
    * writing nothing, when the chat, its caller or its source is unknown or in
    * another profile, or the caller already used `request_id`.
    */
@@ -113,6 +124,7 @@ export class PeerLinkStore {
     let caller: string | null;
     let position: PeerPosition;
     let pattern: PeerPattern;
+    let requestId: string | null = null;
     if (input.kind === 'move') {
       if (input.source_session_id === input.session_id)
         throw new Error('A continuation cannot continue itself');
@@ -133,13 +145,14 @@ export class PeerLinkStore {
       caller = input.caller_session_id;
       position = { root_session_id: above.root_session_id, depth: above.depth + 1 };
       pattern = input.kind === 'adopted' ? 'adopted' : input.pattern;
+      requestId = input.request_id;
     }
     if (
       caller !== null &&
-      input.request_id !== null &&
+      requestId !== null &&
       this.db
         .prepare('SELECT 1 FROM peer_links WHERE caller_session_id = ? AND request_id = ?')
-        .get(caller, input.request_id)
+        .get(caller, requestId)
     )
       throw new Error('Peer request id already used by this caller');
     this.db
@@ -158,7 +171,7 @@ export class PeerLinkStore {
         pattern,
         input.access,
         input.lifetime,
-        input.request_id,
+        requestId,
         input.intent_digest,
         input.created_at.toISOString(),
       );

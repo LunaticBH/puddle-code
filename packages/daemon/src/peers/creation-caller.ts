@@ -11,14 +11,22 @@ interface Common {
   profileId: string;
   access: PeerAccess;
   lifetime: PeerLifetime;
-  requestId: string;
   /** The digest of the request body, 64 hex. It is also the caller's launch identity. */
   intentDigest: string;
 }
 
-/** A child of `callerSessionId`, or a continuation (hand over) of `sourceSessionId`. */
+/**
+ * A child of `callerSessionId`, with the request id that caller sent, or a
+ * continuation (hand over) of `sourceSessionId`. A move's request id lives in
+ * `peer_moves` (X16), never in its `peer_links` row.
+ */
 export type PeerCreationIntent =
-  | (Common & { kind: 'child'; callerSessionId: string; pattern: PeerChildPattern })
+  | (Common & {
+      kind: 'child';
+      callerSessionId: string;
+      pattern: PeerChildPattern;
+      requestId: string;
+    })
   | (Common & { kind: 'move'; sourceSessionId: string });
 
 export interface PeerCreationOptions {
@@ -54,7 +62,6 @@ export function peerCreationCaller(
         profile_id: intent.profileId,
         access: intent.access,
         lifetime: intent.lifetime,
-        request_id: intent.requestId,
         intent_digest: intent.intentDigest,
         created_at: now(),
       };
@@ -65,6 +72,7 @@ export function peerCreationCaller(
               kind: 'child',
               caller_session_id: intent.callerSessionId,
               pattern: intent.pattern,
+              request_id: intent.requestId,
             }
           : { ...common, kind: 'move', source_session_id: intent.sourceSessionId },
       );
