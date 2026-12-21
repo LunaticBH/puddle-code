@@ -19,7 +19,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A8 `stop-completed` cleanup | done (2026-12-21), see "A8 `stop-completed` cleanup (2026-12-21)" | A0 |
 | A9 Quiet dispatcher | done (2026-12-21), see "A9 Quiet dispatcher (2026-12-21)" and "A9 review fixes (2026-12-21)" | A0 |
 | A10 Reclaim settled huddle history | Not built | A8, A9, and the owner's recorded decision (open question 14) |
-| A11 Latest run read | done (2026-12-21), see "A11 Latest run read (2026-12-21)" | A0 |
+| A11 Latest run read | done (2026-12-21), see "A11 Latest run read (2026-12-21)" and "A11 review fixes (2026-12-21)" | A0 |
 | A12 Scheduled chat template and starter | Not built | A6, A8, and M0's result |
 | A13 Schedule graph model | Not built | A12 |
 | A14 Schedule dialogue and creation | Not built | A13 |
@@ -89,7 +89,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 17 tests. See "A7 Unattended launch environment (2026-12-21)" and "A7 review fixes (2026-12-21)".
 - A8: `packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts`, 18 tests (two POSIX only), and `packages/shared/test/huddle/completed-cleanup.test.ts`, 4 tests. See "A8 `stop-completed` cleanup (2026-12-21)".
 - A9: `packages/daemon/test/huddle/operations/quiet-dispatch.test.ts`, 10 tests, one new case in `packages/daemon/test/huddle/operations/spawns/owner.test.ts` (outside the Windows gate, so run on Linux) and `packages/shared/test/huddle/quiet-paging.test.ts`, 3 tests. See "A9 Quiet dispatcher (2026-12-21)" and "A9 review fixes (2026-12-21)".
-- A11: `packages/daemon/test/huddle/control/runs.test.ts`, 3 tests, and `packages/shared/test/huddle/runs.test.ts`, 3 tests. See "A11 Latest run read (2026-12-21)".
+- A11: `packages/daemon/test/huddle/control/runs.test.ts`, 3 tests, and `packages/shared/test/huddle/runs.test.ts`, 3 tests. See "A11 Latest run read (2026-12-21)" and "A11 review fixes (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -521,7 +521,7 @@ What the tests prove (`runs.test.ts`, a real database with real `RuntimeStore.pr
 
 - 300 executions, one spawn each, across two owners of one placement (the first ended, as Pause leaves it), with chat creation times alternating between the owners. One GET returns the newest chat, on the second owner. A newer run of another huddle in the same project and a newer ordinary chat are ignored. Nothing touched the owner controls, and the service's home, where a retained read would copy a ledger, still does not exist.
 - The one statement that joins the spawn mappings to their owners has this query plan: SEARCH the project's chats by `idx_sessions_project`, SEARCH the mapping by its unique `session_id`, SEARCH the owner by its primary key, then a temporary sort. No table is scanned in full.
-- With no runs the reply is `latest: null`. Archiving the newest chat returns the previous run, which is on the other owner. Archiving that too returns null.
+- With no runs the reply is `latest: null`. Archiving the newest chat returns the previous run, which is on the other owner. With both owners ended and the huddle and its project archived, the read still returns 200 with that run. Archiving that run too returns null.
 - Another profile is refused with 403 `profile_scope`, an ordinary chat with 400 `not_huddle`, an expired authority with 401 and a remote lease with 403 `profile_scope`.
 
 `runs.test.ts` in shared covers the feature floor (28.93, not 28.92), a null and a session reply, and refuses a missing `latest`, a non-uuid id and extra keys.
@@ -536,6 +536,19 @@ Run on 2026-12-21:
 - Linux clone: `runs.test.ts`, `runtime-automated-launch` and every other `huddle/control` file that uses the execution route or service (`retained-history`, `execution`, `session-boundary`, `history-agent`, `retained-revision`, `cli-execution`, `execution-bindings`, `review`): 10 files, 37 passed. `@puddle/shared`: 91 files, 739 passed, 65 skipped. `typecheck` and `lint` passed.
 
 Not tested for A11: no live daemon and no real huddle owner. The 300 executions are spawn mappings written as the host spawn store writes them, not runs of a live schedule. The read was not timed. No web caller exists until A15. No real Claude.
+
+### A11 review fixes (2026-12-21)
+
+An independent review of A11 reported one finding. It held and was fixed. No code change, no wire change and no protocol minor.
+
+- SPEC and the roadmap promise that the read answers for a stopped or archived huddle, which A15 needs for paused schedules. It does, because `latestRun` uses the placement scope without admission, but no test showed it. A change that made the read admitting would have refused every paused or archived schedule and the suite would still pass. Now the second test of `runs.test.ts` ends both owners, archives the huddle placement and its project, and asserts 200 with the older run. Failing first: with the read made to refuse an archived placement (409 `huddle_archived`), the new assertion failed with 409 where 200 was expected. With the read made fully admitting, the test failed on its first read with `huddle_source_unavailable`. The service was then restored unchanged.
+
+Run on 2026-12-21:
+
+- Windows: `runs.test.ts`, 3 passed. `typecheck` and `lint` passed.
+- Linux clone: `runs.test.ts`, 3 passed. `typecheck` and `lint` passed.
+
+Not tested for the review fixes: an owner that a live Pause stopped. Both owners are ended through `RuntimeStore.finish`.
 
 ## Not tested
 

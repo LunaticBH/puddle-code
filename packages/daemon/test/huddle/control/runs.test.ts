@@ -208,7 +208,7 @@ describe('GET /api/huddle/:profile/sessions/:sid/runs', () => {
     ).toEqual([]);
   });
 
-  it('skips an archived latest chat and answers null when no run remains', async () => {
+  it('skips an archived latest chat, answers for a stopped or archived huddle and answers null when no run remains', async () => {
     const t = setup();
     expect((await t.runs()).body).toEqual({ latest: null });
     const first = t.owner(t.schedule);
@@ -219,6 +219,14 @@ describe('GET /api/huddle/:profile/sessions/:sid/runs', () => {
     expect((await t.runs()).body).toEqual({ latest: { session_id: newest } });
     t.archive(newest);
     expect((await t.runs()).body).toEqual({ latest: { session_id: older } });
+    // A paused schedule is a stopped huddle, and an archived one keeps its link too:
+    // the read answers with both owners ended and the huddle and its project archived.
+    t.end(second);
+    t.archive(t.schedule.id);
+    new ProjectStore(t.f.db).setArchived(t.f.project.id, true);
+    const kept = await t.runs();
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(kept.body).toEqual({ latest: { session_id: older } });
     t.archive(older);
     expect((await t.runs()).body).toEqual({ latest: null });
   });
