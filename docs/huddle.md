@@ -513,8 +513,10 @@ to stop the agents a run spawned once the run completes. A failed, timed out,
 interrupted or stopped run leaves its agents live, so you can see where they got to.
 Before the stop, Puddle waits until the agent's idle notification has gone out, at
 most 30 seconds. It then leaves the agent live when you have taken the chat over by
-typing in it or answering it, or when the chat is at a usage limit that automatic
-continue has yet to decide or is moving to another account. When automatic continue
+typing in it or answering it, or, while automatic continue is on, when the chat is
+at a usage limit that automatic continue has yet to decide or is moving to another
+account. With automatic continue off, a chat at a usage limit is stopped like any
+other, and its limit banner with "Continue on" still shows. When automatic continue
 found no account with capacity and promised to try again at the reset, the stop goes
 ahead and the promise stands: at the reset Puddle relaunches the exited chat. Stop or
 Interrupt of the huddle does not stop the agents of runs still in progress.

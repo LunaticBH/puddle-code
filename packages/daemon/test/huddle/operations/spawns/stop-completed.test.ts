@@ -409,6 +409,7 @@ function host() {
     f,
     scope,
     request,
+    bound,
     spawns,
     stop,
     order,
@@ -540,6 +541,46 @@ describe("host: finishing a completed run's agent", () => {
       outcome: 'switched',
       target_account_id: t.target.id,
     });
+  });
+
+  // A stop never races a switch (D25). The mapping's stop request is committed
+  // before the runtime's own stop request exists, so automatic continue reads
+  // the mapping. This holds for every cleanup policy, `stop-owned` included.
+  for (const completed of [true, false])
+    it(`never continues a limit seen after a ${completed ? 'stop-completed' : 'stop-owned'} stop request`, async () => {
+      const t = host();
+      t.bound.requestStop(completed);
+      expect(t.f.runtimes.stopRequested(t.runtimeId)).toBe(false);
+      expect(t.mapping()).toEqual({
+        stop_requested: 1,
+        stop_attempted: 0,
+        completed_stop: completed ? 1 : 0,
+      });
+      const limit = t.limit();
+      expect(t.autoStore.pending()).toEqual([]);
+      expect(t.autoStore.isPending({ runtimeId: t.runtimeId, limitId: limit.id })).toBe(false);
+      expect(t.autoStore.cleanupHold(t.runtimeId)).toBe(false);
+      t.deps.selectTarget.mockResolvedValue({
+        target: candidate(t.target.id, 'selected', 80),
+        reason: 'selected',
+        candidates: [],
+      });
+      await t.coordinator().flush();
+      expect(t.deps.selectTarget).not.toHaveBeenCalled();
+      expect(t.deps.migrate).not.toHaveBeenCalled();
+      expect(t.autoStore.outcome({ runtimeId: t.runtimeId, limitId: limit.id })).toBeNull();
+    });
+
+  it('stops a limited chat when automatic continue is off, and its limit still shows', async () => {
+    const t = host();
+    t.f.profiles.patchSettings(t.f.profile.id, { autoContinue: false });
+    const limit = t.limit();
+    expect(await t.finish()).toEqual({ state: 'stopped' });
+    expect(t.stop).toHaveBeenCalledOnce();
+    expect(t.f.runtimes.get(t.runtimeId)?.state).toBe('exited');
+    expect(t.mapping()).toEqual({ stop_requested: 1, stop_attempted: 1, completed_stop: 1 });
+    // The banner and its "Continue on" stay: the cleanup stop does not hide the limit.
+    expect(t.f.sessions.get(t.sessionId).limit_reached_at).toBe(limit.observed_at);
   });
 
   it('stops a chat whose capacity refusal holds a second decision, which relaunches it at the reset', async () => {
