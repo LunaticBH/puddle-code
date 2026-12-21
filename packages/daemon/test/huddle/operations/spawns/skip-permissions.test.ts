@@ -10,7 +10,12 @@ import {
   type HuddleOwnerState,
   type HuddleRevisionActivation,
   type HuddleRuntimeCapabilities,
+  type HuddleSpawnOperation,
 } from '@puddle/shared';
+import { huddleRevisionDigest } from '../../../../src/huddle/definitions/revision.js';
+import { validateHuddleSpawn } from '../../../../src/huddle/operations/dispatch/authority.js';
+import type { HuddleOwnerClient } from '../../../../src/runtime/huddle/transport/client.js';
+import { runtimeBindingIdentity } from '../../../../src/runtime/transport/connections.js';
 import type { AgentAdapter } from '../../../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../../../src/agents/registry.js';
 import { AccountStore } from '../../../../src/db/stores/accounts.js';
@@ -81,6 +86,8 @@ interface Gates {
   value?: boolean;
   /** Owner capabilities for Apply. */
   ownerCapabilities?: Partial<HuddleRuntimeCapabilities>;
+  /** Leave the `account` parameter out of the node, so it binds no account. */
+  noAccount?: boolean;
 }
 
 async function startApplyFixture(gates: Gates = {}) {
@@ -154,6 +161,10 @@ async function startApplyFixture(gates: Gates = {}) {
       value: gates.value,
     };
   }
+  if (gates.noAccount) {
+    delete graph.snapshot.components.worker!.parameters.account;
+    delete graph.snapshot.definition.nodes.find((node) => node.id === 'worker')!.parameters.account;
+  }
   for (const [name, content] of Object.entries({
     ...graph.snapshot.files,
     'huddle.json': JSON.stringify(graph.snapshot.definition),
@@ -219,6 +230,19 @@ describe('Start and Apply', () => {
         t.refusedEarly(action);
       });
     }
+
+    it(`${action} refuses a node that skips without binding an account`, async () => {
+      const t = await startApplyFixture({ value: true, noAccount: true });
+      const error = await t.refusal(t[action]);
+      expect(error).toMatchObject({
+        status: 409,
+        code: 'huddle_skip_unavailable',
+        message: 'Skipping permission questions needs an account in the same node',
+        details: { reason: 'no_account' },
+      });
+      expect(error?.details).not.toHaveProperty('account_id');
+      t.refusedEarly(action);
+    });
 
     it(`${action} keeps today's behaviour when the node leaves skip out or off`, async () => {
       for (const value of [undefined, false]) {
@@ -496,6 +520,69 @@ describe('at spawn time', () => {
     const bound = t.store.bind(t.scope, t.request(true), () => true);
     expect(() => bound.caller.record(id)).toThrow('Created agent differs from huddle spawn intent');
     expect(t.mappings()).toBe(0);
+  });
+});
+
+describe('the host spawn authority', () => {
+  /** A retained spawn node, with or without the permissions parameter, and its owner client. */
+  function authority(options: { permissions: boolean; capabilities?: HuddleRuntimeCapabilities }) {
+    const t = spawnFixture();
+    const binding = t.f.runtimes.get(t.scope.owner.runtime_id)!;
+    const { snapshot } = spawnGraphSnapshot(binding.huddle_id!, t.request());
+    if (options.permissions) {
+      const worker = snapshot.components.worker!;
+      snapshot.components.worker = huddleComponentSchema.parse({
+        ...worker,
+        parameters: {
+          ...worker.parameters,
+          skip: { schema: { type: 'boolean' }, editor: 'permissions' },
+        },
+      });
+      snapshot.definition.nodes.find((node) => node.id === 'worker')!.parameters.skip = {
+        kind: 'literal',
+        value: true,
+      };
+      snapshot.files['nodes/example/node.json'] = JSON.stringify(snapshot.components.worker);
+      snapshot.files['huddle.json'] = JSON.stringify(snapshot.definition);
+      snapshot.digest = huddleRevisionDigest(snapshot.files, snapshot.components);
+    }
+    new HuddleRevisionStore(t.f.home, binding.runtime_id, binding.huddle_id!).publish(snapshot);
+    const client = {
+      state: {
+        identity: runtimeBindingIdentity(binding),
+        capabilities: options.capabilities ?? HUDDLE_RUNTIME_CAPABILITIES,
+      },
+    } as unknown as HuddleOwnerClient;
+    const validate = (skip?: boolean) =>
+      validateHuddleSpawn(t.f.home, binding, client, {
+        node: 'worker',
+        scope: { ...t.scope, revision: snapshot.digest },
+        request: t.request(skip),
+      } as unknown as HuddleSpawnOperation);
+    return validate;
+  }
+
+  const older = () => {
+    const capabilities = { ...HUDDLE_RUNTIME_CAPABILITIES };
+    delete capabilities.spawnOptions;
+    return capabilities;
+  };
+  const refused = 'Huddle spawn differs from its authenticated owner scope';
+
+  it('accepts skip from a capable owner whose retained node declares permissions', () => {
+    expect(() => authority({ permissions: true })(true)).not.toThrow();
+  });
+
+  it('refuses skip from an owner without spawnOptions', () => {
+    expect(() => authority({ permissions: true, capabilities: older() })(true)).toThrow(refused);
+  });
+
+  it('refuses skip for a retained node that never declared permissions', () => {
+    expect(() => authority({ permissions: false })(true)).toThrow(refused);
+  });
+
+  it('keeps accepting a spawn that does not skip, on any owner', () => {
+    expect(() => authority({ permissions: false, capabilities: older() })()).not.toThrow();
   });
 });
 

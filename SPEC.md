@@ -1933,8 +1933,10 @@ retained as `"true"` or `"false"`. A graph with the editor needs runtime `spawnO
 with `huddle_execution_unsupported`. A script asks with `skip_permissions: true` on
 `puddlang.spawn`. The owner admits it only when the node binds a `permissions` parameter
 to true and then sends the private spawn request with `skipPermissions: true`. The field is
-absent otherwise, so other spawns keep their intent and receipt. At spawn time the host
-checks the three gates again before the sign-in check and fails the run before any session
+absent otherwise, so other spawns keep their intent and receipt. The host's spawn authority
+(`huddle/operations/dispatch/authority.ts`) accepts `skipPermissions: true` only from an
+owner that advertises `spawnOptions: 1` and for a retained node that declares a
+`permissions` parameter. At spawn time the host checks the three gates again before the sign-in check and fails the run before any session
 row or spawn mapping exists with "Skipping permission questions is no longer allowed for
 <label>. Open the huddle and apply it again to review the setting." It then creates the
 chat with `skip_permissions: true`, which `SessionService.create` checks once more, and the

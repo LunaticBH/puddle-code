@@ -99,6 +99,15 @@ export function validateHuddleSpawn(
     )
   )
     throw new Error('Retained node did not declare spawn resources');
+  // Skipping needs an owner that advertises spawn options and a retained node
+  // that opted in through a `permissions` parameter (A6). The account's own
+  // gates are checked again when the chat is created.
+  if (
+    operation.request.skipPermissions === true &&
+    (client.state.capabilities.spawnOptions !== 1 ||
+      !Object.values(component.parameters).some((parameter) => parameter.editor === 'permissions'))
+  )
+    throw new Error('Huddle spawn differs from its authenticated owner scope');
   // The owner matched these resources to its immutable activation. Host admission
   // independently rechecks account/profile/provider and canonical worktree scope.
 }
