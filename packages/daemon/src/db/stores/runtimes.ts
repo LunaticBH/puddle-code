@@ -191,16 +191,17 @@ export class RuntimeStore {
 
   /**
    * Whether a puddlang programme, a huddle spawn or a huddle lifecycle node
-   * launched this runtime, from committed rows only. `launchSessionId` is the
-   * binding's `launch_session_id`. The runtime id reads come first, then the
-   * placement reads, which also name every later runtime of a spawned
-   * placement, whoever resumed it. Each column is unique, so each read is one
-   * index lookup.
+   * launched this runtime, or it runs a chat another chat started or
+   * continued (`peer`, peer agents X8), from committed rows only.
+   * `launchSessionId` is the binding's `launch_session_id`. The runtime id
+   * reads come first, then the placement reads, which also name every later
+   * runtime of a spawned or peer placement, whoever resumed it. Each column is
+   * unique, so each read is one index lookup.
    */
   automatedLaunch(
     runtimeId: string,
     launchSessionId: string,
-  ): 'programme' | 'huddle_spawn' | 'huddle_lifecycle' | null {
+  ): 'programme' | 'huddle_spawn' | 'huddle_lifecycle' | 'peer' | null {
     const reads = [
       ['SELECT 1 FROM puddlang_runtime_spawns WHERE runtime_id = ?', runtimeId, 'programme'],
       ['SELECT 1 FROM huddle_runtime_spawns WHERE runtime_id = ?', runtimeId, 'huddle_spawn'],
@@ -211,6 +212,7 @@ export class RuntimeStore {
       ],
       ['SELECT 1 FROM puddlang_runtime_spawns WHERE session_id = ?', launchSessionId, 'programme'],
       ['SELECT 1 FROM huddle_runtime_spawns WHERE session_id = ?', launchSessionId, 'huddle_spawn'],
+      ['SELECT 1 FROM peer_links WHERE session_id = ?', launchSessionId, 'peer'],
     ] as const;
     for (const [sql, value, kind] of reads) if (this.db.prepare(sql).get(value)) return kind;
     return null;

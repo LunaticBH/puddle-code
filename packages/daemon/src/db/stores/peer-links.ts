@@ -1,0 +1,188 @@
+import type { Db } from '../db.js';
+
+/**
+ * Provenance of peer chats (SPEC §3, "peer_links"; peer agents X8). A row
+ * says who started or continued a chat, at what depth and under which root.
+ * A chat with no row is its own root at depth 0. Rows are written only inside
+ * the session insert transaction (`peers/creation-caller.ts`), and the
+ * schema refuses any change to a row's root, depth, kind, profile or time.
+ */
+export type PeerLinkKind = 'child' | 'move' | 'adopted';
+export type PeerPattern = 'consult' | 'delegate' | 'review' | 'move' | 'adopted';
+export type PeerChildPattern = Extract<PeerPattern, 'consult' | 'delegate' | 'review'>;
+export type PeerAccess = 'read' | 'write';
+export type PeerLifetime = 'caller' | 'independent' | 'one_shot';
+
+export interface PeerLink {
+  session_id: string;
+  profile_id: string;
+  /** Null only for a continuation of a root, which has no caller. */
+  caller_session_id: string | null;
+  root_session_id: string;
+  depth: number;
+  kind: PeerLinkKind;
+  pattern: PeerPattern;
+  access: PeerAccess;
+  lifetime: PeerLifetime;
+  request_id: string | null;
+  intent_digest: string | null;
+  created_at: string;
+  stop_requested_at: string | null;
+  stop_attempted: boolean;
+  owner_took_over_at: string | null;
+  report: string | null;
+  report_at: string | null;
+}
+
+export interface PeerPosition {
+  root_session_id: string;
+  depth: number;
+}
+
+interface Common {
+  session_id: string;
+  profile_id: string;
+  access: PeerAccess;
+  lifetime: PeerLifetime;
+  request_id: string | null;
+  intent_digest: string | null;
+  created_at: Date;
+}
+
+/**
+ * `child` and `adopted` sit one level below `caller_session_id`, under its
+ * root. `move` takes the source's caller, depth and root, so a continuation
+ * is never a new root and a move never resets a budget (roadmap 3.5).
+ */
+export type NewPeerLink =
+  | (Common & { kind: 'child'; caller_session_id: string; pattern: PeerChildPattern })
+  | (Common & { kind: 'adopted'; caller_session_id: string })
+  | (Common & { kind: 'move'; source_session_id: string });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+type Row = Omit<PeerLink, 'stop_attempted'> & { stop_attempted: number };
+
+export class PeerLinkStore {
+  constructor(private readonly db: Db) {}
+
+  get(sessionId: string): PeerLink | null {
+    const row = this.db.prepare('SELECT * FROM peer_links WHERE session_id = ?').get(sessionId) as
+      Row | undefined;
+    return row ? { ...row, stop_attempted: row.stop_attempted === 1 } : null;
+  }
+
+  /** The root and depth of an existing chat. No row: its own root at depth 0. Unknown chat: null. */
+  position(sessionId: string): PeerPosition | null {
+    const row = this.db
+      .prepare('SELECT root_session_id, depth FROM peer_links WHERE session_id = ?')
+      .get(sessionId) as PeerPosition | undefined;
+    if (row) return row;
+    return this.profileOf(sessionId) === null ? null : { root_session_id: sessionId, depth: 0 };
+  }
+
+  /** The row a caller's request created, for request id deduplication. */
+  byRequest(callerSessionId: string, requestId: string): PeerLink | null {
+    const row = this.db
+      .prepare('SELECT session_id FROM peer_links WHERE caller_session_id = ? AND request_id = ?')
+      .get(callerSessionId, requestId) as { session_id: string } | undefined;
+    return row ? this.get(row.session_id) : null;
+  }
+
+  /**
+   * Chats started or continued in the tree of `rootSessionId` in the 24 hours
+   * before `now`. A row stamped after `now` (a clock set back) still counts.
+   */
+  startsInLastDay(rootSessionId: string, now: Date): number {
+    return this.countSince(rootSessionId, now, "('child', 'move')");
+  }
+
+  /** Continuations in the tree of `rootSessionId` in the 24 hours before `now`. */
+  movesInLastDay(rootSessionId: string, now: Date): number {
+    return this.countSince(rootSessionId, now, "('move')");
+  }
+
+  /**
+   * Writes one row. Call it inside the session insert transaction only. Throws,
+   * writing nothing, when the chat, its caller or its source is unknown or in
+   * another profile, or the caller already used `request_id`.
+   */
+  insert(input: NewPeerLink): PeerLink {
+    if (this.profileOf(input.session_id) !== input.profile_id)
+      throw new Error('Peer chat is not in the profile of its provenance');
+    let caller: string | null;
+    let position: PeerPosition;
+    let pattern: PeerPattern;
+    if (input.kind === 'move') {
+      if (input.source_session_id === input.session_id)
+        throw new Error('A continuation cannot continue itself');
+      if (this.profileOf(input.source_session_id) !== input.profile_id)
+        throw new Error('Peer continuation source is unknown or in another profile');
+      const source = this.get(input.source_session_id);
+      caller = source?.caller_session_id ?? null;
+      position = source
+        ? { root_session_id: source.root_session_id, depth: source.depth }
+        : { root_session_id: input.source_session_id, depth: 0 };
+      pattern = 'move';
+    } else {
+      if (input.caller_session_id === input.session_id)
+        throw new Error('A chat cannot be its own caller');
+      if (this.profileOf(input.caller_session_id) !== input.profile_id)
+        throw new Error('Peer caller is unknown or in another profile');
+      const above = this.position(input.caller_session_id)!;
+      caller = input.caller_session_id;
+      position = { root_session_id: above.root_session_id, depth: above.depth + 1 };
+      pattern = input.kind === 'adopted' ? 'adopted' : input.pattern;
+    }
+    if (
+      caller !== null &&
+      input.request_id !== null &&
+      this.db
+        .prepare('SELECT 1 FROM peer_links WHERE caller_session_id = ? AND request_id = ?')
+        .get(caller, input.request_id)
+    )
+      throw new Error('Peer request id already used by this caller');
+    this.db
+      .prepare(
+        `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id,
+        depth, kind, pattern, access, lifetime, request_id, intent_digest, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.session_id,
+        input.profile_id,
+        caller,
+        position.root_session_id,
+        position.depth,
+        input.kind,
+        pattern,
+        input.access,
+        input.lifetime,
+        input.request_id,
+        input.intent_digest,
+        input.created_at.toISOString(),
+      );
+    return this.get(input.session_id)!;
+  }
+
+  private countSince(rootSessionId: string, now: Date, kinds: string): number {
+    const since = new Date(now.getTime() - DAY_MS).toISOString();
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM peer_links
+          WHERE root_session_id = ? AND created_at > ? AND kind IN ${kinds}`,
+        )
+        .get(rootSessionId, since) as { n: number }
+    ).n;
+  }
+
+  private profileOf(sessionId: string): string | null {
+    const row = this.db
+      .prepare(
+        'SELECT p.profile_id FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?',
+      )
+      .get(sessionId) as { profile_id: string } | undefined;
+    return row?.profile_id ?? null;
+  }
+}

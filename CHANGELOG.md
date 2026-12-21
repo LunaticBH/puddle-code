@@ -239,6 +239,7 @@ Past releases: see docs/changelogs/.
 - Keep a Claude Code chat a huddle spawned from opening a browser page after it publishes an artifact, by launching it with `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0`, also when auto-continue or a daemon restart launches it again. Your first keystroke in the chat, a permission answer or your Resume ends this, and its next launch opens pages as usual.
 - Add a latest run read for huddles (protocol 28.93), `GET /api/huddle/:profile/sessions/:sid/runs`, which names the newest unarchived chat a huddle spawned from the host's own records, with no owner process or history read (local and SSH only, no view yet).
 - Add a `puddle-history` launcher to the past-chat search skill, installed in the skill's `bin/` folder, and two skill rules that name it by its path in the skill folder, so a rule can approve a search without a variable as the command name. The skill keeps its longer commands for when the launcher cannot run and for the PowerShell tool.
+- Add the `peer_links` table (migration 061) that will record which chat started or continued a peer chat, written in the same transaction as the chat, with a root and depth that never change and no tie to any run, and give a chat with a row no past-chat search grant. Nothing writes a row yet (peer agents X8).
 
 #### Changed
 

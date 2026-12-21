@@ -1,6 +1,6 @@
 # Peer agents: acceptance
 
-Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0) and the pinned peer helper (X9). The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
+Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0), the provenance store (X8) and the pinned peer helper (X9). The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -16,7 +16,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X5 Private migration options for a model move | Not built | X2, X3 |
 | X6 Puddlang and huddle spawns take model and effort | Not built | X2, X3 |
 | X7 Owner settings | Not built | X0 |
-| X8 Provenance store | Not built | X0 |
+| X8 Provenance store | done (2026-12-21), see "X8, 2026-12-21" | X0 |
 | X9 The pinned peer helper | done (2026-12-21), see "X9, 2026-12-21" | X0 |
 | X10 Peer grant store and route file | Not built | X7, X8, X9 |
 | X11 Route guard and read verbs | Not built | X10 |
@@ -143,9 +143,21 @@ Six review findings were checked against the helper and all six were real. Helpe
 
 Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `helper-assets.test.ts` (66 tests), `peer-helper-pin.test.ts` and the Antigravity lifecycle test pass, 77 tests. Linux clone: typecheck and lint pass, and the same three files pass, 77 tests. No e2e archive was rebuilt, since no e2e file runs the helper.
 
+### X8, 2026-12-21
+
+Built: migration 061 adds `peer_links` with the columns of roadmap section 9. `PeerLinkStore` (`packages/daemon/src/db/stores/peer-links.ts`) reads a row, a chat's position (no row: its own root at depth 0), a caller's row by request id, and the starts and moves of a tree in the 24 hours before a given time. `peerCreationCaller` (`packages/daemon/src/peers/creation-caller.ts`) is the `SessionCreationCaller` of a peer start or hand-over move: it writes the row inside the session insert transaction and binds only a runtime of that placement and profile. `RuntimeStore.automatedLaunch` names a placement with a row `peer`, so its runtimes get no history grant. No wire change, no application minor and no runtime change. Nothing writes a row yet: the start and move routes are X12 and X16. Where this differs from the plan is in the roadmap's X8 deviation note.
+
+Tests and what each proves:
+
+- `daemon/test/peers/peer-links.test.ts` (12 tests, in the daemon Windows gate). The row and the session commit together through `SessionStore.create`. A refused record (a caller in another profile, an unknown caller or source, an intent naming another profile, a used request id, a failing authority check, a chat named as its own caller) leaves neither the session nor the row, and a failed session insert leaves no row. A digest that is not 64 hex is refused before anything. Depth is the caller's plus one under the caller's root, to depth 2. A continuation copies its source's caller, depth and root, a depth-0 continuation keeps the old root with no caller, and its children and its own continuation count against that root. A chat with no row is its own root at depth 0, an unknown chat has no position. The daily counts read only the 24 hours before the given time (a row exactly 24 hours old is out), key on the stored root and never on a caller, and use the root index. The only foreign key is the row's own session, cascading only with that session row. No table points at `peer_links` and no trigger of another table writes it. Deleting a puddlang spawn and its run leaves the row. Updating the root, depth, kind, profile or time is refused, while stop, takeover and report columns can be set. `bind` refuses a runtime of another placement or profile. A schema-60 database migrates to an empty table. Before the store existed the file failed at import.
+- `daemon/test/history/peer-launch-no-grant.test.ts` (1 test, in the daemon Windows gate). Real stores and a real `HistoryGrants`: a child created through the peer creation caller, first launched with the caller bound and then resumed without it, is `peer` for both runtimes and gets no route file, while the owner's chat that started it gets its grant. Before `automatedLaunch` read `peer_links` it failed with `expected null to be 'peer'`.
+- `daemon/test/db/runtime-automated-launch.test.ts` gains a case: every runtime of a peer placement is `peer`, the caller stays the owner's, and a spawn row of the same placement is read first.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The three files above with the migration tests in the gate (agent mode, compilation defaults, db, default base, huddle, huddle session feed, window arrangements), history grants, history launch-unchanged and profile deletion pass, 13 files, 109 passed and 2 skipped.
+
 ## Not tested
 
-Everything but X9's automated tests. No other package has been built and no manual step has been run. The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
+Everything but the automated tests of X8 and X9. No other package has been built and no manual step has been run. No route writes a `peer_links` row yet, so the store has run only in tests, and the remote-lease column rule 9 of roadmap 3.3 needs is not built (X10). The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
 
 Known limits of the design itself, to be restated in SPEC by X24:
 

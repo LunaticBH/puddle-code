@@ -188,3 +188,31 @@ it('reads the runtime ids first, in table order, then the placement', () =>
     huddleSpawn(f, shared, null);
     expect(f.runtimes.automatedLaunch(randomUUID(), shared)).toBe('programme');
   }));
+
+function peerLink(f: Fixture, sessionId: string, callerSessionId: string): void {
+  f.db
+    .prepare(
+      `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id, depth,
+      kind, pattern, access, lifetime, created_at)
+      VALUES (?, ?, ?, ?, 1, 'child', 'delegate', 'read', 'caller', ?)`,
+    )
+    .run(sessionId, f.profile.id, callerSessionId, callerSessionId, new Date().toISOString());
+}
+
+it('names every runtime of a peer placement, read after the spawn rows (peer agents X8)', () =>
+  withFixture((f) => {
+    const child = placement(f);
+    peerLink(f, child, f.session.id);
+    const first = launch(f, child);
+    f.runtimes.finish(first, 'exited', () => {});
+    const resumed = launch(f, child);
+    for (const id of [first, resumed]) expect(automated(f, id)).toBe('peer');
+    expect(f.runtimes.automatedLaunch(randomUUID(), child)).toBe('peer');
+    // The caller that started it stays the owner's.
+    expect(automated(f, f.binding.runtime_id)).toBeNull();
+    // A spawn row of the same placement is read first.
+    const spawned = placement(f);
+    peerLink(f, spawned, f.session.id);
+    huddleSpawn(f, spawned, null);
+    expect(f.runtimes.automatedLaunch(randomUUID(), spawned)).toBe('huddle_spawn');
+  }));

@@ -172,6 +172,7 @@ packages/daemon/test/history/index/db.test.ts
 packages/daemon/test/history/index/lookup.test.ts
 packages/daemon/test/history/index/search.test.ts
 packages/daemon/test/history/launch-unchanged.test.ts
+packages/daemon/test/history/peer-launch-no-grant.test.ts
 packages/daemon/test/history/read-slots.test.ts
 packages/daemon/test/history/route-file-daemon.test.ts
 packages/daemon/test/history/route-file.test.ts
@@ -312,6 +313,7 @@ packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
 packages/daemon/test/peers/helper-assets.test.ts
+packages/daemon/test/peers/peer-links.test.ts
 packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts
