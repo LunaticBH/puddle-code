@@ -256,6 +256,7 @@ packages/daemon/test/http/worktree-routes.test.ts
 packages/daemon/test/huddle/authoring/templates.test.ts
 packages/daemon/test/huddle/control/history-agent.test.ts
 packages/daemon/test/huddle/control/review/compare.test.ts
+packages/daemon/test/huddle/control/runs.test.ts
 packages/daemon/test/huddle/control/session-boundary.test.ts
 packages/daemon/test/huddle/controller/history.test.ts
 packages/daemon/test/huddle/definitions.test.ts

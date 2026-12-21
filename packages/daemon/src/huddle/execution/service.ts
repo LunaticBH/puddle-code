@@ -94,6 +94,7 @@ interface Dependencies extends HuddleResourceStores {
     | 'stopRequested'
     | 'get'
     | 'huddleHistory'
+    | 'latestHuddleRun'
   >;
   definitions: HuddleService;
   controls: HuddleRuntimeControls;
@@ -610,6 +611,17 @@ export class HuddleExecutionService {
           ? { created_at: last.created_at, runtime_id: last.runtime_id }
           : null,
     };
+  }
+
+  /**
+   * The newest unarchived chat this placement's owners spawned (A11). Read from
+   * the host's spawn mappings only: no owner, history page or ledger copy.
+   */
+  latestRun(profile: string, id: string, authority: Authority) {
+    const scope = this.scope(profile, id, authority);
+    const latest = this.deps.runtimes.latestHuddleRun(id, scope.session.project_id);
+    scope.check();
+    return { latest: latest === null ? null : { session_id: latest } };
   }
 
   triggerInput(profile: string, id: string, raw: HuddleTriggerInputRequest, authority: Authority) {

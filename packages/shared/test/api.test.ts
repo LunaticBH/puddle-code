@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.92 for quiet huddle owner paging', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 92 });
+  it('declares protocol 28.93 for the latest huddle run read', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 93 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

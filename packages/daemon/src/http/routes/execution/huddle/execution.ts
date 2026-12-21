@@ -27,6 +27,7 @@ import {
   huddleHistoryPageSchema,
   huddleRunAcceptedSchema,
   huddleStoppedSchema,
+  huddleRunsSchema,
   sessionId,
 } from '@puddle/shared';
 import type { HuddleExecutionService } from '../../../../huddle/execution/service.js';
@@ -58,6 +59,13 @@ export function huddleExecutionRoutes(service: HuddleExecutionService): Hono {
             c.req.query('include_trigger_inspection') === 'true',
             c.req.query('include_crash_recovery') === 'true',
           ),
+        ),
+      ),
+    )
+    .get('/:profile/sessions/:sid/runs', (c) =>
+      c.json(
+        huddleRunsSchema.parse(
+          service.latestRun(hexIdParam(c, 'profile'), c.req.param('sid'), requestAuthority(c)),
         ),
       ),
     )

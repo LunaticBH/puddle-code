@@ -83,6 +83,17 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.93** (artifacts and schedules A11) adds the latest run read. Additive: one
+new local/SSH route, `GET /api/huddle/:profile/sessions/:sid/runs`, with reply
+`huddleRunsSchema` in `api/huddle/runs.ts`, `{latest: {session_id} | null}`, and feature
+constant `HUDDLE_RUNS_FEATURE` (28.93). `latest` names the newest chat any owner of the huddle
+placement spawned, by the chat's creation time, skipping archived chats, or null. The daemon
+reads its own spawn mappings, so no owner connection, history page or ledger copy is needed.
+It refuses another profile (403 `profile_scope`), a placement that is not a huddle (400
+`not_huddle`) and a remote lease (403 `profile_scope`), as the other huddle routes do. No
+existing request, reply or WS shape changes, and no runtime capability or migration is added.
+An older daemon answers 404, so a client asks only at this floor.
+
 Application **28.92** (artifacts and schedules A9) adds quiet huddle owner paging.
 Additive: the private owner requests `operation-page`, `spawn-page` and `lifecycle-page`
 accept an optional `unsettled: true`. With it the owner returns only prepared, dispatched

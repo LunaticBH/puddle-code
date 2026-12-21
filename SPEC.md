@@ -2289,6 +2289,17 @@ required. No execution outcome changes and no adoption, provider call or readout
 reconciliation occurs. Private inputs, operation targets and launch evidence stay
 private. Old live-history behavior remains available.
 
+Application 28.93 (artifacts and schedules A11) adds the latest run read, local/SSH
+`GET /api/huddle/:profile/sessions/:sid/runs`. It answers `{latest: {session_id} | null}`:
+the newest chat any owner of the huddle placement spawned, by the chat's creation time.
+Archived chats are skipped. The daemon reads only its own spawn mappings
+(`huddle_runtime_spawns` joined to the owner's `runtime_bindings.launch_session_id` and to
+`sessions`), starting from the project's chats by index and reaching each mapping and owner
+by key. So the read needs no owner connection, history page or ledger copy, and it works
+for a stopped or archived huddle. It requires the same profile and placement authority as
+the other huddle routes, refusing another profile, a placement that is not a huddle and a
+remote lease.
+
 The shared read snapshot never opens the original database with SQLite or creates
 missing runtime directories. Checkpointed ledgers use bounded read-only in-memory
 copies; stable main/WAL pairs use private scratch and a read transaction, regenerating

@@ -169,6 +169,27 @@ export class RuntimeStore {
   }
 
   /**
+   * The newest unarchived chat any owner of this huddle placement spawned, by
+   * the chat's creation time (A11). Committed rows only, never owner state.
+   * `runtime_bindings.launch_session_id` has no index, so the read starts from
+   * the project's chats (`idx_sessions_project`) and reaches each spawn
+   * mapping and owner binding by a unique key.
+   */
+  latestHuddleRun(placementId: string, projectId: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT ses.id FROM sessions ses
+      JOIN huddle_runtime_spawns s ON s.session_id = ses.id
+      JOIN runtime_bindings o ON o.runtime_id = s.owner_runtime_id
+      WHERE o.launch_session_id = ? AND o.role = 'huddle'
+        AND ses.project_id = ? AND ses.status != 'archived'
+      ORDER BY ses.created_at DESC, ses.rowid DESC LIMIT 1`,
+      )
+      .get(placementId, projectId) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  /**
    * Whether a puddlang programme, a huddle spawn or a huddle lifecycle node
    * launched this runtime, from committed rows only. `launchSessionId` is the
    * binding's `launch_session_id`. The runtime id reads come first, then the

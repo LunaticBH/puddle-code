@@ -486,7 +486,9 @@
 // 28.92: the optional huddle runtime capability `quietPaging: 1`, with an optional
 // `unsettled: true` on the private owner page requests (artifacts and schedules A9,
 // 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 92 } as const;
+// 28.93: the local/SSH latest run read, `GET /api/huddle/:profile/sessions/:sid/runs`
+// (artifacts and schedules A11, 2026-12-21).
+export const PROTOCOL_VERSION = { major: 28, minor: 93 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

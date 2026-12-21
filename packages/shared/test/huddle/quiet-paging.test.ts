@@ -4,12 +4,14 @@ import {
   HUDDLE_RUNTIME_CAPABILITIES,
   PROTOCOL_VERSION,
   huddleOwnerRequestSchema,
+  supportsApplicationFeature,
   supportsHuddleRuntime,
 } from '../../src/index.js';
 
 describe('quiet owner paging (28.92)', () => {
   it('declares the application minor that names the capability', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 92 });
+    // 28.92 named it. A later minor keeps it.
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 92 })).toBe(true);
   });
 
   it('advertises quietPaging 1 and keeps older owners supported', () => {
