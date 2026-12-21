@@ -36,6 +36,7 @@ export async function agentOwnerFixture(
   if (legacy) {
     delete capabilities.operations;
     delete capabilities.spawns;
+    delete capabilities.spawnOptions;
     delete capabilities.lifecycle;
     delete capabilities.nativeFeedback;
   }

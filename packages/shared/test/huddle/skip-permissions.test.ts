@@ -66,6 +66,17 @@ describe('skip permissions on huddle spawns (28.90)', () => {
     expect(supportsHuddleRuntime({ ...HUDDLE_RUNTIME_CAPABILITIES, spawnOptions: 2 })).toBe(false);
   });
 
+  it('refuses spawnOptions without spawns, as PROTOCOL.md says', () => {
+    // lifecycle also needs spawns, so drop it to isolate the spawnOptions rule.
+    const withoutSpawns = { ...HUDDLE_RUNTIME_CAPABILITIES };
+    delete withoutSpawns.spawns;
+    delete withoutSpawns.lifecycle;
+    const control = { ...withoutSpawns };
+    delete control.spawnOptions;
+    expect(supportsHuddleRuntime(control)).toBe(true);
+    expect(supportsHuddleRuntime(withoutSpawns)).toBe(false);
+  });
+
   it('reads the details of 409 huddle_skip_unavailable', () => {
     for (const reason of ['adapter', 'profile', 'account'] as const)
       expect(huddleSkipRefusalSchema.parse({ reason, account_id: 3 })).toEqual({

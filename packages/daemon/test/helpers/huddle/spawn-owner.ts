@@ -30,6 +30,7 @@ export async function spawnOwnerFixture(
   const capabilities = { ...HUDDLE_RUNTIME_CAPABILITIES };
   if (!enabled) {
     delete capabilities.spawns;
+    delete capabilities.spawnOptions;
     delete capabilities.lifecycle;
   }
   const f = huddleSpawnServiceFixture(120_000, capabilities);

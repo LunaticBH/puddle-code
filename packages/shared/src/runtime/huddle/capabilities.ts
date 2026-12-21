@@ -79,7 +79,8 @@ export function supportsHuddleRuntime(value: unknown): value is HuddleRuntimeCap
       (parsed.data.spawns === 1 && parsed.data.operations === 2)) &&
     (parsed.data.lifecycle === undefined ||
       (parsed.data.lifecycle === 1 && parsed.data.spawns === 1 && parsed.data.operations === 2)) &&
-    (parsed.data.spawnOptions === undefined || parsed.data.spawnOptions === 1) &&
+    (parsed.data.spawnOptions === undefined ||
+      (parsed.data.spawnOptions === 1 && parsed.data.spawns === 1)) &&
     (parsed.data.triggerInspection === undefined || parsed.data.triggerInspection === 1) &&
     (parsed.data.automaticRecovery === undefined ||
       (parsed.data.automaticRecovery === 1 && parsed.data.crashRecovery === 1)) &&
