@@ -2008,7 +2008,10 @@ still start at cursor 0, because a row keeps its ordinal when a later write chan
 it. Within a sweep the cursor resumes across scans and project changes. Completed
 asks still need a host acknowledgement after a lost reply, so the first sweep after
 attach, after a maintenance release and after a lost settlement reads the full ask
-lane. A project change wakes an owner only when its last sweep left open work, a
+lane. A completed ask whose acknowledgement fails, for example on a busy database,
+counts as open work and makes the next sweep read the full ask lane. It is retried
+on the next owner or project change, not at once, so a lasting refusal cannot loop.
+A project change wakes an owner only when its last sweep left open work, a
 task is running or its observation version moved since that sweep began. An ordinary
 chat event in the same project therefore causes no owner page call. Owners without
 the capability keep the earlier full sweeps.

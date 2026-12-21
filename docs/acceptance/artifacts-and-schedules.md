@@ -17,7 +17,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A6 Skip permissions on huddle spawns | done (2026-12-21), see "A6 Skip permissions on huddle spawns (2026-12-21)" | A0 |
 | A7 Unattended launch environment | done (2026-12-21), see "A7 Unattended launch environment (2026-12-21)" | A0 |
 | A8 `stop-completed` cleanup | done (2026-12-21), see "A8 `stop-completed` cleanup (2026-12-21)" | A0 |
-| A9 Quiet dispatcher | done (2026-12-21), see "A9 Quiet dispatcher (2026-12-21)" | A0 |
+| A9 Quiet dispatcher | done (2026-12-21), see "A9 Quiet dispatcher (2026-12-21)" and "A9 review fixes (2026-12-21)" | A0 |
 | A10 Reclaim settled huddle history | Not built | A8, A9, and the owner's recorded decision (open question 14) |
 | A11 Latest run read | Not built | A0 |
 | A12 Scheduled chat template and starter | Not built | A6, A8, and M0's result |
@@ -88,7 +88,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
 - A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 17 tests. See "A7 Unattended launch environment (2026-12-21)" and "A7 review fixes (2026-12-21)".
 - A8: `packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts`, 18 tests (two POSIX only), and `packages/shared/test/huddle/completed-cleanup.test.ts`, 4 tests. See "A8 `stop-completed` cleanup (2026-12-21)".
-- A9: `packages/daemon/test/huddle/operations/quiet-dispatch.test.ts`, 8 tests, one new case in `packages/daemon/test/huddle/operations/spawns/owner.test.ts` (outside the Windows gate, so run on Linux) and `packages/shared/test/huddle/quiet-paging.test.ts`, 3 tests. See "A9 Quiet dispatcher (2026-12-21)".
+- A9: `packages/daemon/test/huddle/operations/quiet-dispatch.test.ts`, 10 tests, one new case in `packages/daemon/test/huddle/operations/spawns/owner.test.ts` (outside the Windows gate, so run on Linux) and `packages/shared/test/huddle/quiet-paging.test.ts`, 3 tests. See "A9 Quiet dispatcher (2026-12-21)" and "A9 review fixes (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -480,7 +480,7 @@ What the tests prove (`quiet-dispatch.test.ts`, a fake owner and fake host servi
 - An owner with 500 settled operations (250 asks, 250 spawns) gets its one full ask sweep at attach, which acknowledges the 250 asks. A later project change with its observation version unchanged causes no page call.
 - An ordinary chat event in the same project causes no owner page call for an idle owner.
 - A new operation, shown by a moved observation version, causes exactly one scan: four quiet pages, one per lane pass.
-- With 80 unknown asks the first scan asks pages after 0, 16, 32 and 48, and the next scan, woken by a project change, resumes at 64 and 80.
+- With 80 unknown asks the first scan asks pages after 0, 16, 32 and 48. The four-pass budget schedules the next scan, which resumes at 64 and 80. A project change in between does not reset the cursor to 0.
 - A spawn whose cleanup turns pending after the sweep passed its row is still dispatched: it is cancelled once and settled once with `spawn-cleanup-settle`.
 - An owner without the capability keeps full sweeps from cursor 0, with no `unsettled` field, 17 ask and 17 spawn pages, and 500 acknowledgements.
 - On a real ledger, the spawn quiet page leaves out a settled spawn, returns dispatched and prepared ones, and after an interrupt returns a settled spawn whose cleanup turned pending. The ask quiet page returns dispatched and prepared asks and leaves out a failed one.
@@ -497,6 +497,20 @@ Run on 2026-12-21:
 - Linux clone: all 25 files under `huddle/operations/` passed except one timeout in `operations/dispatcher.test.ts` waiting for owner adoption, the flake A8 also saw. That file passed alone, 6 tests. 36 more files that import the changed modules (execution, integrations, owner process, readouts, recovery, state, triggers, workers, completions and the Windows owner tests): 34 passed and 2 skipped, 181 tests passed, 5 skipped. `@puddle/shared`: 90 files, 736 passed, 65 skipped. `typecheck`, `lint` and `build` passed, and both huddle generator checks pass.
 
 Not tested for A9: no live daemon measured the work before and after, so "flat" is shown by page counts against fakes and the query plan, not by timing. No real Claude. Windows ran no real huddle owner, by design until A19. An owner with more than 256 open operations at once was not tested. Its quiet page then reads open rows 256 at a time and serves a pending cleanup past them on a later page.
+
+### A9 review fixes (2026-12-21)
+
+An independent review of A9 reported two findings. Both held and were fixed. No wire change and no protocol minor.
+
+- A failed acknowledgement of a completed ask was not retried. On a quiet owner only the full sweep after attach, a maintenance release or a lost settlement reads completed asks. When the early `turns.acknowledge` threw while the daemon stayed connected (a busy database, a moment's failed check), nothing asked for another full read. The host result then stayed unconsumed until a reconnect. Now `dispatch/turns.ts` reports the failure and `dispatch/service.ts` marks the next sweep full and the task open. The next owner or project change then retries it. It is not retried at once, so a lasting refusal cannot loop. Test: `quiet-dispatch.test.ts` "retries a failed acknowledgement of a completed ask after %s", run for a project change and an owner change. The first acknowledgement throws at attach. Without a change no retry follows. After the change the sweep reads every ask from cursor 0 and the acknowledgement succeeds, and a later project change is quiet again. Before the fix both cases failed: the second attempt never came (1 attempt, 2 expected).
+- The record said a project change woke the second scan of the 80-ask test. The four-pass budget schedules it. The line above now says so.
+
+Run on 2026-12-21:
+
+- Windows: `quiet-dispatch.test.ts` and `spawns/stop-completed.test.ts`, 2 files, 29 passed and 2 skipped. `typecheck` and `lint` passed.
+- Linux clone: the 12 files that import the dispatcher or its spawn helper (`quiet-dispatch`, `dispatcher`, `two-agents`, `lifecycle/graph` and the spawn `dispatcher`, `cleanup-handoff`, `cleanup-dispatch`, `cleanup-admission`, `feedback`, `retention`, `stop-completed` and `template` tests): 11 passed. `dispatcher.test.ts` timed out twice waiting for owner adoption, the flake A8 and A9 also saw, and passed alone with 6 tests. `typecheck` and `lint` passed.
+
+Not tested for the review fixes: a real SQLite busy error during acknowledgement. The test throws from a fake host service.
 
 ## Not tested
 

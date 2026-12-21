@@ -361,6 +361,15 @@ export class HuddleAgentDispatcher {
               entry.full = true;
               entry.changed();
             },
+            // A failed acknowledgement (a busy database, a moment's failed
+            // check): a quiet page leaves the completed ask out, so the next
+            // sweep reads every ask, and the next owner or project change starts
+            // it. No immediate retry, so a lasting refusal cannot loop.
+            unacknowledged: () => {
+              entry.full = true;
+              task.open = true;
+              entry.sweepOpen = true;
+            },
           },
           this.deps.turns,
         );

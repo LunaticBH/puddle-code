@@ -118,7 +118,13 @@ class FakeOwner extends EventEmitter {
   });
 }
 
-function harness(owners: FakeOwner[]) {
+function harness(
+  owners: FakeOwner[],
+  options: {
+    /** Runs before a host acknowledgement is recorded. A throw fails that acknowledgement. */
+    beforeAcknowledge?: (operationId: string) => void;
+  } = {},
+) {
   const connections = Object.assign(new EventEmitter(), {
     getHuddle: (id: string) => owners.find((owner) => owner.id === id),
   });
@@ -136,7 +142,10 @@ function harness(owners: FakeOwner[]) {
     connections: connections as never,
     reconciler: reconciler as never,
     turns: {
-      acknowledge: (scope: { operationId: string }) => acknowledged.push(scope.operationId),
+      acknowledge: (scope: { operationId: string }) => {
+        options.beforeAcknowledge?.(scope.operationId);
+        acknowledged.push(scope.operationId);
+      },
       observe: () => ({}),
       cancel: () => {},
       unused: () => false,
@@ -293,6 +302,46 @@ describe('quiet dispatcher', () => {
       expect(owner.others).toEqual([
         { t: 'spawn-cleanup-settle', operationId: early.operation.scope.operationId },
       ]);
+    } finally {
+      await h.dispatcher.close();
+    }
+  });
+
+  it.each([
+    ['a project change', (h: ReturnType<typeof harness>) => h.project()],
+    ['an owner change', (_h: ReturnType<typeof harness>, owner: FakeOwner) => owner.bump()],
+  ])('retries a failed acknowledgement of a completed ask after %s', async (_name, wake) => {
+    vi.useFakeTimers();
+    const owner = settledOwner();
+    const failing = owner.rows.find((row) => row.kind === 'ask')!.operation.scope.operationId;
+    let attempts = 0;
+    const h = harness([owner], {
+      beforeAcknowledge: (id) => {
+        if (id !== failing) return;
+        attempts++;
+        if (attempts === 1) throw new Error('database is locked');
+      },
+    });
+    h.dispatcher.start();
+    try {
+      await h.settle();
+      expect(attempts).toBe(1);
+      expect(h.acknowledged).not.toContain(failing);
+      // No change: the failure alone does not start a retry loop.
+      await h.settle();
+      expect(attempts).toBe(1);
+      owner.pages.length = 0;
+      wake(h, owner);
+      await h.settle();
+      expect(attempts).toBe(2);
+      expect(h.acknowledged).toContain(failing);
+      // The retry reads every ask, since a quiet page leaves out completed ones.
+      expect(owner.pages[0]).toEqual({ t: 'operation-page', after: 0 });
+      // Once acknowledged, a later project change is quiet again.
+      const before = owner.pages.length;
+      h.project();
+      await h.settle();
+      expect(owner.pages.length).toBe(before);
     } finally {
       await h.dispatcher.close();
     }

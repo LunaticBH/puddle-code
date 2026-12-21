@@ -18,7 +18,11 @@ export async function executeHuddleAsk(
     authority,
     canCancel,
     changed,
-  }: HuddleDispatchContext<HuddleAgentOperation>,
+    unacknowledged,
+  }: HuddleDispatchContext<HuddleAgentOperation> & {
+    /** A completed ask's acknowledgement failed: retry it on a later full read, not at once. */
+    unacknowledged(): void;
+  },
   turns: HuddleAgentTurns,
 ) {
   const { scope, request } = task.operation;
@@ -41,7 +45,12 @@ export async function executeHuddleAsk(
   };
   try {
     if (task.operation.result && 'turn' in task.operation.result) {
-      turns.acknowledge(scope, request, task.operation.result.receipt, authority);
+      try {
+        turns.acknowledge(scope, request, task.operation.result.receipt, authority);
+      } catch (error) {
+        unacknowledged();
+        throw error;
+      }
       return;
     }
     if (task.operation.state === 'prepared') {
