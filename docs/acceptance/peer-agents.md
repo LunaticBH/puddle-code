@@ -9,7 +9,7 @@ This document records what actually ships and how it was verified. Each work pac
 | Package | Status | Waits for |
 | --- | --- | --- |
 | X0 Design and acceptance docs | done (2026-12-21), this document | nothing |
-| X1 Fact spike on the installed CLIs | Not built | X0, and the owner signing in |
+| X1 Fact spike on the installed CLIs | Started (2026-12-21): first Codex facts on Windows, see "Fact results so far" | X0, and the owner signing in |
 | X2 Per-adapter effort check | Not built | X0 |
 | X3 Per-agent launch option capability | Not built | X0 |
 | X4 Codex model and effort | Not built | X1 (XF1 to XF4), X2, X3 |
@@ -68,30 +68,50 @@ The steps are those of section 11 of the roadmap, with its own ids.
 | XM16 | Windows shells, and a PowerShell 5.1 prompt file | Not run |
 | XM17 | Scheduled chat, after X6, A12, A14 and on Windows A19 | Not run |
 
+Note for every Codex step: a throwaway `CODEX_HOME` must not live under the system temporary folder. There Codex 0.177.4 warns that it cannot create its helper binaries. Put it in a folder of its own elsewhere.
+
 ## Facts to confirm on real CLIs
 
 The facts are those of section 12 of the roadmap, with its own ids. Each confirmed fact names the CLI version and the host it was checked on.
 
 | Fact | What it asks | Status |
 | --- | --- | --- |
-| XF1 | Codex `-m` and `-c model_reasoning_effort` on launch, resume, `exec`, `exec resume` and through the bridge | Open |
-| XF2 | The Codex effort levels the installed version accepts | Open |
-| XF3 | The model id behind the GPT-6-Astra footer | Open |
-| XF4 | Codex `config.toml` stays byte-identical | Open |
+| XF1 | Codex `-m` and `-c model_reasoning_effort` on launch, resume, `exec`, `exec resume` and through the bridge | Partly confirmed |
+| XF2 | The Codex effort levels the installed version accepts | Partly confirmed |
+| XF3 | The model id behind the GPT-6-Astra footer | Confirmed |
+| XF4 | Codex `config.toml` stays byte-identical | Partly confirmed |
 | XF5 | Codex shell loopback under the default sandbox, and approval without a policy change | Open |
 | XF6 | Codex's shell tool sees the helper variables | Open |
-| XF7 | Codex honours `-c developer_instructions`, and reads `AGENTS.md` from `CODEX_HOME` | Open |
-| XF8 | Each CLI's tool time limit, and whether a timed-out call repeats. Sets each provider's wait cap | Open |
-| XF9 | Which shell each CLI uses on Windows | Open |
+| XF7 | Codex honours `-c developer_instructions`, and reads `AGENTS.md` from `CODEX_HOME` | Partly confirmed |
+| XF8 | Each CLI's tool time limit, and whether a timed-out call repeats. Sets each provider's wait cap | Partly confirmed (Codex only) |
+| XF9 | Which shell each CLI uses on Windows | Partly confirmed (Codex only) |
 | XF10 | Claude runs read verbs without asking and asks for the rest in manual mode | Open |
 | XF11 | A Claude permission dialogue during an ask turns status to `waiting_input` before the turn ends | Open |
-| XF12 | Codex and OpenCode folder trust questions | Open |
+| XF12 | Codex and OpenCode folder trust questions | Open (help text only) |
 | XF13 | OpenCode `--model provider/model#variant` and an `instructions` entry | Open |
 | XF14 | Terms of Gemini CLI, Antigravity and OpenCode for this use, read by the owner | Open |
 | XF15 | Claude `--model` and `--effort` leave account settings unchanged | Open |
 | XF16 | An MCP server Codex starts runs outside its shell sandbox | Open |
-| XF17 | Provider read-only modes Puddle could set per launch | Open |
+| XF17 | Provider read-only modes Puddle could set per launch | Open (help text only) |
 | XF18 | Mapping a loopback port to a PID on Windows, and its cost | Open |
+
+### Fact results so far
+
+Host: Windows 11. CLI: codex-cli 0.177.4, an unpacked test copy, not a global install. Nothing has run on Linux, and no other CLI has been checked. The offline steps used a throwaway `CODEX_HOME` and no sign-in: the help text of `codex`, `exec`, `resume`, `exec resume`, `debug` and `queue`, the bundled catalogue from `codex debug models`, and the prompt preview from `codex debug prompt-input`. One live `codex exec` then ran on the kept test account, in a throwaway folder with a read-only sandbox and with agent variables dropped from the Codex process. That run stopped at the test account's workspace spend cap, so no turn completed and the resume steps did not run.
+
+| Fact | Status | Result | How observed | Still open |
+| --- | --- | --- | --- | --- |
+| XF1 | Partly confirmed | `-m` exists on the top level, `exec`, `resume` and `exec resume`. There is no effort flag, so effort goes only as `-c model_reasoning_effort=<level>`. `-c` is labelled "Deprecated" and still works. On `exec` with `-m gpt-6-astra -c model_reasoning_effort=high` the rollout's turn context recorded `model: gpt-6-astra` and `effort: high`, so both take effect and that record is an exact read-back. `-p, --profile <name>` layers `<CODEX_HOME>/<name>.config.toml` and is the fallback if `-c` goes | help text, live exec | a completed turn, `exec resume` with and without overrides, an interactive launch, `resume`, and the lifecycle bridge. Blocked until the test account can spend again |
+| XF2 | Partly confirmed | Levels differ per model. Most models take low, medium, high, xhigh and max, most also take `ultra`, `gpt-6.3-astra` also takes `persistent`, and none takes `minimal`. `ultra` and `persistent` are missing from the shared list. The CLI does not check the level: `-c model_reasoning_effort=bogus` reached the server, which refused with 403 "This reasoning level isn't available for the selected model in your workspace.", exit code 1. `high` passed that check for `gpt-6-astra` | catalogue, live exec | which levels the owner's workspace accepts per model. The catalogue is the bundled one, not what the plan may use |
+| XF3 | Confirmed | `gpt-6-astra` is the id behind the footer name GPT-6-Astra. Two newer Astra models exist, `gpt-6.2-astra` and `gpt-6.3-astra`. "High thinking" maps to `-c model_reasoning_effort=high` | catalogue | nothing for this version |
+| XF4 | Partly confirmed | The throwaway home never gained a `config.toml` through the offline `-c` runs. On the live account folder `config.toml` kept the same SHA-256 digest before and after both `exec` launches | catalogue and prompt preview runs, live exec | the digest check on an interactive launch and on `resume` |
+| XF7 | Partly confirmed | The prompt preview shows `-c developer_instructions="..."` as an extra developer message part, with the built-in instructions kept. An `AGENTS.md` in `CODEX_HOME` and another in the working folder both appear in one user message, the home file first | prompt preview | the same through the lifecycle bridge and on `resume`. `-c` is labelled deprecated, which affects this channel too |
+| XF8 | Partly confirmed, Codex only | Every model uses the `unified_exec` shell type. A long command yields with a cell id and the model polls it with `wait`, whose `yield_time_ms` defaults to 10000. So a long wait is not one blocking call with a hard limit | catalogue, prompt preview | Codex's real limit and whether a yielded call repeats, which need a live turn. Every other CLI |
+| XF9 | Partly confirmed, Codex only | Codex names its shell as `powershell` on Windows, so a Codex caller on Windows must get the PowerShell command form | prompt preview | every other CLI. Linux is not relevant to this fact |
+| XF12 | Open | The help lists `--trust`, which saves project trust. Puddle must never pass it | help text | whether Codex asks a trust question in a new folder and where it records the answer. OpenCode |
+| XF17 | Open | The help lists `-s read-only` as a per-launch read-only sandbox. The live `exec` recorded `sandbox: read-only` in its turn context | help text, live exec | whether it stops every write, Claude Code's plan mode, OpenCode and Gemini CLI |
+
+Also seen: the fresh home's permission profile is "managed" with read-only file access. `codex queue --thread <id> --message <text>` can queue a message for an existing session, untested. A failed `exec` still leaves a chat with a thread id on disk. The spend cap text, "You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.", with exit code 1, is a new limit fixture for Codex accounts. Codex has its own collaboration tools that start sub-agents with a model and effort.
 
 ## Automated coverage
 
@@ -99,10 +119,11 @@ X0 adds no code and no test. Its gate is the existing lint and token checks.
 
 ## Not tested
 
-Everything. No package beyond X0 has been built, no fact has been confirmed and no manual step has been run.
+Everything. No package beyond X0 has been built and no manual step has been run. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
 
 Known limits of the design itself, to be restated in SPEC by X24:
 
 - The tree, depth, takeover and per-chat switch hold only against a model that uses the helper. A chat that reads another runtime's `peer-route.json`, or opens the host control endpoint, acts as the owner's OS user (roadmap 2.7, 3.1). X33 would narrow this.
 - Read access is a request the child is told, shown as "read (requested)", and is not enforced unless open question 20 is answered "narrow".
 - `waiting_owner` is probable, not exact, while Claude's prompt hooks are off (roadmap 2.8).
+- The tree budgets count only chats Puddle starts. Sub-agents that Codex or Claude Code start inside themselves are outside them (roadmap 3.1).
