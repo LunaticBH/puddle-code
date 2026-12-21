@@ -109,6 +109,7 @@ packages/daemon/test/db/agent-mode-migration.test.ts
 packages/daemon/test/db/compilation-defaults-migration.test.ts
 packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
+packages/daemon/test/db/huddle-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/runtime-automated-launch.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
@@ -523,6 +524,7 @@ packages/daemon/test/sessions/terminal-command.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts
 packages/daemon/test/sessions/transcript/follower.test.ts
 packages/daemon/test/sessions/transcript/pages.test.ts
+packages/daemon/test/sessions/unattended-env.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
 packages/daemon/test/sessions/unstarted-resume.test.ts
 packages/daemon/test/sessions/windows-prompt.test.ts

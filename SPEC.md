@@ -1449,6 +1449,7 @@ CREATE TABLE sessions (
   session_env TEXT NOT NULL DEFAULT '{}',
   cwd TEXT,                             -- terminal-only, worktree-relative last prompt dir
   continue_pending TEXT,                -- a failed switch's continue message for the next Resume (migration 057, §5), never on the wire
+  unattended INTEGER NOT NULL DEFAULT 0, -- 1 while nobody has taken over a chat a huddle spawned (migration 059, §4), never on the wire
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_activity_at TEXT
@@ -1944,6 +1945,24 @@ spawn mapping is recorded only when the created session's stored choice matches 
 The chat keeps the choice like any other chat, so a resume launches it the same way while
 the gates stay open. A standalone puddlang programme refuses `skip_permissions: true` with
 400 `skip_permissions_unsupported`.
+**Unattended launch environment (artifacts and schedules A7).** A chat a huddle spawns is
+created with `sessions.unattended` set (migration 059, never on the wire). While it is set,
+every launch of the chat puts the adapter's optional `unattendedEnv()` values into the
+launch command's env: the spawn's own launch, an auto-continue switch or continue, a boot
+auto-resume, a huddle lifecycle resume and a runtime restart. The owner merges the command
+env below the adapter's `env()`. Claude Code's hook returns `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0`,
+so a run never opens a browser page after a publish. The hook's names must be disjoint from
+the adapter's `unsetEnv`, prefix entries included. The owner's own input ends the mark for
+good: his first input to the chat's agent terminal that `ownerTyped` counts (one keystroke
+is enough, terminal replies and focus reports are not, and typing in an extra shell is not
+input to the chat), a permission prompt answer, or his explicit Resume
+(`POST /api/sessions/:id/resume`). Input clears it before the input is forwarded. The Resume
+launches without the values and clears the mark at its last step before durable launch
+intent, so a refused Resume keeps it. A running agent keeps the environment it launched
+with until its next launch. A switch by hand keeps the mark. The mark follows an exact native
+switch with the rest of the runtime state. No runtime protocol or capability changes:
+every independent owner already merges the command env. The legacy backend does not add
+the values, since a huddle spawn needs an independent owner.
 Owned-agent cleanup is now retained separately from readiness under owner ledger
 `spawn-cleanup` records, reserved atomically with each spawn. Successful executions
 retain agents; failed/cancelled executions request their own cleanup, while explicit

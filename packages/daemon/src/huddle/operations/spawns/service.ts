@@ -100,11 +100,14 @@ export class HuddleAgentSpawns {
     this.pending.set(key, { intent: bound.caller.identity, abort });
     try {
       const value = bound.request;
+      // Nobody is present: the chat's launches carry the adapter's unattended
+      // variables until its owner takes it over (A7), so a run never opens a page.
       await this.deps.service.create(
         huddleSpawnCreateInput(value),
         value.mode,
         undefined,
         bound.caller,
+        { unattended: true },
       );
       const deadline = Date.now() + this.readyTimeoutMs;
       for (;;) {

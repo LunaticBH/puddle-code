@@ -67,6 +67,7 @@ import {
   type ContinueOnSourceOptions,
 } from './migration/continue-source.js';
 import type { OwnerActivity } from './migration/owner-activity.js';
+import { ownerTyped } from './migration/passive-input.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
@@ -531,7 +532,11 @@ export class SessionService extends EventEmitter {
    * alone identifies, so it starts a short capture burst (K23 review).
    */
   observeInput(sessionId: string, data: string, term: string): void {
-    if (term !== 'agent' || !/[\r\n]/.test(data)) return;
+    if (term !== 'agent') return;
+    // The owner's first own input to the chat ends its unattended mark (A7),
+    // before the input is forwarded. Terminal replies are not his input.
+    if (ownerTyped(data)) this.deps.sessions.clearUnattended(sessionId);
+    if (!/[\r\n]/.test(data)) return;
     if (this.snapshotTarget(sessionId) !== null) this.snapshotCapture.burst(sessionId);
   }
 
@@ -770,6 +775,12 @@ export class SessionService extends EventEmitter {
     agentMode: NonNullable<Session['agent_mode']> = 'interactive',
     programme?: ProgrammeOperation,
     creation?: SessionCreationCaller,
+    /**
+     * Private to the daemon, never on the wire. `unattended`: a chat a huddle
+     * spawned with nobody present (artifacts and schedules A7). Its launches
+     * carry the adapter's `unattendedEnv()` until the owner takes over.
+     */
+    options?: { unattended?: boolean },
   ): Promise<Session> {
     if (creation) {
       if (
@@ -878,6 +889,7 @@ export class SessionService extends EventEmitter {
         skip_permissions: skip,
         agent_model: launchChoice.model,
         agent_effort: launchChoice.effort,
+        ...(options?.unattended === true ? { unattended: true } : {}),
       },
       this.deps.runtimeLauncher ? programme : undefined,
       creation,
@@ -1310,8 +1322,17 @@ export class SessionService extends EventEmitter {
    * `continuePending`: the explicit Resume (the route). It sends, once, the
    * continue message a failed switch kept (SPEC §5, "A switch that does not
    * start"). Every other launch of the session drops that message.
+   *
+   * `byOwner`: the owner pressed Resume (the route). It ends an unattended
+   * chat's mark (artifacts and schedules A7): this launch goes without the
+   * adapter's unattended variables, and the mark is cleared for good at the
+   * launch's last step before durable intent, so a refused Resume keeps it.
+   * Boot auto-resume and every other caller leave it.
    */
-  async resume(id: string, options: { continuePending?: boolean } = {}): Promise<Session> {
+  async resume(
+    id: string,
+    options: { continuePending?: boolean; byOwner?: boolean } = {},
+  ): Promise<Session> {
     return this.lifecycleMutex.run('native-conversation-switch', () =>
       this.resumeCore(
         id,
@@ -1321,6 +1342,7 @@ export class SessionService extends EventEmitter {
         undefined,
         false,
         options.continuePending,
+        options.byOwner,
       ),
     );
   }
@@ -1343,6 +1365,7 @@ export class SessionService extends EventEmitter {
     exactRef?: string,
     launchPrepared = false,
     continuePending = false,
+    byOwner = false,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1465,6 +1488,7 @@ export class SessionService extends EventEmitter {
       caller,
       takesContinue: continuePending,
       ...(pending === null ? {} : { pendingContinue: pending }),
+      ...(byOwner ? { byOwner: true } : {}),
     });
     // A Resume that sent a kept continue message names it by digest, never its
     // text (28.68): Claude writes the message after this marker, so the chat
@@ -1524,6 +1548,8 @@ export class SessionService extends EventEmitter {
       pendingContinue?: string;
       /** K22: a new native id, for a fresh launch in place of an unstarted conversation. */
       freshRef?: string;
+      /** The owner's own Resume: launch attended and clear the unattended mark (A7). */
+      byOwner?: boolean;
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
@@ -1577,6 +1603,8 @@ export class SessionService extends EventEmitter {
       } else if (opts.takesContinue && this.deps.sessions.pendingContinue(session.id) !== null) {
         throw continueChanged();
       } else this.deps.sessions.clearContinue(session.id);
+      // The owner took over (A7): at the same point, so a refused Resume keeps the mark.
+      if (opts.byOwner) this.deps.sessions.clearUnattended(session.id);
       settled = true;
     };
     await this.spawnAgent(
@@ -1596,6 +1624,7 @@ export class SessionService extends EventEmitter {
       },
       opts.caller,
       settleContinue,
+      opts.byOwner === true,
     );
     this.legacy.bindRuntimeConversation(session.id);
     if (!this.deps.runtimes?.usesExternalTerminals(session.id))
@@ -2625,8 +2654,21 @@ export class SessionService extends EventEmitter {
       throw promptRefused('prompt_unsupported');
     // The owner answered: automatic continue never types into this session now.
     this.deps.ownerActivity?.answered(id);
+    // His answer is his input to the chat: it ends an unattended mark (A7).
+    this.deps.sessions.clearUnattended(id);
     await this.deps.runtimeControls.answerPrompt(id, body.prompt_id, body.choice, authorised);
     return { sent: true };
+  }
+
+  /**
+   * The launch command's env for a chat nobody has taken over (artifacts and
+   * schedules A7): the adapter's `unattendedEnv()` while the stored mark is
+   * set, so creation, an auto-continue relaunch and a boot auto-resume all
+   * carry it. Empty otherwise. The owner merges it below the adapter's `env()`.
+   */
+  private unattendedEnv(sessionId: string, adapter: AgentAdapter): Record<string, string> {
+    if (!adapter.unattendedEnv || !this.deps.sessions.unattended(sessionId)) return {};
+    return adapter.unattendedEnv();
   }
 
   /**
@@ -2658,6 +2700,8 @@ export class SessionService extends EventEmitter {
     creation?: SessionLaunchCaller,
     /** Runs once after every check that can refuse, just before durable intent. */
     beforeIntent?: () => void,
+    /** The owner is present (his Resume): never the unattended variables (A7). */
+    attended = false,
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
     await this.deps.storage?.assertAdmission([
@@ -2707,11 +2751,13 @@ export class SessionService extends EventEmitter {
         const intent = replace === undefined ? beforeIntent : replace(beforeIntent);
         await this.launchBackend.launcher.launch(
           sessionId,
+          // Built inside the launcher with no await before its intent, so the
+          // mark read here is the one the launch is recorded with (A7).
           () => ({
             file: adapter.binary,
             args: [],
             cwd: worktreePath,
-            env: {},
+            env: attended ? {} : this.unattendedEnv(sessionId, adapter),
             cols: 120,
             rows: 32,
           }),

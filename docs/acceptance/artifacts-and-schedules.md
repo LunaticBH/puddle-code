@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns and A6's skip permissions on huddle spawns.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns, A6's skip permissions on huddle spawns and A7's unattended launch environment.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -15,7 +15,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A4 Row action popover and publication history | done (2026-12-20), see "A4 Row action popover and publication history (2026-12-20)" | A2, A3 |
 | A5 Folder trust before huddle spawns | done (2026-12-20), see "A5 Folder trust before huddle spawns (2026-12-20)" | A3 |
 | A6 Skip permissions on huddle spawns | done (2026-12-21), see "A6 Skip permissions on huddle spawns (2026-12-21)" | A0 |
-| A7 Unattended launch environment | Not built | A0 |
+| A7 Unattended launch environment | done (2026-12-21), see "A7 Unattended launch environment (2026-12-21)" | A0 |
 | A8 `stop-completed` cleanup | Not built | A0 |
 | A9 Quiet dispatcher | Not built | A0 |
 | A10 Reclaim settled huddle history | Not built | A8, A9, and the owner's recorded decision (open question 14) |
@@ -86,6 +86,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
 - A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
 - A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
+- A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 15 tests. See "A7 Unattended launch environment (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -371,6 +372,34 @@ Run on 2026-12-21:
 - Linux clone: `typecheck` and `lint` passed. The shared project: 88 files passed and 3 skipped, 729 passed and 65 skipped. Every file under `huddle/operations/spawns/` with `operations/dispatcher`, `owner-mailbox`, `two-agents`, `agent-turns` and `lifecycle/graph`: 20 files, 139 passed and 2 failed. The 2 were `dispatcher` and `owner-mailbox` timing out in the fixture's 10 second owner adoption wait while 20 files with real owners ran at once. A rerun of the two failed a different `owner-mailbox` test the same way. Each file alone then passed, 6 and 5 tests.
 
 Not tested for the fixes: no real owner sent a skipping spawn through the dispatcher, so the new authority check ran as a unit only.
+
+## A7 Unattended launch environment (2026-12-21)
+
+Built: migration 059 adds `sessions.unattended`, never on the wire. `HuddleAgentSpawns.spawn` creates each chat with it set, through a private fifth argument of `SessionService.create`. Adapters gain an optional `unattendedEnv()`, and Claude Code's returns `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0`. While the mark is set, `launchAgent` puts those values into the launch command's env, read inside the launcher's command callback, which has no await before its intent. That covers the spawn's launch and every later launch through `resumeSpawn`: an auto-continue switch or continue, a boot auto-resume, a runtime restart and a huddle lifecycle resume. The owner merges the command env below the adapter's `env()`, as every independent owner already does, so no runtime change. The owner's own input ends the mark for good: `observeInput` clears it on his first input to the agent terminal that `ownerTyped` counts, before the gateway forwards it, and `answerPrompt` clears it with a permission answer. The Resume route now passes `byOwner: true`. That launch goes without the values and clears the mark beside the kept continue message, after every refusal and just before durable intent. No wire change, no protocol minor and no runtime capability.
+
+What the tests prove (`unattended-env.test.ts`, the daemon fixture with the fake agent carrying Claude's own hook and a launcher that records each launch command and runs its intent step):
+
+- The store: the mark is off for an ordinary row and on for an unattended one, the session shape does not carry it, it follows `adoptRuntimeState`, and clearing says whether it was set.
+- Migration 059: a schema 58 database migrates to the current version, its session reads as attended and its session shape is unchanged.
+- A huddle spawn, through the real spawn service stopped at `create`, asks for `{ unattended: true }`. The same create call on the real session service stores the mark, and its launch command env is exactly `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0`.
+- A run chat moved to another account by `migrate` with auto-continue's own options carries it, and so does `resume(id)`, the call the boot loop makes. Both keep the mark.
+- An owner Resume launches with an empty command env, the mark is already cleared at its intent step, and a later `resume(id)` no longer carries it. An owner Resume the launcher refuses before intent keeps the mark.
+- The Resume route calls `resume` with `{ continuePending: true, byOwner: true }`.
+- A focus report and a colour reply to the agent terminal, and a line typed in an extra shell, leave the mark. One keystroke to the agent terminal clears it, and the next resume carries nothing. A permission answer through `answerPrompt` clears it.
+- An ordinary chat carries nothing when created, resumed or resumed by the owner.
+- A fake owner process (the real owner fixture with the runtime test adapter), launched with the command env the service built for a run chat, gives its agent terminal the variable: the terminal prints `auto-open-[0]`. On Windows the agent terminal is Node's REPL and the line goes through `fixtureLine`.
+- Claude Code's hook returns the variable, and it survives `deleteEnvNames` with each shipped adapter's `unsetEnv` on Linux, macOS and Windows rules. The check itself catches an exact name, a `CLAUDE*` prefix and a lower-case Windows prefix, and POSIX prefixes stay exact.
+
+Changed tests: `test/db/agent-mode-migration.test.ts`, `default-base-migration.test.ts` and `huddle-migration.test.ts` list every column later migrations add to `sessions`. Each gained `unattended: 0`. They failed on Linux without it, with one column too many.
+
+Failing first: with only the test present, all 14 tests then in the file failed. 11 failed because the store had no `unattended` method, which the recording launcher reads, so the ordinary chat guard and the owner process test failed there too, not on their own assertion. The spawn test failed on its `create` call having no options, the route test on the missing `byOwner`, and the three hook tests on the missing hook. The migration test was written with the code and was not run before it.
+
+Run on 2026-12-21:
+
+- Windows: `unattended-env.test.ts` 15 passed, now in the Windows gate. With it the route, spawn, session and database files in the gate that import the changed modules (`http/migration-folder-trust-route`, `migration-skip-downgrade-route`, `session-transcript-bytes`, `spawns/folder-trust`, `spawns/skip-permissions`, `db/db`, `db/sessions-recent`, `sessions/account-env-runtime`, `launch-preflight`, `migration/switch-permissions`, `migration/owner-activity`, `prompt-answer-service`, `skip-downgrade`, `snapshot-launch`, `unstarted-resume`): 16 files, 194 passed. `sessions/session-service`, `network/ports` and `http/worktree-git-routes`: 113 passed and 2 skipped. Every file under `test/db`: 12 files, 42 passed, so `db/huddle-migration.test.ts` joins the gate. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: `unattended-env.test.ts` 15 passed. Every file under `huddle/operations/spawns/` with `operations/lifecycle/service`: 16 files, 125 passed. The session route tests, `network/ports`, `test/db` and `sessions/runtime`: 27 files, 170 passed, 2 skipped and the 3 column-list failures above, fixed. Then `test/db`, `huddle/control/authoring`, `runtime/ownership/store` and `updates/continuity/historical-first-upgrade`: 14 files passed and 1 skipped by its own guard, 78 passed and 2 skipped. `sessions/migration/` with `launch-preflight`, `session-service`, `skip-downgrade`, `account-env-runtime`, `prompt-answer-service`, `unstarted-resume`, `snapshot-launch` and `launch-options`: 40 files, 642 passed and 5 skipped. Every file under `agents/claude-code/`: 24 files passed and 1 skipped, 648 passed and 12 skipped. `typecheck` and `lint` passed.
+
+Not tested for A7: no real Claude, so M4 stays Not run and whether `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0` stops the browser was not seen on a binary. No real huddle owner ran a spawn through the dispatcher. The boot loop in `daemon.ts` and the `AutoContinue` coordinator were not run: the tests make the calls they make. `continueOnSource`, a runtime restart and a huddle lifecycle resume carry the mark by the code and were not tested. The gateway's call into `observeInput` is wired in `daemon.ts` and checked by the type checker only. The owner process test wrote the service's command env into a fixture launch, not through the real launcher. No Windows e2e ran, since no archive was rebuilt. The legacy backend does not add the values, by design.
 
 ## Not tested
 

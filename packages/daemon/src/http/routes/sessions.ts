@@ -106,8 +106,11 @@ export function sessionRoutes(deps: {
         return c.json(deps.service.rename(c.req.param('id'), body.title));
       })
       // The explicit Resume sends a continue message a failed switch kept (SPEC §5).
+      // It is the owner's: it ends an unattended chat's mark (A7).
       .post('/:id/resume', async (c) =>
-        c.json(await deps.service.resume(c.req.param('id'), { continuePending: true })),
+        c.json(
+          await deps.service.resume(c.req.param('id'), { continuePending: true, byOwner: true }),
+        ),
       )
       // The stored model and effort (SPEC §5 and §6, 28.54). PUT stores them and
       // never touches the agent: the next launch or resume passes them. Local/SSH

@@ -771,6 +771,14 @@ export interface AgentAdapter {
    * session's extra shells keep them. Absent → nothing is taken out.
    */
   unsetEnv?: readonly string[];
+  /**
+   * Variables for a launch with nobody present (artifacts and schedules A7):
+   * a chat a huddle spawned, until its owner types into it or resumes it.
+   * Session launches put them into the launch command's env, below `env()`.
+   * The names must be disjoint from `unsetEnv`, prefix entries included, or
+   * the owner would take them out again. Absent → nothing is added.
+   */
+  unattendedEnv?(): Record<string, string>;
   /** Provider-owned executable helper sources copied once into an independent runtime. */
   runtimeAssets?(): Readonly<Record<string, string>>;
   /**

@@ -45,6 +45,8 @@ interface Row {
   history_pending: number;
   /** A failed switch's kept continue message (migration 057). Never on the wire. */
   continue_pending: string | null;
+  /** 1 while nobody has taken over a chat a huddle spawned (migration 059). Never on the wire. */
+  unattended: number;
   agent_model: string | null;
   agent_effort: string | null;
   joined_conversation_id: number | null;
@@ -81,6 +83,8 @@ export interface NewSessionRow {
   /** Validated by the caller against the shared schemas (chat mode C28). */
   agent_model?: AgentModel | null;
   agent_effort?: AgentEffort | null;
+  /** A chat a huddle spawned, with nobody present (artifacts and schedules A7). */
+  unattended?: boolean;
 }
 
 function toSession(r: Row): Session {
@@ -94,6 +98,7 @@ function toSession(r: Row): Session {
     native_sync,
     history_pending: _historyPending,
     continue_pending: _continuePending,
+    unattended: _unattended,
     joined_conversation_id,
     joined_agent_session_ref,
     joined_agent_title,
@@ -179,8 +184,8 @@ export class SessionStore {
            worktree_path, canonical_worktree_path, base_branch, branch,
            separate_branch, branch_owned, kind, agent_type, title, status,
            native_sync, skip_permissions, created_at, updated_at, cwd, agent_mode, huddle_id,
-           agent_model, agent_effort)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           agent_model, agent_effort, unattended)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.id,
@@ -206,6 +211,7 @@ export class SessionStore {
           row.huddle_id ?? null,
           row.agent_model ?? null,
           row.agent_effort ?? null,
+          row.unattended ? 1 : 0,
         );
       if (programme) new ProgrammeSpawnStore(this.db).record(programme, row.id);
       creation?.record(row.id);
@@ -590,10 +596,20 @@ export class SessionStore {
            session_env = (SELECT session_env FROM sessions WHERE id = ?),
            native_sync = (SELECT native_sync FROM sessions WHERE id = ?),
            agent_mode = (SELECT agent_mode FROM sessions WHERE id = ?),
+           unattended = (SELECT unattended FROM sessions WHERE id = ?),
            updated_at = ?
          WHERE id = ?`,
       )
-      .run(sourceId, sourceId, sourceId, sourceId, sourceId, new Date().toISOString(), targetId);
+      .run(
+        sourceId,
+        sourceId,
+        sourceId,
+        sourceId,
+        sourceId,
+        sourceId,
+        new Date().toISOString(),
+        targetId,
+      );
   }
 
   /** Exactly one placement owns worktree/branch-dependent destructive actions. */
@@ -723,6 +739,29 @@ export class SessionStore {
       )
       .run(id);
   }
+
+  /**
+   * Whether nobody has taken over this chat a huddle spawned (migration 059,
+   * artifacts and schedules A7). False for every other session.
+   */
+  unattended(id: string): boolean {
+    this.unattendedStmt ??= this.db.prepare(`SELECT unattended FROM sessions WHERE id = ?`);
+    const row = this.unattendedStmt.get(id) as { unattended: number } | undefined;
+    return row?.unattended === 1;
+  }
+
+  /**
+   * Clears the unattended mark for good, and says whether it was set. Called
+   * on the owner's input, so it reads first and writes only on a hit.
+   */
+  clearUnattended(id: string): boolean {
+    if (!this.unattended(id)) return false;
+    this.db.prepare(`UPDATE sessions SET unattended = 0 WHERE id = ?`).run(id);
+    return true;
+  }
+
+  // Cached: read on every message the owner types into a session.
+  private unattendedStmt: Database.Statement<[string]> | undefined;
 
   // Cached: unlike its siblings this runs up to once a second per stream with
   // live output, so the per-call prepare() is worth avoiding here.

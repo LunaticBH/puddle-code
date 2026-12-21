@@ -211,6 +211,15 @@ export const claudeCode: AgentAdapter = {
     return { CLAUDE_CONFIG_DIR: account.config_dir };
   },
 
+  // After a first artifact publish Claude Code opens the new page in the
+  // browser, unless `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0` (its artifacts
+  // documentation, read 2026-12-13). A scheduled run must never open a page on
+  // the host's desktop (artifacts and schedules A7, D13). Not yet seen on a
+  // binary: manual step M4 confirms it.
+  unattendedEnv() {
+    return { CLAUDE_CODE_ARTIFACT_AUTO_OPEN: '0' };
+  },
+
   prepareConfigDir(configDir) {
     // The dir is puddle-created and empty at this point; auth login and the
     // TUI merge into this file rather than replacing it.
