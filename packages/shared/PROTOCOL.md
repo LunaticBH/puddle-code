@@ -83,6 +83,32 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.90** (artifacts and schedules A6) adds skip permissions on huddle spawns.
+Additive: the huddle parameter editor enum gains `permissions`, `puddlangSpawnSchema` gains
+optional `skip_permissions` (boolean), and the existing local/SSH huddle Start and Apply
+routes gain one refusal. The parameter schema belongs to huddle source that only a 28.90
+host admits. An older client reads the refusal through `errorResponseSchema` and shows its
+message. The schema of its `details` is `huddleSkipRefusalSchema` in
+`api/huddle/skip-permissions.ts`, with feature constant `HUDDLE_SKIP_PERMISSIONS_FEATURE`
+(28.90). No reply or WS shape changes, and no migration is added.
+
+| Status | Code                           | When                                                                                                                |
+| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| 409    | `huddle_skip_unavailable`      | `details`: `reason` `adapter`, `profile`, `account` (the first gate that refuses) or `no_account`, and `account_id` |
+| 400    | `skip_permissions_unsupported` | a standalone puddlang programme asks `spawn` for `skip_permissions: true`                                           |
+
+Runtime: one new optional huddle capability, `spawnOptions: 1`, valid only with `spawns: 1`
+and advertised by default. A graph with a `permissions` parameter needs it at launch, Apply
+and owner admission, so an older owner never sees one. Such an owner admits a spawn with
+`skip_permissions: true` only when the node binds the parameter to `"true"`, and its private
+`huddleSpawnRequestSchema` request then carries `skipPermissions: true`. The field is absent
+otherwise, never false, so every other request, its intent digest and its receipt keep their
+earlier shape. The huddle capability schema is closed, as for each earlier optional huddle
+capability, so an older daemon does not accept release or owner metadata that advertises
+`spawnOptions`. The runtime protocol stays 1.3. The host checks the account's three gates
+again before creation and records the spawn only when the created session stores the same
+choice.
+
 Application **28.89** (artifacts and schedules A5) adds folder trust before huddle spawns.
 Additive: one new refusal of the existing local/SSH huddle Start and Apply routes,
 `POST /api/huddle/:profile/sessions/:sid/start` and `.../apply`. Older clients already read

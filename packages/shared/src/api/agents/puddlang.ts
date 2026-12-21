@@ -20,6 +20,12 @@ export const puddlangSpawnSchema = z
     worktree: z.string().min(1).max(4096).optional(),
     path: z.string().min(1).max(4096).optional(),
     title: z.string().min(1).max(200).optional(),
+    /**
+     * Huddle spawns only (28.90): skip the agent's permission questions. The
+     * node must bind a true `permissions` parameter, and the launch rule of
+     * every chat applies again at creation. Standalone programmes refuse it.
+     */
+    skip_permissions: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.path) !== Boolean(v.project), 'Choose path or project')
   .refine((v) => !v.path || !v.worktree, 'worktree requires project');

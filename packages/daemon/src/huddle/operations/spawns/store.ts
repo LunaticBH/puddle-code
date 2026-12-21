@@ -108,13 +108,18 @@ export class HuddleSpawnStore {
           request.mode,
           request.worktree,
         );
+    // Checked at creation only: a later resume may turn skip off for good (A6).
+    const skipMatches = (sessionId: string) =>
+      this.db
+        .prepare(`SELECT 1 FROM sessions WHERE id = ? AND skip_permissions = ?`)
+        .get(sessionId, request.skipPermissions ? 1 : 0);
     const caller: SessionCreationCaller = {
       identity: digest(intent),
       check: () => check('dispatch'),
       record: (sessionId) => {
         check('dispatch');
         if (mapping()) throw new Error('Huddle spawn already created a placement; observe it');
-        if (!sessionMatches(sessionId))
+        if (!sessionMatches(sessionId) || !skipMatches(sessionId))
           throw new Error('Created agent differs from huddle spawn intent');
         const counts = this.db
           .prepare(

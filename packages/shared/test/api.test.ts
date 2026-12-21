@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.89 for huddle folder trust', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 89 });
+  it('declares protocol 28.90 for skip permissions on huddle spawns', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 90 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

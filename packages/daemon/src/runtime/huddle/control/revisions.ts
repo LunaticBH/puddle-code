@@ -17,6 +17,16 @@ import { gitDefinitions } from '../triggers/git/definitions.js';
 import { customTriggerDefinitions } from '../triggers/custom/definitions.js';
 import { HuddleRevisionStore } from '../state/revisions.js';
 
+/** Parameters the host resolves into retained bindings; `permissions` since A6. */
+const HUDDLE_BOUND_EDITORS: readonly string[] = [
+  'worktree',
+  'account',
+  'session',
+  'project',
+  'agent',
+  'permissions',
+];
+
 /** Pure source/binding validation shared by daemon admission and the independent owner. */
 export function prepareHuddleActivation(
   snapshot: HuddleDefinitionSnapshot,
@@ -57,7 +67,7 @@ export function prepareHuddleActivation(
       const parameter = component.parameters[key];
       if (
         !parameter ||
-        !['worktree', 'account', 'session', 'project', 'agent'].includes(parameter.editor) ||
+        !HUDDLE_BOUND_EDITORS.includes(parameter.editor) ||
         parameters[key] === undefined
       )
         throw new Error('Resolved binding does not name a declared resource parameter');
@@ -65,7 +75,7 @@ export function prepareHuddleActivation(
     for (const [key, parameter] of Object.entries(component.parameters)) {
       if (
         parameters[key] !== undefined &&
-        ['worktree', 'account', 'session', 'project', 'agent'].includes(parameter.editor) &&
+        HUDDLE_BOUND_EDITORS.includes(parameter.editor) &&
         !bindings[key]
       )
         throw new Error(`Resource parameter needs an explicit resolved binding: ${node.id}.${key}`);

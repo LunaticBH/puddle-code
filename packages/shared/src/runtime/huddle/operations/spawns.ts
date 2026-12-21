@@ -11,6 +11,11 @@ export const huddleSpawnRequestSchema = z.strictObject({
   agent: z.string().min(1).max(100),
   mode: agentModeSchema,
   title: z.string().min(1).max(200),
+  /**
+   * Present only when true, so a request that does not skip keeps the exact
+   * shape, intent and receipt of earlier owners (spawnOptions 1).
+   */
+  skipPermissions: z.literal(true).optional(),
 });
 export type HuddleSpawnRequest = z.infer<typeof huddleSpawnRequestSchema>;
 export const huddleSpawnScopeSchema = huddleTurnScopeSchema.omit({ target: true });

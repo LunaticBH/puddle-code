@@ -103,6 +103,9 @@ export const huddleParameterSchema = z.strictObject({
       'session',
       'duration',
       'enum',
+      // 28.90 (artifacts and schedules A6): a boolean asking that the node's
+      // spawned agents skip permission questions, checked at Start and Apply.
+      'permissions',
     ])
     .default('json'),
 });

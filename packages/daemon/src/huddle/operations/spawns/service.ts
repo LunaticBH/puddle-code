@@ -17,9 +17,31 @@ import type { RuntimeControls } from '../../../runtime/controller/controls.js';
 import { ApiError } from '../../../http/errors.js';
 import type { AgentAdapter } from '../../../agents/adapter.js';
 import type { AccountStore } from '../../../db/stores/accounts.js';
+import type { ProfileStore } from '../../../db/stores/profiles.js';
 import type { PuddlePaths } from '../../../paths.js';
 import { folderTrustAsks, ownFolderTrust } from '../../../sessions/migration/folder-trust.js';
+import { skipPermitted } from '../../../sessions/skip-permissions.js';
+import type { CreateSessionRequest } from '@puddle/shared';
 import { HuddleSpawnStore, type HuddleSpawnAuthority } from './store.js';
+
+/**
+ * The ordinary create request a huddle spawn sends: the declared worktree
+ * joined as it is, with no branch or folder of its own. `skip_permissions`
+ * appears only when the request skips (A6), so every other spawn sends what it
+ * always sent. The created session stores the choice, and every later launch
+ * of the chat reuses it, a resume included.
+ */
+export function huddleSpawnCreateInput(value: HuddleSpawnRequest): CreateSessionRequest {
+  return {
+    project_id: value.projectId,
+    account_id: value.accountId,
+    join_worktree: value.worktree,
+    separate_branch: false,
+    separate_worktree: false,
+    title: value.title,
+    ...(value.skipPermissions ? { skip_permissions: true } : {}),
+  };
+}
 
 interface Pending {
   intent: string;
@@ -40,6 +62,8 @@ export class HuddleAgentSpawns {
       controls: Pick<RuntimeControls, 'stop'>;
       accounts: Pick<AccountStore, 'get'>;
       paths: Pick<PuddlePaths, 'profilesDir'>;
+      /** The profile gate for a spawn that skips permission questions (A6). */
+      profiles?: Pick<ProfileStore, 'getSettings'>;
     },
     private readonly readyTimeoutMs = 120_000,
   ) {
@@ -72,18 +96,12 @@ export class HuddleAgentSpawns {
     if (!adapter.scriptedTurns)
       throw new Error('Selected provider does not support exact huddle turns');
     this.assertFolderTrusted(adapter, bound.request);
+    this.assertSkipPermitted(adapter, bound.request, scope.owner.profile_id);
     this.pending.set(key, { intent: bound.caller.identity, abort });
     try {
       const value = bound.request;
       await this.deps.service.create(
-        {
-          project_id: value.projectId,
-          account_id: value.accountId,
-          join_worktree: value.worktree,
-          separate_branch: false,
-          separate_worktree: false,
-          title: value.title,
-        },
+        huddleSpawnCreateInput(value),
         value.mode,
         undefined,
         bound.caller,
@@ -219,6 +237,26 @@ export class HuddleAgentSpawns {
     if (ownFolderTrust(this.deps, adapter, account, request.worktree).state !== 'trusted')
       throw new Error(
         `Folder trust for ${account.label} is missing. Open the schedule and press Resume to record it.`,
+      );
+  }
+
+  /**
+   * Skip permissions at spawn time (artifacts and schedules A6): Start or
+   * Apply checked the node's account, and the gates may have closed since.
+   * Checked here, before the sign-in check `create` runs, so such a run fails
+   * before any session or mapping exists. `create` applies the same rule
+   * again and refuses a denied request outright.
+   */
+  private assertSkipPermitted(adapter: AgentAdapter, request: HuddleSpawnRequest, profile: string) {
+    if (!request.skipPermissions) return;
+    const account = this.deps.accounts.get(request.accountId);
+    if (
+      !this.deps.profiles ||
+      !skipPermitted(adapter, this.deps.profiles.getSettings(profile), account)
+    )
+      throw new Error(
+        `Skipping permission questions is no longer allowed for ${account.label}. ` +
+          'Open the huddle and apply it again to review the setting.',
       );
   }
 

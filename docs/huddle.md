@@ -463,6 +463,32 @@ Spawn graphs require runtime `spawns: 1` and `operations: 2`. Older runtimes sti
 support their existing sessions and graphs; unsupported Start/Apply is rejected.
 Installing a newer runtime does not restart existing owners.
 
+### Skip permission questions
+
+On application 28.90 a node may declare a parameter with the `permissions` editor,
+a boolean. Set it to true when the agents the node spawns should skip permission
+questions, for example in an unattended run that writes files. The node must also
+bind an account. Start and Apply check every account the node binds, with the rule
+any chat uses: the agent must support skipping, the profile setting that allows it
+must be on, and the account's own skip setting must be on. When one is off they
+refuse with 409 `huddle_skip_unavailable`, naming the setting. False, or no such
+parameter, changes nothing.
+
+The node's script then asks for it on the spawn. The retained binding is the text
+`"true"` or `"false"`:
+
+```ts
+const agent = await puddlang.spawn({ ...resources, skip_permissions: bindings.skip === 'true' });
+```
+
+The owner admits `skip_permissions: true` only when the node binds its
+`permissions` parameter to true. Each spawn checks the three settings again and
+fails the run before any chat exists when one was turned off. Apply the huddle again
+to review it. A spawned chat keeps its choice like any other chat, so resuming it
+later also skips permission questions while the settings stay on. Graphs with this
+editor need runtime `spawnOptions: 1`, which older owners lack. Standalone puddlang
+programmes refuse `skip_permissions: true`.
+
 Custom downstream scripts in the same execution can call
 `puddlang.attach(inputs.agent.runtime_id)` with an explicit matching worktree
 binding. **Prompt spawned agent** and **Review spawned agent** expose a required

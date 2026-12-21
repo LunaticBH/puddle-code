@@ -478,7 +478,10 @@
 // `folder_trust_required` refusal (artifacts and schedules A3, 2026-12-20).
 // 28.89: the 409 `huddle_folder_trust_required` refusal of huddle Start and Apply, with
 // `details` {reason, account_id} (artifacts and schedules A5, 2026-12-20).
-export const PROTOCOL_VERSION = { major: 28, minor: 89 } as const;
+// 28.90: the huddle parameter editor `permissions`, optional `skip_permissions` on puddlang
+// spawn options, and the 409 `huddle_skip_unavailable` refusal of huddle Start and Apply,
+// with `details` {reason, account_id?} (artifacts and schedules A6, 2026-12-20).
+export const PROTOCOL_VERSION = { major: 28, minor: 90 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

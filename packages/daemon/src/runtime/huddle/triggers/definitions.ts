@@ -77,6 +77,11 @@ export function requireHuddleFeatures(
     )
       throw new Error('This runtime does not support huddle spawn resource bindings');
     if (
+      Object.values(component.parameters).some((parameter) => parameter.editor === 'permissions') &&
+      (capabilities.spawnOptions !== 1 || capabilities.spawns !== 1)
+    )
+      throw new Error('This runtime does not support huddle spawn options');
+    if (
       node.source.kind === 'local' &&
       component.category === 'trigger' &&
       !component.hostTrigger &&

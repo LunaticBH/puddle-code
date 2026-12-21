@@ -662,6 +662,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         // A5: a spawn reads its account's folder trust and never carries it.
         accounts,
         paths,
+        // A6: a spawn that skips permission questions reads the profile gate again.
+        profiles,
       }),
     });
     failedStartup.push(() => huddleDispatcher.close());

@@ -1917,6 +1917,31 @@ spawn mapping exists with "Folder trust for <label> is missing. Open the schedul
 press Resume to record it." A headless spawn of an agent that does not ask there is not
 checked. That is a definite refusal, so the run fails and nothing is
 created later for it. An agent without folder trust hooks is not affected.
+**Skip permissions on huddle spawns (application 28.90, artifacts and schedules A6).**
+A node parameter may use the `permissions` editor, a boolean. When it resolves to true,
+the agents the node spawns skip permission questions. Start and Apply resolve it as a
+resource binding (`huddle/execution/resources.ts`) and check every account the same node
+binds with the rule every launch uses (§11, `sessions/skip-permissions.ts`): the adapter's
+`skipPermissions` capability, the profile's `allowSkipPermissions` and the account's
+`skip_permissions_default`, in that order. The first that refuses answers 409
+`huddle_skip_unavailable` with `details` `{reason, account_id}`, `reason` `adapter`,
+`profile` or `account`. A node that binds no account answers `reason: "no_account"` with
+no `account_id`. The check reads only, before anything is written, and admission repeats
+it after the storage wait. False or an absent parameter changes nothing. The binding is
+retained as `"true"` or `"false"`. A graph with the editor needs runtime `spawnOptions: 1`
+(with `spawns: 1`) at launch, Apply and owner admission. Apply to an older owner refuses
+with `huddle_execution_unsupported`. A script asks with `skip_permissions: true` on
+`puddlang.spawn`. The owner admits it only when the node binds a `permissions` parameter
+to true and then sends the private spawn request with `skipPermissions: true`. The field is
+absent otherwise, so other spawns keep their intent and receipt. At spawn time the host
+checks the three gates again before the sign-in check and fails the run before any session
+row or spawn mapping exists with "Skipping permission questions is no longer allowed for
+<label>. Open the huddle and apply it again to review the setting." It then creates the
+chat with `skip_permissions: true`, which `SessionService.create` checks once more, and the
+spawn mapping is recorded only when the created session's stored choice matches the request.
+The chat keeps the choice like any other chat, so a resume launches it the same way while
+the gates stay open. A standalone puddlang programme refuses `skip_permissions: true` with
+400 `skip_permissions_unsupported`.
 Owned-agent cleanup is now retained separately from readiness under owner ledger
 `spawn-cleanup` records, reserved atomically with each spawn. Successful executions
 retain agents; failed/cancelled executions request their own cleanup, while explicit

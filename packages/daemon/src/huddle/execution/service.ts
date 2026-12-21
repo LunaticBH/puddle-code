@@ -83,7 +83,7 @@ import {
 type Authority = () => boolean;
 interface Dependencies extends HuddleResourceStores {
   home: string;
-  profiles: Pick<ProfileStore, 'get'>;
+  profiles: Pick<ProfileStore, 'get' | 'getSettings'>;
   projects: Pick<ProjectStore, 'get'>;
   sessions: Pick<SessionStore, 'get'>;
   runtimes: Pick<

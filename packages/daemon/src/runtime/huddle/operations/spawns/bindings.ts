@@ -35,6 +35,15 @@ export function huddleBoundSpawn(
   declared('account', String(options.account));
   declared('agent', options.agent);
   declared('project', projectId);
+  // Skipping needs a true `permissions` binding, which Start or Apply checked
+  // against the node's account (A6). The host checks it again at creation.
+  if (
+    options.skip_permissions === true &&
+    !Object.entries(component.parameters).some(
+      ([name, parameter]) => parameter.editor === 'permissions' && bindings[name] === 'true',
+    )
+  )
+    throw new Error('Spawn skip_permissions must match a declared permissions binding');
   return huddleSpawnRequestSchema.parse({
     projectId,
     worktree,
@@ -42,5 +51,7 @@ export function huddleBoundSpawn(
     agent: options.agent,
     mode: options.mode ?? 'interactive',
     title: options.title ?? component.title,
+    // Absent unless true, so a request that does not skip keeps its earlier shape.
+    ...(options.skip_permissions === true ? { skipPermissions: true as const } : {}),
   });
 }

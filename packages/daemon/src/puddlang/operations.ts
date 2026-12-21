@@ -112,6 +112,14 @@ export class PuddlangOperations {
   }
 
   private async spawn(options: PuddlangSpawn, operationId?: number): Promise<PuddlangHandle> {
+    // A huddle node binds this choice and Start checks it (A6). A standalone
+    // programme has neither, so asking to skip is refused before anything is
+    // counted. False asks for what every spawn already does.
+    if (options.skip_permissions === true)
+      throw ApiError.badRequest(
+        'skip_permissions_unsupported',
+        'skip_permissions is available on huddle spawns only',
+      );
     if (++this.spawns > this.input.max_agents) throw new Error('Puddlang agent limit reached');
     if (!this.deps.adapters.get(options.agent).scriptedTurns)
       throw ApiError.badRequest(

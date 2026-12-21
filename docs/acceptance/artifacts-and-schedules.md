@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions and A5's folder trust before huddle spawns.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns and A6's skip permissions on huddle spawns.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -14,7 +14,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A3 Artifact chat route | done (2026-12-20), see "A3 Artifact chat route (2026-12-20)" | A0 |
 | A4 Row action popover and publication history | done (2026-12-20), see "A4 Row action popover and publication history (2026-12-20)" | A2, A3 |
 | A5 Folder trust before huddle spawns | done (2026-12-20), see "A5 Folder trust before huddle spawns (2026-12-20)" | A3 |
-| A6 Skip permissions on huddle spawns | Not built | A0 |
+| A6 Skip permissions on huddle spawns | done (2026-12-21), see "A6 Skip permissions on huddle spawns (2026-12-21)" | A0 |
 | A7 Unattended launch environment | Not built | A0 |
 | A8 `stop-completed` cleanup | Not built | A0 |
 | A9 Quiet dispatcher | Not built | A0 |
@@ -66,7 +66,7 @@ The facts are those of section 12 of the roadmap, with its own ids.
 | F3 | Account B cannot update A's artifact, and republishing from the local file gives a new link | Open |
 | F4 | What the interactive ask observes when a turn ends at a usage limit, and so whether the execution succeeds or fails | Open |
 | F5 | The trust dialogue appears for an untrusted account and not after a carry | Open (A5 built on it, not checked) |
-| F6 | A Write to `artifacts/` prompts in default mode, and skip removes the prompt | Open |
+| F6 | A Write to `artifacts/` prompts in default mode, and skip removes the prompt | Open (A6 built on it, not checked) |
 | F7 | The interactive ask works on Windows through the node hook dispatcher | Open |
 | F8 | Resume after a Puddle stop restores the chat on the same account and on the other one | Open |
 | F9 | An idle huddle owner's memory and CPU on Windows, and whether focus reports from a terminal view count as human input | Open |
@@ -85,6 +85,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
 - A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
+- A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 25 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 6 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -330,6 +331,31 @@ Run on 2026-12-20:
 - Linux clone: `folder-trust.test.ts` and `huddle/lifecycle/launch.test.ts`, 30 passed. `huddle/recovery/automatic` and `reboot`, the Claude adapter and session folder trust tests, `sessions/artifacts/chat` and `auto-continue` with the two above, 182 tests before the move, all but the launch case passing. The execution suites (`control/cli-execution`, `execution`, `resources`, `retained-history`, `retained-revision`, `review`, `operations/lifecycle/service`, `recovery/darwin`), 26 passed and 1 skipped (darwin is macOS only). The spawn suites (`cleanup-dispatch`, `cleanup-handoff`, `dispatcher`, `owner`, `service`, `worker-roundtrip`) with `readouts/execution` and both trigger execution suites, 34 passed. `typecheck` and `lint` passed.
 
 Not tested for the fixes: no real Claude, so neither the headless skip nor F5 was seen on a binary. `huddle/lifecycle/launch.test.ts` is not in the Windows gate, because the launcher refuses huddles there until A19. No real huddle owner ran a headless spawn through the dispatcher.
+
+## A6 Skip permissions on huddle spawns (2026-12-21)
+
+Built: application 28.90 and the optional huddle runtime capability `spawnOptions: 1`. A node parameter may use the new `permissions` editor, a boolean. `huddleResourceBindings` in `packages/daemon/src/huddle/execution/resources.ts` resolves it into a retained binding, `"true"` or `"false"`. When it is true, it checks every account the node binds with a new `skipRefusal` in `sessions/skip-permissions.ts`, the rule every launch uses through `skipPermitted`: the adapter's capability, the profile gate and the account's opt-in, in that order. The first that refuses answers 409 `huddle_skip_unavailable` with `details` `{reason, account_id}`. A node with no account answers `reason: "no_account"`. The check runs in the shared Start and Apply path, before anything is written, and again in admission after the storage wait. `requireHuddleFeatures` refuses a graph with the editor on a runtime without `spawnOptions: 1`. On the owner, `huddleBoundSpawn` admits `skip_permissions: true` only through a true `permissions` binding and adds `skipPermissions: true` to the private spawn request, which is absent otherwise. At spawn time `HuddleAgentSpawns` checks the three gates again before `create` and passes `skip_permissions: true` through the new `huddleSpawnCreateInput`. The spawn store records the mapping only when the created session's stored choice matches the request. A standalone puddlang programme refuses `skip_permissions: true` with 400 `skip_permissions_unsupported`. The shared schema and feature constant are in `packages/shared/src/api/huddle/skip-permissions.ts`. The authoring kit was regenerated, and its guide gained four lines.
+
+What the tests prove (`skip-permissions.test.ts`):
+
+- Start and Apply, each: a node with a true `permissions` parameter reaches the launch (Start) or the owner's Apply when all three gates are open. With the adapter, the profile gate or the account opt-in closed, each refuses with 409 `huddle_skip_unavailable`, its message and `details` `{reason, account_id}`, and the launcher's runtime check (Start) or the owner inspect (Apply), the launch, the owner command and the revision publication never ran, and no runtime folder exists. With all three closed, a node that leaves the parameter out or sets it false still reaches the launch or the owner's Apply, so omission keeps today's behaviour.
+- The profile gate closed during Start's storage wait refuses Start.
+- Apply to an owner without `spawnOptions` refuses a graph with the editor with `huddle_execution_unsupported` and never sends the owner command, and still applies a graph without it. `requireHuddleHostFeatures` refuses a release without the capability and accepts the current one.
+- The owner: `skip_permissions: true` gives `skipPermissions: true` only with a true binding and throws with a false or missing one. Left out or false, the request equals today's request exactly.
+- At spawn time: a skipping request reaches `SessionService.create` with `skip_permissions: true`. A request without it sends today's create input exactly, even with all gates closed. With any one gate closed, a skipping spawn fails with "Skipping permission questions is no longer allowed for Personal. Open the huddle and apply it again to review the setting." before `create`, with no session row and no spawn mapping, and `unused` reports a definite refusal. A created session whose stored choice differs from the request is not recorded.
+- The run chat, on the full daemon fixture with the fake agent: the spawn's create input with skip true creates a session with `skip_permissions` true whose launch skips, and after a kill its resume launches with skip too. With the profile gate closed, `create` itself refuses with 400 `skip_permissions_denied` and no row.
+- A standalone programme's spawn with `skip_permissions: true` is refused with 400 `skip_permissions_unsupported` and no session.
+
+The shared test reads the editor value, the optional `skip_permissions`, a private request that keeps its shape unless it skips and refuses `skipPermissions: false`, the capability with older owners still supported, the refusal details and the 28.90 feature floor.
+
+Failing first: with the source changes removed and only the tests present, 23 of the 25 daemon tests failed for the right reason. Start and Apply could not load a component with the `permissions` editor, the owner's component would not parse, the strict private request refused `skipPermissions`, `huddleSpawnCreateInput` did not exist, the launch accepted a release without the capability, and the standalone spawn went on to create a chat with the field dropped. The 2 that passed are guards: Apply of a graph without the editor on an older owner, and a spawn that leaves skip out. In the shared project all 6 new tests and the protocol test failed.
+
+Run on 2026-12-21:
+
+- Windows: `skip-permissions.test.ts` 25 passed, now in the Windows gate. With it, `spawns/folder-trust`, `state/activation`, `triggers/custom/state`, `filetree/controller`, `git/controller`, `intervals`, `schedules`, `puddlang/puddlang`, `sessions/skip-downgrade` and `http/migration-skip-downgrade-route`: 11 files, 108 passed. The shared project: 90 files passed and 1 skipped, 776 passed and 17 skipped. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: every file under `huddle/operations/spawns/` with `operations/lifecycle/service`, `puddlang/puddlang` and `sessions/skip-downgrade`, 18 files and 135 passed. The execution, readout, trigger, state, recovery and scheduler suites that import the changed modules (24 files), 111 passed. `sessions/launch-preflight`, `sessions/session-service` and `sessions/migration/`, 606 passed and 5 skipped. The shared project: 88 files passed and 3 skipped, 728 passed and 65 skipped. `typecheck`, `lint` and both generator checks passed.
+
+Not tested for A6: no real Claude, so F6 stays open, and whether skip removes the prompt on a Write to `artifacts/` was not seen. The fake agent's launch shows the skip flag, not Claude's own `--dangerously-skip-permissions` handling. No real huddle owner ran a skipping spawn through the dispatcher, so the spawn-time failure text is shown at the spawn service, not in huddle history. The daemon wiring in `daemon.ts` is checked by the type checker only. Only one account per node was tested. The web is unchanged: by its code the inspector shows a `permissions` parameter with a boolean schema as its ordinary True and False choice, but no browser check ran. The testing kit generator is not deterministic on Windows (two runs give different chunk names), so the kit was generated in the Linux clone.
 
 ## Not tested
 
