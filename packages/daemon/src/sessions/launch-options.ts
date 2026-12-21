@@ -1,4 +1,11 @@
-import type { AgentEffort, AgentModel, CreateSessionRequest } from '@puddle/shared';
+import {
+  effortsFor,
+  type AgentEffort,
+  type AgentLaunchOptions,
+  type AgentModel,
+  type CreateSessionRequest,
+  type EffortUnsupportedDetails,
+} from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import { ApiError } from '../http/errors.js';
 
@@ -9,10 +16,37 @@ export interface LaunchChoice {
 }
 
 /**
+ * Refuses an effort the agent does not take with the chosen model (peer agents
+ * X2, 28.94): 400 `effort_unsupported` naming the efforts it takes. The list is
+ * the catalogue's own for that model, else the adapter's, and the union of every
+ * listed level for a model the catalogue does not name (`effortsFor`). A model
+ * stays free text, so a model the agent refuses fails at launch instead.
+ */
+export function checkEffort(
+  displayName: string,
+  catalogue: AgentLaunchOptions,
+  choice: LaunchChoice,
+): void {
+  if (choice.effort === null) return;
+  const efforts = effortsFor(catalogue, choice.model);
+  if (efforts.includes(choice.effort)) return;
+  const allowed = efforts.length ? `It takes ${efforts.join(', ')}` : 'It takes no effort level';
+  throw ApiError.badRequest(
+    'effort_unsupported',
+    `${displayName} cannot be launched with ${choice.effort} effort${
+      choice.model ? ` on ${choice.model}` : ''
+    }. ${allowed}.`,
+    { efforts } satisfies EffortUnsupportedDetails,
+  );
+}
+
+/**
  * Checks a requested choice before anything is created. An agent without a
- * catalogue cannot take one (400). A selected runtime release that does not
- * declare `launchOptions: 1` would drop it without an error, so it is refused
- * and nothing is stored (409). `supported` is asked only when there is a choice.
+ * catalogue cannot take one (400). An effort outside the agent's own list for
+ * the model is refused (400 `effort_unsupported`, `checkEffort`). A selected
+ * runtime release that does not declare `launchOptions: 1` would drop it
+ * without an error, so it is refused and nothing is stored (409). `supported`
+ * is asked only when there is a choice the agent takes.
  */
 export function checkLaunchOptions(
   adapter: AgentAdapter,
@@ -26,6 +60,7 @@ export function checkLaunchOptions(
       'launch_options_unsupported',
       `${adapter.displayName} cannot be launched with a model or effort`,
     );
+  checkEffort(adapter.displayName, adapter.launchOptions, choice);
   if (!supported())
     throw ApiError.conflict(
       'launch_options_unsupported',

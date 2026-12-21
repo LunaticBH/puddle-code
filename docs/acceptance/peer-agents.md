@@ -1,6 +1,6 @@
 # Peer agents: acceptance
 
-Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0), the provenance store (X8) and the pinned peer helper (X9). The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
+Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0), the per-adapter effort check (X2), the provenance store (X8) and the pinned peer helper (X9). The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -10,7 +10,7 @@ This document records what actually ships and how it was verified. Each work pac
 | --- | --- | --- |
 | X0 Design and acceptance docs | done (2026-12-21), this document | nothing |
 | X1 Fact spike on the installed CLIs | Started (2026-12-21): first Codex facts on Windows, see "Fact results so far" | X0, and the owner signing in |
-| X2 Per-adapter effort check | Not built | X0 |
+| X2 Per-adapter effort check | done (2026-12-21), see "X2, 2026-12-21" | X0 |
 | X3 Per-agent launch option capability | Not built | X0 |
 | X4 Codex model and effort | Not built | X1 (XF1 to XF4), X2, X3 |
 | X5 Private migration options for a model move | Not built | X2, X3 |
@@ -117,6 +117,19 @@ Also seen: the fresh home's permission profile is "managed" with read-only file 
 
 X0 adds no code and no test. Its gate is the existing lint and token checks.
 
+### X2, 2026-12-21
+
+Built: application 28.94. Creation and `PUT /api/sessions/:id/agent-settings` refuse an effort the agent does not take with the chosen model with 400 `effort_unsupported`, after the catalogue check and before the runtime release check, so nothing is stored or launched. `details.efforts` names the efforts it takes. A catalogue model may carry its own `efforts`. The rule is `effortsFor` in `packages/shared/src/api/agents/launch-options.ts`: a listed model's own list, else the adapter's, and for a model the catalogue does not list, or no model, the union of every listed level. The daemon check is `checkEffort` in `packages/daemon/src/sessions/launch-options.ts`, called by `checkLaunchOptions` and `checkAgentSettings`. The details schema is `effortUnsupportedDetailsSchema` in `packages/shared/src/api/agents/sessions.ts`. No migration and no runtime change. Claude Code and Antigravity list every shared level, so no choice they accepted before is refused. No adapter has a per-model list yet: Codex's is X4. Where this differs from the plan is in the roadmap's X2 deviation note.
+
+Tests and what each proves:
+
+- `daemon/test/sessions/launch-options-effort.test.ts` (11 tests, in the daemon Windows gate). A fake adapter with an empty effort list refuses every effort on create, with or without a model, creates no session and launches nothing, and still takes a model alone. On agent-settings it refuses an effort with or without a model, stores nothing and takes a model alone. Claude Code's own catalogue accepts `opus` with `high` on create and on agent-settings. The refusal names the allowed efforts in `details.efforts` and in its message. A fake adapter with per-model lists refuses a level its chosen model lacks, naming that model's list, and accepts one it has, on both paths. A listed model without its own list takes the adapter's list. An unlisted model and a create with no model are checked against the union of the listed levels, in the shared order. The effort refusal comes before the 409 of a release without `launchOptions: 1`. Clearing both passes for a per-model and an empty catalogue. A create with no choice stores neither field and launches once. Written before the source, 7 of the 11 failed because nothing refused the effort ("promise resolved instead of rejecting", "expected function to throw"), and the 4 guards passed.
+- `shared/test/launch-options-efforts.test.ts` (5 tests). The protocol is 28.94. A model entry keeps its own `efforts` through `agentLaunchOptionsSchema`, `agentTypeSchema` and `agentSettingsSchema`, and the key is optional. A per-model effort outside the shared list, or a list longer than the shared list, is refused. `effortsFor` picks the model's own list, else the adapter's, else the union in the shared order, and keeps a plain adapter list as it is. The details schema takes only `{efforts}` with shared levels. Before the source all 5 failed.
+- `shared/test/api.test.ts` now pins 28.94.
+- `daemon/test/sessions/launch-options.test.ts` chose `low` and `max` on a fake catalogue that listed only `high`. Its catalogue now lists the three levels the tests choose, and every test is otherwise unchanged.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The new daemon file with `launch-options`, `launch-preflight`, `session-agent-settings-route`, `agents-routes`, `launch-options-access` and the migration `launch-options-fallback` tests pass, 7 files, 62 tests. `@puddle/shared` passes, 795 passed and 17 skipped. The web `chat/header/agent-settings` test passes, 18 tests. Linux clone (Ubuntu 24.04 in WSL): typecheck and lint pass, the same 7 daemon files pass, 62 tests, and `@puddle/shared` passes, 747 passed and 65 skipped.
+
 ### X9, 2026-12-21
 
 Built: the pinned peer helper `packages/daemon/src/peers/helper/puddle-peer.mjs`, helper number 1, with every verb and request shape of roadmap 3.11. `scripts/build-peer-helper.mjs` generates `packages/daemon/src/peers/helper/assets.ts` and `--check` finds drift. `runtimeAgentAssets` in `runtime/execution/agent.ts` merges it with each adapter's own helpers before the single pin, so every agent launch, Codex included, has the three helper variables. `RUNTIME_AGENT_CAPABILITIES.json` gains `peerHelper: 1` (shared `PEER_HELPER_VERSION`). No application minor, no migration and no runtime protocol change. No route serves `/agent-peer` yet and nothing writes `peer-route.json`, so in a real chat every verb exits 8 "not set up" until X10 and X11.
@@ -170,7 +183,7 @@ Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `peer-lin
 
 ## Not tested
 
-Everything but the automated tests of X8 and X9. No other package has been built and no manual step has been run. No route writes a `peer_links` row yet, so the store has run only in tests, and the remote-lease column rule 9 of roadmap 3.3 needs is not built (X10). The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open. X8's and X9's automated tests ran on Linux too, but no fact of "Facts to confirm on real CLIs" has been checked on Linux, and the helper has not run against a real agent CLI there.
+Everything but the automated tests of X2, X8 and X9. No other package has been built and no manual step has been run. No route writes a `peer_links` row yet, so the store has run only in tests, and the remote-lease column rule 9 of roadmap 3.3 needs is not built (X10). The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open. X2's per-model rule has run only against fake catalogues: no real adapter declares per-model efforts until X4, and the web pickers do not use `effortsFor` yet. No refusal has been seen through a real create from the UI. X2's, X8's and X9's automated tests ran on Linux too, but no fact of "Facts to confirm on real CLIs" has been checked on Linux, and the helper has not run against a real agent CLI there.
 
 Known limits of the design itself, to be restated in SPEC by X24:
 

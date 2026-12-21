@@ -25,15 +25,43 @@ export const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const agentEffortSchema = z.enum(AGENT_EFFORTS);
 export type AgentEffort = z.infer<typeof agentEffortSchema>;
 
+const agentEffortListSchema = z.array(agentEffortSchema).max(AGENT_EFFORTS.length);
+
 /**
  * An adapter's catalogue for the pickers on `GET /api/agents` (28.53). A model
  * outside the list stays allowed: the list names common choices, not every one.
+ * A model may carry its own `efforts` (28.94, peer agents X2) where the agent's
+ * levels differ per model. Without one the model takes the adapter's `efforts`.
  */
 export const agentLaunchOptionsSchema = z.object({
-  models: z.array(z.object({ value: agentModelSchema, label: z.string().min(1).max(64) })).max(32),
-  efforts: z.array(agentEffortSchema).max(AGENT_EFFORTS.length),
+  models: z
+    .array(
+      z.object({
+        value: agentModelSchema,
+        label: z.string().min(1).max(64),
+        efforts: agentEffortListSchema.optional(),
+      }),
+    )
+    .max(32),
+  efforts: agentEffortListSchema,
 });
 export type AgentLaunchOptions = z.infer<typeof agentLaunchOptionsSchema>;
+
+/**
+ * The efforts an agent takes with `model` (28.94, peer agents X2): a listed
+ * model's own list, else the adapter's. A model the catalogue does not list,
+ * and the agent's own default model (null), take the union of every listed
+ * level in the shared order, since which one the agent runs is not known here.
+ * A catalogue without per-model lists keeps the adapter's list as it is.
+ */
+export function effortsFor(catalogue: AgentLaunchOptions, model: AgentModel | null): AgentEffort[] {
+  const entry = model === null ? undefined : catalogue.models.find((m) => m.value === model);
+  if (entry) return [...(entry.efforts ?? catalogue.efforts)];
+  if (!catalogue.models.some((m) => m.efforts)) return [...catalogue.efforts];
+  const listed = new Set<AgentEffort>(catalogue.efforts);
+  for (const m of catalogue.models) for (const effort of m.efforts ?? []) listed.add(effort);
+  return AGENT_EFFORTS.filter((effort) => listed.has(effort));
+}
 
 /**
  * `PUT /api/sessions/:id/agent-settings` (28.54, roadmap chat-mode C29): the

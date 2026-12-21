@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { isoTimestamp, projectId, rowId, sessionId } from '../common.js';
 import { huddleIdSchema } from '../huddle/values.js';
 import { migrationPreflightFingerprintSchema } from './migration.js';
-import { agentEffortSchema, agentModelSchema } from './launch-options.js';
+import { AGENT_EFFORTS, agentEffortSchema, agentModelSchema } from './launch-options.js';
 import {
   AGENT_PROMPT_LIMITS,
   agentPromptInputDigestSchema,
@@ -257,11 +257,24 @@ export const createSessionRequestSchema = z.object({
    * Agent sessions only, for an agent whose `launch_options` lists a catalogue.
    * Refused with 409 `launch_options_unsupported` when the selected runtime
    * release cannot pass them. Remote devices cannot set them before chat-mode C33.
+   * An effort the agent does not take with that model is refused with 400
+   * `effort_unsupported` (28.94), with `effortUnsupportedDetailsSchema` details.
    */
   model: agentModelSchema.optional(),
   effort: agentEffortSchema.optional(),
 });
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
+
+/**
+ * The details of 400 `effort_unsupported` (28.94, peer agents X2), on create
+ * and on `PUT /api/sessions/:id/agent-settings`: the efforts the agent takes
+ * with the chosen model (`effortsFor`), in the catalogue's order. Empty when
+ * it takes none.
+ */
+export const effortUnsupportedDetailsSchema = z
+  .object({ efforts: z.array(agentEffortSchema).max(AGENT_EFFORTS.length) })
+  .strict();
+export type EffortUnsupportedDetails = z.infer<typeof effortUnsupportedDetailsSchema>;
 
 /**
  * Rename. An empty string clears the user override so the display name reverts

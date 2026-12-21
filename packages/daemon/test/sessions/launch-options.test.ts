@@ -29,7 +29,13 @@ function setup(options: { supported?: boolean; catalogue?: boolean } = {}) {
     ...base,
     migrateSession: async () => {},
     ...(catalogue
-      ? { launchOptions: { models: [{ value: 'sonnet', label: 'Sonnet' }], efforts: ['high'] } }
+      ? {
+          // Every effort these tests choose: the adapter's own list is checked (peer agents X2).
+          launchOptions: {
+            models: [{ value: 'sonnet', label: 'Sonnet' }],
+            efforts: ['low', 'high', 'max'],
+          },
+        }
       : {}),
     launchArgs: (opts) => {
       calls.push({ kind: 'launch', opts });

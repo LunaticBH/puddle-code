@@ -22,7 +22,7 @@ export class ApiError extends Error {
     return new ApiError(409, code, message, details);
   }
 
-  static badRequest(code: string, message: string): ApiError {
-    return new ApiError(400, code, message);
+  static badRequest(code: string, message: string, details?: Record<string, unknown>): ApiError {
+    return new ApiError(400, code, message, details);
   }
 }

@@ -240,6 +240,7 @@ Past releases: see docs/changelogs/.
 - Add a latest run read for huddles (protocol 28.93), `GET /api/huddle/:profile/sessions/:sid/runs`, which names the newest unarchived chat a huddle spawned from the host's own records, with no owner process or history read (local and SSH only, no view yet).
 - Add a `puddle-history` launcher to the past-chat search skill, installed in the skill's `bin/` folder, and two skill rules that name it by its path in the skill folder, so a rule can approve a search without a variable as the command name. The skill keeps its longer commands for when the launcher cannot run and for the PowerShell tool.
 - Add the `peer_links` table (migration 061) that will record which chat started or continued a peer chat, written in the same transaction as the chat, with a root and depth that never change and no tie to any run, and give a chat a peer started no past-chat search grant, while your own chat handed over to another account keeps it. Nothing writes a row yet (peer agents X8).
+- Refuse a model effort the agent does not take with the chosen model, on create and on agent settings, with 400 `effort_unsupported` naming the efforts it does take in `details.efforts`, before anything is stored or launched, and let an agent's catalogue list efforts per model (protocol 28.94, peer agents X2). Claude Code and Antigravity take every level, so their choices are unchanged.
 
 #### Changed
 

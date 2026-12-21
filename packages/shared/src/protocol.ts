@@ -488,7 +488,10 @@
 // 2026-12-21).
 // 28.93: the local/SSH latest run read, `GET /api/huddle/:profile/sessions/:sid/runs`
 // (artifacts and schedules A11, 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 93 } as const;
+// 28.94: the 400 `effort_unsupported` refusal of create and agent-settings, with `details`
+// {efforts}, and optional per-model `efforts` in the launch option catalogue (peer agents X2,
+// 2026-12-21).
+export const PROTOCOL_VERSION = { major: 28, minor: 94 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

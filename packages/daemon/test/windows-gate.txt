@@ -480,6 +480,7 @@ packages/daemon/test/sessions/dynamic-base-branch.test.ts
 packages/daemon/test/sessions/exit-notices.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
+packages/daemon/test/sessions/launch-options-effort.test.ts
 packages/daemon/test/sessions/launch-preflight.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/login-guard-refusal.test.ts

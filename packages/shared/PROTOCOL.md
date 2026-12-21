@@ -83,6 +83,21 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.94** (peer agents X2) adds the per-adapter effort check. Additive: each model
+entry of `agentLaunchOptionsSchema` (`GET /api/agents` and the agent settings reply) gains an
+optional `efforts`, the levels the agent takes with that model, for an agent whose levels
+differ per model. Model entries were never strict, so an older client strips the key and
+keeps the adapter's `efforts`. Creation and `PUT /api/sessions/:id/agent-settings` refuse an
+effort the agent does not take with the chosen model with 400 `effort_unsupported`, after
+the catalogue check and before the runtime release check, so nothing is stored or launched.
+Its `details` are `effortUnsupportedDetailsSchema` in `api/agents/sessions.ts`, `{efforts}`,
+the levels `effortsFor` allows for that model: a listed model's own list, else the adapter's,
+and the union of every listed level for a model the catalogue does not list or for no model.
+`errorResponseSchema` already allows any `details`, and the code is a new string, so an older
+client shows the message. No existing request, reply or WS shape changes. Only the Claude
+Code and Antigravity catalogues exist yet, and both list every shared level, so no choice
+they accepted before is refused. No runtime capability or migration is added.
+
 Unversioned, on 28.93 and runtime 1.3 (peer agents X9): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `peerHelper`, a positive integer, written by `puddler --agent-capabilities`
 as `PEER_HELPER_VERSION` (1). It is the number of the peer helper, `puddle-peer.mjs`, that

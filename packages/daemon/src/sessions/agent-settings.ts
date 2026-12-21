@@ -1,6 +1,7 @@
 import type { AgentSettings, AgentSettingsRequest, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import { ApiError } from '../http/errors.js';
+import { checkEffort } from './launch-options.js';
 
 /**
  * A session's stored model and effort as the agent settings route shows them
@@ -25,9 +26,11 @@ export function agentSettingsOf(
 /**
  * Checks a replacement before anything is stored. A terminal or huddle has no
  * agent to launch (400). An agent without a catalogue takes only the defaults
- * (400). A selected runtime release without `launchOptions: 1` would drop a
- * choice without an error, so only clearing both is accepted then (409): a
- * session that resume refuses for its stored choice can always be cleared.
+ * (400). An effort outside the agent's own list for the model is refused with
+ * 400 `effort_unsupported` (peer agents X2, `checkEffort`), as creation does. A
+ * selected runtime release without `launchOptions: 1` would drop a choice
+ * without an error, so only clearing both is accepted then (409): a session
+ * that resume refuses for its stored choice can always be cleared.
  */
 export function checkAgentSettings(
   session: Session,
@@ -46,6 +49,7 @@ export function checkAgentSettings(
       'launch_options_unsupported',
       'This agent cannot be launched with a model or effort',
     );
+  checkEffort(adapter.displayName, adapter.launchOptions, request);
   if (!supported())
     throw ApiError.conflict(
       'launch_options_unsupported',
