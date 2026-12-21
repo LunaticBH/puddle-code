@@ -18,7 +18,7 @@ import { ApiError } from '../../../http/errors.js';
 import type { AgentAdapter } from '../../../agents/adapter.js';
 import type { AccountStore } from '../../../db/stores/accounts.js';
 import type { PuddlePaths } from '../../../paths.js';
-import { ownFolderTrust } from '../../../sessions/migration/folder-trust.js';
+import { folderTrustAsks, ownFolderTrust } from '../../../sessions/migration/folder-trust.js';
 import { HuddleSpawnStore, type HuddleSpawnAuthority } from './store.js';
 
 interface Pending {
@@ -213,7 +213,8 @@ export class HuddleAgentSpawns {
    * where a trust question would otherwise hold readiness until its deadline.
    */
   private assertFolderTrusted(adapter: AgentAdapter, request: HuddleSpawnRequest) {
-    if (!adapter.folderTrust) return;
+    // A headless launch of an agent that does not ask there needs no answer.
+    if (!folderTrustAsks(adapter, request.mode)) return;
     const account = this.deps.accounts.get(request.accountId);
     if (ownFolderTrust(this.deps, adapter, account, request.worktree).state !== 'trusted')
       throw new Error(

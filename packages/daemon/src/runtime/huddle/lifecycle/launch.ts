@@ -41,6 +41,13 @@ export interface HuddleLaunchOptions {
   bindings: HuddleRevisionActivation['bindings'];
   authorised(): boolean;
   beforeLaunch?: (release: HuddleRuntimeRelease) => void;
+  /**
+   * Runs once after every check here that can refuse the launch and just
+   * before the owner's durable intent (`launch.json` and the prepared binding). What it
+   * writes stays whatever happens to the launch after it. A throw refuses the
+   * launch before any intent.
+   */
+  beforeIntent?: () => void;
 }
 interface Dependencies {
   home: string;
@@ -174,6 +181,9 @@ export async function launchHuddleOwner(
     if (deps.sessions.get(sessionId).status === 'archived')
       throw ApiError.conflict('huddle_archived', 'The huddle was archived before launch admission');
     requireHuddleRuntimeSelection(deps.home, selected);
+    // The last step before durable intent: a throw here is cleaned up like the
+    // reversible preparation above.
+    options.beforeIntent?.();
     atomicPrivateJson(join(directory, 'launch.json'), launch, { syncDirectory: true });
     deps.runtimes.prepare({
       identity,

@@ -73,24 +73,29 @@ it('rejects unsupported selection, revoked authority and malformed activation be
   const f = await fixture();
   try {
     const before = readdirSync(join(f.home, 'runtimes')).sort();
+    // A5 review: the caller's pre-intent step (Start's folder trust carry)
+    // runs only after every one of these refusals has passed.
+    const beforeIntent = vi.fn();
+    const options = { ...f.options, beforeIntent };
     const old = runtimeRelease(f.home, '1.0.0');
     old.select();
-    await expect(f.launcher.launchHuddle(f.session.id, f.options)).rejects.toThrow(
+    await expect(f.launcher.launchHuddle(f.session.id, options)).rejects.toThrow(
       /huddle capability/,
     );
     f.installed.select();
     await expect(
-      f.launcher.launchHuddle(f.session.id, { ...f.options, authorised: () => false }),
+      f.launcher.launchHuddle(f.session.id, { ...options, authorised: () => false }),
     ).rejects.toMatchObject({ code: 'upstream_expired' });
     await expect(
       f.launcher.launchHuddle(f.session.id, {
-        ...f.options,
+        ...options,
         bindings: { absent: { worktree: f.home } },
       }),
     ).rejects.toThrow(/unknown node/);
     await expect(
-      f.launcher.launchHuddle(f.session.id, { ...f.options, beforeLaunch: () => old.select() }),
+      f.launcher.launchHuddle(f.session.id, { ...options, beforeLaunch: () => old.select() }),
     ).rejects.toThrow(/huddle capability/);
+    expect(beforeIntent).not.toHaveBeenCalled();
     expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
     expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
     expect(f.run).not.toHaveBeenCalled();
@@ -152,9 +157,17 @@ it('retires a positively unconsumed memory-refused attempt without dispatching i
       launch_id: randomUUID(),
     };
     expect(memory.compareGrant(neighbour, 0, memory.capacityBytes)).not.toBeNull();
-    await expect(f.launcher.launchHuddle(f.session.id, f.options)).rejects.toMatchObject({
+    // The pre-intent step runs once, before any binding row exists.
+    const rows = () => f.db.prepare("SELECT * FROM runtime_bindings WHERE role = 'huddle'").all();
+    const beforeIntent = vi.fn(() => {
+      expect(rows()).toEqual([]);
+    });
+    await expect(
+      f.launcher.launchHuddle(f.session.id, { ...f.options, beforeIntent }),
+    ).rejects.toMatchObject({
       code: 'runtime_memory_unavailable',
     });
+    expect(beforeIntent).toHaveBeenCalledOnce();
     expect(f.run).not.toHaveBeenCalled();
     expect(f.runtimes.hasUnreleasedHuddle(f.session.id)).toBe(false);
     const binding = f.db.prepare("SELECT * FROM runtime_bindings WHERE role = 'huddle'").get() as {

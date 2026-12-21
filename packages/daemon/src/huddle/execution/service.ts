@@ -367,12 +367,7 @@ export class HuddleExecutionService {
         recheck();
         // Folder trust refuses here, before anything is written. Start and
         // Apply carry it later, after their own refusals (A5).
-        checkHuddleFolderTrust(
-          this.deps.folderTrust,
-          this.deps,
-          snapshot,
-          prepared.activation.bindings,
-        );
+        checkHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, prepared.activation);
         return use(prepared, () => {
           try {
             recheck();
@@ -442,13 +437,15 @@ export class HuddleExecutionService {
             'huddle_owned',
             'Inspect and re-arm the existing owner before starting another',
           );
-        carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation.bindings);
         await launcher.launchHuddle(id, {
           snapshot,
           hostId: huddleHostIdentity(this.deps.home),
           variables: activation.variables,
           bindings: activation.bindings,
           authorised: valid,
+          // After the launcher's own refusals, just before the owner's intent.
+          beforeIntent: () =>
+            carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation),
         });
         // A lost launch/arm reply is observation-only. A launched but unarmed owner remains inspectable.
         const state = await this.deps.controls.inspect(id, valid);
@@ -490,7 +487,7 @@ export class HuddleExecutionService {
           );
         }
         scope.check();
-        carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation.bindings);
+        carryHuddleFolderTrust(this.deps.folderTrust, this.deps, snapshot, activation);
         new HuddleRevisionStore(
           this.deps.home,
           input.target.runtimeId,

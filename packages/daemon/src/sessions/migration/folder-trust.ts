@@ -90,6 +90,17 @@ export function carryFolderTrust(
   }
 }
 
+/**
+ * Whether a launch in `mode` meets the agent's folder trust question (A5
+ * review). An agent with no hooks never asks. One whose hooks say a headless
+ * launch does not ask needs no recorded answer for it.
+ */
+export function folderTrustAsks(adapter: AgentAdapter, mode: 'interactive' | 'headless'): boolean {
+  const hooks = adapter.folderTrust;
+  if (!hooks) return false;
+  return mode !== 'headless' || hooks.asksHeadless !== false;
+}
+
 /** The capped read of `ownFolderTrust`: the parse stays near 20 to 30 ms on Windows. */
 export const OWN_FOLDER_TRUST_MAX_BYTES = 4 * 1024 * 1024;
 

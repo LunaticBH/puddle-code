@@ -99,8 +99,12 @@ A node that binds an account and a worktree is checked for each pair whose agent
 trust hooks. When the account has not accepted the folder, Start and Apply carry the answer
 of the most recently active logged-in account of the same agent that accepted it, as artifact
 chats do (28.88), or refuse. The check reads only and comes before anything is written, and
-the carry comes after every other refusal. A spawn reads only the account's own answer and
-fails the run when it is missing. That failure is a worker error, not a wire shape.
+the carry comes after every other refusal, inside the launcher's admission for Start. A node
+whose `mode` parameter resolves to `headless` is not checked for an agent that does not ask
+in headless launches (Claude Code). An agent whose answer cannot be read within the cap
+refuses with the existing `huddle_execution_unsupported`. A spawn reads only the account's
+own answer and fails the run when it is missing, unless it is headless for such an agent.
+That failure is a worker error, not a wire shape.
 
 Application **28.88** (artifacts and schedules A3) adds artifact chats. Purely additive: a
 new route that no older client calls, and an older daemon answers it 404. Local/SSH only:

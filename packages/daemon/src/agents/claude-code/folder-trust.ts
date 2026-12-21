@@ -238,4 +238,9 @@ export const claudeFolderTrust: FolderTrustHooks = {
     readClaudeFolderTrustWithin(account.config_dir, folder, maxBytes),
   carry: (source, target, folder) =>
     carryClaudeFolderTrust(source.config_dir, target.config_dir, folder),
+  // Claude Code documents that print mode (`-p`, `--print`) skips workspace
+  // trust verification, and Puddle's headless driver runs `--print`. Taken from
+  // the public documentation, not checked against a binary here (fact F5 of
+  // the artifacts and schedules plan covers the interactive question).
+  asksHeadless: false,
 };

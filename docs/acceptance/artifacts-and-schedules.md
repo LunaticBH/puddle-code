@@ -84,7 +84,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A3: `packages/daemon/test/sessions/artifacts/chat.test.ts`, 34 tests (one POSIX only), `packages/daemon/test/agents/claude-code/artifacts.test.ts`, 8 tests, the style digest in `packages/daemon/test/agents/claude-code/chat-project.test.ts`, 5 schema tests in `packages/shared/test/artifacts.test.ts` and the connector guard `packages/connector/test/artifact-chat-policy.test.ts`, 2 tests. See "A3 Artifact chat route (2026-12-20)" and "A3 review fixes (2026-12-20)".
 
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
-- A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 14 tests, and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)".
+- A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -310,6 +310,26 @@ Run on 2026-12-20:
 - Linux clone: `folder-trust.test.ts`, `huddle/control/resources.test.ts`, `operations/spawns/service.test.ts`, `sessions/artifacts/chat.test.ts` and `sessions/migration/folder-trust.test.ts`, 86 passed. The other importers of the spawn service fixture (`spawns/cleanup-dispatch`, `cleanup-handoff`, `dispatcher`, `owner`, `worker-roundtrip` and `operations/lifecycle/service`), 23 passed. The execution suites that go through Start and Apply (`control/execution`, `cli-execution`, `review`, `retained-history`, `retained-revision`, `readouts/execution`, `triggers/completions/execution` and `triggers/custom/execution`), 26 passed. The shared project: 87 files passed and 3 skipped, 722 passed and 65 skipped. `typecheck` and `lint` passed.
 
 Not tested for A5: no real Claude, so F5 stays open. The trust record is a fake, not Claude's own `.claude.json` hooks, which `sessions/migration/folder-trust.test.ts` covers. No real huddle owner ran a spawn through the dispatcher with folder trust hooks, so the run's failure text is shown at the spawn service, not in huddle history. The daemon wiring in `daemon.ts` is checked by the type checker only. A node binding several accounts or worktrees is handled pair by pair, but only one pair was tested. A carry for a second pair can still be refused after a first pair was carried.
+
+## A5 review fixes (2026-12-20)
+
+An independent review raised four findings. All four held and are fixed.
+
+- Headless spawns. The Spawn agent template (28.8) also spawns headless runs, and Claude Code's print mode skips the trust question. The folder trust hooks gain an optional `asksHeadless`, false for Claude, and a shared `folderTrustAsks` in `sessions/migration/folder-trust.ts`. A headless spawn of such an agent is not read, and Start and Apply skip a node whose `mode` parameter resolves to `headless`. A node with no `mode` parameter is still checked, since its script may spawn either way. That print mode skips the question is Claude Code's documented behaviour and was not checked on a binary.
+- Untested promises. The no source and busy cases of Start and Apply now also assert that the launcher's runtime check (Start) or the owner inspect (Apply) never ran, that no revision was published and that no runtime folder exists for the owner. With the early check in the shared source path removed, 6 tests fail. Apply's carry test asserts the carry comes before the revision is published.
+- Start's carry before the launcher's refusals. `HuddleLaunchOptions` gains `beforeIntent`, which `launchHuddleOwner` runs after its last refusal and just before `launch.json` and the prepared binding. Start passes its carry there. On Windows, where the launcher refuses huddles, nothing is carried.
+- An adapter without the capped read. Start and Apply now refuse it with 409 `huddle_execution_unsupported`, since its spawns could never pass the capped read.
+
+New and changed tests: `folder-trust.test.ts` has 26 tests (12 new: headless skipped and still checked at Start and Apply, an interactive node still checked, the missing capped read, a launcher refusal before its intent with no carry, and three spawn-time mode cases). The existing "reads the trust again after the waits" test now expects the launcher to be reached, since the carry refuses inside it. `huddle/lifecycle/launch.test.ts` asserts `beforeIntent` never runs on its four refusals and runs once before any binding row in the memory refusal case.
+
+Failing first: 11 of the new or changed tests failed before the code, each for the reason it names. The first placement of `beforeIntent`, before activation preparation, failed the launch test's malformed activation case, so it moved to just before the intent.
+
+Run on 2026-12-20:
+
+- Windows: `folder-trust.test.ts`, `agents/claude-code/folder-trust.test.ts`, `agents/gemini-trust.test.ts`, `sessions/artifacts/chat.test.ts`, `sessions/migration/auto-continue.test.ts` and `sessions/migration/folder-trust.test.ts`, 187 passed and 1 skipped. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: `folder-trust.test.ts` and `huddle/lifecycle/launch.test.ts`, 30 passed. `huddle/recovery/automatic` and `reboot`, the Claude adapter and session folder trust tests, `sessions/artifacts/chat` and `auto-continue` with the two above, 182 tests before the move, all but the launch case passing. The execution suites (`control/cli-execution`, `execution`, `resources`, `retained-history`, `retained-revision`, `review`, `operations/lifecycle/service`, `recovery/darwin`), 26 passed and 1 skipped (darwin is macOS only). The spawn suites (`cleanup-dispatch`, `cleanup-handoff`, `dispatcher`, `owner`, `service`, `worker-roundtrip`) with `readouts/execution` and both trigger execution suites, 34 passed. `typecheck` and `lint` passed.
+
+Not tested for the fixes: no real Claude, so neither the headless skip nor F5 was seen on a binary. `huddle/lifecycle/launch.test.ts` is not in the Windows gate, because the launcher refuses huddles there until A19. No real huddle owner ran a headless spawn through the dispatcher.
 
 ## Not tested
 

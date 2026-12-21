@@ -150,6 +150,12 @@ export interface FolderTrustHooks {
     target: Pick<Account, 'config_dir'>,
     folder: string,
   ): FolderTrustCarry;
+  /**
+   * Whether a headless launch asks the question too. Absent → it does, so the
+   * core checks every launch. False → only interactive launches ask, and a
+   * headless huddle spawn needs no recorded answer (artifacts and schedules A5).
+   */
+  asksHeadless?: boolean;
 }
 
 /**
