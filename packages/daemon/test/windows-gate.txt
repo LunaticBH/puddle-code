@@ -243,6 +243,7 @@ packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts
+packages/daemon/test/http/session-agent-settings-route.test.ts
 packages/daemon/test/http/session-prompt-answer-route.test.ts
 packages/daemon/test/http/session-transcript-bytes.test.ts
 packages/daemon/test/http/tree-removal.test.ts

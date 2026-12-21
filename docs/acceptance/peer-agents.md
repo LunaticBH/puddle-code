@@ -130,6 +130,18 @@ Tests and what each proves:
 
 Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The new daemon file with `launch-options`, `launch-preflight`, `session-agent-settings-route`, `agents-routes`, `launch-options-access` and the migration `launch-options-fallback` tests pass, 7 files, 62 tests. `@puddle/shared` passes, 795 passed and 17 skipped. The web `chat/header/agent-settings` test passes, 18 tests. Linux clone (Ubuntu 24.04 in WSL): typecheck and lint pass, the same 7 daemon files pass, 62 tests, and `@puddle/shared` passes, 747 passed and 65 skipped.
 
+### X2 review fixes, 2026-12-21
+
+One review finding was checked and it was real: no test sent the effort refusal through a route and read `details.efforts` from the reply body. The behaviour was right, so the fix is a test.
+
+- `daemon/test/http/session-agent-settings-route.test.ts` has two new cases. With a fake catalogue that lists only `low`, `PUT /api/sessions/:id/agent-settings` with `high` answers 400 `effort_unsupported`, `effortUnsupportedDetailsSchema` reads `{efforts: ['low']}` from `error.details` and the stored effort stays `low`. `POST /api/sessions` with `high` answers the same, creates no session and launches nothing. Written first, both failed with a ZodError on undefined `details`, because the test's own error handler dropped them.
+- The envelope `http/app.ts` sends for an `ApiError` is now `apiErrorBody` in `daemon/src/http/errors.ts`. `app.ts` and this test both use it, so the test reads the envelope the daemon really sends. The reply is byte for byte the same as before.
+- The route test passes on Windows and is now in the daemon Windows gate.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The route test, `launch-options-effort`, `http/app`, `continue-capacity-route` and `storage/storage` pass, 5 files, 43 tests. Linux clone (Ubuntu 24.04 in WSL): the same 5 files pass, 43 tests.
+
+Not tested: the reply through the full `buildApp` stack with auth and admission middleware. `http/app.test.ts` covers that stack for other errors.
+
 ### X9, 2026-12-21
 
 Built: the pinned peer helper `packages/daemon/src/peers/helper/puddle-peer.mjs`, helper number 1, with every verb and request shape of roadmap 3.11. `scripts/build-peer-helper.mjs` generates `packages/daemon/src/peers/helper/assets.ts` and `--check` finds drift. `runtimeAgentAssets` in `runtime/execution/agent.ts` merges it with each adapter's own helpers before the single pin, so every agent launch, Codex included, has the three helper variables. `RUNTIME_AGENT_CAPABILITIES.json` gains `peerHelper: 1` (shared `PEER_HELPER_VERSION`). No application minor, no migration and no runtime protocol change. No route serves `/agent-peer` yet and nothing writes `peer-route.json`, so in a real chat every verb exits 8 "not set up" until X10 and X11.

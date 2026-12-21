@@ -1,11 +1,16 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentSettingsSchema, type CreateSessionRequest } from '@puddle/shared';
+import {
+  agentSettingsSchema,
+  effortUnsupportedDetailsSchema,
+  type AgentLaunchOptions,
+  type CreateSessionRequest,
+} from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import type { TranscriptService } from '../../src/sessions/transcript/service.js';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
-import { ApiError } from '../../src/http/errors.js';
+import { ApiError, apiErrorBody } from '../../src/http/errors.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
@@ -32,12 +37,14 @@ const catalogue = {
   efforts: ['low', 'high', 'max'] as ('low' | 'high' | 'max')[],
 };
 
-function setup(options: { supported?: boolean; catalogue?: boolean } = {}) {
+function setup(
+  options: { supported?: boolean; catalogue?: boolean; launchOptions?: AgentLaunchOptions } = {},
+) {
   const { supported = true } = options;
   const base = fakeAdapter();
   const adapter: AgentAdapter = {
     ...base,
-    ...(options.catalogue === false ? {} : { launchOptions: catalogue }),
+    ...(options.catalogue === false ? {} : { launchOptions: options.launchOptions ?? catalogue }),
   };
   const launch = vi.fn<RuntimeLauncher['launch']>(async () => {});
   const launchOptionsSupported = vi.fn(() => supported);
@@ -47,9 +54,10 @@ function setup(options: { supported?: boolean; catalogue?: boolean } = {}) {
   });
   fixtures.push(f);
   const app = new Hono();
+  // The daemon's own envelope (`http/app.ts`), so `details` reach the reply as they do there.
   app.onError((err, c) =>
     err instanceof ApiError
-      ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+      ? c.json(apiErrorBody(err), err.status as 400)
       : c.json({ error: { code: 'internal', message: 'internal error' } }, 500),
   );
   app.route(
@@ -74,11 +82,21 @@ function setup(options: { supported?: boolean; catalogue?: boolean } = {}) {
       headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { f, launch, launchOptionsSupported, create, request };
+  const post = (body: unknown) =>
+    app.request('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  return { f, launch, launchOptionsSupported, create, request, post };
 }
 
 const errorOf = async (response: Response) =>
-  ((await response.json()) as { error: { code: string; message: string } }).error;
+  (
+    (await response.json()) as {
+      error: { code: string; message: string; details?: unknown };
+    }
+  ).error;
 
 describe('agent settings route', () => {
   it('reads the stored choice with the catalogue', async () => {
@@ -193,6 +211,34 @@ describe('agent settings route', () => {
     ])
       expect((await request(session.id, 'PUT', body)).status, JSON.stringify(body)).toBe(400);
     expect(f.service.get(session.id)).toMatchObject({ agent_effort: 'low' });
+  });
+
+  it('answers an unsupported effort on agent-settings with details.efforts, storing nothing', async () => {
+    const { f, create, request } = setup({ launchOptions: { models: [], efforts: ['low'] } });
+    const session = await create({ effort: 'low' });
+    const response = await request(session.id, 'PUT', { model: null, effort: 'high' });
+    expect(response.status).toBe(400);
+    const error = await errorOf(response);
+    expect(error.code).toBe('effort_unsupported');
+    expect(effortUnsupportedDetailsSchema.parse(error.details)).toEqual({ efforts: ['low'] });
+    expect(f.service.get(session.id)).toMatchObject({ agent_effort: 'low' });
+  });
+
+  it('answers an unsupported effort on create with details.efforts, creating nothing', async () => {
+    const { f, launch, post } = setup({ launchOptions: { models: [], efforts: ['low'] } });
+    const response = await post({
+      project_id: f.ids.project,
+      account_id: f.ids.account,
+      separate_branch: false,
+      separate_worktree: false,
+      effort: 'high',
+    });
+    expect(response.status).toBe(400);
+    const error = await errorOf(response);
+    expect(error.code).toBe('effort_unsupported');
+    expect(effortUnsupportedDetailsSchema.parse(error.details)).toEqual({ efforts: ['low'] });
+    expect(f.stores.sessions.list()).toHaveLength(0);
+    expect(launch).not.toHaveBeenCalled();
   });
 
   it('answers 404 for an unknown session', async () => {

@@ -35,7 +35,7 @@ import type { CompilationService } from '../compilation/service.js';
 import type { LatexProvider } from '../latex/provider.js';
 import type { WorktreeManager } from '../worktrees/manager.js';
 import type { WsGateway } from '../ws/gateway.js';
-import { ApiError } from './errors.js';
+import { ApiError, apiErrorBody } from './errors.js';
 import type { HostAdmission } from '../host/lifecycle/admission.js';
 import { parseBody } from './validate.js';
 import { accountRoutes, type AccountRouteDeps } from './routes/accounts.js';
@@ -165,16 +165,7 @@ export function buildApp(deps: AppDeps): Hono {
     }
     if (err instanceof ApiError) {
       // Cast: Hono types statuses as literals; ours is a runtime value.
-      return c.json(
-        {
-          error: {
-            code: err.code,
-            message: err.message,
-            ...(err.details !== undefined ? { details: err.details } : {}),
-          },
-        },
-        err.status as 400,
-      );
+      return c.json(apiErrorBody(err), err.status as 400);
     }
     console.error('unhandled error:', err);
     return c.json({ error: { code: 'internal', message: 'internal error' } }, 500);
