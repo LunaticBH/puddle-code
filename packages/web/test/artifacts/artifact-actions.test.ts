@@ -294,14 +294,9 @@ describe('the request', () => {
     expect(artifactChatRequest(row, 'publish', FOLDER, WORK.id).title).toBe('notes.md');
   });
 
-  it('makes no request when the plan is built, as the popover opens', async () => {
-    const row = rowOf(`| Plan | artifacts/plan.html | ${CODE_A} | work |`);
-    defaultArtifactAccount(row, ACCOUNTS, [], PROJECT);
-    artifactActionPlan(row, ACCOUNTS, PERSONAL.id);
-    artifactChatSender({ qc: new QueryClient(), projectId: PROJECT, onStarted: () => {} });
-    await Promise.resolve();
-    expect(api).not.toHaveBeenCalled();
-  });
+  // "No request on open" is not a unit test here: these pure functions never reach the
+  // transport, so such a test could not fail. The browser case `popover-within-a-frame`
+  // counts the page's requests while the popover opens.
 });
 
 describe('sending', () => {

@@ -14,6 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '../../components/ui/popover';
+import { NARROW_VIEWPORT } from '../../lib/hooks/use-media-query';
 import { cn } from '../../lib/utils';
 import { openBrowserLink } from '../ports/forward-link';
 import { ArtifactActionPopover, type ArtifactActionContext } from './ArtifactActionPopover';
@@ -32,6 +33,18 @@ function statusOf(row: Row): string {
   if (row.link === null) return 'Not published';
   if (row.link.artifact === null) return 'Not an artifact link';
   return row.account;
+}
+
+/**
+ * Beside the row on a wide window. On a narrow one the navigator overlay
+ * leaves no room beside it, so the popover opens below the row, where it can
+ * shift to stay in view. Read when the popover renders, so rows hold no
+ * media listener.
+ */
+function popoverSide(): 'right' | 'bottom' {
+  return typeof window !== 'undefined' && window.matchMedia(NARROW_VIEWPORT).matches
+    ? 'bottom'
+    : 'right';
 }
 
 /** The row's action name: what the popover most often starts with. */
@@ -229,7 +242,7 @@ export function ArtifactRow({
           )}
         </ContextMenuContent>
       </ContextMenu>
-      <PopoverContent side="right" align="start" className="p-4">
+      <PopoverContent side={popoverSide()} align="start" className="p-4">
         <ArtifactActionPopover
           row={opened ?? current}
           changed={opened !== null && !sameArtifactRequest(opened, current)}

@@ -223,6 +223,22 @@ await run('other-project-turn-end', async () => {
 
 // Row actions (A4) from here on.
 const requestCount = (page) => page.evaluate(() => (window.__previewRequestLog ?? []).length);
+const requestsSince = (page, from) =>
+  page.evaluate((at) => (window.__previewRequestLog ?? []).slice(at).join(', '), from);
+/**
+ * Waits until the page has made no request for 2.5 s, at most 12.5 s. The
+ * window is longer than the 2 s debounce of the workspace's UI state write, so
+ * a write that opening the mode scheduled has landed before counting starts.
+ */
+async function quiet(page) {
+  let count = await requestCount(page);
+  for (let waited = 0; waited < 12_500; waited += 2500) {
+    await page.waitForTimeout(2500);
+    const now = await requestCount(page);
+    if (now === count) return;
+    count = now;
+  }
+}
 const chats = (page) => page.evaluate(() => window.__previewArtifactChats ?? []);
 const popover = (page) => page.locator('[data-artifact-actions]');
 const action = (page, file) => row(page, file).locator('[data-artifact-action]');
@@ -251,8 +267,8 @@ await run('popover-within-a-frame', async () => {
   const { context, page, errors } = await open();
   await openMode(page);
   await page.locator('[data-artifact-row="artifacts/summer-list.html"]').waitFor();
-  // Let the accounts and sessions reads settle: the popover must add none.
-  await page.waitForTimeout(1000);
+  // Let the accounts and sessions reads and any debounced UI state write settle: the popover must add none.
+  await quiet(page);
   const before = await requestCount(page);
   await selectRow(page, 'artifacts/summer-list.html');
   assert.equal(
@@ -262,7 +278,11 @@ await run('popover-within-a-frame', async () => {
   );
   await popover(page).waitFor();
   await page.waitForTimeout(500);
-  assert.equal((await requestCount(page)) - before, 0, 'opening the popover made a request');
+  assert.equal(
+    (await requestCount(page)) - before,
+    0,
+    `opening the popover made a request: ${await requestsSince(page, before)}`,
+  );
   // The publisher is personal, so the popover opens on work and reads Republish.
   assert.match(await page.locator('[data-artifact-account]').innerText(), /work/);
   assert.equal(
@@ -580,6 +600,40 @@ await run('selection-is-not-hover', async () => {
     const hovered = await fill('artifacts/notes.md');
     assert.equal(selected, token, `${scheme}: the selected row does not use the selection token`);
     assert.notEqual(selected, hovered, `${scheme}: the selected row looks hovered`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
+
+await run('narrow', async () => {
+  // 390 wide: the navigator opens over the content from the collapsed rail.
+  for (const scheme of ['light', 'dark']) {
+    const { context, page, errors } = await open({
+      scheme,
+      viewport: { width: 390, height: 844 },
+    });
+    await openMode(page);
+    const panelBox = await panel(page).boundingBox();
+    assert.ok(panelBox !== null && panelBox.x + panelBox.width <= 390, 'the panel leaves the view');
+    await settle(page);
+    await page.screenshot({ path: screenshotPath(`artifacts-narrow-${scheme}.png`) });
+    await selectRow(page, 'artifacts/summer-list.html');
+    const before = await requestCount(page);
+    await action(page, 'artifacts/summer-list.html').click();
+    await popover(page).waitFor();
+    const box = await popover(page).boundingBox();
+    assert.ok(
+      box !== null && box.x >= 0 && box.x + box.width <= 390,
+      'the popover leaves the view',
+    );
+    assert.equal(await page.locator('[data-artifact-send]').isVisible(), true);
+    assert.equal(
+      (await requestCount(page)) - before,
+      0,
+      `opening the popover made a request: ${await requestsSince(page, before)}`,
+    );
+    await settle(page);
+    await page.screenshot({ path: screenshotPath(`artifacts-narrow-popover-${scheme}.png`) });
     assert.deepEqual(errors, []);
     await context.close();
   }
