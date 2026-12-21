@@ -550,6 +550,15 @@ Run on 2026-12-21:
 
 Not tested for the review fixes: an owner that a live Pause stopped. Both owners are ended through `RuntimeStore.finish`.
 
+## Integration fix after A4 to A11 (2026-12-21)
+
+The Linux check of the batch found `huddle/control/resources.test.ts` failing 6 of 6 runs on the new tip and passing 6 of 6 on the batch's start. Its "gates Start and Apply on owner spawn support" case was refused with "Select a runtime with huddle support and an available lifetime". The cause was the test, not the product. Its fixture models a release from before spawns by deleting `spawns` and `lifecycle` from the current capabilities. Since `spawnOptions` (A6 review fixes) and `completedCleanup` (A8) both require `spawns: 1`, that metadata was no longer valid, so the launcher's huddle check refused it. The A6 review fixes updated the other fixtures that model such a release but missed this one. It now drops `spawnOptions` and `completedCleanup` too. No product code changed.
+
+Run on 2026-12-21:
+
+- Windows: `pnpm typecheck` and `pnpm lint` passed. The file itself cannot pass on Windows, where the launcher refuses huddles.
+- Linux clone: prep (typecheck, lint, build) passed. `resources.test.ts`, 3 passed. Every file under `daemon/test/huddle/control/` with the shared `test/huddle/` project files, 45 files and 175 tests passed.
+
 ## Not tested
 
 Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). Since A2 the navigator mode has unit tests and a browser check against the UI preview (above). Since A4 the row actions have unit tests and browser cases against the preview, with no host. No step of the manual script has run and no fact has been checked on a real Claude.
