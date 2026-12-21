@@ -85,7 +85,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 
 - A4: `packages/web/test/artifacts/artifact-actions.test.ts`, 24 tests, `packages/web/test/artifacts/row-sends.test.ts`, 5 tests, and 11 more cases in the browser check `packages/web/test/dev/artifacts.mjs`, 18 cases in all. See "A4 Row action popover and publication history (2026-12-20)" and "A4 review fixes (2026-12-20)".
 - A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
-- A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 25 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 6 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)".
+- A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -356,6 +356,21 @@ Run on 2026-12-21:
 - Linux clone: every file under `huddle/operations/spawns/` with `operations/lifecycle/service`, `puddlang/puddlang` and `sessions/skip-downgrade`, 18 files and 135 passed. The execution, readout, trigger, state, recovery and scheduler suites that import the changed modules (24 files), 111 passed. `sessions/launch-preflight`, `sessions/session-service` and `sessions/migration/`, 606 passed and 5 skipped. The shared project: 88 files passed and 3 skipped, 728 passed and 65 skipped. `typecheck`, `lint` and both generator checks passed.
 
 Not tested for A6: no real Claude, so F6 stays open, and whether skip removes the prompt on a Write to `artifacts/` was not seen. The fake agent's launch shows the skip flag, not Claude's own `--dangerously-skip-permissions` handling. No real huddle owner ran a skipping spawn through the dispatcher, so the spawn-time failure text is shown at the spawn service, not in huddle history. The daemon wiring in `daemon.ts` is checked by the type checker only. Only one account per node was tested. The web is unchanged: by its code the inspector shows a `permissions` parameter with a boolean schema as its ordinary True and False choice, but no browser check ran. The testing kit generator is not deterministic on Windows (two runs give different chunk names), so the kit was generated in the Linux clone.
+
+## A6 review fixes (2026-12-21)
+
+An independent review raised three findings. All three held and were fixed.
+
+- `supportsHuddleRuntime` accepted `spawnOptions: 1` without `spawns: 1`, which PROTOCOL.md does not allow. It now requires `spawns: 1`, the way `lifecycle` does. A new shared case refuses current capabilities with `spawns` and `lifecycle` removed, and accepts the same set without `spawnOptions`. It failed before the fix. Three test fixtures that model an owner from before spawns (`shared/test/huddle/operations.test.ts`, `daemon/test/helpers/huddle/agent-owner.ts` and `spawn-owner.ts`) now drop `spawnOptions` too, since such an owner never advertised it.
+- The documented `no_account` refusal had no test. Start and Apply now each run a node with a true `permissions` parameter and no `account` parameter. Each answers 409 `huddle_skip_unavailable` with `details` `{reason: "no_account"}` and no `account_id`, and nothing is launched, sent or published. The code was already right, so these passed at once. With the `no_account` line removed from `resources.ts` both failed, reaching the launch and the owner's Apply.
+- The host's spawn authority did not check the skip opt-in itself. `validateHuddleSpawn` now accepts `skipPermissions: true` only from an owner with `spawnOptions: 1` and for a retained component that declares a `permissions` parameter. Four new cases: a capable owner and a declaring node pass, an owner without the capability and a node without the parameter are refused, and a spawn that does not skip still passes on an older owner with an undeclaring node. The two refusals failed before the fix.
+
+Run on 2026-12-21:
+
+- Windows: `skip-permissions.test.ts` and `spawns/folder-trust.test.ts`, 57 passed. The shared project: 90 files passed and 1 skipped, 777 passed and 17 skipped. `pnpm typecheck` and `pnpm lint` passed.
+- Linux clone: `typecheck` and `lint` passed. The shared project: 88 files passed and 3 skipped, 729 passed and 65 skipped. Every file under `huddle/operations/spawns/` with `operations/dispatcher`, `owner-mailbox`, `two-agents`, `agent-turns` and `lifecycle/graph`: 20 files, 139 passed and 2 failed. The 2 were `dispatcher` and `owner-mailbox` timing out in the fixture's 10 second owner adoption wait while 20 files with real owners ran at once. A rerun of the two failed a different `owner-mailbox` test the same way. Each file alone then passed, 6 and 5 tests.
+
+Not tested for the fixes: no real owner sent a skipping spawn through the dispatcher, so the new authority check ran as a unit only.
 
 ## Not tested
 
