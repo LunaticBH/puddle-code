@@ -10,6 +10,7 @@ import { Input } from '../../../../components/ui/input';
 import { Label } from '../../../../components/ui/label';
 import { useDaemonVersion } from '../../../../lib/queries/queries';
 import { graphActionClass, type EditGraph } from '../GraphEditing';
+import { cleanupHelp, cleanupOptions } from './cleanup-policy';
 
 type Execution = HuddleDefinition['execution'];
 const limits = [
@@ -141,15 +142,9 @@ function SettingsForm({
               value={cleanup}
               onValueChange={(value) => setCleanup(value as Execution['cleanup'])}
               disabled={locked}
-              options={[
-                { value: 'stop-owned', label: 'Stop owned agents' },
-                { value: 'retain-owned', label: 'Keep owned agents' },
-              ]}
+              options={cleanupOptions(execution.cleanup)}
             />
-            <p className="text-xs text-fg-muted">
-              On interruption, Stop or execution failure. Kept agents remain in ordinary session
-              controls; attached agents keep their own lifecycle.
-            </p>
+            <p className="text-xs text-fg-muted">{cleanupHelp(cleanup)}</p>
           </div>
         </div>
         <button
