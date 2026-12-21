@@ -452,6 +452,22 @@ Run on 2026-12-21:
 
 Not tested for A8: no real Claude, so M4, M9, F4 and F8 stay Not run. No real idle notification from a real agent was seen before a stop, and the real-owner tests use the fake headless agent, which raises none. The real-owner tests did not cover a limit or a taken-over chat. The web inspector still offers two policies, so the policy is set in `huddle.json` only. Windows ran no huddle owner, by design until A19.
 
+### A8 review fixes (2026-12-21)
+
+A review raised three points. All three held, and each is settled in its own commit. The plan's "A8 review" note records the choices.
+
+- The exclusion of a runtime whose spawn mapping has a stop requested, in automatic continue's eligible limits, had no test. `stop-completed.test.ts` now commits the mapping's stop request, under `stop-completed` and under `stop-owned`, before any runtime stop request exists, then observes a limit. `pending` leaves it out, `isPending` and `cleanupHold` are false, and a coordinator pass calls neither target selection nor the migration and records no decision. Failing first: with the exclusion line removed from `auto-continue.ts`, both cases failed on `pending()` listing the limit. The rule covering `stop-owned` is deliberate and now stated in SPEC.
+- With automatic continue off a limited chat of a completed run is stopped, but the user docs said it stays live. The code is kept, since nothing would ever decide the limit, and SPEC, CHANGELOG and `docs/huddle.md` now say "while automatic continue is on". A new case pins it: with the setting off the stop goes ahead and the session's `limit_reached_at` still reads the limit. It passed before and after, as it documents existing behaviour.
+- The inspector showed an empty cleanup field and the wrong help text for a graph with `stop-completed` set in source. `inspector/settings/cleanup-policy.ts` now lists it as a disabled option and picks the help text by policy. `packages/web/test/huddle/cleanup-policy.test.ts`, 3 tests, failed first because the module did not exist.
+
+Run on 2026-12-21:
+
+- Windows: `stop-completed.test.ts` 19 passed and 2 skipped. `cleanup-policy.test.ts` 3 passed. `typecheck` and `lint` passed.
+- Linux clone: `stop-completed.test.ts` 21 passed. `cleanup-policy.test.ts` 3 passed. `typecheck` and `lint` passed.
+- Browser, headless in WSL: `perf-popups.mjs` passed, medians mount/settle in ms Settings 52/104, New agent 25/101, Layouts 11/99, host menu 19/94.
+
+Not tested for the review fixes: the inspector's disabled option was not seen in a browser, since the UI preview has no huddle with this policy. Only its option list and help text are unit tested.
+
 ## Not tested
 
 Before A1 nothing had been tested. Since A1 the parser has unit tests only (above). Since A2 the navigator mode has unit tests and a browser check against the UI preview (above). Since A4 the row actions have unit tests and browser cases against the preview, with no host. No step of the manual script has run and no fact has been checked on a real Claude.
