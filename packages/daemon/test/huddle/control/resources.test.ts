@@ -13,7 +13,10 @@ import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 async function fixture() {
   const f = await huddleExecutionFixture();
   const older = runtimeReleaseCapabilities('1.2.3');
+  // A release from before spawns never advertised the options that need them.
   delete older.roles.huddle!.spawns;
+  delete older.roles.huddle!.spawnOptions;
+  delete older.roles.huddle!.completedCleanup;
   delete older.roles.huddle!.lifecycle;
   writeFileSync(join(f.installed.release, 'RUNTIME_CAPABILITIES.json'), JSON.stringify(older));
   const accounts = new AccountStore(f.db);
