@@ -684,7 +684,7 @@ Task:
 - **Key.** `runtimes/<id>/peer-route.json`, owner-only, beside `history-route.json`.
 - **First message of a child.** The child is created by managed creation with no prompt. The header and task go in its first exact ask, so the first reply is read through the same exact path as every later one, and long briefings never meet the Windows argument limit. That ask waits for the child's readiness first (3.12). A restart between creation and the ask leaves the ask `not_sent` and the chat running, and the caller may ask again.
 - **Unattended.** Children are created with `{ unattended: true }`, so Claude children get the existing unattended variables and open no browser page. The owner's first keystroke clears the mark as today.
-- **Folder trust.** Before creation, the start runs the read-only check huddle spawns use. Any answer other than `trusted` refuses with 409 `folder_trust_required` and "Open a chat on that account in this folder once and answer its trust question." Nothing is carried. For agents with no trust hook, XF12 records whether they ask.
+- **Folder trust.** Before creation, the start runs the read-only check huddle spawns use. Any answer other than `trusted` refuses with 409 `folder_trust_required` and "Open a chat on that account in this folder once and answer its trust question." Nothing is carried. For agents with no trust hook, XF12 records whether they ask. Codex 0.177.4 lists a `--trust` flag on `exec` that saves trust for the project. A peer start never passes it.
 - **Permissions.** The start follows the target account (3.7). Skip is on only when `skipRefusal` passes for that account and `peerLimits.neverSkip` is off. Otherwise the child runs in its CLI's own configured mode, and the owner answers its questions (3.12).
 - **Codex sandbox.** Codex's default sandbox may block loopback from a shell command. Puddle never widens it (`permissions.ts:66-74`). XF5 records the behaviour on Windows and Linux. If loopback is blocked, a Codex caller reaches Puddle only through the owner's approval under Codex's own policy (open question 11). X25 is the optional MCP path, built only if XF16 shows an MCP server runs outside that sandbox.
 
@@ -1008,7 +1008,7 @@ Use the safe set-up from phase 1 (`docs/acceptance/account-switching.md`, P18): 
 - **XF9.** Which shell each CLI uses for commands on Windows: Git Bash, PowerShell or cmd. Codex: PowerShell (observed on 0.177.4). The other CLIs are still open.
 - **XF10.** Claude Code runs the skill's read verbs without asking and asks for every other verb in manual mode, on Windows (Git Bash and the PowerShell tool) and Linux.
 - **XF11.** A Claude permission dialogue during an exact ask turns the chat status to `waiting_input` before the turn ends.
-- **XF12.** Whether Codex and OpenCode ask a folder trust question in a new folder, and where they record the answer.
+- **XF12.** Whether Codex and OpenCode ask a folder trust question in a new folder, and where they record the answer. Observed on 0.177.4: `codex exec` lists a `--trust` flag that saves trust for the project, so Codex keeps a trust record. Whether it asks and where the record lives are still open.
 - **XF13.** OpenCode accepts `--model provider/model#variant` on the installed version, and merges an `instructions` entry from its Puddle-owned config.
 - **XF14.** The current terms of Gemini CLI, Antigravity and OpenCode on another local agent running the official CLI with the owner's own login. The owner reads these himself.
 - **XF15.** Claude Code's `--model` and `--effort` leave the account's settings unchanged on launch, resume and print mode.
@@ -1016,7 +1016,7 @@ Use the safe set-up from phase 1 (`docs/acceptance/account-switching.md`, P18): 
 - **XF17.** Which providers have a read-only mode Puddle could set per launch without touching account config, on the installed versions: Codex's read-only sandbox, Claude Code's plan mode, and any for OpenCode and Gemini CLI. Needed only if open question 20 is answered "narrow". Codex 0.177.4 has `-s read-only`, and a live `exec` recorded `sandbox: read-only`. Whether it stops every write is still open.
 - **XF18.** How the daemon can map a loopback source port to a PID on Windows without a resident process, for example a native probe compiled as the macOS huddle probe is, or a bounded call to a system tool, and what each costs per request. Needed only for X33.
 
-The first results, from codex-cli 0.177.4 on Windows on 2026-12-21, are in the acceptance doc. XF3 is answered. XF1, XF2, XF4, XF7, XF8 and XF9 are partly confirmed. XF12 is open. XF17 is open, with the help text and one live `exec` on record. Nothing has run on Linux.
+The first results, from codex-cli 0.177.4 on Windows on 2026-12-21, are in the acceptance doc. XF3 is answered. XF1, XF2, XF4, XF7, XF8 and XF9 are partly confirmed. XF12 is open, with the help text on record. XF17 is open, with the help text and one live `exec` on record. Nothing has run on Linux.
 
 ## 13. Open questions for the owner
 
