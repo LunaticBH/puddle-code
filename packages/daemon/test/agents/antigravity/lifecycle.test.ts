@@ -16,6 +16,7 @@ import type { RuntimeLaunch } from '@puddle/shared';
 import { pathListDelimiter, system32Path } from '@puddle/shared/node/platform';
 import { ANTIGRAVITY_SIGNAL_SOURCE } from '../../../src/agents/antigravity/hooks.js';
 import { antigravity } from '../../../src/agents/antigravity/index.js';
+import { PEER_HELPER_ASSET, PEER_HELPER_SHA256 } from '../../../src/peers/helper/assets.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 import { playFakeAgy, writeFakeAgy, type FakeAgyRun } from '../../helpers/agents/fake-agy.js';
@@ -116,8 +117,10 @@ describe('Antigravity lifecycle hooks in a runtime (K24)', () => {
       node_path: string;
       files: Record<string, string>;
     };
+    // The core peer helper is pinned beside the adapter's own (peer agents X9).
     expect(record.files).toEqual({
       'puddle-signal.mjs': createHash('sha256').update(ANTIGRAVITY_SIGNAL_SOURCE).digest('hex'),
+      [PEER_HELPER_ASSET]: PEER_HELPER_SHA256,
     });
     expect(record.node_path).toBe(realpathSync(process.execPath));
     expect(o.command.env['PUDDLE_AGENT_HELPER_DIR']).toBe(join(o.directory, 'helpers'));

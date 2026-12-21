@@ -35,6 +35,10 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * added after releases began to list them (Antigravity) needs a release that
  * names it, because an older owner has no such adapter and would fail after
  * the launch intent was written. Absent on releases from before K23.
+ * `peerHelper` (peer agents X9): the number of the peer helper, `puddle-peer.mjs`,
+ * that this release's owner pins into every agent runtime. A running owner keeps
+ * the helper it pinned, so a daemon meets older helpers. Absent on releases from
+ * before X9, which pin none.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -47,8 +51,16 @@ export const runtimeAgentCapabilitiesSchema = z.object({
   freshRefs: z.literal(1).optional(),
   accountEnv: z.literal(1).optional(),
   providers: z.array(z.string().min(1).max(64)).max(64).optional(),
+  peerHelper: z.number().int().min(1).max(999_999).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
+
+/**
+ * The peer helper number this build pins (peer agents X9). It equals `const
+ * HELPER` in `puddle-peer.mjs` and the `Puddle-Peer-Helper` header the helper
+ * sends. Every change to the helper's verbs, options or request shapes bumps it.
+ */
+export const PEER_HELPER_VERSION = 1;
 export function runtimeAgentCapabilities(
   version: string,
   providers?: readonly string[],
@@ -61,6 +73,7 @@ export function runtimeAgentCapabilities(
     freshRefs: 1,
     accountEnv: 1,
     ...(providers === undefined ? {} : { providers: [...providers] }),
+    peerHelper: PEER_HELPER_VERSION,
   });
 }
 

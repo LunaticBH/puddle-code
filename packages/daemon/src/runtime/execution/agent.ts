@@ -26,6 +26,7 @@ import { StatusDetector } from '../../pty/status-detector.js';
 import { RuntimeConversationClaim } from '../ownership/conversation-claim.js';
 import { RuntimeSignals } from './signals.js';
 import { pinRuntimeAssets } from './assets.js';
+import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../peers/helper/assets.js';
 import { runtimeDirectory } from '../ownership/storage.js';
 import type { RuntimeByteAllowance } from '../resources/budget.js';
 import type { RuntimeLimitSource } from '../state/limit.js';
@@ -71,6 +72,18 @@ export function providerLaunchOpts(launch: RuntimeLaunch, adapter: AgentAdapter)
     ...(adapter.launchOptions && provider.effort ? { effort: provider.effort } : {}),
     ...(provider.initial_ref !== undefined ? { nativeSessionId: provider.initial_ref } : {}),
   };
+}
+
+/**
+ * The helpers an agent runtime pins: the adapter's own and the core peer
+ * helper (peer agents X9), so every agent launch, Codex included, has the
+ * helper variables. An adapter may not declare the core helper's name.
+ */
+export function runtimeAgentAssets(adapter: AgentAdapter): Record<string, string> {
+  const own = adapter.runtimeAssets?.() ?? {};
+  if (Object.hasOwn(own, PEER_HELPER_ASSET))
+    throw new Error(`Adapter ${adapter.id} declares the core helper ${PEER_HELPER_ASSET}`);
+  return { ...own, [PEER_HELPER_ASSET]: PEER_HELPER_TEXT };
 }
 
 /** Live provider resources belong to the runtime, never to a controller connection. */
@@ -140,7 +153,7 @@ export class RuntimeAgent {
     this.signalPort = Number(new URL(signalUrl).port);
     const assets = pinRuntimeAssets(
       runtimeDirectory(this.home, this.launch.identity.runtime_id),
-      this.adapter.runtimeAssets?.() ?? {},
+      runtimeAgentAssets(this.adapter),
     );
     const captured = { ...this.launch.main.env };
     // Captured shell variables cannot override resources owned by this runtime.

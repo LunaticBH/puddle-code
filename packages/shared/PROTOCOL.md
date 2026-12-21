@@ -83,6 +83,16 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Unversioned, on 28.93 and runtime 1.3 (peer agents X9): `RUNTIME_AGENT_CAPABILITIES.json`
+gains an optional `peerHelper`, a positive integer, written by `puddler --agent-capabilities`
+as `PEER_HELPER_VERSION` (1). It is the number of the peer helper, `puddle-peer.mjs`, that
+this release's owner pins into every agent runtime beside the adapter's own helpers. The
+helper sends the same number in a `Puddle-Peer-Helper` header on every request to
+`/agent-peer`. Every change to the helper's verbs, options or request shapes bumps it. A
+release from before X9 omits the field and pins no helper. The file's schema was already
+open, so an older daemon reads a newer file. No daemon route serves `/agent-peer` yet, so
+no application version changes, and no runtime protocol bump, following the K23 entry.
+
 Application **28.93** (artifacts and schedules A11) adds the latest run read. Additive: one
 new local/SSH route, `GET /api/huddle/:profile/sessions/:sid/runs`, with reply
 `huddleRunsSchema` in `api/huddle/runs.ts`, `{latest: {session_id} | null}`, and feature

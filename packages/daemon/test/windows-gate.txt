@@ -311,6 +311,7 @@ packages/daemon/test/notebooks/notebook-kernels.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
+packages/daemon/test/peers/helper-assets.test.ts
 packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts
@@ -421,6 +422,7 @@ packages/daemon/test/runtime/lifecycle/windows-waits.test.ts
 packages/daemon/test/runtime/ownership/claims.test.ts
 packages/daemon/test/runtime/ownership/controller-contention.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
+packages/daemon/test/runtime/peer-helper-pin.test.ts
 packages/daemon/test/runtime/resources/admission-wait.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts
 packages/daemon/test/runtime/resources/budget.test.ts

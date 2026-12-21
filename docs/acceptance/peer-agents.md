@@ -1,6 +1,6 @@
 # Peer agents: acceptance
 
-Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0). Nothing else. The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
+Status: the design is in [`docs/roadmap/peer-agents.md`](../roadmap/peer-agents.md). Written on 2026-12-21. Built so far: this record (X0) and the pinned peer helper (X9). The owner has answered none of the open questions in section 13 of the roadmap, so the build takes each default until he does. A second review on 2026-12-21 changed the plan, as listed under "Review notes" in the roadmap: X5 has a new goal, X11 and X13 were split, and X26 to X33, XM steps and XF17 and XF18 were added.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -17,7 +17,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X6 Puddlang and huddle spawns take model and effort | Not built | X2, X3 |
 | X7 Owner settings | Not built | X0 |
 | X8 Provenance store | Not built | X0 |
-| X9 The pinned peer helper | Not built | X0 |
+| X9 The pinned peer helper | done (2026-12-21), see "X9, 2026-12-21" | X0 |
 | X10 Peer grant store and route file | Not built | X7, X8, X9 |
 | X11 Route guard and read verbs | Not built | X10 |
 | X12 Start | Not built | X2, X3, X8, X11 |
@@ -117,9 +117,22 @@ Also seen: the fresh home's permission profile is "managed" with read-only file 
 
 X0 adds no code and no test. Its gate is the existing lint and token checks.
 
+### X9, 2026-12-21
+
+Built: the pinned peer helper `packages/daemon/src/peers/helper/puddle-peer.mjs`, helper number 1, with every verb and request shape of roadmap 3.11. `scripts/build-peer-helper.mjs` generates `packages/daemon/src/peers/helper/assets.ts` and `--check` finds drift. `runtimeAgentAssets` in `runtime/execution/agent.ts` merges it with each adapter's own helpers before the single pin, so every agent launch, Codex included, has the three helper variables. `RUNTIME_AGENT_CAPABILITIES.json` gains `peerHelper: 1` (shared `PEER_HELPER_VERSION`). No application minor, no migration and no runtime protocol change. No route serves `/agent-peer` yet and nothing writes `peer-route.json`, so in a real chat every verb exits 8 "not set up" until X10 and X11.
+
+Tests and what each proves:
+
+- `daemon/test/peers/helper-assets.test.ts` (56 tests, in the daemon Windows gate). The digest is pinned per helper number, and the number in the file, the shared constant and the release metadata agree. The generated module equals the generator's output. For each of the five default adapters the merged set holds the helper, stays within 16 files, 512 KiB a file and 1 MiB, and pins. An adapter that declares the helper's name is refused. The helper imports only `node:` modules, has no dynamic import or `require` and reads no environment variable. It reads its own route file and ignores one that `PUDDLE_AGENT_HELPER_DIR` names, and outside `runtimes/<id>/helpers` or without a route file it exits 8 with nothing sent. Every request carries `Puddle-Peer-Helper: 1` and the bearer token, with the probe first. A probe with no reply key or a wrong one leaves the probe as the only request. 409 `helper_outdated`, a probe that does not list number 1 and a 404 with no known code exit 8. The request id is on standard error, a given one verbatim, also when the connection drops. A lost reply, a 401 after the body was sent, 409 `grant_changed` and a 500 each give one observe call, no second send and exit 7. A port nothing listens on exits 8 with no request id printed. A prompt on the command line is refused with exit 2. `--prompt -` reads standard input. A UTF-8 BOM with CRLF, lone CR, UTF-16LE with a BOM, UTF-16BE with a BOM and a tab reach the server as LF text. A bell, an escape sequence, a C1 control and a NUL refuse with `prompt_control_bytes` and the offset, text that is not UTF-8 refuses the same way and a prompt over 60 KiB refuses with `prompt_too_large`, all with nothing sent. Exit codes 0, 2, 3, 4, 5, 6, 7 and 8 each appear, with the ask statuses of 3.11 and a `retry after` line. A child grant may only run whoami, guide and report, a caller grant may not report, and a report over 16 KiB refuses. A reply is fenced with one fresh 16-hex nonce in both lines, different on each run, a body line starting with `---` is indented, titles lose quotes and newlines and are cut to 80 characters, and a completed reply is acknowledged once. `--json` prints the exact body. `consult` starts, asks, prints the reply and stops the child unless `--keep`, each step with its own request id. `steer` sends no new ask when the interrupted ask does not settle in 15 s. The request bodies of `set`, `stop --all`, `interrupt`, `relay`, `move` and `start` are fixed. Against a stub helper 54 of the 56 fail, the two that pass being the import check and the generator comparison.
+- `daemon/test/runtime/peer-helper-pin.test.ts` (1 test, in the daemon Windows gate). A Codex launch gets the three helper variables in its command and in its lifecycle bridge's environment, `assets.json` lists only `puddle-peer.mjs`, the arguments are the adapter's own, the environment is the one without helpers plus exactly those three and the signal pair, and `launch.json` is the same bytes. Before `agent.ts` merged the helper it failed on the missing `PUDDLE_AGENT_HELPER_DIR`. The Codex bridge is a recorder that refuses, so no Codex binary runs.
+- `shared/test/peer-helper-capability.test.ts` (3 tests). `peerHelper` is written and read back, is optional for older releases and accepts only a positive integer.
+- `daemon/test/agents/antigravity/lifecycle.test.ts` now expects `puddle-peer.mjs` beside `puddle-signal.mjs` in `assets.json`.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The two new files pass (57 tests). The existing importers of `agent.ts` and the capabilities in the gate (antigravity lifecycle, history launch-unchanged, agent-capacity, agent-launch-opts, limit, provider-status, resume-status, agent-capabilities, assets) pass, 47 passed and 1 skipped. `@puddle/shared` passes, 790 passed and 17 skipped. Linux clone (Ubuntu 24.04 in WSL): typecheck and lint pass. The two new files with antigravity lifecycle, launch-unchanged, assets, agent and agent-capabilities pass (89 tests). agent-capacity, agent-launch-opts, launch-options, limit, prompt-signal, provider-status, resume-status, claude-code native-jobs, opencode native-switch and the history skill assets pass, 52 passed and 3 skipped in two skipped files. `@puddle/shared` passes, 742 passed and 65 skipped.
+
 ## Not tested
 
-Everything. No package beyond X0 has been built and no manual step has been run. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
+Everything but X9's automated tests. No other package has been built and no manual step has been run. The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.
 
 Known limits of the design itself, to be restated in SPEC by X24:
 
