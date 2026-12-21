@@ -115,6 +115,10 @@ On host 28.90 with spawnOptions:1, a boolean parameter with editor permissions l
 the node's spawns skip permission questions. Bind an account in the same node and
 pass skip_permissions: bindings.NAME === 'true' to puddlang.spawn. Start/Apply refuse
 huddle_skip_unavailable unless the agent, profile setting and account allow it.
+On host 28.91 with completedCleanup:1, execution.cleanup stop-completed stops the
+agents a run spawned once the run completes. A failed, timed out, interrupted or
+stopped run leaves them live, as does a chat the owner took over or one at a limit
+that automatic continue has yet to continue.
 
 templates/{transform,format-text,condition,merge,join}/ match the editable flow
 nodes in Add node on application 28.25+. Transform starts as an identity script;

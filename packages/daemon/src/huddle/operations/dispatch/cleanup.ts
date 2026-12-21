@@ -12,7 +12,11 @@ export async function cleanupHuddleSpawn(
   let settling = false;
   try {
     if (!current() || task.operation.cleanup.state !== 'pending') return;
-    const result = await spawns.cancel(scope, request, authority);
+    // A8: a finished run's cleanup may leave its agent live instead.
+    const result =
+      task.operation.policy === 'stop-completed'
+        ? await spawns.finishCompleted(scope, request, authority, current)
+        : await spawns.cancel(scope, request, authority);
     if (!current()) return;
     if (result.state === 'pending') {
       await delay(250);
@@ -20,6 +24,13 @@ export async function cleanupHuddleSpawn(
       return;
     }
     settling = true;
+    if (result.state === 'released') {
+      const saved = await client.request({ t: 'spawn-cleanup-release', scope });
+      if (!current()) return;
+      if (saved.t !== 'spawn-released' || saved.operationId !== scope.operationId)
+        throw new Error('Owner did not confirm the released spawn cleanup');
+      return;
+    }
     const saved = await client.request({ t: 'spawn-cleanup-settle', scope, outcome: result.state });
     if (!current()) return;
     if (

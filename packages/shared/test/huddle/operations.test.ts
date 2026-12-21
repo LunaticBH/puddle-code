@@ -61,6 +61,7 @@ it('negotiates operation support independently of legacy huddle ownership', () =
   delete legacy.operations;
   delete legacy.spawns;
   delete legacy.spawnOptions;
+  delete legacy.completedCleanup;
   delete legacy.lifecycle;
   delete legacy.nativeFeedback;
   const candidate = daemonRuntimeCapabilities('fixture');

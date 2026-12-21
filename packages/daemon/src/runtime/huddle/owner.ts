@@ -460,9 +460,14 @@ export class HuddleOwner {
       request.t === 'spawn-unavailable' ||
       request.t === 'spawn-cleanup-settle' ||
       request.t === 'spawn-cleanup-unavailable' ||
+      request.t === 'spawn-cleanup-release' ||
       request.t === 'spawn-settle'
     ) {
       if (!this.spawns) throw new Error('Owner has no agent-spawn capability');
+      if (request.t === 'spawn-cleanup-release') {
+        this.spawns.cleanupRelease(request.scope);
+        return { t: 'spawn-released', id: request.id, operationId: request.scope.operationId };
+      }
       if (request.t === 'spawn-cleanup-settle') {
         this.spawns.cleanupSettle(request.scope, request.outcome);
         return {

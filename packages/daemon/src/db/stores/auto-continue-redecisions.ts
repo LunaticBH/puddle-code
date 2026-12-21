@@ -1,4 +1,5 @@
 import type { Db } from '../db.js';
+import { completedStop, stopHidesLimit } from './limit-stops.js';
 
 /**
  * The second decisions automatic continue keeps for limits it refused only
@@ -245,7 +246,7 @@ export class RedecisionStore {
           AND s.kind = 'agent' AND s.status != 'archived'
           AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
           AND rb.account_id = s.account_id AND rb.state IN ('prepared', 'running', 'exited')
-          AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)`,
+          AND NOT ${stopHidesLimit('rb.runtime_id')}`,
       )
       .get(key.runtimeId, key.limitId);
   }
@@ -327,11 +328,37 @@ export class RedecisionStore {
           AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
           AND rb.account_id = s.account_id AND s.account_id = r.account_id
           AND rb.state IN ('prepared', 'running', 'exited')
-          AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
+          AND NOT ${stopHidesLimit('rb.runtime_id')}
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id
-            AND e.id > r.event_mark AND e.type NOT IN (${passive}))`,
+            AND e.id > r.event_mark AND e.type NOT IN (${passive})
+            AND NOT (e.type = 'runtime_shell_exited' AND ${completedStop('rb.runtime_id')}))`,
       )
       .get(entry.runtimeId, entry.limitId, ...PASSIVE_EVENTS);
+  }
+
+  /**
+   * Whether a finished huddle run's cleanup is still stopping the row's chat
+   * (A8). The second decision waits for the exit: it must never act on a
+   * chat that is being stopped.
+   */
+  stopping(entry: RedecisionKey): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM runtime_bindings rb
+        WHERE rb.runtime_id = ? AND rb.state IN ('prepared', 'running')
+          AND ${completedStop('rb.runtime_id')}`,
+      )
+      .get(entry.runtimeId);
+  }
+
+  /** Whether a finished run's cleanup is stopping the session's selected owner (A8). */
+  completedStop(sessionId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM terminal_placements tp
+        WHERE tp.session_id = ? AND ${completedStop('tp.runtime_id')}`,
+      )
+      .get(sessionId);
   }
 
   /** One row as stored, for tests and inspection. */

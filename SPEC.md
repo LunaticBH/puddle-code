@@ -1980,6 +1980,20 @@ even while another execution continues. Attached agents keep their existing exac
 ask-cancellation policy. Cleanup uses each execution's captured policy:
 `stop-owned` is the default; explicit `retain-owned` releases the cleanup reservation
 and leaves consumed agents running, without authorising new creation or replay.
+Explicit `stop-completed` (application 28.91, runtime `completedCleanup: 1`, artifacts
+and schedules A8) requests cleanup when an execution completes, in the same ledger
+transaction, and releases it when an execution fails, times out, is interrupted or is
+stopped. Its spawn page operations carry `policy: "stop-completed"`. The host waits,
+at most 30 s, until the agent's current attention is claimed for delivery, because a
+stop request suppresses the notification. Then, with nothing awaited before the stop
+is requested, it sends `spawn-cleanup-release` instead of stopping when the chat's
+unattended mark is gone (the owner took it over) or when automatic continue is on and
+an open limit of the runtime is undecided or its switch is under way. Otherwise it
+stops the exact runtime as `stop-owned` does and marks the spawn mapping
+`completed_stop` (migration 060). That stop does not hide the limit or withdraw a
+pending second decision (K13), and the chat's extra shell exits do not count as the
+owner's use. The second decision waits while such a stop is under way and relaunches
+the exited chat at the reset.
 Apply cannot retroactively change earlier executions' policies. Resume/restart
 nodes and native-provider acceptance remain unfinished.
 Private immutable revision documents and compare-and-swap activation records

@@ -16,6 +16,8 @@ import { HuddlePendingOperations } from '../../../src/runtime/huddle/operations/
 import { HuddleSpawnMailbox } from '../../../src/runtime/huddle/operations/spawns/mailbox.js';
 import { HuddleOperationMailbox } from '../../../src/runtime/huddle/operations/mailbox.js';
 import type { RuntimeByteAllowance } from '../../../src/runtime/resources/budget.js';
+import { huddleRevisionDigest } from '../../../src/huddle/definitions/revision.js';
+import type { HuddleDefinitionSnapshot } from '../../../src/huddle/definitions/capture.js';
 
 export function spawnMailboxFixture(
   input?: {
@@ -26,6 +28,8 @@ export function spawnMailboxFixture(
     agent: string;
   },
   allowance?: RuntimeByteAllowance,
+  /** Changes the graph before it is applied, such as its cleanup policy. */
+  edit?: (snapshot: HuddleDefinitionSnapshot) => void,
 ) {
   const home = input?.home ?? mkdtempSync(join(tmpdir(), 'puddle-spawn-mailbox-'));
   const identity: RuntimeIdentity = input?.identity ?? {
@@ -52,6 +56,11 @@ export function spawnMailboxFixture(
     accountId: input?.accountId ?? 1,
     agent: input?.agent ?? 'runtime-test',
   });
+  if (edit) {
+    edit(snapshot);
+    snapshot.files['huddle.json'] = JSON.stringify(snapshot.definition);
+    snapshot.digest = huddleRevisionDigest(snapshot.files, snapshot.components);
+  }
   const bindings = resolved.worker;
   const revisions = new HuddleRevisionStore(home, identity.runtime_id, ledgerIdentity.huddleId);
   let controller = new HuddleRevisionController(ledger, revisions);

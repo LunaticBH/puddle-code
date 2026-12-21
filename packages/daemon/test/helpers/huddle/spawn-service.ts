@@ -10,6 +10,7 @@ import { sh } from '../git-fixtures.js';
 import { runtimeTestAdapter } from '../runtime-test-adapter.js';
 import { HuddleSpawnStore } from '../../../src/huddle/operations/spawns/store.js';
 import { HuddleAgentSpawns } from '../../../src/huddle/operations/spawns/service.js';
+import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
 import { SessionService } from '../../../src/sessions/service.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
@@ -122,6 +123,13 @@ export function huddleSpawnServiceFixture(
     controls,
     accounts,
     paths: f.paths,
+    // A8: a short notification wait, so a finished run's stop comes quickly.
+    completed: {
+      attention: f.reconciler.attention,
+      limits: new AutoContinueStore(f.db),
+      sessions: f.sessions,
+      waitMs: 500,
+    },
   };
   const spawns = new HuddleAgentSpawns(deps, timeout);
   const request = {

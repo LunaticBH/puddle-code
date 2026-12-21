@@ -773,7 +773,12 @@ unknown cleanup visible and rearming blocked; do not stop a replacement runtime.
 Honor each execution's captured cleanup policy: `stop-owned` requests exact stops;
 `retain-owned` releases the reservation and leaves consumed agents running. Never
 read the current activation's policy for an earlier execution. Released cleanup
-cannot grant new dispatch or replay. Application 28.8 adds editable Spawn agent
+cannot grant new dispatch or replay. Application 28.91 and `completedCleanup: 1` add
+`stop-completed`: only completion requests cleanup, in the completion transaction.
+The host (`spawns/completed.ts`) waits at most 30 s for the attention claim, then
+releases a taken-over or auto-continue-held chat with no await before the stop.
+Its stop sets `completed_stop` (migration 060). Share `db/stores/limit-stops.ts` so
+that stop never hides a limit or withdraws a second decision. Application 28.8 adds editable Spawn agent
 source with explicit resources, mode/title and prompt, returning reply and handle.
 Keep template implementations under `shared/huddle/templates/agents/` and registry
 composition at `agents.ts`. The inspector reuses account queries and read-only

@@ -110,6 +110,8 @@ export class HuddleSpawnMailbox {
         Date.now() < execution.deadline,
       state: operation.state,
       cleanup: this.ledger.spawnCleanup.get(id),
+      // Marked only under A8's policy, so older hosts never see a new field.
+      ...(execution.limits.cleanup === 'stop-completed' ? { policy: 'stop-completed' } : {}),
       ...(operation.result === undefined ? {} : { result: operation.result }),
     });
   }
@@ -201,6 +203,16 @@ export class HuddleSpawnMailbox {
     if (before.state === 'completed' && outcome !== 'stopped')
       throw new Error('A ready agent requires confirmed runtime shutdown');
     const changed = this.ledger.spawnCleanup.settle(scope.operationId, outcome);
+    if (!this.cleanupPending) {
+      this.cleanupWaiter?.resolve();
+      this.cleanupWaiter = undefined;
+    }
+    if (changed) this.changed();
+  }
+  /** A8: the host left a finished run's agent live, so nothing is left to stop. */
+  cleanupRelease(scope: HuddleSpawnScope) {
+    this.scoped(scope);
+    const changed = this.ledger.spawnCleanup.release(scope.operationId);
     if (!this.cleanupPending) {
       this.cleanupWaiter?.resolve();
       this.cleanupWaiter = undefined;

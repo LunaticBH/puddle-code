@@ -174,7 +174,8 @@ export class HuddleScheduler {
       try {
         if (this.ledger.page('joins', { parent: execution.id, state: 'waiting' }).length)
           throw new Error('Required join inputs were never produced');
-        this.ledger.executions.finish(execution.id, 'completed');
+        this.ledger.complete(execution.id);
+        if (this.ledger.spawnCleanup.pending) this.changed();
       } catch (error) {
         this.fail(execution.id, error);
       }

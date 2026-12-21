@@ -34,7 +34,8 @@ const KEPT_MS = 60 * 60_000;
 const KEPT_SESSIONS = 4096;
 
 export interface OwnerActivityDeps {
-  redecisions: Pick<RedecisionStore, 'hasPending' | 'cancelSession'>;
+  redecisions: Pick<RedecisionStore, 'hasPending' | 'cancelSession'> &
+    Partial<Pick<RedecisionStore, 'completedStop'>>;
   events?: Pick<EventStore, 'onRecord'>;
   now?: () => number;
 }
@@ -59,6 +60,8 @@ export class OwnerActivity {
     this.unsubscribe =
       deps.events?.onRecord((sessionId, type) => {
         if (PASSIVE_EVENTS.includes(type) || this.acting.has(sessionId)) return;
+        // A finished huddle run's cleanup ends the chat's extra shells too (A8).
+        if (type === 'runtime_shell_exited' && deps.redecisions.completedStop?.(sessionId)) return;
         this.used(sessionId);
         queueMicrotask(() => this.cancel(sessionId, 'event'));
       }) ?? null;

@@ -79,11 +79,20 @@ export const huddleDefinitionSchema = z.strictObject({
         .record(huddleKeySchema, huddleTriggerAdmissionSchema)
         .refine((value) => Object.keys(value).length <= HUDDLE_LIMITS.nodes)
         .optional(),
-      cleanup: z.enum(['stop-owned', 'retain-owned']).default('stop-owned'),
+      /** `stop-completed` stops a finished run's agents and keeps the others live (A8). */
+      cleanup: z.enum(['stop-owned', 'retain-owned', 'stop-completed']).default('stop-owned'),
     })
     .prefault({}),
 });
 export type HuddleDefinition = z.infer<typeof huddleDefinitionSchema>;
+
+/**
+ * The `stop-completed` cleanup policy (application 28.91, artifacts and
+ * schedules A8): a finished run stops the agents it spawned, and a failed,
+ * timed out, interrupted or stopped run leaves them live. A client offers it
+ * only to hosts at this floor. Owners need runtime `completedCleanup: 1`.
+ */
+export const HUDDLE_COMPLETED_CLEANUP_FEATURE = { major: 28, minor: 91 } as const;
 
 export const huddleLayoutSchema = z.strictObject({
   format: z.literal(1),

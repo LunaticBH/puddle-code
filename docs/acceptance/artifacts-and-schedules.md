@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns, A6's skip permissions on huddle spawns and A7's unattended launch environment.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns, A6's skip permissions on huddle spawns, A7's unattended launch environment and A8's `stop-completed` cleanup.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -16,7 +16,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A5 Folder trust before huddle spawns | done (2026-12-20), see "A5 Folder trust before huddle spawns (2026-12-20)" | A3 |
 | A6 Skip permissions on huddle spawns | done (2026-12-21), see "A6 Skip permissions on huddle spawns (2026-12-21)" | A0 |
 | A7 Unattended launch environment | done (2026-12-21), see "A7 Unattended launch environment (2026-12-21)" | A0 |
-| A8 `stop-completed` cleanup | Not built | A0 |
+| A8 `stop-completed` cleanup | done (2026-12-21), see "A8 `stop-completed` cleanup (2026-12-21)" | A0 |
 | A9 Quiet dispatcher | Not built | A0 |
 | A10 Reclaim settled huddle history | Not built | A8, A9, and the owner's recorded decision (open question 14) |
 | A11 Latest run read | Not built | A0 |
@@ -87,6 +87,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A5: `packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts`, 26 tests, the pre-intent step in `packages/daemon/test/huddle/lifecycle/launch.test.ts` and `packages/shared/test/huddle/folder-trust.test.ts`, 3 tests. See "A5 Folder trust before huddle spawns (2026-12-20)" and "A5 review fixes (2026-12-20)".
 - A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
 - A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 17 tests. See "A7 Unattended launch environment (2026-12-21)" and "A7 review fixes (2026-12-21)".
+- A8: `packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts`, 18 tests (two POSIX only), and `packages/shared/test/huddle/completed-cleanup.test.ts`, 4 tests. See "A8 `stop-completed` cleanup (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -416,6 +417,40 @@ Run on 2026-12-21:
 The first version of the new failed-clear test created its chat through `create` on the legacy backend, which started a fake agent that the test left running. The process guard stopped it and reported it. The test now stores the row without a launch, and the reruns left nothing.
 
 Not tested for the fixes: no real disk filled, the store's write was stubbed. The gateway test used a legacy terminal path with a fake PTY, not an independent owner's view.
+
+## A8 `stop-completed` cleanup (2026-12-21)
+
+Built: the huddle cleanup policy `stop-completed`, application 28.91 and runtime capability `completedCleanup: 1`. The owner requests cleanup only when an execution completes, in the same ledger transaction (`HuddleLedger.complete`, called by the scheduler). A failed, timed out, interrupted or stopped execution releases its agents. The spawn page marks such operations with `policy: "stop-completed"`. The host's `HuddleAgentSpawns.finishCompleted` waits at most 30 s until the agent's attention is claimed for delivery, then with nothing awaited releases a chat the owner took over (its A7 unattended mark is gone) or one that automatic continue still has a limit of to decide or a switch of under way. The release goes to the owner as `spawn-cleanup-release`. Otherwise it stops the exact runtime through the existing `cancel` and marks the mapping `completed_stop` (migration 060). That stop does not hide the limit or withdraw a pending second decision, and the second decision waits while it is under way. Start, Apply and owner admission refuse the policy without the capability, and the dispatcher refuses a policy mark from an owner without it.
+
+What the tests prove (`stop-completed.test.ts`):
+
+- Owner, on a real ledger with the spawn mailbox: a completed run's spawn is pending cleanup with the policy mark, also after the ledger reopens. Under `stop-owned` a completed run keeps its spawn retained and unmarked, as before.
+- A failure, a timeout (the deadline's own reason) and an interrupt each release the spawn, and no cleanup is left pending.
+- A halt through the real scheduler releases the spawns of every running execution.
+- The host's release works only on a completed run under the policy: it resolves the cleanup wait, repeats as a no-op and survives a reopen. A `stop-owned` failure's pending cleanup refuses it.
+- `requireHuddleFeatures` refuses the policy without `completedCleanup`.
+- Host, on a real database with a huddle owner, a spawned chat bound to its runtime and a fake stop that ends the runtime as the reconciler records it: with no notification due the stop comes once, after exactly the 30 s bound on a fake clock, and the mapping reads `stop_requested`, `stop_attempted` and `completed_stop`. A second look only observes.
+- With the real `RuntimeNotifications`, the attention is delivered on the third poll and the stop comes after it, well inside the bound.
+- A replacement runtime of the same chat is not stopped and gets no stop request.
+- A chat whose unattended mark was cleared is released with no stop.
+- With an undecided limit the cleanup skips the stop and returns released. The real `AutoContinue` coordinator then moves the chat to the other account, recorded as switched.
+- With a capacity refusal and a stored second decision, the stop goes ahead and the chat exits with an extra shell exit recorded. The entry stays pending, no withdrawn notice is sent and the chat still shows its limit. At the fake reset the second decision relaunches the exited chat on its source.
+- While such a stop is asked for and the agent has not exited, the reset leaves the entry pending and does nothing.
+- `cleanupHuddleSpawn` sends `spawn-cleanup-release` for a released result and no stop.
+- POSIX only, with a real owner, worker and agent through the dispatcher: a completed run's agent is stopped and confirmed, and a timed out run's agent stays running with its cleanup released. Huddle owners are refused on Windows until A19.
+
+`completed-cleanup.test.ts` covers the feature floor, the enum and its default, the capability rule (only with `spawns: 1`) and the release request and reply schemas.
+
+Changed tests: `packages/shared/test/api.test.ts` names 28.91. `shared/test/huddle/operations.test.ts`, `shared/test/huddle/skip-permissions.test.ts` and the helpers `spawn-owner.ts` and `agent-owner.ts` build owner capability sets without `spawns`. Each now also drops `completedCleanup`, which needs `spawns`, so the set stays the one each test meant. `spawn-mailbox.ts` takes an optional edit of the graph, and `spawn-service.ts` passes the new host reads with a 500 ms wait.
+
+Failing first: with the tests present and the source changes set aside, the shared file failed all 4 tests, and the daemon file failed to load because `spawns/completed.ts` did not exist.
+
+Run on 2026-12-21:
+
+- Windows: `stop-completed.test.ts` 16 passed and 2 skipped, now in the Windows gate. With it the gate files that import the changed modules (`spawns/folder-trust`, `spawns/skip-permissions`, the auto-continue, redecision, owner activity and manual continue tests, the notification and limit controller tests and the session and huddle database tests): 20 files, 347 passed, 2 skipped. `@puddle/shared`: 91 files, 781 passed. `typecheck` and `lint` passed.
+- Linux clone: every file under `huddle/operations/`, `huddle/execution/`, `huddle/lifecycle/`, `sessions/migration/` and `test/db`, with the interval, schedule, binding, notification, limit and prompt answer tests: 84 files, 869 passed, 5 skipped. Four tests in `operations/dispatcher.test.ts` and `operations/owner-mailbox.test.ts` timed out waiting for owner adoption in that run. Both files passed alone and together after it. `typecheck`, `lint` and `build` passed, and both huddle generator checks pass after the testing kit was regenerated there.
+
+Not tested for A8: no real Claude, so M4, M9, F4 and F8 stay Not run. No real idle notification from a real agent was seen before a stop, and the real-owner tests use the fake headless agent, which raises none. The real-owner tests did not cover a limit or a taken-over chat. The web inspector still offers two policies, so the policy is set in `huddle.json` only. Windows ran no huddle owner, by design until A19.
 
 ## Not tested
 

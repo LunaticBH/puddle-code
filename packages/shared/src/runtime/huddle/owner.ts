@@ -211,6 +211,12 @@ export const huddleOwnerRequestSchema = z.discriminatedUnion('t', [
     scope: huddleSpawnScopeSchema,
     outcome: huddleSpawnCleanupOutcomeSchema,
   }),
+  /** Leaves a finished run's agent live: a limit or the owner holds it (A8, `completedCleanup: 1`). */
+  z.strictObject({
+    t: z.literal('spawn-cleanup-release'),
+    ...request,
+    scope: huddleSpawnScopeSchema,
+  }),
   z.strictObject({
     t: z.literal('spawn-cleanup-unavailable'),
     ...request,
@@ -325,6 +331,7 @@ export const huddleOwnerResponseSchema = z.discriminatedUnion('t', [
   }),
   z.strictObject({ t: z.literal('operation-page'), id: z.uuid(), page: huddleOperationPageSchema }),
   z.strictObject({ t: z.literal('spawn-page'), id: z.uuid(), page: huddleSpawnPageSchema }),
+  z.strictObject({ t: z.literal('spawn-released'), id: z.uuid(), operationId: z.uuid() }),
   z.strictObject({
     t: z.literal('spawn-cleaned'),
     id: z.uuid(),

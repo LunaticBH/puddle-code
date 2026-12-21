@@ -11,6 +11,8 @@ export const huddleRuntimeCapabilitiesSchema = z.strictObject({
   spawns: version.optional(),
   /** Spawn options a node binds, so far the `permissions` parameter (A6). */
   spawnOptions: version.optional(),
+  /** The `stop-completed` cleanup policy and its release request (A8). */
+  completedCleanup: version.optional(),
   lifecycle: version.optional(),
   recovery: version.optional(),
   crashRecovery: version.optional(),
@@ -43,6 +45,7 @@ export const HUDDLE_RUNTIME_CAPABILITIES: Readonly<HuddleRuntimeCapabilities> = 
   operations: 2,
   spawns: 1,
   spawnOptions: 1,
+  completedCleanup: 1,
   lifecycle: 1,
   recovery: 1,
   crashRecovery: 1,
@@ -81,6 +84,8 @@ export function supportsHuddleRuntime(value: unknown): value is HuddleRuntimeCap
       (parsed.data.lifecycle === 1 && parsed.data.spawns === 1 && parsed.data.operations === 2)) &&
     (parsed.data.spawnOptions === undefined ||
       (parsed.data.spawnOptions === 1 && parsed.data.spawns === 1)) &&
+    (parsed.data.completedCleanup === undefined ||
+      (parsed.data.completedCleanup === 1 && parsed.data.spawns === 1)) &&
     (parsed.data.triggerInspection === undefined || parsed.data.triggerInspection === 1) &&
     (parsed.data.automaticRecovery === undefined ||
       (parsed.data.automaticRecovery === 1 && parsed.data.crashRecovery === 1)) &&

@@ -67,10 +67,11 @@ describe('skip permissions on huddle spawns (28.90)', () => {
   });
 
   it('refuses spawnOptions without spawns, as PROTOCOL.md says', () => {
-    // lifecycle also needs spawns, so drop it to isolate the spawnOptions rule.
+    // lifecycle and completedCleanup also need spawns, so drop them to isolate the spawnOptions rule.
     const withoutSpawns = { ...HUDDLE_RUNTIME_CAPABILITIES };
     delete withoutSpawns.spawns;
     delete withoutSpawns.lifecycle;
+    delete withoutSpawns.completedCleanup;
     const control = { ...withoutSpawns };
     delete control.spawnOptions;
     expect(supportsHuddleRuntime(control)).toBe(true);

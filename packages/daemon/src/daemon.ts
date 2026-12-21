@@ -665,6 +665,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         paths,
         // A6: a spawn that skips permission questions reads the profile gate again.
         profiles,
+        // A8: a finished run's cleanup waits for the idle notification and
+        // leaves a taken over or limited agent live.
+        completed: {
+          attention: runtimeReconciler.attention,
+          limits: autoContinueStore,
+          sessions,
+        },
       }),
     });
     failedStartup.push(() => huddleDispatcher.close());

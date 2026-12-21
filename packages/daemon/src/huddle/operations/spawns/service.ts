@@ -23,6 +23,11 @@ import { folderTrustAsks, ownFolderTrust } from '../../../sessions/migration/fol
 import { skipPermitted } from '../../../sessions/skip-permissions.js';
 import type { CreateSessionRequest } from '@puddle/shared';
 import { HuddleSpawnStore, type HuddleSpawnAuthority } from './store.js';
+import {
+  awaitCompletedNotification,
+  completedCleanupHolds,
+  type CompletedCleanupDeps,
+} from './completed.js';
 
 /**
  * The ordinary create request a huddle spawn sends: the declared worktree
@@ -64,6 +69,8 @@ export class HuddleAgentSpawns {
       paths: Pick<PuddlePaths, 'profilesDir'>;
       /** The profile gate for a spawn that skips permission questions (A6). */
       profiles?: Pick<ProfileStore, 'getSettings'>;
+      /** What a finished run's cleanup reads before it stops its agent (A8). */
+      completed?: Omit<CompletedCleanupDeps, 'runtimes' | 'profiles'>;
     },
     private readonly readyTimeoutMs = 120_000,
   ) {
@@ -178,11 +185,48 @@ export class HuddleAgentSpawns {
     return !pending && !admitted;
   }
 
+  /**
+   * The cleanup of a finished run under `stop-completed` (A8). The agent's
+   * idle notification goes out first, bounded at 30 s. Then, with nothing
+   * awaited before the stop is requested, an agent the owner took over or
+   * that automatic continue still has to continue is released, live.
+   * Anything else is stopped exactly as `cancel` stops it.
+   */
+  async finishCompleted(
+    scope: HuddleSpawnScope,
+    request: HuddleSpawnRequest,
+    authorised: HuddleSpawnAuthority,
+    current: () => boolean,
+  ) {
+    const completed = this.deps.completed;
+    if (!completed) throw new Error('This daemon cannot finish completed huddle spawns');
+    const deps = { ...completed, runtimes: this.deps.runtimes, profiles: this.deps.profiles };
+    const bound = this.deps.store.bind(scope, request, authorised);
+    const admitted = bound.observe();
+    // A stop already asked for, or no runtime to stop, is only observed.
+    if (admitted?.runtime && !admitted.stopRequested && !this.pending.has(this.key(scope))) {
+      const identity = admitted.runtime;
+      if (!(await awaitCompletedNotification(deps, identity.runtime_id, current)))
+        return { state: 'pending' as const };
+      const now = bound.observe(); // Recheck authority after the wait.
+      if (
+        !now?.stopRequested &&
+        now?.runtime?.runtime_id === identity.runtime_id &&
+        !!this.exact(identity) &&
+        completedCleanupHolds(deps, identity, now.sessionId)
+      )
+        return { state: 'released' as const };
+    }
+    return this.cancel(scope, request, authorised, true);
+  }
+
   /** Fence creation first; one queued exact-owner stop attempt, then observation only. */
   async cancel(
     scope: HuddleSpawnScope,
     request: HuddleSpawnRequest,
     authorised: HuddleSpawnAuthority,
+    /** A finished run's cleanup (A8): its stop leaves a second decision standing. */
+    completed = false,
   ) {
     const bound = this.deps.store.bind(scope, request, authorised);
     const admitted = bound.observe(); // Require current private observation authority before cancellation.
@@ -193,7 +237,7 @@ export class HuddleAgentSpawns {
       pending.abort.abort(new Error('Huddle spawn cancelled'));
     }
     if (!admitted) return { state: pending ? ('pending' as const) : ('unadmitted' as const) };
-    bound.requestStop();
+    bound.requestStop(completed);
     if (!admitted.runtime) return { state: 'unlaunched' as const };
     const identity = admitted.runtime;
     const owner = this.exact(identity);

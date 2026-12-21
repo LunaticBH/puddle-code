@@ -48,12 +48,16 @@ export class HuddleSpawnCleanup {
               !!operation.result &&
               typeof operation.result === 'object' &&
               'rejected' in operation.result);
+          const policy = execution.limits.cleanup;
           this.save(
             row.id,
             row.parent,
             unsent
               ? { state: 'confirmed', outcome: 'unadmitted' }
-              : execution.limits.cleanup === 'retain-owned'
+              : policy === 'retain-owned' ||
+                  // A8: only a finished run stops its agents. A failed,
+                  // timed out, interrupted or stopped run leaves them live.
+                  (policy === 'stop-completed' && execution.state !== 'completed')
                 ? { state: 'released' }
                 : { state: 'pending' },
           );
@@ -66,6 +70,23 @@ export class HuddleSpawnCleanup {
   }
   unavailable(id: string, error: string) {
     return this.update(id, { state: 'pending', error });
+  }
+  /**
+   * The host leaves a finished run's agent live (A8): a limit waits to be
+   * continued, or the owner took the chat over. Only `stop-completed` cleanup
+   * of a completed execution can be released this way.
+   */
+  release(id: string) {
+    return this.db.atomic(() => {
+      const row = this.db.get('spawn-cleanup', id);
+      if (!row) throw new Error('Spawn has no retained cleanup reservation');
+      const execution = huddleExecutionRecordSchema.parse(
+        JSON.parse(this.db.get('executions', row.parent)!.body),
+      );
+      if (execution.limits.cleanup !== 'stop-completed' || execution.state !== 'completed')
+        throw new Error('Only a completed run under stop-completed can release its agent');
+      return this.update(id, { state: 'released' });
+    });
   }
   private update(id: string, next: Cleanup) {
     return this.db.atomic(() => {

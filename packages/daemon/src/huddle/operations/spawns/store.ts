@@ -298,16 +298,22 @@ export class HuddleSpawnStore {
         }
         return { sessionId: row.session_id, runtime, stopRequested: !!row.stop_requested };
       },
-      requestStop: () =>
+      /**
+       * `completed` marks a finished run's cleanup (A8). It is set only by the
+       * first request, so a later stop of another kind keeps that first reason.
+       */
+      requestStop: (completed = false) =>
         this.db.transaction(() => {
           check('observe');
           requireMapping();
           this.db
             .prepare(
-              `UPDATE huddle_runtime_spawns SET stop_requested = 1
+              `UPDATE huddle_runtime_spawns
+          SET completed_stop = CASE WHEN stop_requested = 0 THEN ? ELSE completed_stop END,
+            stop_requested = 1
           WHERE owner_runtime_id = ? AND operation_id = ?`,
             )
-            .run(scope.owner.runtime_id, scope.operationId);
+            .run(completed ? 1 : 0, scope.owner.runtime_id, scope.operationId);
         })(),
     };
   }

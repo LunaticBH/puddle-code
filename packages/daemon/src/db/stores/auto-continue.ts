@@ -1,5 +1,6 @@
 import type { RuntimeLimitSource } from '@puddle/shared';
 import type { Db } from '../db.js';
+import { spawnStopRequested } from './limit-stops.js';
 import { RedecisionStore, type NewRedecision } from './auto-continue-redecisions.js';
 
 export type AutoContinueOutcome =
@@ -56,9 +57,11 @@ interface Row {
  * active segment and the session's own account, with the binding `prepared`,
  * `running` or `exited` and no stop request. A lost or failed owner keeps its
  * row open, so the binding decides, never `cleared_at` alone. A plain screen
- * match never drives a switch, so those rows are not listed at all.
+ * match never drives a switch, so those rows are not listed at all. A huddle
+ * spawn's cleanup stop counts from its own request, which comes before the
+ * runtime's stop request (A8).
  */
-const ELIGIBLE = `
+const COUNTS = `
   FROM runtime_limits l
   JOIN runtime_bindings rb ON rb.runtime_id = l.runtime_id
   JOIN terminal_placements tp ON tp.runtime_id = rb.runtime_id AND tp.session_id = l.session_id
@@ -69,6 +72,9 @@ const ELIGIBLE = `
     AND rb.account_id = s.account_id
     AND rb.state IN ('prepared', 'running', 'exited')
     AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
+    AND NOT ${spawnStopRequested('rb.runtime_id')}`;
+/** The limits that count and are still undecided. */
+const ELIGIBLE = `${COUNTS}
     AND NOT EXISTS (SELECT 1 FROM auto_continue_attempts a
       WHERE a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id)`;
 
@@ -101,6 +107,27 @@ export class AutoContinueStore {
         .prepare(`SELECT ${COLUMNS} ${ELIGIBLE} AND l.runtime_id > ? ORDER BY l.runtime_id LIMIT ?`)
         .all(after, limit) as Row[]
     ).map(toPending);
+  }
+
+  /**
+   * Whether a finished huddle run must leave this runtime live for automatic
+   * continue (A8): an open limit that counts is still undecided, or its
+   * switch is under way. A refusal for capacity with a pending second
+   * decision does not hold: that decision relaunches the exited chat at the
+   * reset. Any other decision left nothing to continue.
+   */
+  cleanupHold(runtimeId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 ${COUNTS} AND l.runtime_id = ?
+        AND (
+          NOT EXISTS (SELECT 1 FROM auto_continue_attempts a
+            WHERE a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id)
+          OR EXISTS (SELECT 1 FROM auto_continue_attempts a
+            WHERE a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id
+              AND a.outcome = 'switching'))`,
+      )
+      .get(runtimeId);
   }
 
   /** Whether this exact limit is still eligible and undecided. */

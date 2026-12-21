@@ -27,6 +27,11 @@ export const huddleSpawnOperationSchema = z
     deadline: z.number().int().nonnegative().safe(),
     active: z.boolean(),
     cleanup: huddleSpawnCleanupSchema,
+    /**
+     * Present only under the `stop-completed` policy (A8): the host may then
+     * release a pending cleanup instead of stopping the agent.
+     */
+    policy: z.literal('stop-completed').optional(),
     state: z.enum(['prepared', 'dispatched', 'completed', 'failed', 'unknown', 'cancelled']),
     result: z.union([huddleSpawnOutcomeSchema, huddleSpawnRejectionSchema]).optional(),
   })

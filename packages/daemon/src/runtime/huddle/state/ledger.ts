@@ -7,6 +7,7 @@ import {
   huddleJoinRecordSchema,
   type HuddleDefinition,
   type HuddleComponent,
+  type HuddleExecutionRecord,
   type HuddleLedgerIdentity,
   type RuntimeIdentity,
 } from '@puddle/shared';
@@ -127,6 +128,20 @@ export class HuddleLedger {
       interrupted.push(execution.id);
     });
     return interrupted;
+  }
+
+  /**
+   * A finished execution. Under `stop-completed` (A8) its agents' cleanup is
+   * requested in the same transaction, so a crash between the two cannot
+   * leave a completed run whose agents are never stopped. Other policies keep
+   * their cleanup retained until Stop, as before.
+   */
+  complete(executionId: string): HuddleExecutionRecord {
+    return this.database.atomic(() => {
+      const execution = this.executions.finish(executionId, 'completed');
+      if (execution.limits.cleanup === 'stop-completed') this.spawnCleanup.request(executionId);
+      return execution;
+    });
   }
 
   /** Records cancellation intent; actual child/agent termination belongs to the owner controls. */

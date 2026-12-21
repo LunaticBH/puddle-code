@@ -83,6 +83,27 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.91** (artifacts and schedules A8) adds the huddle execution cleanup policy
+`stop-completed`. Additive: the `execution.cleanup` enum of `huddleDefinitionSchema` gains
+`stop-completed`, with feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` (28.91). The
+policy belongs to huddle source that only a 28.91 host admits, so a client offers it only
+at that floor. No route, reply or WS shape changes. The default stays `stop-owned`.
+
+Runtime: one new optional huddle capability, `completedCleanup: 1`, valid only with
+`spawns: 1` and advertised by default. A graph that chooses `stop-completed` needs it at
+launch, Apply and owner admission, so an older owner never sees the policy. Such an owner
+requests cleanup only when an execution completes, in the same ledger transaction, and
+releases the cleanup of a failed, timed out, interrupted or stopped execution. Its spawn
+page marks each operation of such an execution with the optional `policy:
+"stop-completed"`, absent otherwise, so other operations keep their shape. The private
+owner request `spawn-cleanup-release` (`{scope}`, reply `spawn-released` `{operationId}`)
+moves a pending cleanup to released, only for a completed execution under this policy. The
+host sends it in place of a stop when the owner took the chat over or automatic continue
+still has a limit of the chat to decide or a switch of it under way. The huddle capability
+schema is closed, so an older daemon does not accept release or owner metadata that
+advertises `completedCleanup`. The runtime protocol stays 1.3. Database migration 060 adds
+`huddle_runtime_spawns.completed_stop`, which marks a stop requested by this cleanup.
+
 Application **28.90** (artifacts and schedules A6) adds skip permissions on huddle spawns.
 Additive: the huddle parameter editor enum gains `permissions`, `puddlangSpawnSchema` gains
 optional `skip_permissions` (boolean), and the existing local/SSH huddle Start and Apply

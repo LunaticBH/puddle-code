@@ -108,6 +108,14 @@ export function validateHuddleSpawn(
       !Object.values(component.parameters).some((parameter) => parameter.editor === 'permissions'))
   )
     throw new Error('Huddle spawn differs from its authenticated owner scope');
+  // A release in place of a stop (A8) needs an owner that advertises it and a
+  // retained revision that chose the policy.
+  if (
+    operation.policy === 'stop-completed' &&
+    (client.state.capabilities.completedCleanup !== 1 ||
+      snapshot.definition.execution.cleanup !== 'stop-completed')
+  )
+    throw new Error('Huddle spawn differs from its authenticated owner scope');
   // The owner matched these resources to its immutable activation. Host admission
   // independently rechecks account/profile/provider and canonical worktree scope.
 }

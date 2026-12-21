@@ -61,6 +61,22 @@ export class RuntimeAttentionStore {
     );
   }
 
+  /**
+   * Whether the runtime's current condition has been claimed for delivery.
+   * A finished huddle run waits for this before stopping its agent (A8), so
+   * the idle notification goes out first: a stop request suppresses it.
+   */
+  claimed(runtimeId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM runtime_attention WHERE runtime_id = ?
+      AND event_id IS NOT NULL AND delivered_id = event_id`,
+        )
+        .get(runtimeId) !== undefined
+    );
+  }
+
   /** Commit before emitting: a lost delivery is never automatically repeated. */
   claim(row: PendingRuntimeAttention): boolean {
     return (

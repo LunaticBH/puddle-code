@@ -53,6 +53,11 @@ export function requireHuddleFeatures(
     capabilities.admission !== 1
   )
     throw new Error('This runtime does not support huddle trigger admission policies');
+  if (
+    snapshot.definition.execution.cleanup === 'stop-completed' &&
+    capabilities.completedCleanup !== 1
+  )
+    throw new Error('This runtime does not support huddle completed cleanup');
   for (const node of snapshot.definition.nodes) {
     const component = snapshot.components[node.id]!;
     if (

@@ -280,6 +280,9 @@ export class Redecisions {
     const account = this.deps.accounts.get(entry.accountId);
     const settings = this.deps.profiles.getSettings(account.profile_id);
     if (!settings.autoContinue) return this.cancel(entry, 'disabled');
+    // A finished huddle run's cleanup is stopping the chat (A8): wait for its exit.
+    if (this.deps.store.redecisions.stopping(entry))
+      return this.late(entry) ? this.refuse(entry, session, 'late', LATE) : 'waiting';
     if (!this.valid(entry)) return this.cancel(entry, 'changed');
     if (!this.deps.ready(entry.runtimeId)) {
       if (this.late(entry)) return this.refuse(entry, session, 'late', LATE);
@@ -352,6 +355,8 @@ export class Redecisions {
     fingerprint: string,
     prompt: string | undefined,
   ): Promise<Decision> {
+    // Checked with nothing awaited before the consumption below (A8).
+    if (this.deps.store.redecisions.stopping(entry)) return 'waiting';
     const consumedAt = this.now();
     // Consumed with the last check, before any launch or input intent.
     if (
@@ -396,6 +401,8 @@ export class Redecisions {
     fingerprint: string,
     prompt: string | undefined,
   ): Promise<Decision> {
+    // Checked with nothing awaited before the consumption below (A8).
+    if (this.deps.store.redecisions.stopping(entry)) return 'waiting';
     const consumedAt = this.now();
     // The refusal recorded for the limit becomes the switch's claim, in the
     // same transaction that consumes the entry, after the last check.
