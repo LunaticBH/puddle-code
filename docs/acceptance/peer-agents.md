@@ -130,6 +130,19 @@ Tests and what each proves:
 
 Runs on 2026-12-21. Windows 11: `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The two new files pass (57 tests). The existing importers of `agent.ts` and the capabilities in the gate (antigravity lifecycle, history launch-unchanged, agent-capacity, agent-launch-opts, limit, provider-status, resume-status, agent-capabilities, assets) pass, 47 passed and 1 skipped. `@puddle/shared` passes, 790 passed and 17 skipped. Linux clone (Ubuntu 24.04 in WSL): typecheck and lint pass. The two new files with antigravity lifecycle, launch-unchanged, assets, agent and agent-capabilities pass (89 tests). agent-capacity, agent-launch-opts, launch-options, limit, prompt-signal, provider-status, resume-status, claude-code native-jobs, opencode native-switch and the history skill assets pass, 52 passed and 3 skipped in two skipped files. `@puddle/shared` passes, 742 passed and 65 skipped.
 
+### X9 review fixes, 2026-12-21
+
+Six review findings were checked against the helper and all six were real. Helper 1 took the fixes before any release, so its number stays 1 and its digest pin was replaced (roadmap X9 deviation, "X9 review fixes").
+
+- `consult` sent a stop after `owner_took_over` or `owner_answered`. It now prints that the owner holds the chat and sends no stop. Test: "consult never stops a child the owner holds" for both statuses, exit 6 and no `POST .../stop`. Both failed before the fix.
+- The request id test could not fail. A new test holds the POST until `request: <id>` has reached the test's live standard error, with a 5 s bound used only to fail. With `note()` moved after the exchange by hand it failed (`expected false to be true`), and it passed again once the file was restored.
+- `steer` dropped a reply that completed during its cancel. It now prints it fenced and acknowledges it before the new ask. Test: the settle read returns `completed`, and the calls are open asks, cancel, settle read, ack, new ask. It failed before the fix.
+- `start` with a prompt exited 0 when the start reply had no `chat_id`, and `consult` exited 7 silently. Both now print `error uncertain:` with the request id and exit 7, sending no ask. Tests for both verbs failed before the fix.
+- `start`, `set` and `move` now wait up to 90 s for their reply, every other call 20 s. Not tested: it needs a real wait longer than 20 s and the helper takes no injected clock, since it reads no environment variable. The roadmap deviation records the bound later routes keep within.
+- `--json` printed several documents for composites and after a lost reply. It now prints one. Tests: `ask` gives `{ ask, wait }`, `start` with a prompt gives `{ start, ask, wait }`, a lost `stop` gives `{ error, observed }`, and a refusal gives `{ error }`. The first three failed before the fix, the last guards the existing shape.
+
+Runs on 2026-12-21. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `helper-assets.test.ts` (66 tests), `peer-helper-pin.test.ts` and the Antigravity lifecycle test pass, 77 tests. Linux clone: typecheck and lint pass, and the same three files pass, 77 tests. No e2e archive was rebuilt, since no e2e file runs the helper.
+
 ## Not tested
 
 Everything but X9's automated tests. No other package has been built and no manual step has been run. The helper has not run inside a real agent chat, against a real daemon route or through Claude's, Codex's or OpenCode's shell tools, and no Windows e2e archive was rebuilt for it. Only XF3 is confirmed, and only for codex-cli 0.177.4 on Windows. The other facts above are partly confirmed or open, and nothing has run on Linux.

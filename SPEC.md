@@ -204,8 +204,16 @@ decoded, CRLF and lone CR become LF, and any other control character but tab ref
 `prompt_control_bytes` and its offset before anything is sent. Every mutating verb prints
 `request: <id>` to standard error before it sends. A lost reply, a 401 or a changed grant
 after the body was sent, or a server error, leads to one read-only observe call for that
-id and exit 7, never a second send. 409 `helper_outdated` and a 404 for a route this daemon
-does not have exit 8. Replies and reports are printed between two fence lines that carry
+id and exit 7, never a second send. `start`, `set` and `move` wait up to 90 s for their
+reply and every other call up to 20 s, after which the reply counts as lost. 409
+`helper_outdated` and a 404 for a route this daemon does not have exit 8. A start whose
+reply names no chat sends no prompt and exits 7. `consult` stops its child after the
+answer, but never after `owner_took_over` or `owner_answered`, since the owner is then
+using that chat. `steer` prints and acknowledges a reply that completed while it was being
+cancelled before it sends the new ask. With `--json` each run prints one JSON document:
+a single-step verb prints the daemon's body as it came, or `{ error, observed }`, and
+`start`, `consult`, `ask`, `steer` and `relay` print their steps by name (`start`,
+`cancel`, `settled`, `ask`, `wait`, `stop`, `observed`, `error`). Replies and reports are printed between two fence lines that carry
 one fresh 16-hex nonce, and a body line that starts with `---` gets one leading space. The
 exit codes are 0 done, 2 usage, 3 still running, 4 waiting on the owner (probable), 5
 refused, 6 the peer failed, 7 uncertain and 8 not set up, outdated or unreachable. No

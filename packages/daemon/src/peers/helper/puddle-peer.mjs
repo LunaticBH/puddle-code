@@ -40,6 +40,9 @@ const ROUTE_URL = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
 const PROBE_PATH = '/agent-peer';
 const PROBE_MS = 5_000;
 const REQUEST_MS = 20_000;
+// Start, set and move may run a launch or a restart before Puddle answers, so
+// their one exchange is allowed longer before the reply counts as lost.
+const LONG_MS = 90_000;
 const WAIT_DEFAULT = 45;
 const WAIT_MAX = 50;
 const STEER_SETTLE = 15;
@@ -139,6 +142,11 @@ Prompts never travel as arguments: write them to a file or pipe them in.`;
 // ---- Output ----
 
 let json = false;
+/** With --json, every step's body by name, printed once as one document at the end. */
+const collected = {};
+/** Verbs that run more than one step, whose --json document is keyed by step. */
+const COMPOSITE = new Set(['start', 'consult', 'ask', 'steer', 'relay']);
+let verbName = '';
 /** A mutation has been handed to the network, so an unexpected error is uncertain. */
 let sending = false;
 
@@ -249,15 +257,30 @@ function printRecord(record, indent = '') {
     });
 }
 
-/** Print a daemon reply: the exact body with --json, else labelled lines. */
-function show(body) {
-  if (json) out(JSON.stringify(body));
+/** A daemon reply: kept under its step with --json, else printed as labelled lines. */
+function show(body, step = 'body') {
+  if (json) collected[step] = body;
   else printRecord(body);
+}
+
+/**
+ * The one --json document. A single-step verb prints the daemon's body as it
+ * came, or `{ error, observed }`. A composite verb prints its steps by name.
+ */
+function jsonDocument() {
+  if (COMPOSITE.has(verbName)) return collected;
+  const { body, ...rest } = collected;
+  return body !== undefined && Object.keys(rest).length === 0 ? body : rest;
 }
 
 /** One refusal line, and the exit code it carries. */
 function fail(code, message, exit, retryAfter) {
-  if (json) out(JSON.stringify({ error: { code, message } }));
+  if (json)
+    collected.error = {
+      code,
+      message,
+      ...(retryAfter !== undefined ? { retry_after: Number(retryAfter) } : {}),
+    };
   else {
     out(`error ${code}: ${plain(message)}`);
     if (retryAfter !== undefined) out(`retry after ${retryAfter}`);
@@ -266,7 +289,7 @@ function fail(code, message, exit, retryAfter) {
 }
 
 function usage(message) {
-  if (json) out(JSON.stringify({ error: { code: 'usage', message } }));
+  if (json) collected.error = { code: 'usage', message };
   else {
     out(`usage error: ${message}`);
     out('Run puddle-peer help for the commands.');
@@ -882,9 +905,11 @@ async function observeAfter(requestId, reason) {
         ? readBody(outcome)
         : null;
     if (body !== null && outcome.status === 200) {
-      if (!json) out('observed:');
-      if (json) out(JSON.stringify(body));
-      else printRecord(body, '  ');
+      if (json) collected.observed = body;
+      else {
+        out('observed:');
+        printRecord(body, '  ');
+      }
     } else if (!json) out(`Request ${requestId} could not be observed now.`);
   }
   if (!json)
@@ -897,11 +922,11 @@ async function observeAfter(requestId, reason) {
  * a 401 or a changed grant after the body was sent, or a reply without the
  * key, is uncertain: one observe call follows and nothing is sent again.
  */
-async function send(session, method, path, payload) {
+async function send(session, method, path, payload, ms = REQUEST_MS) {
   const requestId = payload.request_id;
   note(`request: ${requestId}`);
   sending = true;
-  const outcome = await exchange(session.route, method, path, payload, REQUEST_MS);
+  const outcome = await exchange(session.route, method, path, payload, ms);
   if (outcome.kind === 'refused' || outcome.kind === 'denied' || outcome.kind === 'silent')
     return { exit: transportExit(outcome.kind) };
   if (outcome.kind === 'lost')
@@ -944,8 +969,8 @@ function requestIdOf(options) {
 }
 
 /** One ask record printed, an answer acknowledged, and its exit code. */
-async function settleAsk(session, body) {
-  show(body);
+async function settleAsk(session, body, step = 'body') {
+  show(body, step);
   const status = typeof body.status === 'string' ? body.status : 'unknown';
   if (status === 'completed' && typeof body.reply === 'string' && typeof body.ask_id === 'string')
     await ack(session, body.ask_id);
@@ -958,14 +983,14 @@ async function settleAsk(session, body) {
   return Object.hasOwn(STATUS_EXIT, status) ? STATUS_EXIT[status] : EXIT.uncertain;
 }
 
-async function waitFor(session, askId, seconds) {
+async function waitFor(session, askId, seconds, step = 'body') {
   const result = await read(
     session,
     `${path('/agent-peer/asks/', askId)}?wait=${seconds}`,
     (seconds + 15) * 1000,
   );
   if (result.exit !== undefined) return { exit: result.exit };
-  return { exit: await settleAsk(session, result.body), body: result.body };
+  return { exit: await settleAsk(session, result.body, step), body: result.body };
 }
 
 /** Send one ask (or relay) and, unless told not to, wait for it within the cap. */
@@ -973,10 +998,10 @@ async function askThen(session, sendPath, payload, options) {
   const wait = waitSeconds(options['--wait'], WAIT_DEFAULT);
   const sent = await send(session, 'POST', sendPath, payload);
   if (sent.exit !== undefined) return { exit: sent.exit };
-  show(sent.body);
+  show(sent.body, 'ask');
   const askId = sent.body.ask_id;
   if (options['--no-wait'] || typeof askId !== 'string') return { exit: EXIT.done };
-  return waitFor(session, askId, wait);
+  return waitFor(session, askId, wait, 'wait');
 }
 
 function askPayload(requestId, text, options) {
@@ -1052,11 +1077,28 @@ async function start(session, options, base, consult) {
     'POST',
     '/agent-peer/chats',
     startPayload(base, options, consult ? 'consult' : undefined),
+    LONG_MS,
   );
   if (started.exit !== undefined) return started.exit;
-  show(started.body);
+  show(started.body, 'start');
   return started.body;
 }
+
+/** A start that succeeded without naming its chat: the prompt is not sent, and that is uncertain. */
+function noChat(requestId) {
+  return fail(
+    'uncertain',
+    `Puddle answered start request ${requestId} without naming a chat, so the prompt was not sent. Do not start it again. Run puddle-peer observe ${requestId} or puddle-peer chats to see what happened.`,
+    EXIT.uncertain,
+  );
+}
+
+/** The line a consult prints instead of stopping a child the owner now holds. */
+const OWNER_HOLDS = {
+  owner_took_over: (chat) => `The owner took over chat ${chat}, so it was not stopped.`,
+  owner_answered: (chat) =>
+    `The owner answered a question in chat ${chat} and its turn goes on, so it was not stopped. Run puddle-peer stop ${chat} when it is done.`,
+};
 
 const HANDLERS = {
   async whoami(session) {
@@ -1135,7 +1177,8 @@ const HANDLERS = {
     const base = requestIdOf(options);
     const body = await start(session, options, base, false);
     if (typeof body === 'number') return body;
-    if (texts.prompt === undefined || typeof body.chat_id !== 'string') return EXIT.done;
+    if (texts.prompt === undefined) return EXIT.done;
+    if (typeof body.chat_id !== 'string') return noChat(base);
     return (
       await askThen(
         session,
@@ -1150,7 +1193,7 @@ const HANDLERS = {
     const base = requestIdOf(options);
     const body = await start(session, options, base, true);
     if (typeof body === 'number') return body;
-    if (typeof body.chat_id !== 'string') return EXIT.uncertain;
+    if (typeof body.chat_id !== 'string') return noChat(base);
     const asked = await askThen(
       session,
       path('/agent-peer/chats/', body.chat_id, '/asks'),
@@ -1158,6 +1201,11 @@ const HANDLERS = {
       { ...options, '--no-wait': false },
     );
     const status = asked.body?.status;
+    // The owner is using the chat: a stop now would end their turn.
+    if (typeof status === 'string' && Object.hasOwn(OWNER_HOLDS, status)) {
+      if (!json) out(OWNER_HOLDS[status](body.chat_id));
+      return asked.exit;
+    }
     if (
       options['--keep'] ||
       typeof status !== 'string' ||
@@ -1172,7 +1220,7 @@ const HANDLERS = {
       request_id: `${base}-stop`,
     });
     if (stopped.exit !== undefined) return asked.exit === EXIT.done ? stopped.exit : asked.exit;
-    show(stopped.body);
+    show(stopped.body, 'stop');
     return asked.exit;
   },
 
@@ -1212,7 +1260,7 @@ const HANDLERS = {
         { request_id: `${base}-cancel` },
       );
       if (cancelled.exit !== undefined) return cancelled.exit;
-      show(cancelled.body);
+      show(cancelled.body, 'cancel');
       const settled = await read(
         session,
         `${path('/agent-peer/asks/', current.ask_id)}?wait=${STEER_SETTLE}`,
@@ -1225,6 +1273,9 @@ const HANDLERS = {
           `Ask ${current.ask_id} did not settle within ${STEER_SETTLE} seconds, so no new ask was sent.`,
           EXIT.refused,
         );
+      // It settled. A reply that completed before the cancel took effect is
+      // printed and acknowledged, so it is neither lost nor left unread.
+      await settleAsk(session, settled.body, 'settled');
     }
     return (
       await askThen(
@@ -1237,11 +1288,17 @@ const HANDLERS = {
   },
 
   async set(session, { args, options }) {
-    const sent = await send(session, 'PUT', path('/agent-peer/chats/', args[0], '/settings'), {
-      request_id: requestIdOf(options),
-      ...choicePayload(options),
-      apply: options['--apply'] ?? 'now',
-    });
+    const sent = await send(
+      session,
+      'PUT',
+      path('/agent-peer/chats/', args[0], '/settings'),
+      {
+        request_id: requestIdOf(options),
+        ...choicePayload(options),
+        apply: options['--apply'] ?? 'now',
+      },
+      LONG_MS,
+    );
     if (sent.exit !== undefined) return sent.exit;
     show(sent.body);
     return EXIT.done;
@@ -1277,15 +1334,21 @@ const HANDLERS = {
   },
 
   async move(session, { args, options, texts }) {
-    const sent = await send(session, 'POST', '/agent-peer/move', {
-      request_id: requestIdOf(options),
-      ...(args[0] !== undefined ? { chat: args[0] } : {}),
-      account: options['--account'],
-      ...choicePayload(options),
-      note: texts.note,
-      ...(options['--take-children'] ? { take_children: true } : {}),
-      ...(options['--stop-source'] ? { stop_source: true } : {}),
-    });
+    const sent = await send(
+      session,
+      'POST',
+      '/agent-peer/move',
+      {
+        request_id: requestIdOf(options),
+        ...(args[0] !== undefined ? { chat: args[0] } : {}),
+        account: options['--account'],
+        ...choicePayload(options),
+        note: texts.note,
+        ...(options['--take-children'] ? { take_children: true } : {}),
+        ...(options['--stop-source'] ? { stop_source: true } : {}),
+      },
+      LONG_MS,
+    );
     if (sent.exit !== undefined) return sent.exit;
     show(sent.body);
     return EXIT.done;
@@ -1390,9 +1453,10 @@ async function prepare(parsed) {
   return { texts };
 }
 
-async function main(argv) {
+async function run(argv) {
   const parsed = parseArgs(argv);
   if (parsed.error !== undefined) return usage(parsed.error);
+  verbName = parsed.verb;
   if (parsed.verb === 'help') {
     out(USAGE);
     return EXIT.done;
@@ -1415,15 +1479,33 @@ async function main(argv) {
   return HANDLERS[parsed.verb](session, { ...parsed, texts: prepared.texts });
 }
 
-process.exitCode = await main(process.argv.slice(2)).catch(() => {
+/** Run the verb, then with --json print its one document. */
+async function main(argv) {
+  let exit;
   try {
-    out(
-      sending
-        ? 'error uncertain: puddle-peer stopped on an unexpected error after sending. Do not send it again. Run puddle-peer chats to see what happened.'
-        : 'error internal: puddle-peer stopped on an unexpected error. Nothing was sent.',
-    );
+    exit = await run(argv);
   } catch {
-    // Nothing more can be said.
+    exit = sending ? EXIT.uncertain : EXIT.unavailable;
+    try {
+      fail(
+        sending ? 'uncertain' : 'internal',
+        sending
+          ? 'puddle-peer stopped on an unexpected error after sending. Do not send it again. Run puddle-peer chats to see what happened.'
+          : 'puddle-peer stopped on an unexpected error. Nothing was sent.',
+        exit,
+      );
+    } catch {
+      // Nothing more can be said.
+    }
   }
-  return sending ? EXIT.uncertain : EXIT.unavailable;
-});
+  if (json && Object.keys(collected).length > 0) {
+    try {
+      out(JSON.stringify(jsonDocument()));
+    } catch {
+      // Nothing more can be said.
+    }
+  }
+  return exit;
+}
+
+process.exitCode = await main(process.argv.slice(2));

@@ -34,12 +34,13 @@ import {
 } from '../../../../scripts/build-peer-helper.mjs';
 
 /**
- * One digest per helper number. Never edit an entry: a change to the helper
- * bumps its number (`const HELPER` and shared `PEER_HELPER_VERSION`) and adds
- * a new entry here.
+ * One digest per helper number. Never edit an entry a release has shipped: a
+ * change to the helper bumps its number (`const HELPER` and shared
+ * `PEER_HELPER_VERSION`) and adds a new entry here. Helper 1 took the X9
+ * review fixes before any release pinned it.
  */
 const PINNED: Record<number, string> = {
-  1: '662f12cfa12ffb1fa6b6a53cc0869d2b19d2a1c23f02774cccb6ce06b3c204aa',
+  1: 'af4fc7a30cab8716378afb0290c977b28eb54c40d9bee8d12a4244378db5a33f',
 };
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -82,7 +83,7 @@ interface Peer {
   reply: string;
   run(
     args: string[],
-    options?: { stdin?: string | Buffer; env?: Record<string, string> },
+    options?: RunOptions,
   ): Promise<{ code: number | null; stdout: string; stderr: string }>;
   /** Requests other than the probe. */
   calls(): Seen[];
@@ -152,11 +153,41 @@ function cleanEnv(extra: Record<string, string> = {}): Record<string, string> {
   return { ...env, ...extra };
 }
 
+/** Standard error as it arrives, so a server handler can see what is already printed. */
+class Live {
+  text = '';
+  private waiters: (() => void)[] = [];
+
+  append(chunk: string): void {
+    this.text += chunk;
+    for (const waiter of this.waiters.splice(0)) waiter();
+  }
+
+  /** True once `line` has arrived, false if it has not within `ms` (a failure bound only). */
+  until(line: string, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(this.text.includes(line)), ms);
+      const check = () => {
+        if (!this.text.includes(line)) return void this.waiters.push(check);
+        clearTimeout(timer);
+        resolve(true);
+      };
+      check();
+    });
+  }
+}
+
+interface RunOptions {
+  stdin?: string | Buffer;
+  env?: Record<string, string>;
+  live?: Live;
+}
+
 function runScript(
   script: string,
   cwd: string,
   args: string[],
-  options: { stdin?: string | Buffer; env?: Record<string, string> } = {},
+  options: RunOptions = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [script, ...args], {
@@ -168,7 +199,10 @@ function runScript(
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+      options.live?.append(chunk.toString('utf8'));
+    });
     child.on('error', reject);
     child.on('close', (code) => resolve({ code, stdout, stderr }));
     child.stdin.end(options.stdin ?? '');
@@ -458,6 +492,21 @@ describe('send once', () => {
     expect(json(lost.calls()[0]!)).toEqual({ request_id: 'rid-lost' });
   });
 
+  it('has printed the request id before its body reaches Puddle', async () => {
+    const live = new Live();
+    let printedFirst: boolean | undefined;
+    const p = await peer(async (seen) => {
+      if (seen.method !== 'POST') return { status: 200, body: { v: 1, request_id: 'rid-early' } };
+      // Held until the line arrives, so a helper that prints the id only
+      // after its exchange is seen here as false once the bound passes.
+      printedFirst = await live.until('request: rid-early\n', 5_000);
+      return 'drop';
+    });
+    const result = await p.run(['stop', 'c1', '--request-id', 'rid-early'], { live });
+    expect(printedFirst).toBe(true);
+    expect(result.code).toBe(7);
+  });
+
   it.each([
     ['a lost reply', 'drop' as const],
     ['a 401 after the body was sent', { status: 401, key: false } as Answer],
@@ -735,14 +784,79 @@ describe('fences', () => {
   });
 });
 
+describe('--json prints one JSON document per run', () => {
+  /** The whole of standard output as one line and one JSON value. */
+  function one(stdout: string): Record<string, unknown> {
+    expect(stdout.endsWith('\n')).toBe(true);
+    expect(stdout.slice(0, -1)).not.toContain('\n');
+    return JSON.parse(stdout) as Record<string, unknown>;
+  }
+
+  it('keys an ask and its wait by step', async () => {
+    const answer = completed('Fine.');
+    const p = await peer(asks(answer));
+    const result = await p.run(['ask', 'c1', '--prompt-file', promptFile(p, 'Go.'), '--json']);
+    expect(result.code).toBe(0);
+    expect(one(result.stdout)).toEqual({
+      ask: { v: 1, ask_id: 'a1', status: 'running' },
+      wait: answer.body,
+    });
+  });
+
+  it('keys a start with a prompt by step', async () => {
+    const answer = completed('Started and answered.');
+    const p = await peer((seen) => {
+      if (seen.path === '/agent-peer/chats')
+        return { status: 201, body: { v: 1, chat_id: 'c1', model: 'm', effort: 'high' } };
+      return asks(answer)(seen);
+    });
+    const result = await p.run([
+      'start',
+      '--account',
+      'work',
+      '--prompt-file',
+      promptFile(p, 'Brief.'),
+      '--json',
+    ]);
+    expect(result.code).toBe(0);
+    expect(one(result.stdout)).toEqual({
+      start: { v: 1, chat_id: 'c1', model: 'm', effort: 'high' },
+      ask: { v: 1, ask_id: 'a1', status: 'running' },
+      wait: answer.body,
+    });
+  });
+
+  it('puts the uncertain error and the observed record in one document', async () => {
+    const observed = { v: 1, request_id: 'rid-j', outcome: 'accepted' };
+    const p = await peer((seen) =>
+      seen.method === 'POST' ? 'drop' : { status: 200, body: observed },
+    );
+    const result = await p.run(['stop', 'c1', '--request-id', 'rid-j', '--json']);
+    expect(result.code).toBe(7);
+    const document = one(result.stdout);
+    expect(document.observed).toEqual(observed);
+    expect(document.error).toMatchObject({ code: 'uncertain' });
+  });
+
+  it('prints a refusal alone as the error object', async () => {
+    const p = await peer(() => ({
+      status: 404,
+      body: { error: { code: 'unknown_chat', message: 'Unknown.' } },
+    }));
+    const result = await p.run(['status', 'c2', '--json']);
+    expect(result.code).toBe(5);
+    expect(one(result.stdout)).toEqual({ error: { code: 'unknown_chat', message: 'Unknown.' } });
+  });
+});
+
 describe('composites send each step once with its own id', () => {
-  function consultServer(): Handler {
+  function consultServer(waited: Answer = completed('Second opinion.')): Handler {
     return (seen) => {
       if (seen.path === '/agent-peer/chats')
         return { status: 201, body: { v: 1, chat_id: 'c9', model: 'gpt-6-astra', effort: 'high' } };
       if (seen.path === '/agent-peer/chats/c9/asks')
         return { status: 202, body: { v: 1, ask_id: 'a1', status: 'running' } };
-      if (seen.path.startsWith('/agent-peer/asks/a1?')) return completed('Second opinion.');
+      if (seen.path.startsWith('/agent-peer/asks/a1?')) return waited;
       if (seen.path === '/agent-peer/asks/a1/ack') return { status: 200, body: { v: 1 } };
       if (seen.path === '/agent-peer/chats/c9/stop')
         return { status: 200, body: { v: 1, chat_id: 'c9', stop: 'stopped' } };
@@ -790,6 +904,90 @@ describe('composites send each step once with its own id', () => {
     const keep = await kept.run([...args.slice(0, -1), promptFile(kept, 'Again?'), '--keep']);
     expect(keep.code).toBe(0);
     expect(kept.calls().some((entry) => entry.path.endsWith('/stop'))).toBe(false);
+  });
+
+  it.each(['owner_took_over', 'owner_answered'])(
+    'consult never stops a child the owner holds after %s',
+    async (status) => {
+      const p = await peer(
+        consultServer({ status: 200, body: { v: 1, ask_id: 'a1', chat_id: 'c9', status } }),
+      );
+      const result = await p.run([
+        'consult',
+        '--account',
+        'work',
+        '--prompt-file',
+        promptFile(p, 'Is this plan sound?'),
+      ]);
+      expect(result.code).toBe(6);
+      expect(result.stdout).toContain(`status: ${status}`);
+      expect(result.stdout).toMatch(/The owner (took over|answered a question in) chat c9/);
+      expect(result.stdout).toContain('so it was not stopped.');
+      expect(p.calls().map((entry) => `${entry.method} ${entry.path}`)).toEqual([
+        'POST /agent-peer/chats',
+        'POST /agent-peer/chats/c9/asks',
+        'GET /agent-peer/asks/a1?wait=45',
+      ]);
+    },
+  );
+
+  it.each(['start', 'consult'])(
+    '%s with a prompt exits 7 and sends no ask when the start reply names no chat',
+    async (verb) => {
+      const p = await peer((seen) =>
+        seen.path === '/agent-peer/chats'
+          ? { status: 201, body: { v: 1, started: true } }
+          : { status: 202, body: { v: 1, ask_id: 'a1', status: 'running' } },
+      );
+      const result = await p.run([
+        verb,
+        '--account',
+        'work',
+        '--prompt-file',
+        promptFile(p, 'Brief.'),
+        '--request-id',
+        'rid-s',
+      ]);
+      expect(result.code).toBe(7);
+      expect(result.stdout).toContain('error uncertain:');
+      expect(result.stdout).toContain('rid-s');
+      expect(p.calls().map((entry) => `${entry.method} ${entry.path}`)).toEqual([
+        'POST /agent-peer/chats',
+      ]);
+    },
+  );
+
+  it('steer prints and acknowledges a reply that completed while it was cancelled', async () => {
+    const p = await peer((seen) => {
+      if (seen.path === '/agent-peer/asks?open=1')
+        return {
+          status: 200,
+          body: { v: 1, asks: [{ ask_id: 'a1', chat_id: 'c1', status: 'running' }] },
+        };
+      if (seen.path === '/agent-peer/asks/a1/cancel')
+        return { status: 200, body: { v: 1, cancel: 'already settled' } };
+      if (seen.path === '/agent-peer/asks/a1?wait=15') return completed('Done before the cancel.');
+      if (seen.path === '/agent-peer/asks/a1/ack') return { status: 200, body: { v: 1 } };
+      return { status: 202, body: { v: 1, ask_id: 'a2', status: 'running' } };
+    });
+    const result = await p.run([
+      'steer',
+      'c1',
+      '--prompt-file',
+      promptFile(p, 'Change course.'),
+      '--no-wait',
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/--- reply [0-9a-f]{16} from "Review auth module"/);
+    expect(result.stdout).toContain('Done before the cancel.');
+    expect(result.stdout).toContain('ask: a2');
+    expect(p.calls().map((entry) => `${entry.method} ${entry.path}`)).toEqual([
+      'GET /agent-peer/asks?open=1',
+      'POST /agent-peer/asks/a1/cancel',
+      'GET /agent-peer/asks/a1?wait=15',
+      'POST /agent-peer/asks/a1/ack',
+      'POST /agent-peer/chats/c1/asks',
+    ]);
   });
 
   it('steer sends no new ask when the interrupted ask does not settle', async () => {
