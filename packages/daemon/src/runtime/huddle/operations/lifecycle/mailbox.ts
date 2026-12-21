@@ -4,7 +4,6 @@ import {
   huddleLifecycleOperationSchema,
   huddleLifecyclePageSchema,
   huddleLifecycleRequestSchema,
-  huddleOperationRecordSchema,
   huddleSpawnOutcomeSchema,
   huddleSpawnScopeSchema,
   HUDDLE_OPERATION_PAGE_LIMITS,
@@ -19,6 +18,7 @@ import type { HuddleRevisionController } from '../../control/revisions.js';
 import type { HuddlePendingOperations } from '../pending.js';
 import { huddleAgentWorktree } from '../bindings.js';
 import { huddleLifecycleReceipt } from '../../../../huddle/operations/lifecycle/receipt.js';
+import { operationRows } from '../unsettled.js';
 
 export class HuddleLifecycleMailbox {
   constructor(
@@ -108,14 +108,19 @@ export class HuddleLifecycleMailbox {
       ...(record.result === undefined ? {} : { result: record.result }),
     });
   }
-  page(after: number) {
+  /** With `unsettled` (A9) only actions with no stored outcome yet. */
+  page(after: number, unsettled = false) {
     let next = after;
     const records: Array<{
       ordinal: number;
       operation: ReturnType<HuddleLifecycleMailbox['describe']>;
     }> = [];
-    for (const row of this.ledger.page('operations', { after })) {
-      const record = huddleOperationRecordSchema.parse(JSON.parse(row.body));
+    for (const row of operationRows(
+      this.ledger,
+      after,
+      unsettled ? { cleanup: false } : undefined,
+    )) {
+      const record = row.record;
       if (record.kind !== 'resume' && record.kind !== 'restart') {
         next = row.ordinal;
         continue;

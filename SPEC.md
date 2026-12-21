@@ -1997,6 +1997,21 @@ the exited chat at the reset. With automatic continue off, a limited chat of a
 completed run is stopped like any other, and its limit and "Continue on" still show.
 Apply cannot retroactively change earlier executions' policies. Resume/restart
 nodes and native-provider acceptance remain unfinished.
+The optional huddle capability `quietPaging: 1` (application 28.92, artifacts and
+schedules A9) keeps the shared dispatcher's work flat as an owner's history grows.
+The private `operation-page`, `spawn-page` and `lifecycle-page` requests accept an
+optional `unsettled: true`. The owner then returns only prepared, dispatched or
+unknown operations, and on the spawn lane also spawns whose cleanup is pending. It
+reads them through the ledger's state index, so settled rows cost nothing. An owner
+without the capability refuses the flag, and the daemon never sends it to one. Sweeps
+still start at cursor 0, because a row keeps its ordinal when a later write changes
+it. Within a sweep the cursor resumes across scans and project changes. Completed
+asks still need a host acknowledgement after a lost reply, so the first sweep after
+attach, after a maintenance release and after a lost settlement reads the full ask
+lane. A project change wakes an owner only when its last sweep left open work, a
+task is running or its observation version moved since that sweep began. An ordinary
+chat event in the same project therefore causes no owner page call. Owners without
+the capability keep the earlier full sweeps.
 Private immutable revision documents and compare-and-swap activation records
 separate source publication from Apply/arming. Managed executions retain their
 accepted revision, variable values and resource bindings across later Apply.

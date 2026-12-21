@@ -483,7 +483,10 @@
 // with `details` {reason, account_id?} (artifacts and schedules A6, 2026-12-20).
 // 28.91: the huddle execution cleanup policy `stop-completed` (artifacts and schedules A8,
 // 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 91 } as const;
+// 28.92: the optional huddle runtime capability `quietPaging: 1`, with an optional
+// `unsettled: true` on the private owner page requests (artifacts and schedules A9,
+// 2026-12-21).
+export const PROTOCOL_VERSION = { major: 28, minor: 92 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

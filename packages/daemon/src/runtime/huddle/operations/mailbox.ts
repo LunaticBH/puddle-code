@@ -6,7 +6,6 @@ import {
   huddleAgentOutcomeSchema,
   huddleAgentTargetSchema,
   huddleOperationPageSchema,
-  huddleOperationRecordSchema,
   huddleTurnScopeSchema,
   puddlangAskSchema,
   resolveHuddleParameters,
@@ -22,6 +21,7 @@ import type { HuddleRevisionController } from '../control/revisions.js';
 import { huddleBoundAgent } from './bindings.js';
 import type { RuntimeByteAllowance } from '../../resources/budget.js';
 import { HuddlePendingOperations } from './pending.js';
+import { operationRows } from './unsettled.js';
 import type { HuddleSpawnMailbox } from './spawns/mailbox.js';
 
 /** Owner-owned asks wait here through controller loss. A consumed claim is never offered for dispatch again. */
@@ -157,14 +157,19 @@ export class HuddleOperationMailbox {
     });
   }
 
-  page(after: number) {
+  /** With `unsettled` (A9) only asks with no stored outcome yet. */
+  page(after: number, unsettled = false) {
     let next = after;
     const records: Array<{
       ordinal: number;
       operation: ReturnType<HuddleOperationMailbox['describe']>;
     }> = [];
-    for (const row of this.ledger.page('operations', { after })) {
-      const record = huddleOperationRecordSchema.parse(JSON.parse(row.body));
+    for (const row of operationRows(
+      this.ledger,
+      after,
+      unsettled ? { cleanup: false } : undefined,
+    )) {
+      const record = row.record;
       if (record.kind !== 'ask') {
         next = row.ordinal;
         continue;

@@ -245,6 +245,30 @@ export class HuddleStateDatabase {
     return rows;
   }
 
+  /**
+   * Ordinals and ids only, in one of `states`, through the state index. The
+   * cost follows the matching rows, never the whole collection (A9).
+   */
+  ordinals(
+    collection: HuddleCollection,
+    states: readonly string[],
+    after: number,
+    limit: number = HUDDLE_STATE_LIMITS.page,
+  ): Array<{ ordinal: number; id: string }> {
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid huddle state cursor');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > HUDDLE_STATE_LIMITS.page)
+      throw new Error('Invalid huddle state page limit');
+    return this.db
+      .prepare(
+        `SELECT ordinal, id FROM records WHERE collection = ?
+      AND state IN (SELECT value FROM json_each(?)) AND ordinal > ? ORDER BY ordinal LIMIT ?`,
+      )
+      .all(collection, JSON.stringify(states), after, limit) as Array<{
+      ordinal: number;
+      id: string;
+    }>;
+  }
+
   usage(): { records: number; bytes: number } {
     return this.db
       .prepare(

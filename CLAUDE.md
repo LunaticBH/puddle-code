@@ -759,6 +759,13 @@ Keep ask/spawn execution in `dispatch/turns.ts` and `dispatch/spawns.ts`; share 
 task and maintenance limits in `dispatch/service.ts`. Reobserve accepted creation
 after controller replacement, and read the owner ledger after a lost settlement.
 Only an ended call with no admitted or pending creation proves a definite refusal.
+Application 28.92 and owner `quietPaging: 1` let the dispatcher page only unsettled
+operations (`runtime/huddle/operations/unsettled.ts`, ledger state index). Sweeps still
+start at cursor 0 because rows keep their ordinal when rewritten. Read the full ask lane
+on the first sweep after attach, maintenance release and a lost settlement, since
+completed asks may still need acknowledgement. Wake an owner on a project change only
+for open work, running tasks or a moved observation version. Never send the flag to an
+owner without the capability.
 Start/Apply resource resolution lives in `huddle/execution/resources.ts`. Require
 explicit account ids, current-profile login, matching declared scripted-turn
 providers and the source project; retain canonical registered worktrees. Recheck

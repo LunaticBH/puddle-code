@@ -13,6 +13,8 @@ export const huddleRuntimeCapabilitiesSchema = z.strictObject({
   spawnOptions: version.optional(),
   /** The `stop-completed` cleanup policy and its release request (A8). */
   completedCleanup: version.optional(),
+  /** Operation pages that hold only unsettled entries on request (A9). */
+  quietPaging: version.optional(),
   lifecycle: version.optional(),
   recovery: version.optional(),
   crashRecovery: version.optional(),
@@ -46,6 +48,7 @@ export const HUDDLE_RUNTIME_CAPABILITIES: Readonly<HuddleRuntimeCapabilities> = 
   spawns: 1,
   spawnOptions: 1,
   completedCleanup: 1,
+  quietPaging: 1,
   lifecycle: 1,
   recovery: 1,
   crashRecovery: 1,
@@ -86,6 +89,7 @@ export function supportsHuddleRuntime(value: unknown): value is HuddleRuntimeCap
       (parsed.data.spawnOptions === 1 && parsed.data.spawns === 1)) &&
     (parsed.data.completedCleanup === undefined ||
       (parsed.data.completedCleanup === 1 && parsed.data.spawns === 1)) &&
+    (parsed.data.quietPaging === undefined || parsed.data.quietPaging === 1) &&
     (parsed.data.triggerInspection === undefined || parsed.data.triggerInspection === 1) &&
     (parsed.data.automaticRecovery === undefined ||
       (parsed.data.automaticRecovery === 1 && parsed.data.crashRecovery === 1)) &&

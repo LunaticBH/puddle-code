@@ -151,6 +151,10 @@ export class HuddleOwnerClient extends EventEmitter {
       return Promise.reject(
         new HuddleOwnerRejected('rejected', 'Owner has no agent-spawn capability'),
       );
+    if ('unsettled' in value && value.unsettled && this.state?.capabilities.quietPaging !== 1)
+      return Promise.reject(
+        new HuddleOwnerRejected('rejected', 'Owner has no quiet paging capability'),
+      );
     if (this.pending.size >= RUNTIME_LIMITS.pendingRequests)
       return Promise.reject(new Error('Too many huddle requests'));
     const request = huddleOwnerRequestSchema.parse({

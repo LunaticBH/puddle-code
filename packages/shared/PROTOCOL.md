@@ -83,6 +83,18 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.92** (artifacts and schedules A9) adds quiet huddle owner paging.
+Additive: the private owner requests `operation-page`, `spawn-page` and `lifecycle-page`
+accept an optional `unsettled: true`. With it the owner returns only prepared, dispatched
+or unknown operations, and on the spawn lane also spawns whose cleanup is pending. The
+reply shape is unchanged. No route, reply or WS shape changes, and no migration.
+
+Runtime: one new optional huddle capability, `quietPaging: 1`, with no dependency on other
+capabilities and advertised by default. An owner without it refuses the flag, and the
+daemon sends the flag only to an owner that advertises it. An older daemon's closed
+capability schema refuses runtime metadata that advertises it. The runtime protocol stays
+1.3.
+
 Application **28.91** (artifacts and schedules A8) adds the huddle execution cleanup policy
 `stop-completed`. Additive: the `execution.cleanup` enum of `huddleDefinitionSchema` gains
 `stop-completed`, with feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` (28.91). The

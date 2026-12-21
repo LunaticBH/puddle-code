@@ -1,6 +1,6 @@
 # Artifacts and schedules: acceptance
 
-Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns, A6's skip permissions on huddle spawns, A7's unattended launch environment and A8's `stop-completed` cleanup.
+Status: the design is in [`docs/roadmap/artifacts-and-schedules.md`](../roadmap/artifacts-and-schedules.md). This is phase 4 of the continuity work. Written on 2026-12-20. Built so far: this record (A0), A17's discovery run, the A1 parser, the A2 navigator mode, the A3 artifact chat route, the A4 row actions, A5's folder trust before huddle spawns, A6's skip permissions on huddle spawns, A7's unattended launch environment, A8's `stop-completed` cleanup and A9's quiet dispatcher.
 
 This document records what actually ships and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour. Package names and dependencies follow section 10 of the roadmap.
 
@@ -17,7 +17,7 @@ This document records what actually ships and how it was verified. Each work pac
 | A6 Skip permissions on huddle spawns | done (2026-12-21), see "A6 Skip permissions on huddle spawns (2026-12-21)" | A0 |
 | A7 Unattended launch environment | done (2026-12-21), see "A7 Unattended launch environment (2026-12-21)" | A0 |
 | A8 `stop-completed` cleanup | done (2026-12-21), see "A8 `stop-completed` cleanup (2026-12-21)" | A0 |
-| A9 Quiet dispatcher | Not built | A0 |
+| A9 Quiet dispatcher | done (2026-12-21), see "A9 Quiet dispatcher (2026-12-21)" | A0 |
 | A10 Reclaim settled huddle history | Not built | A8, A9, and the owner's recorded decision (open question 14) |
 | A11 Latest run read | Not built | A0 |
 | A12 Scheduled chat template and starter | Not built | A6, A8, and M0's result |
@@ -88,6 +88,7 @@ A0 adds no code and no test. Its gate is the existing lint and token checks.
 - A6: `packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts`, 31 tests, and `packages/shared/test/huddle/skip-permissions.test.ts`, 7 tests. See "A6 Skip permissions on huddle spawns (2026-12-21)" and "A6 review fixes (2026-12-21)".
 - A7: `packages/daemon/test/sessions/unattended-env.test.ts`, 17 tests. See "A7 Unattended launch environment (2026-12-21)" and "A7 review fixes (2026-12-21)".
 - A8: `packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts`, 18 tests (two POSIX only), and `packages/shared/test/huddle/completed-cleanup.test.ts`, 4 tests. See "A8 `stop-completed` cleanup (2026-12-21)".
+- A9: `packages/daemon/test/huddle/operations/quiet-dispatch.test.ts`, 8 tests, one new case in `packages/daemon/test/huddle/operations/spawns/owner.test.ts` (outside the Windows gate, so run on Linux) and `packages/shared/test/huddle/quiet-paging.test.ts`, 3 tests. See "A9 Quiet dispatcher (2026-12-21)".
 
 ## A1 INDEX.md parser (2026-12-20)
 
@@ -467,6 +468,35 @@ Run on 2026-12-21:
 - Browser, headless in WSL: `perf-popups.mjs` passed, medians mount/settle in ms Settings 52/104, New agent 25/101, Layouts 11/99, host menu 19/94.
 
 Not tested for the review fixes: the inspector's disabled option was not seen in a browser, since the UI preview has no huddle with this policy. Only its option list and help text are unit tested.
+
+## A9 Quiet dispatcher (2026-12-21)
+
+Built: application 28.92 and the optional huddle capability `quietPaging: 1`, advertised by default with no dependency. The private `operation-page`, `spawn-page` and `lifecycle-page` requests take an optional `unsettled: true`. A capable owner then returns only prepared, dispatched or unknown operations, and on the spawn lane also spawns whose cleanup is pending. `runtime/huddle/operations/unsettled.ts` reads them through the ledger's existing `records_state` index (the query plan was checked), so settled rows are never read. The owner and the daemon's client both refuse the flag without the capability. The dispatcher in `huddle/operations/dispatch/service.ts` sends the flag to capable owners. It reads the full ask lane on the first sweep after attach, after a maintenance release and after an ask asks for a re-read (a lost settlement), because completed asks may still need acknowledgement. A project change wakes an owner only when its last sweep left open work, a task is running or its observation version moved since that sweep began. Owners without the capability keep the earlier full sweeps.
+
+Sweeps still start at cursor 0. A row keeps its ordinal when a later write changes it, so a cleanup that turns pending after the cursor passed its row would otherwise be missed. Within a sweep the cursor resumes across scans and project changes. The roadmap's deviation note records this.
+
+What the tests prove (`quiet-dispatch.test.ts`, a fake owner and fake host services under fake timers, plus two real-ledger cases):
+
+- An owner with 500 settled operations (250 asks, 250 spawns) gets its one full ask sweep at attach, which acknowledges the 250 asks. A later project change with its observation version unchanged causes no page call.
+- An ordinary chat event in the same project causes no owner page call for an idle owner.
+- A new operation, shown by a moved observation version, causes exactly one scan: four quiet pages, one per lane pass.
+- With 80 unknown asks the first scan asks pages after 0, 16, 32 and 48, and the next scan, woken by a project change, resumes at 64 and 80.
+- A spawn whose cleanup turns pending after the sweep passed its row is still dispatched: it is cancelled once and settled once with `spawn-cleanup-settle`.
+- An owner without the capability keeps full sweeps from cursor 0, with no `unsettled` field, 17 ask and 17 spawn pages, and 500 acknowledgements.
+- On a real ledger, the spawn quiet page leaves out a settled spawn, returns dispatched and prepared ones, and after an interrupt returns a settled spawn whose cleanup turned pending. The ask quiet page returns dispatched and prepared asks and leaves out a failed one.
+
+`spawns/owner.test.ts` gains one case with a real owner: it serves quiet pages of unsettled spawns, the client refuses the flag for an owner without the capability, and the owner itself refuses it when the client check is bypassed. That file is outside the Windows gate, since huddle owners are refused on Windows until A19, so it ran on Linux. `quiet-paging.test.ts` covers the protocol version, the capability rule and the flag (true accepted, false refused, refused on `records`).
+
+Changed tests: `packages/shared/test/api.test.ts` names 28.92. The helper `spawn-owner.ts` takes an optional edit of the capability set. `quiet-dispatch.test.ts` joins the Windows gate. The testing kit was regenerated in the Linux clone, since the generator writes backslash chunk paths on Windows.
+
+Failing first: before the source changes, `quiet-dispatch.test.ts` failed 6 of 8 tests, the four dispatcher cases on page counts or the missing `unsettled` field and both real-ledger cases on three ids returned instead of two. The cleanup-pending dispatch and the no-capability sweep passed, as they guard behaviour that must stay. `quiet-paging.test.ts` failed all 3 tests with the shared source changes set aside.
+
+Run on 2026-12-21:
+
+- Windows: `quiet-dispatch.test.ts` 8 passed. With it the gate files that import the changed modules (execution events, feedback, inputs, routing, spawn skip permissions, `stop-completed`, the activation, inbox, invocation, operation, reader, revision, custom trigger, interval and schedule state tests and the Windows huddle lifecycle test): 18 files, 154 passed, 2 skipped. `@puddle/shared`: 92 files, 784 passed, 17 skipped. `typecheck` and `lint` passed, and the huddle types check passed.
+- Linux clone: all 25 files under `huddle/operations/` passed except one timeout in `operations/dispatcher.test.ts` waiting for owner adoption, the flake A8 also saw. That file passed alone, 6 tests. 36 more files that import the changed modules (execution, integrations, owner process, readouts, recovery, state, triggers, workers, completions and the Windows owner tests): 34 passed and 2 skipped, 181 tests passed, 5 skipped. `@puddle/shared`: 90 files, 736 passed, 65 skipped. `typecheck`, `lint` and `build` passed, and both huddle generator checks pass.
+
+Not tested for A9: no live daemon measured the work before and after, so "flat" is shown by page counts against fakes and the query plan, not by timing. No real Claude. Windows ran no real huddle owner, by design until A19. An owner with more than 256 open operations at once was not tested. Its quiet page then reads open rows 256 at a time and serves a pending cleanup past them on a later page.
 
 ## Not tested
 

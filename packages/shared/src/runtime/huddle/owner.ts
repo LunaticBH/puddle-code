@@ -131,6 +131,11 @@ export const huddleOwnerStateSchema = z
   });
 export type HuddleOwnerState = z.infer<typeof huddleOwnerStateSchema>;
 const request = { id: z.uuid(), sequence };
+/**
+ * Only unsettled entries: no outcome stored yet, or a spawn's cleanup pending
+ * (A9, `quietPaging: 1`). Absent means every entry, as older owners serve.
+ */
+const quietPage = { unsettled: z.literal(true).optional() };
 export const huddleOwnerRequestSchema = z.discriminatedUnion('t', [
   z.strictObject({
     t: z.literal('hello'),
@@ -187,9 +192,9 @@ export const huddleOwnerRequestSchema = z.discriminatedUnion('t', [
     source: huddleSessionSourceSchema,
     error: z.string().min(1).max(4096),
   }),
-  z.strictObject({ t: z.literal('operation-page'), ...request, after: sequence }),
-  z.strictObject({ t: z.literal('spawn-page'), ...request, after: sequence }),
-  z.strictObject({ t: z.literal('lifecycle-page'), ...request, after: sequence }),
+  z.strictObject({ t: z.literal('operation-page'), ...request, after: sequence, ...quietPage }),
+  z.strictObject({ t: z.literal('spawn-page'), ...request, after: sequence, ...quietPage }),
+  z.strictObject({ t: z.literal('lifecycle-page'), ...request, after: sequence, ...quietPage }),
   z.strictObject({ t: z.literal('lifecycle-claim'), ...request, operationId: z.uuid() }),
   z.strictObject({
     t: z.literal('lifecycle-settle'),

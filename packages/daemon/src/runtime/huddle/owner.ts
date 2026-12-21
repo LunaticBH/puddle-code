@@ -393,6 +393,12 @@ export class HuddleOwner {
     void pending.then(() => finished(), finished);
     this.persist();
   }
+  /** A quiet page (A9) only from an owner launched with the capability. */
+  private unsettled(request: { unsettled?: true }): boolean {
+    if (request.unsettled && this.memory.launch.capabilities.quietPaging !== 1)
+      throw new Error('Owner has no quiet paging capability');
+    return request.unsettled === true;
+  }
   private async execute(request: HuddleOwnerRequest): Promise<HuddleOwnerResponse> {
     const state = (): HuddleOwnerResponse => ({ t: 'state', id: request.id, state: this.state() });
     if (request.t === 'hello' || request.t === 'inspect') return state();
@@ -433,7 +439,11 @@ export class HuddleOwner {
     ) {
       if (!this.lifecycle) throw new Error('Owner has no session lifecycle capability');
       if (request.t === 'lifecycle-page')
-        return { t: 'lifecycle-page', id: request.id, page: this.lifecycle.page(request.after) };
+        return {
+          t: 'lifecycle-page',
+          id: request.id,
+          page: this.lifecycle.page(request.after, this.unsettled(request)),
+        };
       if (request.t === 'lifecycle-claim') {
         if (this.stopping || this.interrupting || this.failure)
           throw new Error('Huddle lifecycle change is pending');
@@ -482,7 +492,11 @@ export class HuddleOwner {
         return { t: 'accepted', id: request.id };
       }
       if (request.t === 'spawn-page')
-        return { t: 'spawn-page', id: request.id, page: this.spawns.page(request.after) };
+        return {
+          t: 'spawn-page',
+          id: request.id,
+          page: this.spawns.page(request.after, this.unsettled(request)),
+        };
       if (request.t === 'spawn-claim') {
         if (this.stopping || this.interrupting || this.failure)
           throw new Error('Huddle cannot dispatch spawns during a lifecycle change');
@@ -514,7 +528,11 @@ export class HuddleOwner {
         return { t: 'accepted', id: request.id };
       }
       if (request.t === 'operation-page')
-        return { t: 'operation-page', id: request.id, page: this.operations.page(request.after) };
+        return {
+          t: 'operation-page',
+          id: request.id,
+          page: this.operations.page(request.after, this.unsettled(request)),
+        };
       if (request.t === 'operation-claim') {
         if (this.stopping || this.interrupting || this.failure)
           throw new Error('Huddle cannot dispatch operations during a lifecycle change');

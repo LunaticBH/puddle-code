@@ -241,6 +241,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
+- Keep the huddle dispatcher's work flat as run history grows (protocol 28.92, runtime capability `quietPaging: 1`): it asks a capable owner only for unsettled operations, and an ordinary chat event in the project no longer wakes an owner with nothing open and nothing new.
 - Say in a refused launch's 409 `account_logged_out` whether the sign-in check did not answer or the account is logged out, as `details.login`.
 - Ask Claude in new chat projects to re-read `artifacts/INDEX.md` just before editing it and to add new rows at the end of the table. Existing chat projects keep the style they were created with.
 - Shared agent config no longer links, lists or reports a skill named `puddle-history`.

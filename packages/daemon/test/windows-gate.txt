@@ -264,6 +264,7 @@ packages/daemon/test/huddle/execution/feedback.test.ts
 packages/daemon/test/huddle/execution/inputs.test.ts
 packages/daemon/test/huddle/execution/routing.test.ts
 packages/daemon/test/huddle/node.test.ts
+packages/daemon/test/huddle/operations/quiet-dispatch.test.ts
 packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts
 packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts
 packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts

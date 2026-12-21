@@ -80,6 +80,14 @@ export class HuddleLedger {
     return this.database.list(collection, filter);
   }
 
+  /** Ordinals and ids by state through the state index, never a full walk (A9). */
+  ordinals(collection: HuddleCollection, states: readonly string[], after: number, limit?: number) {
+    return this.database.ordinals(collection, states, after, limit);
+  }
+  ordinal(collection: HuddleCollection, id: string): number | undefined {
+    return this.database.get(collection, id)?.ordinal;
+  }
+
   triggerActivity(activationId: string | null) {
     return {
       sources: this.database.triggerActivity(activationId),

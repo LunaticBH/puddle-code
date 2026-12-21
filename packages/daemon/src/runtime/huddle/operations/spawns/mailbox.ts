@@ -24,6 +24,7 @@ import type { HuddleRevisionController } from '../../control/revisions.js';
 import { HuddlePendingOperations } from '../pending.js';
 import { huddleBoundSpawn } from './bindings.js';
 import { huddleSpawnReceipt } from '../../../../huddle/operations/spawns/receipt.js';
+import { operationRows } from '../unsettled.js';
 
 /** Owner-local spawn outbox. Only a fresh consumed claim permits host creation. */
 export class HuddleSpawnMailbox {
@@ -116,14 +117,19 @@ export class HuddleSpawnMailbox {
     });
   }
 
-  page(after: number) {
+  /** With `unsettled` (A9) only spawns with no stored outcome or a pending cleanup. */
+  page(after: number, unsettled = false) {
     let next = after;
     const records: Array<{
       ordinal: number;
       operation: ReturnType<HuddleSpawnMailbox['describe']>;
     }> = [];
-    for (const row of this.ledger.page('operations', { after })) {
-      const record = huddleOperationRecordSchema.parse(JSON.parse(row.body));
+    for (const row of operationRows(
+      this.ledger,
+      after,
+      unsettled ? { cleanup: true } : undefined,
+    )) {
+      const record = row.record;
       if (record.kind !== 'spawn') {
         next = row.ordinal;
         continue;

@@ -185,6 +185,53 @@ it('retains unknown and definite host failures through reconnect without retryin
   }
 });
 
+it('serves quiet pages of unsettled spawns from a real owner and refuses them without quietPaging', async () => {
+  const f = await spawnOwnerFixture();
+  try {
+    const operation = await f.run();
+    const id = operation.scope.operationId;
+    const ids = async (unsettled: boolean) => {
+      const response = await f.huddle.request({
+        t: 'spawn-page',
+        after: 0,
+        ...(unsettled ? { unsettled: true as const } : {}),
+      });
+      if (response.t !== 'spawn-page') throw new Error('No spawn page');
+      return response.page.records.map((row) => row.operation.scope.operationId);
+    };
+    expect(await ids(true)).toEqual([id]);
+    await f.huddle.request({ t: 'spawn-claim', operationId: id });
+    await f.spawns.spawn(
+      operation.scope,
+      operation.request,
+      new AbortController().signal,
+      () => true,
+    );
+    const result = f.spawns.observe(operation.scope, operation.request, () => true)!;
+    await f.huddle.request({ t: 'spawn-settle', scope: operation.scope, result });
+    expect(await ids(false)).toEqual([id]);
+    expect(await ids(true)).toEqual([]);
+  } finally {
+    await f.close();
+  }
+  const older = await spawnOwnerFixture(true, undefined, (capabilities) => {
+    delete capabilities.quietPaging;
+  });
+  try {
+    await expect(
+      older.huddle.request({ t: 'spawn-page', after: 0, unsettled: true }),
+    ).rejects.toThrow(/capability/);
+    // Bypass only the client guard to exercise the owner's own capability gate.
+    older.huddle.state!.capabilities.quietPaging = 1;
+    await expect(
+      older.huddle.request({ t: 'spawn-page', after: 0, unsettled: true }),
+    ).rejects.toThrow(/rejected/);
+    expect((await older.huddle.request({ t: 'spawn-page', after: 0 })).t).toBe('spawn-page');
+  } finally {
+    await older.close();
+  }
+});
+
 it('keeps older owners inspectable while refusing spawn transport and worker operations', async () => {
   const f = await spawnOwnerFixture(false);
   try {

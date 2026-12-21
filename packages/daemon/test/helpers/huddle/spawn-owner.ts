@@ -26,8 +26,11 @@ export async function spawnOwnerFixture(
     bindings: HuddleRevisionActivation['bindings'],
     host: ReturnType<typeof huddleSpawnServiceFixture>,
   ) => void | Promise<void>,
+  /** Changes the owner's launch capabilities, such as dropping `quietPaging`. */
+  adjust?: (capabilities: Record<string, number | undefined>) => void,
 ) {
   const capabilities = { ...HUDDLE_RUNTIME_CAPABILITIES };
+  adjust?.(capabilities);
   if (!enabled) {
     delete capabilities.spawns;
     delete capabilities.spawnOptions;
