@@ -87,17 +87,17 @@ The facts are those of section 12 of the roadmap, with its own ids. Each confirm
 | XF9 | Which shell each CLI uses on Windows | Partly confirmed (Codex only) |
 | XF10 | Claude runs read verbs without asking and asks for the rest in manual mode | Open |
 | XF11 | A Claude permission dialogue during an ask turns status to `waiting_input` before the turn ends | Open |
-| XF12 | Codex and OpenCode folder trust questions | Open (help text only) |
+| XF12 | Codex and OpenCode folder trust questions | Open |
 | XF13 | OpenCode `--model provider/model#variant` and an `instructions` entry | Open |
 | XF14 | Terms of Gemini CLI, Antigravity and OpenCode for this use, read by the owner | Open |
 | XF15 | Claude `--model` and `--effort` leave account settings unchanged | Open |
 | XF16 | An MCP server Codex starts runs outside its shell sandbox | Open |
-| XF17 | Provider read-only modes Puddle could set per launch | Open (help text only) |
+| XF17 | Provider read-only modes Puddle could set per launch | Open (help text and one live exec) |
 | XF18 | Mapping a loopback port to a PID on Windows, and its cost | Open |
 
 ### Fact results so far
 
-Host: Windows 11. CLI: codex-cli 0.177.4, an unpacked test copy, not a global install. Nothing has run on Linux, and no other CLI has been checked. The offline steps used a throwaway `CODEX_HOME` and no sign-in: the help text of `codex`, `exec`, `resume`, `exec resume`, `debug` and `queue`, the bundled catalogue from `codex debug models`, and the prompt preview from `codex debug prompt-input`. One live `codex exec` then ran on the kept test account, in a throwaway folder with a read-only sandbox and with agent variables dropped from the Codex process. That run stopped at the test account's workspace spend cap, so no turn completed and the resume steps did not run.
+Host: Windows 11. CLI: codex-cli 0.177.4, an unpacked test copy, not a global install. Nothing has run on Linux, and no other CLI has been checked. The offline steps used a throwaway `CODEX_HOME` and no sign-in: the help text of `codex`, `exec`, `resume`, `exec resume`, `debug` and `queue`, the bundled catalogue from `codex debug models`, and the prompt preview from `codex debug prompt-input`. Two live `codex exec` launches then ran on the kept test account, one with `high` and one with `bogus` as the effort, in a throwaway folder with a read-only sandbox and with agent variables dropped from the Codex process. Neither completed a turn. The server refused the `bogus` one, and the `high` one stopped at the test account's workspace spend cap. So the resume steps did not run.
 
 | Fact | Status | Result | How observed | Still open |
 | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ Host: Windows 11. CLI: codex-cli 0.177.4, an unpacked test copy, not a global in
 | XF7 | Partly confirmed | The prompt preview shows `-c developer_instructions="..."` as an extra developer message part, with the built-in instructions kept. An `AGENTS.md` in `CODEX_HOME` and another in the working folder both appear in one user message, the home file first | prompt preview | the same through the lifecycle bridge and on `resume`. `-c` is labelled deprecated, which affects this channel too |
 | XF8 | Partly confirmed, Codex only | Every model uses the `unified_exec` shell type. A long command yields with a cell id and the model polls it with `wait`, whose `yield_time_ms` defaults to 10000. So a long wait is not one blocking call with a hard limit | catalogue, prompt preview | Codex's real limit and whether a yielded call repeats, which need a live turn. Every other CLI |
 | XF9 | Partly confirmed, Codex only | Codex names its shell as `powershell` on Windows, so a Codex caller on Windows must get the PowerShell command form | prompt preview | every other CLI. Linux is not relevant to this fact |
-| XF12 | Open | The help lists `--trust`, which saves project trust. Puddle must never pass it | help text | whether Codex asks a trust question in a new folder and where it records the answer. OpenCode |
+| XF12 | Open | Nothing yet. It needs a live run | none yet | whether Codex asks a trust question in a new folder and where it records the answer. OpenCode |
 | XF17 | Open | The help lists `-s read-only` as a per-launch read-only sandbox. The live `exec` recorded `sandbox: read-only` in its turn context | help text, live exec | whether it stops every write, Claude Code's plan mode, OpenCode and Gemini CLI |
 
 Also seen: the fresh home's permission profile is "managed" with read-only file access. `codex queue --thread <id> --message <text>` can queue a message for an existing session, untested. A failed `exec` still leaves a chat with a thread id on disk. The spend cap text, "You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.", with exit code 1, is a new limit fixture for Codex accounts. Codex has its own collaboration tools that start sub-agents with a model and effort.
