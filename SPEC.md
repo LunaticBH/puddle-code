@@ -3607,7 +3607,11 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # read. Another caller's ask id gets the same 404 unknown_ask and another caller's request id the same 404
                 # unknown_request. Event `peer_ask_settled` on the caller ({ask_id, chat_id, status, reply_bytes?}), ids
                 # only, not a transcript marker. No prompt or reply is stored on the row, in an event or a log. A daemon
-                # restart leaves open rows for X26.
+                # restart leaves open rows, which X26 will drive. Until then any read of an open ask that no work of the
+                # running daemon drives (a view, a wait, a cancel, the list, an admission's busy and open-ask counts)
+                # settles it from what is known, writing nothing to the child: never sent is not_sent, a retained result
+                # settles it, a runtime gone with no result is unknown (runtime_ended), and a passed deadline is deadline
+                # in Puddle only. So a restart never leaves a child peer_busy.
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir

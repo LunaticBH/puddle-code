@@ -187,31 +187,34 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
   );
   const adapter = { id: 'runtime-test', displayName: 'Runtime test', scriptedTurns: true };
   const pending = new Set<string>();
-  const asks = new PeerAsks({
-    db: w.db,
-    sessions: w.sessions,
-    accounts: w.accounts,
-    profiles: w.profiles,
-    links: w.links,
-    runtimes: w.runtimes,
-    events: w.events,
-    adapters: { has: () => true, get: () => adapter },
-    turns,
-    pendingPrompt: (sessionId) => pending.has(sessionId),
-    ...(options.limits ? { limits: options.limits } : {}),
-    now,
-    sleep,
-    timers: {
-      set: (fn, ms) => {
-        const timer = { at: clock + ms, fn, cleared: false };
-        timers.push(timer);
-        return timer;
+  /** A new ask service over the same database, as a restarted daemon builds it. */
+  const makeAsks = () =>
+    new PeerAsks({
+      db: w.db,
+      sessions: w.sessions,
+      accounts: w.accounts,
+      profiles: w.profiles,
+      links: w.links,
+      runtimes: w.runtimes,
+      events: w.events,
+      adapters: { has: () => true, get: () => adapter },
+      turns,
+      pendingPrompt: (sessionId) => pending.has(sessionId),
+      ...(options.limits ? { limits: options.limits } : {}),
+      now,
+      sleep,
+      timers: {
+        set: (fn, ms) => {
+          const timer = { at: clock + ms, fn, cleared: false };
+          timers.push(timer);
+          return timer;
+        },
+        clear: (handle) => {
+          (handle as { cleared: boolean }).cleared = true;
+        },
       },
-      clear: (handle) => {
-        (handle as { cleared: boolean }).cleared = true;
-      },
-    },
-  });
+    });
+  const asks = makeAsks();
   // The off switch ends open asks, beside the grants it already rotates.
   const grantsChanged = w.profiles.onPeerChanged;
   w.profiles.onPeerChanged = (id) => {
@@ -293,6 +296,7 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     observations,
     turns,
     asks,
+    makeAsks,
     app,
     call,
     tokenOf,

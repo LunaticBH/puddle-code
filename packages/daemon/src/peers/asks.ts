@@ -25,7 +25,8 @@
  * prompt or a reply.
  *
  * A daemon restart is X26: rows survive, but this service starts nothing for
- * them yet.
+ * them yet. Until then a read settles an open ask no work drives from what is
+ * known (`settleUndriven`), so a restart never leaves a child `peer_busy`.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -196,7 +197,7 @@ export class PeerAsks {
     };
     const limits = deps.profiles.getSettings(caller.profileId).peerLimits;
     const maxOpen = limits.maxOpenAsks ?? null;
-    if (maxOpen !== null && store.openByCaller(caller.sessionId) >= maxOpen)
+    if (maxOpen !== null && this.openCount(caller.sessionId) >= maxOpen)
       throw new PeerRouteError('asks_exceeded');
     const maxDay = limits.maxAsksPerDay ?? null;
     if (maxDay !== null) {
@@ -204,7 +205,7 @@ export class PeerAsks {
       if (today.count >= maxDay)
         throw new PeerRouteError('budget_exhausted', secondsUntil(today.oldest, DAY_MS, at));
     }
-    if (store.openOn(chatId) !== null) throw new PeerRouteError('peer_busy');
+    if (this.openOn(chatId) !== null) throw new PeerRouteError('peer_busy');
     // A started child's first ask carries the child header (3.13.2).
     const text = this.firstMessage(caller, chat, prompt) ?? prompt;
     if (Buffer.byteLength(text, 'utf8') > RUNTIME_LIMITS.turnPromptBytes)
@@ -670,7 +671,32 @@ export class PeerAsks {
 
   /** The current state: an open ask observes the child first. */
   private current(row: PeerTurn): PeerTurn {
+    row = this.settleUndriven(row);
     if (isOpenAsk(row.status) && row.turn !== null) this.caller(row.ask_id).observe();
+    return this.store.get(row.ask_id) ?? row;
+  }
+
+  /**
+   * An open ask that no work of this process drives, which only a daemon
+   * restart leaves until X26 adds its boot pass and deadline timers. Read on
+   * demand, it settles only from what is known, and never writes to the
+   * child: a never sent ask is `not_sent`, since its prompt was never stored,
+   * a retained result settles it, a runtime that has gone with no result
+   * leaves it `unknown`, and a passed deadline ends it in Puddle only.
+   */
+  private settleUndriven(row: PeerTurn): PeerTurn {
+    if (this.closed || !isOpenAsk(row.status) || this.active.has(row.ask_id)) return row;
+    if (row.turn === null) {
+      this.settle(row.ask_id, 'not_sent', { error_code: 'not_sent' });
+    } else {
+      const result = new RuntimeObservationStore(this.deps.db).turn(row.runtime_id!, row.turn);
+      const state = this.deps.runtimes.get(row.runtime_id!)?.state ?? '';
+      if (result !== null && result.status !== 'running') this.settleResult(row, result);
+      else if (!['prepared', 'running'].includes(state))
+        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });
+      else if (this.now() >= Date.parse(row.deadline_at))
+        this.settle(row.ask_id, 'deadline', { error_code: 'deadline' });
+    }
     return this.store.get(row.ask_id) ?? row;
   }
 
@@ -752,6 +778,8 @@ export class PeerAsks {
       asks: this.store
         .list(caller.sessionId, open, PEER_ASK_LIMITS.asks)
         .filter((row) => row.profile_id === caller.profileId)
+        .map((row) => this.settleUndriven(row))
+        .filter((row) => !open || isOpenAsk(row.status))
         .map((row) => this.record(row, false)),
     };
   }
@@ -785,11 +813,15 @@ export class PeerAsks {
 
   /** Open asks of a caller, and the open ask on a chat, for `whoami` and `chats`. */
   openCount(sessionId: string): number {
-    return this.store.openByCaller(sessionId);
+    let count = 0;
+    for (const row of this.store.list(sessionId, true, -1))
+      if (isOpenAsk(this.settleUndriven(row).status)) count++;
+    return count;
   }
 
   openOn(chatId: string): string | null {
-    return this.store.openOn(chatId)?.ask_id ?? null;
+    const row = this.store.openOn(chatId);
+    return row !== null && isOpenAsk(this.settleUndriven(row).status) ? row.ask_id : null;
   }
 
   asksToday(rootSessionId: string, at: Date): number {

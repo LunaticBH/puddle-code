@@ -639,6 +639,84 @@ describe('cancelling', () => {
   });
 });
 
+describe('asks left open by a daemon restart, until X26', () => {
+  /** Stops the ask service as daemon shutdown does, and builds the next one. */
+  async function restart(x: PeerAskWorld) {
+    await x.asks.close();
+    return x.makeAsks();
+  }
+
+  it('settles an open ask from its retained result when it is read', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    const asks = await restart(x);
+    const caller = { profileId: x.profile.id, sessionId: me };
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'After the restart.' });
+    expect(asks.view(caller, askId)).toMatchObject({
+      status: 'completed',
+      reply: 'After the restart.',
+    });
+    expect(starts(x, kid.id)).toHaveLength(1);
+    // The child takes a new ask.
+    asks.ask(caller, kid.id, { request_id: 'next-ask', prompt: 'Again.' });
+    await asks.close();
+  });
+
+  it('settles a never sent ask not_sent and frees its child for a new ask', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.ready = false;
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    const asks = await restart(x);
+    const caller = { profileId: x.profile.id, sessionId: me };
+    kid.ready = true;
+    // Its prompt was never stored, so it can never be sent.
+    expect(() =>
+      asks.ask(caller, kid.id, { request_id: 'next-ask', prompt: 'Again.' }),
+    ).not.toThrow();
+    expect(x.row(askId)).toMatchObject({ status: 'not_sent', error_code: 'not_sent' });
+    await asks.close();
+  });
+
+  it('settles an open ask past its deadline in Puddle only when it is read', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, { deadline_seconds: 60 }))).ask_id;
+    await x.settle();
+    const asks = await restart(x);
+    const caller = { profileId: x.profile.id, sessionId: me };
+    expect(asks.view(caller, askId as string)).toMatchObject({ status: 'running' });
+    await x.advance(61_000);
+    expect(asks.view(caller, askId as string)).toMatchObject({
+      status: 'deadline',
+      error: 'deadline',
+    });
+    expect(kid.requests.filter((request) => request.t === 'cancel-turn')).toEqual([]);
+    expect(kid.writes).toEqual([]);
+    await asks.close();
+  });
+
+  it('does not count an open ask past its deadline against maxOpenAsks', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, { deadline_seconds: 60 });
+    await x.settle();
+    const asks = await restart(x);
+    const caller = { profileId: x.profile.id, sessionId: me };
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxOpenAsks: 1 } });
+    const other = x.child(me);
+    expect(() => asks.ask(caller, other.id, { request_id: 'early', prompt: 'Hi.' })).toThrow(
+      expect.objectContaining({ code: 'asks_exceeded' }),
+    );
+    await x.advance(61_000);
+    expect(() => asks.ask(caller, other.id, { request_id: 'late', prompt: 'Hi.' })).not.toThrow();
+    await asks.close();
+  });
+});
+
 describe('the ask limits the owner may set', () => {
   it('takes any deadline while unset and caps it while set', async () => {
     const { x, me, kid } = setup();

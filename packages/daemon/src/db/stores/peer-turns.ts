@@ -133,14 +133,6 @@ export class PeerTurnStore {
     );
   }
 
-  openByCaller(callerSessionId: string): number {
-    return (
-      this.db
-        .prepare(`SELECT COUNT(*) AS n FROM peer_turns WHERE caller_session_id = ? AND ${OPEN}`)
-        .get(callerSessionId) as { n: number }
-    ).n;
-  }
-
   /** Open asks of a profile, for the off switch. */
   openInProfile(profileId: string): PeerTurn[] {
     return this.db
@@ -159,7 +151,7 @@ export class PeerTurnStore {
     return { count: row.n, oldest: row.oldest };
   }
 
-  /** The caller's asks, newest first. */
+  /** The caller's asks, newest first. A limit of -1 reads them all. */
   list(callerSessionId: string, open: boolean, limit: number): PeerTurn[] {
     return this.db
       .prepare(
