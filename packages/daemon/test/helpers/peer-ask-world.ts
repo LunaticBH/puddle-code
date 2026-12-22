@@ -1,0 +1,299 @@
+/**
+ * A peer ask world (peer agents X13) over `peerGrantWorld`: real stores, real
+ * grants, the real guard and routes, the real `RuntimeProgrammeTurns` and
+ * `PeerAsks`, and a fake runtime connection per child that records every
+ * request it gets. A `cancel-turn` stands for the interrupt byte the provider
+ * control would write to the child's PTY, so `writes` is the PTY's input.
+ *
+ * Nothing here waits on the real clock: the ask service and the wait route
+ * take `now`, `sleep` and timers from the test, and `drive` ends the sleeps
+ * one by one, moving the clock as it goes.
+ */
+import { Hono } from 'hono';
+import type { RuntimeBinding } from '../../src/db/stores/runtimes.js';
+import { RuntimeObservationStore } from '../../src/db/stores/runtime-observations.js';
+import type { ResultCapacityLimits } from '../../src/db/stores/runtime-results/limits.js';
+import { agentPeerAskRoutes } from '../../src/http/routes/agent-peer/asks.js';
+import { agentPeerChatRoutes } from '../../src/http/routes/agent-peer/chats.js';
+import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
+import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
+import { PeerAsks } from '../../src/peers/asks.js';
+import { RuntimeProgrammeTurns } from '../../src/runtime/controller/programme-turns.js';
+import { RuntimeConnectionLost } from '../../src/runtime/transport/client.js';
+import { peerGrantWorld } from './peer-grant-world.js';
+
+export interface FakeSleep {
+  ms: number;
+  end(): void;
+  ended: boolean;
+  signal: AbortSignal;
+}
+
+export interface Child {
+  id: string;
+  runtimeId: string;
+  /** Every request the fake connection got, by kind. */
+  requests: Array<{ t: string; prompt?: string; turn?: number }>;
+  /** What reached the child's PTY: the interrupt byte of each cancel. */
+  writes: string[];
+  /** Whether the provider control is ready. */
+  ready: boolean;
+  /** Whether the daemon holds a connection to it at all. */
+  connected: boolean;
+  /** Called at each start-turn, before the owner accepts it. */
+  onSend?: (turn: number) => void;
+  /** The next start-turn loses its reply after the owner accepted it. */
+  loseNextSend: boolean;
+  binding(): RuntimeBinding;
+  /** Commits a turn result, as the reconciler does. */
+  result(turn: number, value: { status: string; reply?: string; error?: string }): void;
+}
+
+export type PeerAskWorld = ReturnType<typeof peerAskWorld>;
+
+export function peerAskWorld(port: number, options: { limits?: ResultCapacityLimits } = {}) {
+  const w = peerGrantWorld(port);
+  w.accounts.setPeerSettings(w.account!.id, { peer_access: 'full' });
+  const observations = new RuntimeObservationStore(w.db, options.limits);
+  let clock = Date.parse('2026-12-22T10:00:00.000Z');
+  const now = () => clock;
+  const sleeps: FakeSleep[] = [];
+  const sleep = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('sleep aborted'));
+      const entry: FakeSleep = {
+        ms,
+        ended: false,
+        signal,
+        end: () => {
+          entry.ended = true;
+          resolve();
+        },
+      };
+      sleeps.push(entry);
+      signal.addEventListener('abort', () => reject(new Error('sleep aborted')), { once: true });
+    });
+  const openSleeps = () => sleeps.filter((entry) => !entry.ended && !entry.signal.aborted);
+  const timers: Array<{ at: number; fn: () => void; cleared: boolean }> = [];
+  const openTimers = () => timers.filter((timer) => !timer.cleared);
+
+  const children = new Map<string, Child>();
+  const byRuntime = new Map<string, Child>();
+  /** A new child of `caller` with a running runtime and a fake connection. */
+  const child = (caller: string): Child => {
+    const id = w.chat(caller);
+    const runtimeId = w.launch(id);
+    w.db
+      .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
+      .run(runtimeId);
+    const entry: Child = {
+      id,
+      runtimeId,
+      requests: [],
+      writes: [],
+      ready: true,
+      connected: true,
+      loseNextSend: false,
+      binding: () => w.runtimes.get(runtimeId)!,
+      result: (turn, value) =>
+        observations.saveTurn(entry.binding(), {
+          turn,
+          expected_ref: null,
+          ...value,
+        } as never),
+    };
+    children.set(id, entry);
+    byRuntime.set(runtimeId, entry);
+    return entry;
+  };
+
+  const client = (entry: Child) => ({
+    get state() {
+      const binding = entry.binding();
+      return {
+        agent: { native_sync: 'full', control_ready: entry.ready, agent_session_ref: null },
+        binding: { session_id: binding.active_session_id, segment_id: binding.active_segment_id },
+      };
+    },
+    request: (message: { t: string; prompt?: string; turn?: number }) => {
+      entry.requests.push({
+        t: message.t,
+        ...(message.prompt !== undefined ? { prompt: message.prompt } : {}),
+        ...(message.turn !== undefined ? { turn: message.turn } : {}),
+      });
+      if (message.t === 'inspect')
+        return Promise.resolve({
+          t: 'state',
+          state: {
+            agent: { control_ready: entry.ready, agent_session_ref: null },
+            protocol: { major: 1, minor: 3 },
+            turn: null,
+          },
+        });
+      if (message.t === 'start-turn') {
+        entry.onSend?.(message.turn!);
+        entry.result(message.turn!, { status: 'running' });
+        if (entry.loseNextSend) {
+          entry.loseNextSend = false;
+          return Promise.reject(new RuntimeConnectionLost());
+        }
+      }
+      if (message.t === 'cancel-turn') {
+        entry.writes.push('\u001b');
+        entry.result(message.turn!, { status: 'cancelled', error: 'Automated turn cancelled' });
+      }
+      return Promise.resolve({ t: 'ok' });
+    },
+  });
+  const clients = new Map<string, ReturnType<typeof client>>();
+  const connections = {
+    get: (runtimeId: string) => {
+      const entry = byRuntime.get(runtimeId);
+      if (!entry || !entry.connected) return undefined;
+      let found = clients.get(runtimeId);
+      if (!found) clients.set(runtimeId, (found = client(entry)));
+      return found;
+    },
+  };
+  const turns = new RuntimeProgrammeTurns(
+    w.runtimes,
+    connections as never,
+    { pendingIds: () => [] } as never,
+    {} as never,
+    () => true,
+    // askFor's own fallback read never ends by itself: the settle event wakes it.
+    (_ms, signal) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+      ),
+  );
+  const adapter = { id: 'runtime-test', displayName: 'Runtime test', scriptedTurns: true };
+  const pending = new Set<string>();
+  const asks = new PeerAsks({
+    db: w.db,
+    sessions: w.sessions,
+    accounts: w.accounts,
+    profiles: w.profiles,
+    links: w.links,
+    runtimes: w.runtimes,
+    events: w.events,
+    adapters: { has: () => true, get: () => adapter },
+    turns,
+    pendingPrompt: (sessionId) => pending.has(sessionId),
+    ...(options.limits ? { limits: options.limits } : {}),
+    now,
+    sleep,
+    timers: {
+      set: (fn, ms) => {
+        const timer = { at: clock + ms, fn, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clear: (handle) => {
+        (handle as { cleared: boolean }).cleared = true;
+      },
+    },
+  });
+  // The off switch ends open asks, beside the grants it already rotates.
+  const grantsChanged = w.profiles.onPeerChanged;
+  w.profiles.onPeerChanged = (id) => {
+    grantsChanged?.(id);
+    asks.profileChanged(id);
+  };
+  const reads = {
+    sessions: w.sessions,
+    accounts: w.accounts,
+    profiles: w.profiles,
+    links: w.links,
+    adapters: { has: () => true, get: () => adapter as never },
+    asks,
+    now,
+  };
+  const app = new Hono();
+  app.route(
+    '/agent-peer',
+    agentPeerRoutes({ grants: w.grants, runtimes: w.runtimes }, [
+      ...agentPeerReadRoutes(reads),
+      ...agentPeerChatRoutes({
+        ...reads,
+        starts: { start: () => Promise.reject(new Error('no')) },
+      }),
+      ...agentPeerAskRoutes({ asks }),
+    ]),
+  );
+  const call = (method: 'GET' | 'POST', path: string, token: string, body?: unknown) =>
+    app.request(`/agent-peer${path}`, {
+      method,
+      headers: {
+        host: `127.0.0.1:${port}`,
+        authorization: `Bearer ${token}`,
+        'puddle-peer-helper': '1',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const tokenOf = async (sessionId: string) => (await w.attach(w.launch(sessionId)))!.token;
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await tick();
+  };
+  /** Ends open sleeps one at a time, moving the clock, until `until` or none is left. */
+  const drive = async (until: () => boolean, limit = 10_000) => {
+    for (let i = 0; i < limit && !until(); i++) {
+      await settle();
+      const [next] = openSleeps();
+      if (!next) break;
+      clock += next.ms;
+      next.end();
+    }
+    await settle();
+  };
+  /** Moves the clock and fires every timer that is due. */
+  const advance = async (ms: number) => {
+    clock += ms;
+    for (const timer of openTimers())
+      if (timer.at <= clock) {
+        timer.cleared = true;
+        timer.fn();
+      }
+    await settle();
+  };
+  const row = (askId: string) =>
+    w.db.prepare('SELECT * FROM peer_turns WHERE ask_id = ?').get(askId) as
+      Record<string, unknown> | undefined;
+  const count = (table: string) =>
+    (w.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const written = () => ({
+    events: count('events'),
+    sessions: count('sessions'),
+    links: count('peer_links'),
+    turns: count('runtime_turns'),
+    asks: count('peer_turns'),
+  });
+  return {
+    ...w,
+    observations,
+    turns,
+    asks,
+    app,
+    call,
+    tokenOf,
+    child,
+    children,
+    pending,
+    sleeps,
+    openSleeps,
+    timers,
+    openTimers,
+    now,
+    drive,
+    advance,
+    settle,
+    row,
+    written,
+    async close() {
+      await asks.close();
+      await w.dispose();
+    },
+  };
+}

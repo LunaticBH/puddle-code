@@ -22,6 +22,7 @@ import { AdapterRegistry } from './agents/registry.js';
 import { HistoryGrants } from './security/history-grants.js';
 import { PeerGrants } from './security/peer-grants.js';
 import { loginChangedListeners } from './peers/login-listeners.js';
+import { PeerAsks } from './peers/asks.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
@@ -545,6 +546,27 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       new ProgrammeTurnStore(db),
       (type) => adapters.has(type) && adapters.get(type).scriptedTurns === true,
     );
+    // Exact peer asks (X13): one send each through the same busy gate, held by
+    // maintenance admission. The off switch ends each open ask once, beside
+    // the grants it already revokes.
+    const peerAsks = new PeerAsks({
+      db,
+      sessions,
+      accounts,
+      profiles,
+      links: peerLinks,
+      runtimes,
+      events,
+      adapters,
+      turns: runtimeProgrammeTurns,
+      pendingPrompt: (id) => (runtimeReconciler.prompts.pending(id) ?? null) !== null,
+      admission,
+    });
+    failedStartup.push(() => void peerAsks.close());
+    profiles.onPeerChanged = (id) => {
+      void peerGrants.profileChanged(id);
+      peerAsks.profileChanged(id);
+    };
     // Automatic continue's claims and stored second decisions (K13), and the
     // owner's use that withdraws those: typing, prompt answers, his session events.
     const autoContinueStore = new AutoContinueStore(db);
@@ -1046,12 +1068,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         agentPeer: {
           grants: peerGrants,
           runtimes,
-          reads: { sessions, accounts, profiles, links: peerLinks, adapters },
+          reads: { sessions, accounts, profiles, links: peerLinks, adapters, asks: peerAsks },
           // Start and status (X12): managed creation through the session service.
           chats: {
             sessions,
             accounts,
             links: peerLinks,
+            asks: peerAsks,
             starts: new PeerStarts({
               sessions,
               accounts,
@@ -1063,6 +1086,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
               service,
             }),
           },
+          // Asks, waits and acknowledgement (X13).
+          asks: { asks: peerAsks },
         },
         historySkill,
         historyImports,
@@ -1550,6 +1575,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const grantsClosed = historyGrants.close().catch(() => undefined);
         // Every peer token dies with them; route files stay for the next daemon.
         const peersClosed = peerGrants.close().catch(() => undefined);
+        // Open asks stop being driven without a cancel: their rows stay (X26).
+        const asksClosed = peerAsks.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1603,6 +1630,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await runtimeReconciler.close();
           await grantsClosed;
           await peersClosed;
+          await asksClosed;
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.

@@ -88,6 +88,19 @@ export const PEER_ROUTE_ERROR_CODES = [
   'budget_exhausted',
   'start_rate_exceeded',
   'start_failed',
+  // Asks (28.99, X13).
+  'unknown_ask',
+  'unknown_request',
+  'peer_busy',
+  'asks_exceeded',
+  'peer_off',
+  'owner_took_over',
+  'prompt_too_large',
+  'prompt_control_bytes',
+  'deadline_too_long',
+  'results_full',
+  'waiting_owner',
+  'uncertain',
 ] as const;
 export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
 
@@ -169,6 +182,33 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
       'You reached a start rate the owner set. Wait the seconds given.',
     ),
     start_failed: entry(409, 'The peer did not start. Tell the owner.'),
+    unknown_ask: entry(404, 'No such ask.'),
+    unknown_request: entry(404, 'No such request.'),
+    peer_busy: entry(409, 'That chat already has an open ask. Wait for it first.'),
+    asks_exceeded: entry(409, 'You reached the open asks the owner set. Wait for one to end.'),
+    peer_off: entry(409, 'The owner turned peer control off for that chat. Do not retry.'),
+    owner_took_over: entry(409, 'The owner took that chat over. Do not ask it again.'),
+    prompt_too_large: entry(413, 'The prompt is over 60 KiB. Shorten it.'),
+    prompt_control_bytes: entry(
+      400,
+      'The prompt holds control characters. Send plain text with tabs and newlines only.',
+    ),
+    deadline_too_long: entry(
+      400,
+      'That deadline is longer than the owner allows. Use a shorter one.',
+    ),
+    results_full: entry(
+      409,
+      'The chat has too many unread replies. Read or acknowledge them, then ask again.',
+    ),
+    waiting_owner: entry(
+      409,
+      'The peer probably waits on its owner. Nothing was sent. Tell the owner and wait.',
+    ),
+    uncertain: entry(
+      409,
+      'Puddle does not know whether the cancel arrived. Run wait to see the ask.',
+    ),
   });
 
 export const peerRouteErrorSchema = z.strictObject({
@@ -217,7 +257,7 @@ export const peerWhoamiResponseSchema = z.strictObject({
   depth: z.number().int().nonnegative(),
   scope: peerScopeSchema,
   limits: z.strictObject(limitsShape),
-  /** Asks this chat has open. Asks arrive with X13, so 0 until then. */
+  /** Asks this chat has open (X13). */
   open_asks: z.number().int().nonnegative(),
 });
 export type PeerWhoamiResponse = z.infer<typeof peerWhoamiResponseSchema>;
@@ -302,7 +342,7 @@ export const peerChatSchema = z.strictObject({
   status: sessionStatusSchema,
   access: z.enum(['read', 'write']),
   lifetime: z.enum(['caller', 'independent', 'one_shot']),
-  /** The open ask on this chat. Asks arrive with X13, so null until then. */
+  /** The id of the open ask on this chat, else null (X13). */
   open_ask: z.string().nullable(),
   last_report_at: isoTimestamp.nullable(),
   owner_took_over: z.boolean(),

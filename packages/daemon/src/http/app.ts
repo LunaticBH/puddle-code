@@ -87,6 +87,7 @@ import { historySkillRoutes } from './routes/history/skill.js';
 import { agentHistoryRoutes } from './routes/agent-history.js';
 import { agentPeerRoutes, type PeerGuardDeps } from './routes/agent-peer/guard.js';
 import { agentPeerChatRoutes, type PeerChatDeps } from './routes/agent-peer/chats.js';
+import { agentPeerAskRoutes, type PeerAskRouteDeps } from './routes/agent-peer/asks.js';
 import { agentPeerReadRoutes, type PeerReadDeps } from './routes/agent-peer/read.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
@@ -150,6 +151,8 @@ export interface AppDeps {
       reads: PeerReadDeps;
       /** Start and status (peer agents X12). Absent: only the read verbs answer. */
       chats?: PeerChatDeps;
+      /** Asks, waits and acknowledgement (peer agents X13). */
+      asks?: PeerAskRouteDeps;
     };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
@@ -361,6 +364,7 @@ export function buildApp(deps: AppDeps): Hono {
           [
             ...agentPeerReadRoutes(peer.reads),
             ...(peer.chats ? agentPeerChatRoutes(peer.chats) : []),
+            ...(peer.asks ? agentPeerAskRoutes(peer.asks) : []),
           ],
         ),
       );

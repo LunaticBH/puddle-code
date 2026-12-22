@@ -1,0 +1,476 @@
+/**
+ * Exact peer asks (peer agents X13, roadmap 3.6, 3.11 and 3.12). An ask has
+ * its own `peer_turns` row, its turn is reserved before the one send, a lost
+ * send is never resent, and the reply waits in the bounded runtime results
+ * until the caller reads and acknowledges it. Every clock, sleep and timer is
+ * the test's own, so nothing here waits on the real clock.
+ *
+ * One case runs the real pinned helper (`windowsHide`) against the real
+ * routes on a loopback server this test starts and closes.
+ */
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { createAdaptorServer, type ServerType } from '@hono/node-server';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PEER_ROUTE_ERRORS, peerAskRecordSchema, puddlangStartSchema } from '@puddle/shared';
+import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../src/peers/helper/assets.js';
+import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
+import { PuddlangStore } from '../../src/puddlang/store.js';
+import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
+import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
+
+const PORT = 40_531;
+const HUMAN_INPUT = 'Human input interrupted the automated turn';
+let world: PeerAskWorld | null = null;
+let server: ServerType | null = null;
+afterEach(async () => {
+  if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  server = null;
+  await world?.close();
+  world = null;
+});
+
+function setup(options: Parameters<typeof peerAskWorld>[1] = {}) {
+  const x = peerAskWorld(PORT, options);
+  world = x;
+  const me = x.chat(x.root);
+  const kid = x.child(me);
+  return { x, me, kid };
+}
+
+async function json(response: Response) {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+function errorOf(body: Record<string, unknown>) {
+  return (body.error as { code: string }).code;
+}
+
+function post(x: PeerAskWorld, token: string, chat: string, body: Record<string, unknown>) {
+  return x.call('POST', `/chats/${chat}/asks`, token, {
+    request_id: randomUUID().replace(/-/g, '').slice(0, 24),
+    prompt: 'Review the plan.',
+    ...body,
+  });
+}
+
+const starts = (x: PeerAskWorld, chat: string) =>
+  x.children.get(chat)!.requests.filter((request) => request.t === 'start-turn');
+
+describe('sending an ask', () => {
+  it('reserves the turn before the one send and returns the reply', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    let atSend: Record<string, unknown> | undefined;
+    kid.onSend = () =>
+      (atSend = x.db.prepare('SELECT * FROM peer_turns WHERE target_session_id = ?').get(kid.id) as
+        Record<string, unknown> | undefined);
+    const accepted = await post(x, token, kid.id, {});
+    expect(accepted.status).toBe(202);
+    const record = peerAskRecordSchema.parse(await accepted.json());
+    const askId = record.ask_id;
+    expect(record).toMatchObject({ chat_id: kid.id, status: 'awaiting_ready' });
+    await x.settle();
+    const [sent] = starts(x, kid.id);
+    expect(sent).toBeDefined();
+    // The row named this runtime and turn before the owner saw the prompt.
+    expect(atSend).toMatchObject({ runtime_id: kid.runtimeId, turn: sent!.turn });
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+
+    kid.result(sent!.turn!, { status: 'completed', reply: 'Looks right.' });
+    await x.settle();
+    const read = await json(await x.call('GET', `/asks/${askId}`, token));
+    expect(read).toMatchObject({ status: 'completed', reply: 'Looks right.', reply_bytes: 12 });
+    // No prompt or reply is stored on the ask row or in its event.
+    expect(JSON.stringify(x.row(askId))).not.toContain('Review the plan.');
+    expect(JSON.stringify(x.row(askId))).not.toContain('Looks right.');
+    const events = x.db
+      .prepare("SELECT payload FROM events WHERE type = 'peer_ask_settled'")
+      .all() as Array<{ payload: string }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.payload).not.toContain('Looks right.');
+  });
+
+  it('never resends a send whose reply was lost', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.loseNextSend = true;
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    expect(starts(x, kid.id)).toHaveLength(1);
+    await x.drive(() => false, 50);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    // The owner had accepted it: its result still arrives, once.
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'Late.' });
+    await x.settle();
+    expect(x.row(record.ask_id as string)).toMatchObject({ status: 'completed' });
+    expect(starts(x, kid.id)).toHaveLength(1);
+  });
+
+  it('returns the first ask for a repeated request id and refuses another body', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const body = { request_id: 'same-id', prompt: 'One.' };
+    const first = await json(await post(x, token, kid.id, body));
+    await x.settle();
+    const again = await post(x, token, kid.id, body);
+    expect(again.status).toBe(202);
+    expect((await json(again)).ask_id).toBe(first.ask_id);
+    const other = await post(x, token, kid.id, { ...body, prompt: 'Two.' });
+    expect(other.status).toBe(409);
+    expect(errorOf(await json(other))).toBe('request_conflict');
+    expect(x.written().asks).toBe(1);
+    expect(starts(x, kid.id)).toHaveLength(1);
+  });
+
+  it('holds an ask to a child that is not ready and sends it once ready', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.ready = false;
+    kid.connected = false;
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.drive(() => x.sleeps.length >= 5);
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'awaiting_ready',
+      runtime_id: null,
+    });
+    kid.connected = true;
+    await x.drive(() => x.sleeps.length >= 8);
+    expect(starts(x, kid.id)).toHaveLength(0);
+    kid.ready = true;
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.row(record.ask_id as string)).toMatchObject({ status: 'running' });
+    // Every readiness step was at most 100 ms.
+    expect(Math.max(...x.sleeps.map((sleep) => sleep.ms))).toBeLessThanOrEqual(100);
+  });
+
+  it('settles child_not_ready after 3 minutes with nothing sent', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.ready = false;
+    const startedAt = x.now();
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.drive(() => x.row(record.ask_id as string)!.status !== 'awaiting_ready');
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'child_not_ready',
+      runtime_id: null,
+      turn: null,
+    });
+    expect(x.now() - startedAt).toBeGreaterThanOrEqual(180_000);
+    expect(x.now() - startedAt).toBeLessThan(181_000);
+    expect(starts(x, kid.id)).toHaveLength(0);
+    expect(x.openSleeps()).toEqual([]);
+  });
+
+  it('turns a CRLF and BOM prompt into LF text and refuses other control bytes', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, { prompt: '\ufeffFirst\r\nSecond\rThird\twith a tab' });
+    await x.settle();
+    // The child's first ask carries the child header, then the task as LF text.
+    expect(
+      starts(x, kid.id)[0]!.prompt!.endsWith('\n\nTask:\nFirst\nSecond\nThird\twith a tab'),
+    ).toBe(true);
+
+    const other = x.child(me);
+    const before = x.written();
+    for (const prompt of ['bell\u0007', 'esc\u001b[31m', 'c1\u0085', 'nul\u0000', 'del\u007f']) {
+      const refused = await post(x, token, other.id, { prompt });
+      expect(refused.status, JSON.stringify(prompt)).toBe(400);
+      expect(await json(refused)).toEqual({
+        error: {
+          code: 'prompt_control_bytes',
+          message: PEER_ROUTE_ERRORS.prompt_control_bytes.message,
+        },
+      });
+    }
+    const large = await post(x, token, other.id, { prompt: 'x'.repeat(61_441) });
+    expect(large.status).toBe(413);
+    expect(errorOf(await json(large))).toBe('prompt_too_large');
+    expect(x.written()).toEqual(before);
+  });
+
+  it('delivers a UTF-16 prompt file sent by the real helper as LF text', async () => {
+    // The server comes first: the grants and the guard take its port.
+    let app: { fetch(request: Request): Response | Promise<Response> } | null = null;
+    server = createAdaptorServer({ fetch: (request: Request) => app!.fetch(request) });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const x = peerAskWorld(port);
+    world = x;
+    app = x.app;
+    const me = x.chat(x.root);
+    const kid = x.child(me);
+    const runtimeId = x.launch(me);
+    expect(await x.attach(runtimeId)).not.toBeNull();
+    const helpers = join(runtimeDirectory(x.home, runtimeId), 'helpers');
+    mkdirSync(helpers, { recursive: true, mode: 0o700 });
+    const script = join(helpers, PEER_HELPER_ASSET);
+    writeFileSync(script, PEER_HELPER_TEXT);
+    const file = join(x.home, 'prompt.txt');
+    writeFileSync(
+      file,
+      Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('Caf\u00e9 plan\r\nTwo\r\n', 'utf16le'),
+      ]),
+    );
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env))
+      if (value !== undefined && !/^(CLAUDE|ANTHROPIC|PUDDLE_)/i.test(key)) env[key] = value;
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [script, 'ask', kid.id, '--prompt-file', file, '--no-wait'],
+        { cwd: x.home, env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] },
+      );
+      child.on('error', reject);
+      child.on('close', resolve);
+    });
+    expect(code).toBe(0);
+    await x.settle();
+    const sent = starts(x, kid.id).map((request) => request.prompt!);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.endsWith('\n\nTask:\nCaf\u00e9 plan\nTwo\n')).toBe(true);
+  });
+
+  it("sends the child header with a started child's first ask only", async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, { prompt: 'Read the plan.' });
+    await x.settle();
+    const [first] = starts(x, kid.id);
+    expect(first!.prompt!.startsWith('[Puddle peer chat]\n')).toBe(true);
+    expect(first!.prompt).toContain(`chat ${me}.`);
+    expect(first!.prompt).toContain('Access requested: You may change files in this folder.');
+    expect(first!.prompt!.endsWith('\n\nTask:\nRead the plan.')).toBe(true);
+    kid.result(first!.turn!, { status: 'completed', reply: 'Read.' });
+    await x.settle();
+    await post(x, token, kid.id, { prompt: 'Now the tests.' });
+    await x.settle();
+    expect(starts(x, kid.id)[1]!.prompt).toBe('Now the tests.');
+  });
+
+  it('settles owner_took_over when free human input ends the turn', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'interrupted', error: HUMAN_INPUT });
+    await x.settle();
+    expect(x.row(record.ask_id as string)).toMatchObject({ status: 'owner_took_over' });
+    expect(kid.writes).toEqual([]);
+  });
+
+  it('never gives a turn number that a puddlang or huddle turn holds', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const binding = kid.binding();
+    const placement = {
+      session_id: binding.active_session_id,
+      segment_id: binding.active_segment_id!,
+    };
+    // A huddle ask holds turn 1 on the child's runtime.
+    x.db
+      .prepare(
+        `INSERT INTO huddle_runtime_turns (owner_runtime_id, operation_id, execution_id,
+        invocation_id, intent, runtime_id, turn, session_id, segment_id, expected_ref)
+        VALUES (?, 'op', 'exec', 'inv', 'ask', ?, 1, ?, ?, NULL)`,
+      )
+      .run(kid.runtimeId, kid.runtimeId, kid.id, placement.segment_id);
+    // A puddlang programme reserves on the same runtime after the ask's
+    // reservation and before its send, while no result row exists yet.
+    const run = new PuddlangStore(x.db).create(
+      x.profile.id,
+      puddlangStartSchema.parse({ id: randomUUID(), source: 'export default null;' }),
+    ).run;
+    let programme = 0;
+    kid.onSend = () => {
+      programme = new ProgrammeTurnStore(x.db).reserve(
+        { runId: run.id, operationId: 1, profileId: x.profile.id },
+        kid.runtimeId,
+        placement,
+        null,
+        0,
+      );
+    };
+    await post(x, token, kid.id, {});
+    await x.settle();
+    const first = starts(x, kid.id)[0]!.turn!;
+    expect(first).toBe(2);
+    expect(programme).toBe(3);
+    kid.onSend = undefined;
+    kid.result(first, { status: 'completed', reply: 'one' });
+    await x.settle();
+    await post(x, token, kid.id, {});
+    await x.settle();
+    expect(starts(x, kid.id)[1]!.turn).toBe(4);
+  });
+});
+
+describe('waiting and ending', () => {
+  it('waits 45 s by default and refuses a wait over the cap with no timer left', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    const startedAt = x.now();
+    let done: Record<string, unknown> | undefined;
+    void x.asks
+      .wait(
+        { profileId: x.profile.id, sessionId: me },
+        record.ask_id as string,
+        undefined,
+        new AbortController().signal,
+      )
+      .then((view) => (done = view));
+    await x.drive(() => done !== undefined);
+    expect(done).toMatchObject({ status: 'running' });
+    expect(x.now() - startedAt).toBe(45_000);
+    expect(x.openSleeps()).toEqual([]);
+
+    const sleeps = x.sleeps.length;
+    const timers = x.openTimers().length;
+    const over = await x.call('GET', `/asks/${record.ask_id as string}?wait=51`, token);
+    expect(over.status).toBe(400);
+    expect(errorOf(await json(over))).toBe('invalid_request');
+    expect(x.sleeps.length).toBe(sleeps);
+    expect(x.openTimers().length).toBe(timers);
+    expect(x.openSleeps()).toEqual([]);
+  });
+
+  it('sends one cancel at the deadline', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const record = await json(await post(x, token, kid.id, { deadline_seconds: 60 }));
+    await x.settle();
+    await x.advance(60_000);
+    const cancels = () => kid.requests.filter((request) => request.t === 'cancel-turn');
+    expect(cancels()).toHaveLength(1);
+    expect(kid.writes).toHaveLength(1);
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'deadline',
+      cancellation_attempted: 1,
+    });
+    await x.advance(3_600_000);
+    expect(cancels()).toHaveLength(1);
+    // A later cancel by the caller sends nothing more.
+    const again = await x.call('POST', `/asks/${record.ask_id as string}/cancel`, token, {
+      request_id: 'late-cancel',
+    });
+    expect(await json(again)).toMatchObject({ outcome: 'already_settled' });
+    expect(cancels()).toHaveLength(1);
+  });
+
+  it('refuses a second ask on a busy child and a full result store', async () => {
+    const limits = { runtime: { turns: 2, bytes: 1 << 30 }, host: { turns: 8192, bytes: 1 << 30 } };
+    const { x, me, kid } = setup({ limits });
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, {});
+    await x.settle();
+    const busy = await post(x, token, kid.id, {});
+    expect(busy.status).toBe(409);
+    expect(errorOf(await json(busy))).toBe('peer_busy');
+
+    // Another child with two unread results: nothing can be reclaimed.
+    const full = x.child(me);
+    full.result(1, { status: 'running' });
+    full.result(1, { status: 'completed', reply: 'a' });
+    full.result(2, { status: 'running' });
+    full.result(2, { status: 'completed', reply: 'b' });
+    const before = x.written();
+    const refused = await post(x, token, full.id, {});
+    expect(refused.status).toBe(409);
+    expect(await json(refused)).toEqual({
+      error: { code: 'results_full', message: PEER_ROUTE_ERRORS.results_full.message },
+    });
+    expect(x.written()).toEqual(before);
+  });
+
+  it('refuses after the owner lowers the account or the chat, at admission and before the send', async () => {
+    const { x, me, kid } = setup();
+    const callerRuntime = x.launch(me);
+    let token = (await x.attach(callerRuntime))!.token;
+    // An account change rotates the grant of every chat on it, the caller's too.
+    const refresh = async () => {
+      await x.grants.settled();
+      token = x.route(callerRuntime)!.token;
+    };
+    kid.ready = false;
+    const held = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    // The caller may still call, but the child's account may no longer be started.
+    x.accounts.setPeerSettings(x.account!.id, { peer_access: 'call_only' });
+    await refresh();
+    kid.ready = true;
+    await x.drive(() => x.row(held.ask_id as string)!.status !== 'awaiting_ready');
+    expect(x.row(held.ask_id as string)).toMatchObject({
+      status: 'not_sent',
+      error_code: 'account_peer_off',
+    });
+    expect(starts(x, kid.id)).toHaveLength(0);
+    const refused = await post(x, token, kid.id, {});
+    expect(errorOf(await json(refused))).toBe('account_peer_off');
+
+    x.accounts.setPeerSettings(x.account!.id, { peer_access: 'full' });
+    await refresh();
+    kid.ready = false;
+    const second = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    x.sessions.setPeerControl(kid.id, false);
+    kid.ready = true;
+    await x.drive(() => x.row(second.ask_id as string)!.status !== 'awaiting_ready');
+    expect(x.row(second.ask_id as string)).toMatchObject({
+      status: 'not_sent',
+      error_code: 'peer_off',
+    });
+    expect(starts(x, kid.id)).toHaveLength(0);
+    const off = await post(x, token, kid.id, {});
+    expect(off.status).toBe(409);
+    expect(errorOf(await json(off))).toBe('peer_off');
+  });
+});
+
+describe('the ask limits the owner may set', () => {
+  it('takes any deadline while unset and caps it while set', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const day = await post(x, token, kid.id, { deadline_seconds: 86_400 });
+    expect(day.status).toBe(202);
+    expect((await json(day)).deadline_at).toBe(new Date(x.now() + 86_400_000).toISOString());
+
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxAskDeadline: 60 } });
+    const second = x.child(me);
+    const before = x.written();
+    const long = await post(x, token, second.id, { deadline_seconds: 7_200 });
+    expect(long.status).toBe(400);
+    expect(errorOf(await json(long))).toBe('deadline_too_long');
+    expect(x.written()).toEqual(before);
+    const plain = await json(await post(x, token, second.id, {}));
+    expect(plain.deadline_at).toBe(new Date(x.now() + 30 * 60_000).toISOString());
+
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxAskDeadline: 10 } });
+    const third = x.child(me);
+    const short = await json(await post(x, token, third.id, {}));
+    expect(short.deadline_at).toBe(new Date(x.now() + 10 * 60_000).toISOString());
+  });
+
+  it('refuses a fifth open ask with maxOpenAsks 4 and takes it while unset', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const kids = [kid, x.child(me), x.child(me), x.child(me), x.child(me)];
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxOpenAsks: 4 } });
+    for (const each of kids.slice(0, 4))
+      expect((await post(x, token, each.id, {})).status).toBe(202);
+    await x.settle();
+    const fifth = await post(x, token, kids[4]!.id, {});
+    expect(fifth.status).toBe(409);
+    expect(errorOf(await json(fifth))).toBe('asks_exceeded');
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxOpenAsks: null } });
+    expect((await post(x, token, kids[4]!.id, {})).status).toBe(202);
+  });
+});

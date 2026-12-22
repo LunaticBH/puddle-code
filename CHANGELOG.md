@@ -149,6 +149,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
+- Let a chat send exact asks to the chats it started (protocol 28.99): `POST /agent-peer/chats/:id/asks`, with waits, one cancel, acknowledgement, the asks list and request observation. Each ask is sent once after the child is ready, and nothing reaches a chat that probably waits on its owner.
 - Continue an archived chat into a new chat project (protocol 28.86): build its history files, record it in the archive and start a session on the chosen account, with its progress sent as the `history-continue` event and the chat project's source read back from `GET /api/projects/:id/continued`. Local and SSH only.
 - Refuse an import while a continue of the same profile runs, and a continue while an import runs.
 - Raise every Claude account's `cleanupPeriodDays` to the profile's `transcriptRetentionDays` floor (default 3650 days, protocol 28.37) at account creation, at startup and when the setting changes, so Claude's transcript cleanup in one account no longer deletes the conversation store all accounts share. A higher whole number is left alone, and a value Claude 2.1.303 would refuse is replaced, since one refused key disables the whole settings file.

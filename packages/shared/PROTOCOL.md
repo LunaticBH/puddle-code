@@ -83,6 +83,37 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.99** (peer agents X13) adds exact asks. Additive: six rows join the local
+agent peer route table, all caller scope. `POST /agent-peer/chats/:id/asks` takes the strict
+`peerAskRequestSchema` (`request_id`, `prompt`, optional `deadline_seconds` of 60 or more)
+and answers 202 `peerAskRecordSchema`. `GET /agent-peer/asks/:id` answers the record, with
+the reply only when completed, and `?wait=N` (whole seconds, at most the caller provider's
+cap) is a long poll. `GET /agent-peer/asks?open=1` answers `peerAsksResponseSchema`, at most 50. `POST /agent-peer/asks/:id/cancel` takes `{request_id}` and answers
+`peerCancelResponseSchema`. `POST /agent-peer/asks/:id/ack` takes `{}` and answers
+`peerAckResponseSchema`. `GET /agent-peer/requests/:id` answers
+`peerObserveResponseSchema`, a start, an ask or a cancel. `PEER_ASK_STATUSES` names every
+ask status, `not_sent` and `unknown` included. `PEER_ROUTE_ERROR_CODES` gains the codes
+below, with the error body unchanged. `whoami.open_asks` and `chats[].open_ask` now carry
+counts and ids, and `whoami` sends `left` for a set `maxOpenAsks` and `maxAsksPerDay`, with
+no shape change. A wait over the cap is the existing 400 `invalid_request`. Feature constant
+`PEER_ASKS_FEATURE` (28.99) is in `api/peers/asks.ts`. Migration 064 adds `peer_turns`. No
+runtime protocol changes.
+
+| Status | Code                   | When                                                                     |
+| ------ | ---------------------- | ------------------------------------------------------------------------ |
+| 404    | `unknown_ask`          | not one of the caller's own asks                                         |
+| 404    | `unknown_request`      | not one of the caller's own request ids                                  |
+| 409    | `peer_busy`            | the chat already has an open ask                                         |
+| 409    | `asks_exceeded`        | the owner set `maxOpenAsks` and the caller has that many open            |
+| 409    | `peer_off`             | the chat's `peer_control` is off                                         |
+| 409    | `owner_took_over`      | the owner took the chat over                                             |
+| 413    | `prompt_too_large`     | the prompt is over 60 KiB of UTF-8 after normalising                     |
+| 400    | `prompt_control_bytes` | the prompt holds a control character other than tab and newline          |
+| 400    | `deadline_too_long`    | the deadline is longer than the owner's `maxAskDeadline`                 |
+| 409    | `results_full`         | the chat's result store holds only unread replies                        |
+| 409    | `waiting_owner`        | a cancel while the chat probably waits on its owner: nothing was written |
+| 409    | `uncertain`            | a cancel was claimed but its reply was lost: it is never sent again      |
+
 Application **28.98** (peer agents X12) adds start. Additive: two rows join the local
 agent peer route table, `POST /agent-peer/chats` (a strict `peerStartRequestSchema` with
 no permission field, answering 201 `peerStartResponseSchema`) and `GET

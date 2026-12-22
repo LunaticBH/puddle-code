@@ -321,6 +321,7 @@ packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
 packages/daemon/test/peers/addressing.test.ts
+packages/daemon/test/peers/asks.test.ts
 packages/daemon/test/peers/first-message.test.ts
 packages/daemon/test/peers/guide.test.ts
 packages/daemon/test/peers/helper-assets.test.ts
@@ -330,6 +331,7 @@ packages/daemon/test/peers/listing.test.ts
 packages/daemon/test/peers/no-secrets-logged.test.ts
 packages/daemon/test/peers/peer-links.test.ts
 packages/daemon/test/peers/start.test.ts
+packages/daemon/test/peers/waiting-owner.test.ts
 packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts

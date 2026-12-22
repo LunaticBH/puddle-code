@@ -1615,6 +1615,8 @@ CREATE TABLE runtime_launch_origins (    -- a launch or resume asked through a r
 
 `peer_links` holds the provenance of chats another chat started (peer agents, X8). A chat with no row is its own root at depth 0. A child takes its caller's depth plus one and its caller's root. A continuation (`move`) takes its source's caller, depth and root, so a move never makes a new root. A move row keeps no request id, because its inherited caller did not send the move: the requester and request id of a move live in `peer_moves` (X16), so a move's id never meets a start of that caller or a sibling's move. Child and move rows are written only through the peer session creation caller (`peers/creation-caller.ts`), inside the session insert transaction, so a child never exists without it and a refused row leaves no session. Adopted rows (X31) are written by the adopt route for a chat that already exists. A trigger refuses any update of a row's session, profile, root, depth, kind or time. Its one foreign key is its own session, so it goes only with that session row (account or profile removal of archived chats). No run, spawn or runtime table refers to it, so nothing a run does removes it. The daily start and move counts of a tree are `COUNT(*)` reads on `(root_session_id, created_at)` over the 24 hours before the request, so they survive a restart. Indexes: `caller_session_id`, `(root_session_id, created_at)` and `profile_id`. Start (`POST /agent-peer/chats`, peer agents X12, §6) writes child rows. The move route that writes move rows is a later package. A session carries its row as the optional `peer` object (28.98): `caller_session_id` (null for the owner's own chat handed over), `root_session_id`, `depth`, `pattern`, `access` (a request, not enforced), `lifetime` and `owner_took_over`, absent for a chat with no row.
 
+`peer_turns` (migration 064, peer agents X13) holds one row per exact peer ask: the ask id, profile, caller placement, the caller's root, request id and body digest, the target chat, the runtime, turn, segment and expected ref (null until the turn is reserved, written inside the runtime turn admission transaction before the one send), created and deadline times, the status, whether the child was seen working (`child_busy`) and probably waited on its owner (`owner_waited`), `cancellation_attempted` (consumed before the one cancel, never cleared), the caller's cancel request id and outcome, an error code, the reply size and the settled time. Ids and codes only: no prompt or reply. Unique `(caller_session_id, request_id)`, `(runtime_id, turn)` and the caller's cancel request id. The table joins the turn union of `runtime-results/admission.ts`, so a peer turn never shares a number with a puddlang or huddle turn. Session and runtime ids are plain ids with no foreign key, so an ask outlives the chats it names. The daily ask count of a tree is a `COUNT(*)` read on `(root_session_id, created_at)`. A settled row never changes status again.
+
 SQLite is the source of truth; a live PTY is an ephemeral attachment to an internal stable runtime, and a session row is an immutable Puddle placement. Native identity, parentage, cwd, title, timestamps, and existence come from `agent_conversations`; the public `Session.agent_session_ref`, `agent_title`, parent id, and missing flag are produced by joining its placement to that row. The same conversation may have placements in several projects, but only once per project and canonical worktree. Catalogue-created duplicates never acquire branch ownership; an exact live switch transfers it. Migration 021 deduplicates native refs within the owning profile while preserving every Puddle UUID, placement title/status/environment, log/event reference, and saved-layout reference; exact legacy placement duplicates remain aliases of the canonical row.
 
 All timestamps are ISO 8601 UTC. Git operations against a given repository (worktree add/remove, fetch, branch creation, source-control mutations) are **serialised through a mutex keyed by its canonical Git common directory** in the daemon — linked worktrees share the same ref/index lock domain, and concurrent Git writes otherwise race on Git's own lock files and fail spuriously.
@@ -3469,6 +3471,12 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            POST /agent-peer/chats {request_id, account, model?, effort?, effort_optional?, mode?, title?,
                 access?, lifetime?, pattern?}                # 28.98 (X12): start a child → 201 the chat
            GET  /agent-peer/chats/:id                       # 28.98 (X12): one of the caller's children, as chats lists it
+           POST /agent-peer/chats/:id/asks {request_id, prompt, deadline_seconds?}  # 28.99 (X13): one exact ask → 202 the ask
+           GET  /agent-peer/asks?open=1                     # 28.99 (X13): the caller's asks, newest first, at most 50
+           GET  /agent-peer/asks/:id?wait=N                 # 28.99 (X13): one ask, with the reply when completed; wait is a long poll
+           POST /agent-peer/asks/:id/cancel {request_id}    # 28.99 (X13): at most one cancel → {ask_id, outcome}
+           POST /agent-peer/asks/:id/ack {}                 # 28.99 (X13): a printed reply is consumed → {ask_id, acknowledged}
+           GET  /agent-peer/requests/:id                    # 28.99 (X13): what a request id did: a start, an ask or a cancel
                 # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
                 # One guard runs a route table (`http/routes/agent-peer/guard.ts`), in order: 1. Host is
                 # loopback with the daemon's port, else 403 forbidden_host. 2. No Origin header at all,
@@ -3497,8 +3505,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # depth), `maxChildren` and `maxLive` (live peer chats, starting, running or waiting for
                 # input, of this caller and of the profile), `maxStartsPerDay` and `maxMovesPerDay`
                 # (the root's last 24 hours) and `maxStartsPer10Min` (the chat's own starts in the last ten
-                # minutes, from the stored rows, as a start counts them, 28.98). It never sends
-                # `left: null`, which the helper would print as "none". It reports `open_asks` 0 until asks exist (X13). `peers` lists the
+                # minutes, from the stored rows, as a start counts them, 28.98), `maxOpenAsks` (the caller's open
+                # asks) and `maxAsksPerDay` (the root's asks in 24 h, 28.99). It never sends
+                # `left: null`, which the helper would print as "none". `open_asks` counts the caller's open asks (X13). `peers` lists the
                 # profile's accounts with `logged_in`, `startable` and its reason, `askable`, modes, the
                 # adapter's models (or `any` when it lists none) and efforts, the limit state (a live chat's limit mark, else the fullest
                 # cached usage window, 95 per cent or more limited, read without starting a probe), the
@@ -3558,6 +3567,38 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # `peers/first-message.ts`, and sent with the first ask (X13). A chat's status answers only
                 # the caller's own children. Any other chat, a sibling's child, a grandchild, the owner's
                 # own, another project's or profile's, or an unknown id, gets the same 404 unknown_chat
+                # Asks (28.99, peer agents X13, `peers/asks.ts`, `peers/turn-caller.ts`, shapes in `api/peers/asks.ts`),
+                # a caller grant only. An ask checks, before any write: the profile switch (409 peer_control_off), the
+                # prompt (a leading BOM dropped, CRLF and CR made LF, any other control character but tab 400
+                # prompt_control_bytes, over 60 KiB of UTF-8 413 prompt_too_large), a repeated request id (the first ask
+                # when its digest of chat, prompt and deadline matches, else 409 request_conflict, also when the id names
+                # a start or a cancel), the chat (only the caller's own child, else the same 404 unknown_chat), 409
+                # owner_took_over, 409 account_peer_off unless the chat's account is full or start_only, 409 peer_off when
+                # the chat's peer_control is off, 409 peer_not_askable without exact turns, the deadline (default 30 min,
+                # or maxAskDeadline when that is set and shorter, a longer one 400 deadline_too_long), maxOpenAsks (409
+                # asks_exceeded), maxAsksPerDay (the root's asks in 24 h, 429 budget_exhausted with Retry-After), an open
+                # ask on the chat (409 peer_busy) and a full result store (409 results_full, tried in a rolled-back
+                # admission). Then one `peer_turns` row and 202. In the background the child is waited for in steps of at
+                # most 100 ms, only while the ask is awaiting_ready, for at most 3 minutes, else child_not_ready with
+                # nothing sent. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
+                # takeover, account and chat checks and whose reserve writes the turn on the row inside the turn admission
+                # transaction before the one send. A lost send is observed, never resent. The settle event wakes the
+                # read (X30). The status: completed (with reply_bytes), failed or limited, cancelled, interrupted, or after
+                # human input owner_answered when the child probably waited on its owner during the ask, else
+                # owner_took_over. `waiting_owner` (probable) is reported while the child has an open prompt its adapter
+                # reports, or reads waiting_input after it was seen running. The deadline is one timer per open ask: it
+                # sends one cancel, or settles in Puddle only while the child waits on its owner, writing nothing. The
+                # profile switch turned off ends each open ask of the profile the same way (cancelled, peer_control_off).
+                # A cancel by the caller: already settled, an unsent ask cancelled in Puddle (cancelled_unsent), 409
+                # waiting_owner while the child waits on its owner (nothing written), else one claimed cancel, 409
+                # uncertain when its reply is lost. The cancellation is consumed on the row before the send and never
+                # sent again. A wait defaults to 45 s, refuses one over the caller provider's cap with 400
+                # invalid_request before any timer, and wakes on the row's change, the settle event or a fallback read
+                # from 100 ms doubling to 2 s. Ack marks the retained result consumed. The result is never consumed by a
+                # read. Another caller's ask id gets the same 404 unknown_ask and another caller's request id the same 404
+                # unknown_request. Event `peer_ask_settled` on the caller ({ask_id, chat_id, status, reply_bytes?}), ids
+                # only, not a transcript marker. No prompt or reply is stored on the row, in an event or a log. A daemon
+                # restart leaves open rows for X26.
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir

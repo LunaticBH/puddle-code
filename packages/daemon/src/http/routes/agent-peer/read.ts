@@ -41,6 +41,12 @@ export interface PeerReadDeps {
     | 'children'
   >;
   adapters: PeerListingDeps['adapters'];
+  /** The caller's asks (X13). Absent: no ask is counted or shown. */
+  asks?: {
+    openCount(callerSessionId: string): number;
+    openOn(chatId: string): string | null;
+    asksToday(rootSessionId: string, at: Date): number;
+  };
   /** The host's platform, for the guide's command form. Default `process.platform`. */
   platform?: NodeJS.Platform;
   now?: () => number;
@@ -83,8 +89,8 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
           root_session_id: session.id,
           depth: 0,
         };
-        // A limit with no count here (the ask limits before X13, and the
-        // deadline maximum, which is not a count) sends no `left` at all.
+        // A limit with no count here (the deadline maximum, which is not a
+        // count) sends no `left` at all.
         const limits = peerLimitStates(deps, {
           profileId: caller.profileId,
           sessionId: session.id,
@@ -102,7 +108,7 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
           depth: position.depth,
           scope: caller.scope,
           limits,
-          open_asks: 0,
+          open_asks: deps.asks?.openCount(session.id) ?? 0,
         };
         return { body };
       },

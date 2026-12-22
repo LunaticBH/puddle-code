@@ -2,8 +2,9 @@
  * Each limit the owner may set (roadmap 3.6), as `whoami` sends it and the
  * live guide prints it: `{limit}` with null when unset, plus `left` only for a
  * set limit that is counted here. The ten-minute start window counts the
- * caller's own starts from the stored rows, as a start does (X12). The ask
- * limits and the deadline maximum have no count yet, so they never send `left`.
+ * caller's own starts from the stored rows, as a start does (X12). The open
+ * and daily asks are counted from `peer_turns` (X13). The deadline maximum is
+ * not a count, so it never sends `left`.
  */
 import { PEER_LIMIT_KEYS, type PeerLimitState, type PeerWhoamiResponse } from '@puddle/shared';
 import type { PeerLinkStore } from '../db/stores/peer-links.js';
@@ -17,6 +18,11 @@ export interface PeerLimitDeps {
     PeerLinkStore,
     'startsInLastDay' | 'movesInLastDay' | 'liveChildren' | 'liveInProfile' | 'startsByCallerSince'
   >;
+  /** The ask counts (X13). Absent: the ask limits send no `left`. */
+  asks?: {
+    openCount(callerSessionId: string): number;
+    asksToday(rootSessionId: string, at: Date): number;
+  };
 }
 
 export interface PeerPosition {
@@ -39,6 +45,12 @@ export function peerLimitStates(
       deps.links.startsByCallerSince(input.sessionId, new Date(at.getTime() - TEN_MINUTES_MS))
         .count,
     maxMovesPerDay: () => deps.links.movesInLastDay(position.root_session_id, at),
+    ...(deps.asks
+      ? {
+          maxOpenAsks: () => deps.asks!.openCount(input.sessionId),
+          maxAsksPerDay: () => deps.asks!.asksToday(position.root_session_id, at),
+        }
+      : {}),
   };
   return Object.fromEntries(
     PEER_LIMIT_KEYS.map((key): [string, PeerLimitState] => {

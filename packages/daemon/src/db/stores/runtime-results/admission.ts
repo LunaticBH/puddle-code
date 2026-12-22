@@ -26,9 +26,10 @@ export function reserveRuntimeTurn(
       `SELECT MAX(turn) AS turn FROM (
     SELECT turn FROM runtime_turn_watermarks WHERE runtime_id = ? UNION ALL
     SELECT turn FROM puddlang_runtime_turns WHERE runtime_id = ? UNION ALL
-    SELECT turn FROM huddle_runtime_turns WHERE runtime_id = ?)`,
+    SELECT turn FROM huddle_runtime_turns WHERE runtime_id = ? UNION ALL
+    SELECT turn FROM peer_turns WHERE runtime_id = ?)`,
     )
-    .get(runtimeId, runtimeId, runtimeId) as { turn: number | null };
+    .get(runtimeId, runtimeId, runtimeId, runtimeId) as { turn: number | null };
   const turn = Math.max(latest.turn ?? 0, observedTurn) + 1;
   if (!Number.isSafeInteger(turn)) throw new Error('Runtime turn identities exhausted');
   new RuntimeObservationStore(db, limits).reserveTurnCapacity(runtimeId, turn);

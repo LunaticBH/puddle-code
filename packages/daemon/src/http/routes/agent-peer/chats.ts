@@ -23,6 +23,8 @@ export interface PeerChatDeps {
   accounts: Pick<AccountStore, 'get'>;
   links: Pick<PeerLinkStore, 'get'>;
   starts: Pick<PeerStarts, 'start'>;
+  /** The open ask on each chat (X13). */
+  asks?: { openOn(chatId: string): string | null };
 }
 
 export function agentPeerChatRoutes(deps: PeerChatDeps): PeerRouteSpec[] {

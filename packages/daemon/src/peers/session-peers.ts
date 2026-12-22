@@ -20,6 +20,8 @@ export interface SessionPeersDeps {
   sessions: Pick<SessionStore, 'get'>;
   accounts: Pick<AccountStore, 'get'>;
   links: Pick<PeerLinkStore, 'children'>;
+  /** The open ask on each chat (X13). Absent: none is shown. */
+  asks?: { openOn(chatId: string): string | null };
 }
 
 /** An account of `profileId` by id, or null when it is gone or in another profile. */
@@ -39,7 +41,7 @@ export function accountIn(
 
 /** One child as `chats` shows it. */
 export function peerChatEntry(
-  deps: Pick<SessionPeersDeps, 'accounts'>,
+  deps: Pick<SessionPeersDeps, 'accounts' | 'asks'>,
   session: Session,
   link: PeerLink,
   profileId: string,
@@ -56,7 +58,7 @@ export function peerChatEntry(
     status: session.status,
     access: link.access,
     lifetime: link.lifetime,
-    open_ask: null,
+    open_ask: deps.asks?.openOn(session.id) ?? null,
     last_report_at: link.report_at,
     owner_took_over: link.owner_took_over_at !== null,
   };

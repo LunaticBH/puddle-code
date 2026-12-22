@@ -11,6 +11,18 @@ interface Usage {
 }
 const eligible =
   "consumed = 1 AND json_extract(result, '$.status') IN ('completed', 'failed', 'cancelled', 'interrupted')";
+/**
+ * The result store is full and nothing consumed can be reclaimed. A typed
+ * error, so the peer ask routes answer 409 `results_full` (X13). The message
+ * is the one every caller has always matched.
+ */
+export class ResultRetentionFull extends Error {
+  constructor() {
+    super('Private runtime result retention is full');
+    this.name = 'ResultRetentionFull';
+  }
+}
+
 /** Each admission touches at most one owner window and one host window. */
 export const RESULT_RECLAIM_CANDIDATES = 256;
 
@@ -73,7 +85,7 @@ export class RuntimeResultCapacity {
         if (fits(scope)) break;
         remove.run(row.runtime_id, row.turn);
       }
-      if (!fits(scope)) throw new Error('Private runtime result retention is full');
+      if (!fits(scope)) throw new ResultRetentionFull();
     }
   }
 

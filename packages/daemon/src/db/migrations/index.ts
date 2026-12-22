@@ -10,6 +10,7 @@ import { migration060 } from './060-huddle-completed-stop.js';
 import { migration061 } from './061-peer-links.js';
 import { migration062 } from './062-peer-settings.js';
 import { migration063 } from './063-runtime-launch-origins.js';
+import { migration064 } from './064-peer-turns.js';
 import { migration051 } from './051-huddle-recoveries.js';
 import { migration050 } from './050-huddle-session-operations.js';
 import { migration001 } from './001-initial.js';
@@ -133,6 +134,7 @@ export const MIGRATIONS: Migration[] = [
   migration061,
   migration062,
   migration063,
+  migration064,
 ];
 
 /** Highest application database migration understood by this daemon build. */

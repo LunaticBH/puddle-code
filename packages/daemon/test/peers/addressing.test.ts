@@ -16,6 +16,7 @@ import { agentPeerChatRoutes } from '../../src/http/routes/agent-peer/chats.js';
 import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
 import { PeerStarts } from '../../src/peers/start.js';
+import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
 import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world.js';
 
 /**
@@ -24,13 +25,18 @@ import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world
  * chat, a chat in another project or profile and an unknown id all get the
  * same 404 `unknown_chat`, byte for byte, so nothing tells a model that the
  * chat exists. Start answers another profile's account as a missing one. No
- * refusal writes a session event, a session row or a turn row.
+ * refusal writes a session event, a session row or a turn row. Asks (X13)
+ * answer the same way: another caller's ask id or request id is a missing one.
  */
 const PORT = 40_517;
+const ASK_PORT = 40_519;
 let world: PeerGrantWorld | null = null;
+let askWorld: PeerAskWorld | null = null;
 afterEach(async () => {
   await world?.dispose();
   world = null;
+  await askWorld?.close();
+  askWorld = null;
 });
 
 interface RigOptions {
@@ -305,5 +311,91 @@ describe('the start windows through the guard', () => {
     });
     expect(r.create).not.toHaveBeenCalled();
     expect(r.written()).toEqual(before);
+  });
+});
+
+describe('addressing asks (X13)', () => {
+  it('answers ask, wait, reply, ack and interrupt outside the caller’s own asks with the same 404', async () => {
+    const x = peerAskWorld(ASK_PORT);
+    askWorld = x;
+    // root -> me -> mine -> grandchild, root -> sibling -> nephew, as above.
+    const me = x.chat(x.root);
+    const mine = x.child(me);
+    const grandchild = x.chat(mine.id);
+    const sibling = x.chat(x.root);
+    const nephew = x.child(sibling);
+    const ownersOwn = x.chat();
+    const token = await x.tokenOf(me);
+    const siblingToken = await x.tokenOf(sibling);
+
+    // The sibling's own ask on its child, with a request id the caller reuses.
+    const theirs = await x.call('POST', `/chats/${nephew.id}/asks`, siblingToken, {
+      request_id: 'shared-id',
+      prompt: 'Theirs.',
+    });
+    expect(theirs.status).toBe(202);
+    const theirAsk = ((await theirs.json()) as { ask_id: string }).ask_id;
+    await x.settle();
+    const ownAsk = await x.call('POST', `/chats/${mine.id}/asks`, token, {
+      request_id: 'mine-id',
+      prompt: 'Mine.',
+    });
+    expect(ownAsk.status).toBe(202);
+    await x.settle();
+
+    const before = x.written();
+    const read = async (response: Response) => ({
+      status: response.status,
+      text: await response.text(),
+      reply: response.headers.get(PEER_REPLY_HEADER),
+    });
+    const chats: Array<Awaited<ReturnType<typeof read>>> = [];
+    for (const id of [nephew.id, grandchild, ownersOwn, x.root, sibling, randomUUID()])
+      chats.push(
+        await read(
+          await x.call('POST', `/chats/${id}/asks`, token, {
+            request_id: 'shared-id',
+            prompt: 'Hi.',
+          }),
+        ),
+      );
+    expect(chats[0]!.status).toBe(404);
+    expect(JSON.parse(chats[0]!.text)).toEqual({
+      error: { code: 'unknown_chat', message: PEER_ROUTE_ERRORS.unknown_chat.message },
+    });
+    for (const answer of chats) expect(answer).toEqual(chats[0]);
+
+    const asks: Array<Awaited<ReturnType<typeof read>>> = [];
+    for (const id of [theirAsk, randomUUID(), 'not-a-uuid']) {
+      asks.push(await read(await x.call('GET', `/asks/${id}`, token)));
+      asks.push(await read(await x.call('GET', `/asks/${id}?wait=5`, token)));
+      asks.push(await read(await x.call('POST', `/asks/${id}/ack`, token, {})));
+      asks.push(
+        await read(await x.call('POST', `/asks/${id}/cancel`, token, { request_id: 'stop-it' })),
+      );
+    }
+    expect(asks[0]!.status).toBe(404);
+    expect(JSON.parse(asks[0]!.text)).toEqual({
+      error: { code: 'unknown_ask', message: PEER_ROUTE_ERRORS.unknown_ask.message },
+    });
+    for (const answer of asks) expect(answer).toEqual(asks[0]);
+
+    // Another caller's request id observes as a missing one.
+    const observed = [
+      await read(await x.call('GET', '/requests/shared-id', token)),
+      await read(await x.call('GET', '/requests/nobody-sent-this', token)),
+    ];
+    expect(observed[0]!.status).toBe(404);
+    expect(JSON.parse(observed[0]!.text)).toEqual({
+      error: { code: 'unknown_request', message: PEER_ROUTE_ERRORS.unknown_request.message },
+    });
+    expect(observed[1]).toEqual(observed[0]);
+    // The listing holds only the caller's own ask.
+    const listed = (await (await x.call('GET', '/asks', token)).json()) as {
+      asks: Array<{ chat_id: string }>;
+    };
+    expect(listed.asks.map((entry) => entry.chat_id)).toEqual([mine.id]);
+    expect(x.written()).toEqual(before);
+    expect(nephew.requests.filter((request) => request.t === 'cancel-turn')).toEqual([]);
   });
 });

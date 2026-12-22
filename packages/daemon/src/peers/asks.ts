@@ -1,0 +1,807 @@
+/**
+ * `PeerAsks` (peer agents X13, roadmap 3.6, 3.11 and 3.12): exact asks from a
+ * caller to a chat it started, on their own `peer_turns` rows.
+ *
+ * Admission runs every check that needs no write first, in this order, and a
+ * refusal writes nothing: peer control, the prompt, a repeated request id
+ * (the first ask, or `request_conflict`), the chat, its owner, account and
+ * switch, whether it can take asks, the deadline, the owner's open and daily
+ * ask limits, an open ask on the chat (`peer_busy`) and a full result store
+ * (`results_full`). Then the row is written and the route answers 202.
+ *
+ * The send runs in the background, only while the ask is open:
+ *
+ * 1. Readiness: at most 100 ms steps while the child is not reconciled or not
+ *    ready, up to 3 minutes, then `child_not_ready` with nothing sent.
+ * 2. One send through `RuntimeProgrammeTurns.askFor` with the peer turn
+ *    caller, which reserves the turn before the send and never resends. The
+ *    read wakes on the result's settle event (X30).
+ * 3. Settle: the retained result decides the status. Only `ack` consumes it.
+ *
+ * The deadline is one timer per open ask, cleared when it settles. It sends
+ * one exact cancel, or settles the ask in Puddle only while the child probably
+ * waits on its owner, and so does the off switch. No timer, loop or watcher
+ * runs while no ask is open. Events carry ids, codes and counts, never a
+ * prompt or a reply.
+ *
+ * A daemon restart is X26: rows survive, but this service starts nothing for
+ * them yet.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  PEER_ASK_LIMITS,
+  RUNTIME_LIMITS,
+  type PeerAckResponse,
+  type PeerAskRecord,
+  type PeerAskRequest,
+  type PeerAskStatus,
+  type PeerAsksResponse,
+  type PeerCancelResponse,
+  type PeerObserveResponse,
+  type RuntimeTurnResult,
+  type Session,
+} from '@puddle/shared';
+import type { AgentAdapter } from '../agents/adapter.js';
+import type { Db } from '../db/db.js';
+import type { AccountStore } from '../db/stores/accounts.js';
+import type { EventStore } from '../db/stores/events.js';
+import type { PeerLinkStore } from '../db/stores/peer-links.js';
+import { isOpenAsk, PeerTurnStore, type PeerTurn } from '../db/stores/peer-turns.js';
+import type { ProfileStore } from '../db/stores/profiles.js';
+import { RuntimeObservationStore } from '../db/stores/runtime-observations.js';
+import { reserveRuntimeTurn } from '../db/stores/runtime-results/admission.js';
+import { ResultRetentionFull } from '../db/stores/runtime-results/capacity.js';
+import type { ResultCapacityLimits } from '../db/stores/runtime-results/limits.js';
+import { resultSettles, type RuntimeResultSettles } from '../db/stores/runtime-results/settle.js';
+import type { RuntimeStore } from '../db/stores/runtimes.js';
+import type { SessionStore } from '../db/stores/sessions.js';
+import type { HostAdmission } from '../host/lifecycle/admission.js';
+import { ApiError } from '../http/errors.js';
+import { PeerRouteError } from '../http/routes/agent-peer/guard.js';
+import type { RuntimeProgrammeTurns } from '../runtime/controller/programme-turns.js';
+import { ASK_FALLBACK_MAX_MS, ASK_READ_MS } from '../runtime/controller/turns/wake.js';
+import { accountIn } from './session-peers.js';
+import { peerFirstMessage } from './first-message.js';
+import { normalisePeerPrompt } from './prompt-text.js';
+import { childState, PeerAskEnded, PeerTurnCaller, peerTargetAllowed } from './turn-caller.js';
+import { peerWaitCap } from './wait-cap.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HUMAN_INPUT = 'Human input interrupted the automated turn';
+/** `askFor`'s refusal when the runtime changed between its inspection and the send. */
+const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
+
+export interface PeerAskCaller {
+  readonly profileId: string;
+  readonly sessionId: string;
+}
+
+export interface PeerAskTimers {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+export interface PeerAskDeps {
+  db: Db;
+  sessions: Pick<SessionStore, 'get' | 'listByStatus'>;
+  accounts: Pick<AccountStore, 'get'>;
+  profiles: Pick<ProfileStore, 'getSettings'>;
+  links: Pick<PeerLinkStore, 'get' | 'position' | 'byRequest'>;
+  runtimes: Pick<RuntimeStore, 'get' | 'ownerOf'>;
+  events: Pick<EventStore, 'record'>;
+  adapters: {
+    has(id: string): boolean;
+    get(id: string): Pick<AgentAdapter, 'scriptedTurns' | 'peerWaitCapSeconds'>;
+  };
+  turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'askFor' | 'cancelFor'>;
+  /** Whether a chat has an open prompt its adapter reports (3.12). */
+  pendingPrompt?: (sessionId: string) => boolean;
+  limits?: ResultCapacityLimits;
+  /** Held around each send, so maintenance drains it. */
+  admission?: Pick<HostAdmission, 'enter'>;
+  /** Injected by tests, which never wait on the real clock. */
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
+  timers?: PeerAskTimers;
+}
+
+/** One ask with work in this process: its send, its deadline and its waiters. */
+interface Active {
+  controller: AbortController;
+  /** True: an abort must not send a cancel (settled in Puddle only). */
+  preserve: boolean;
+  deadline: unknown;
+  work: Promise<void>;
+}
+
+/** The digest of an ask body without its request id, in a fixed order. */
+export function peerAskDigest(chatId: string, prompt: string, deadline: number | null): string {
+  return createHash('sha256')
+    .update(JSON.stringify([chatId, prompt, deadline]))
+    .digest('hex');
+}
+
+function secondsUntil(oldest: string | null, windowMs: number, at: number): number | undefined {
+  if (oldest === null) return undefined;
+  const opens = Date.parse(oldest) + windowMs;
+  if (!Number.isFinite(opens)) return undefined;
+  return Math.max(1, Math.ceil((opens - at) / 1000));
+}
+
+export class PeerAsks {
+  readonly store: PeerTurnStore;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown>;
+  private readonly timers: PeerAskTimers;
+  private readonly settles: RuntimeResultSettles;
+  private readonly active = new Map<string, Active>();
+  /** Wakes the waits of one ask when its row changes. */
+  private readonly changed = new Map<string, Set<() => void>>();
+  private closed = false;
+
+  constructor(private readonly deps: PeerAskDeps) {
+    this.store = new PeerTurnStore(deps.db);
+    this.now = deps.now ?? Date.now;
+    this.sleep = deps.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
+    this.timers = deps.timers ?? {
+      set: (fn, ms) => setTimeout(fn, ms),
+      clear: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    };
+    this.settles = resultSettles(deps.db);
+  }
+
+  // ---- Admission ----
+
+  ask(caller: PeerAskCaller, chatId: string, body: PeerAskRequest): PeerAskRecord {
+    const { deps, store } = this;
+    if (this.closed) throw ApiError.conflict('host_maintenance', 'The daemon is stopping');
+    if (deps.profiles.getSettings(caller.profileId).peerControl !== true)
+      throw new PeerRouteError('peer_control_off');
+    const prompt = normalisePeerPrompt(body.prompt);
+    const digest = peerAskDigest(chatId, prompt, body.deadline_seconds ?? null);
+    // A repeated request id returns the first ask, never a second send.
+    const first = store.byRequest(caller.sessionId, body.request_id);
+    if (first !== null) {
+      if (first.intent_digest !== digest || first.profile_id !== caller.profileId)
+        throw new PeerRouteError('request_conflict');
+      return this.record(first, false);
+    }
+    if (
+      deps.links.byRequest(caller.sessionId, body.request_id) !== null ||
+      store.byCancelRequest(caller.sessionId, body.request_id) !== null
+    )
+      throw new PeerRouteError('request_conflict');
+    peerTargetAllowed(deps, caller, chatId);
+    const chat = deps.sessions.get(chatId);
+    if (
+      chat.agent_type === null ||
+      !deps.adapters.has(chat.agent_type) ||
+      deps.adapters.get(chat.agent_type).scriptedTurns !== true
+    )
+      throw new PeerRouteError('peer_not_askable');
+    const deadline = this.deadline(caller.profileId, body.deadline_seconds);
+    const at = this.now();
+    const position = deps.links.position(caller.sessionId) ?? {
+      root_session_id: caller.sessionId,
+      depth: 0,
+    };
+    const limits = deps.profiles.getSettings(caller.profileId).peerLimits;
+    const maxOpen = limits.maxOpenAsks ?? null;
+    if (maxOpen !== null && store.openByCaller(caller.sessionId) >= maxOpen)
+      throw new PeerRouteError('asks_exceeded');
+    const maxDay = limits.maxAsksPerDay ?? null;
+    if (maxDay !== null) {
+      const today = store.asksInLastDay(position.root_session_id, new Date(at));
+      if (today.count >= maxDay)
+        throw new PeerRouteError('budget_exhausted', secondsUntil(today.oldest, DAY_MS, at));
+    }
+    if (store.openOn(chatId) !== null) throw new PeerRouteError('peer_busy');
+    // A started child's first ask carries the child header (3.13.2).
+    const text = this.firstMessage(caller, chat, prompt) ?? prompt;
+    if (Buffer.byteLength(text, 'utf8') > RUNTIME_LIMITS.turnPromptBytes)
+      throw new PeerRouteError('prompt_too_large');
+    this.resultsRoom(chatId);
+    const row = store.insert({
+      ask_id: randomUUID(),
+      profile_id: caller.profileId,
+      caller_session_id: caller.sessionId,
+      root_session_id: position.root_session_id,
+      request_id: body.request_id,
+      intent_digest: digest,
+      target_session_id: chatId,
+      created_at: new Date(at).toISOString(),
+      deadline_at: new Date(at + deadline * 1000).toISOString(),
+    });
+    const reply = this.record(row, false);
+    this.begin(row, text, deadline * 1000);
+    return reply;
+  }
+
+  /**
+   * The header and task of a started child's first exact ask (3.13.2, X12's
+   * `first-message.ts`), or null when this is not the first: the chat was not
+   * started by this caller, or an earlier ask to it reserved a turn.
+   */
+  private firstMessage(caller: PeerAskCaller, chat: Session, task: string): string | null {
+    const { deps } = this;
+    const link = deps.links.get(chat.id);
+    if (link === null || link.kind !== 'child' || this.store.hasSent(chat.id)) return null;
+    const own = deps.sessions.get(caller.sessionId);
+    const label = accountIn(deps.accounts, own.account_id, caller.profileId)?.label ?? null;
+    const others = deps.sessions
+      .listByStatus(['starting', 'running', 'waiting_input'])
+      .filter(
+        (session) =>
+          session.worktree_path === chat.worktree_path &&
+          session.id !== chat.id &&
+          session.id !== caller.sessionId,
+      ).length;
+    // The child holds a caller grant when its account may call and it is not
+    // at the owner's depth limit (the grant's rules 4 and 6).
+    let calls = false;
+    if (chat.account_id !== null) {
+      const account = accountIn(deps.accounts, chat.account_id, caller.profileId);
+      calls = account?.peer_access === 'full' || account?.peer_access === 'call_only';
+    }
+    const maxDepth = deps.profiles.getSettings(caller.profileId).peerLimits.maxDepth;
+    return peerFirstMessage({
+      caller: {
+        id: own.id,
+        title: own.title ?? own.agent_title ?? null,
+        provider: own.agent_type ?? 'unknown',
+        label,
+      },
+      access: link.access,
+      folder: chat.worktree_path,
+      others,
+      mayStart: calls && (maxDepth === undefined || link.depth < maxDepth),
+      task,
+    });
+  }
+
+  /** The deadline in seconds: the owner's maximum bounds it and its default (3.6). */
+  private deadline(profileId: string, asked: number | undefined): number {
+    const minutes = this.deps.profiles.getSettings(profileId).peerLimits.maxAskDeadline ?? null;
+    const max = minutes === null ? null : minutes * 60;
+    if (asked !== undefined) {
+      if (max !== null && asked > max) throw new PeerRouteError('deadline_too_long');
+      return asked;
+    }
+    return max === null
+      ? PEER_ASK_LIMITS.defaultDeadlineSeconds
+      : Math.min(PEER_ASK_LIMITS.defaultDeadlineSeconds, max);
+  }
+
+  /**
+   * A full result store refuses before any row: the turn admission is tried in
+   * a transaction that is always rolled back. A child with no running runtime
+   * is checked again at the real reservation.
+   */
+  private resultsRoom(chatId: string): void {
+    const binding = this.deps.runtimes.ownerOf(chatId);
+    if (
+      binding === null ||
+      binding.state !== 'running' ||
+      binding.active_session_id !== chatId ||
+      binding.active_segment_id === null
+    )
+      return;
+    const rollback = new Error('rollback');
+    try {
+      this.deps.db.transaction(() => {
+        reserveRuntimeTurn(
+          this.deps.db,
+          binding.runtime_id,
+          { session_id: chatId, segment_id: binding.active_segment_id! },
+          0,
+          this.deps.limits,
+        );
+        throw rollback;
+      })();
+    } catch (error) {
+      if (error instanceof ResultRetentionFull) throw new PeerRouteError('results_full');
+      // Any other admission error is the send's to meet.
+    }
+  }
+
+  // ---- The send ----
+
+  private caller(askId: string): PeerTurnCaller {
+    return new PeerTurnCaller(
+      {
+        db: this.deps.db,
+        asks: this.store,
+        sessions: this.deps.sessions,
+        accounts: this.deps.accounts,
+        profiles: this.deps.profiles,
+        links: this.deps.links,
+        runtimes: this.deps.runtimes,
+        ...(this.deps.pendingPrompt ? { pendingPrompt: this.deps.pendingPrompt } : {}),
+        ...(this.deps.limits ? { limits: this.deps.limits } : {}),
+      },
+      askId,
+    );
+  }
+
+  private begin(row: PeerTurn, prompt: string, deadlineMs: number): void {
+    const entry: Active = {
+      controller: new AbortController(),
+      preserve: false,
+      deadline: null,
+      work: Promise.resolve(),
+    };
+    this.active.set(row.ask_id, entry);
+    entry.deadline = this.timers.set(() => this.end(row.ask_id, 'deadline', null), deadlineMs);
+    entry.work = this.run(row, prompt, entry).finally(() => {
+      this.timers.clear(entry.deadline);
+      if (this.active.get(row.ask_id) === entry) this.active.delete(row.ask_id);
+    });
+  }
+
+  private async run(row: PeerTurn, prompt: string, entry: Active): Promise<void> {
+    const signal = entry.controller.signal;
+    const caller = this.caller(row.ask_id);
+    const readyBy = this.now() + PEER_ASK_LIMITS.readyMs;
+    for (;;) {
+      if (signal.aborted || !this.open(row.ask_id)) return;
+      // 1. Readiness: the child is reconciled and its provider control is ready.
+      let ready: boolean;
+      try {
+        ready = this.deps.turns.inspect(row.target_session_id)?.ready === true;
+      } catch {
+        ready = false;
+      }
+      if (ready) {
+        const outcome = await this.send(row, prompt, entry, caller);
+        if (outcome !== 'not_ready') return;
+      }
+      if (this.now() >= readyBy) {
+        this.settle(row.ask_id, 'child_not_ready', { error_code: 'child_not_ready' });
+        return;
+      }
+      try {
+        await this.sleep(Math.min(ASK_READ_MS, Math.max(1, readyBy - this.now())), signal);
+      } catch {
+        return;
+      }
+    }
+  }
+
+  /** One send. `not_ready` when nothing was reserved and the child may become ready. */
+  private async send(
+    row: PeerTurn,
+    prompt: string,
+    entry: Active,
+    caller: PeerTurnCaller,
+  ): Promise<'done' | 'not_ready'> {
+    let release: (() => void) | undefined;
+    try {
+      release = this.deps.admission?.enter();
+    } catch {
+      return 'not_ready';
+    }
+    let dispatched = false;
+    let failure: unknown = null;
+    try {
+      await this.deps.turns.askFor(
+        row.target_session_id,
+        caller,
+        prompt,
+        entry.controller.signal,
+        undefined,
+        () => entry.preserve,
+        () => {
+          dispatched = true;
+          release?.();
+          release = undefined;
+        },
+        this.settles,
+      );
+    } catch (error) {
+      failure = error;
+    } finally {
+      release?.();
+    }
+    const current = this.store.get(row.ask_id);
+    if (current === null || !isOpenAsk(current.status)) return 'done';
+    if (current.turn === null) {
+      // Nothing was reserved. A refusal by the caller's own check ends the ask.
+      if (failure instanceof PeerRouteError) {
+        this.settle(row.ask_id, 'not_sent', { error_code: failure.code });
+        return 'done';
+      }
+      if (failure instanceof ResultRetentionFull) {
+        this.settle(row.ask_id, 'not_sent', { error_code: 'results_full' });
+        return 'done';
+      }
+      if (failure instanceof PeerAskEnded) return 'done';
+      // The child was not live or ready, or its runtime changed: wait again.
+      if (failure instanceof ApiError || (failure as Error)?.message === RUNTIME_CHANGED)
+        return 'not_ready';
+      this.settle(row.ask_id, 'not_sent', { error_code: 'not_sent' });
+      return 'done';
+    }
+    this.settleFromResult(current, dispatched, failure);
+    return 'done';
+  }
+
+  /** The status the retained result shows, once the send has ended. */
+  private settleFromResult(row: PeerTurn, dispatched: boolean, failure: unknown): void {
+    const result: RuntimeTurnResult | null = new RuntimeObservationStore(this.deps.db).turn(
+      row.runtime_id!,
+      row.turn!,
+    );
+    if (result === null || result.status === 'running') {
+      if (!dispatched) {
+        const code = failure instanceof PeerRouteError ? failure.code : 'not_sent';
+        this.settle(row.ask_id, 'not_sent', { error_code: code });
+      } else if (failure instanceof ApiError && failure.code === 'runtime_outcome_unknown')
+        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_outcome_unknown' });
+      else if (!this.active.get(row.ask_id)?.controller.signal.aborted)
+        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });
+      return;
+    }
+    this.settleResult(row, result);
+  }
+
+  private settleResult(row: PeerTurn, result: RuntimeTurnResult): void {
+    switch (result.status) {
+      case 'completed':
+        this.settle(row.ask_id, 'completed', {
+          reply_bytes: Buffer.byteLength(result.reply ?? '', 'utf8'),
+        });
+        return;
+      case 'failed': {
+        let limited: boolean;
+        try {
+          limited =
+            (this.deps.sessions.get(row.target_session_id).limit_reached_at ?? null) !== null;
+        } catch {
+          limited = false;
+        }
+        this.settle(row.ask_id, limited ? 'limited' : 'failed', {
+          error_code: limited ? 'limited' : 'turn_failed',
+        });
+        return;
+      }
+      case 'cancelled':
+        this.settle(row.ask_id, 'cancelled', { error_code: 'cancelled' });
+        return;
+      case 'interrupted': {
+        if (result.error === HUMAN_INPUT) {
+          // An answer to a question the child waited on is not a takeover (D21).
+          const waited =
+            row.owner_waited === 1 ||
+            childState(this.deps, row.target_session_id, row.child_busy === 1).waiting;
+          this.settle(row.ask_id, waited ? 'owner_answered' : 'owner_took_over', {
+            error_code: waited ? 'owner_answered' : 'owner_took_over',
+          });
+          return;
+        }
+        this.settle(row.ask_id, 'interrupted', { error_code: 'interrupted' });
+        return;
+      }
+    }
+  }
+
+  private open(askId: string): boolean {
+    const row = this.store.get(askId);
+    return row !== null && isOpenAsk(row.status);
+  }
+
+  /** Settles an open ask once, records its event and wakes its waits. */
+  private settle(
+    askId: string,
+    status: PeerAskStatus,
+    fields: { error_code?: string | null; reply_bytes?: number | null } = {},
+  ): boolean {
+    const settled = this.store.settle(askId, status, new Date(this.now()).toISOString(), fields);
+    if (settled) {
+      const row = this.store.get(askId)!;
+      const entry = this.active.get(askId);
+      if (entry) this.timers.clear(entry.deadline);
+      try {
+        this.deps.events.record(row.caller_session_id, 'peer_ask_settled', {
+          ask_id: row.ask_id,
+          chat_id: row.target_session_id,
+          status,
+          ...(row.reply_bytes !== null ? { reply_bytes: row.reply_bytes } : {}),
+        });
+      } catch {
+        // The row is the record. A lost event changes no outcome.
+      }
+    }
+    this.wake(askId);
+    return settled;
+  }
+
+  private wake(askId: string): void {
+    for (const resolve of this.changed.get(askId) ?? []) resolve();
+  }
+
+  /**
+   * Ends an open ask once: the deadline, the off switch or a stop. While the
+   * child probably waits on its owner, it settles in Puddle only and nothing
+   * reaches the PTY. Otherwise the send's abort sends one exact cancel.
+   */
+  private end(askId: string, status: PeerAskStatus, code: string | null): void {
+    const row = this.store.get(askId);
+    if (row === null || !isOpenAsk(row.status)) return;
+    const entry = this.active.get(askId);
+    const waiting =
+      row.turn !== null &&
+      (row.status === 'waiting_owner' ||
+        childState(this.deps, row.target_session_id, row.child_busy === 1).waiting);
+    if (entry) entry.preserve = waiting;
+    if (!this.settle(askId, status, { error_code: code ?? status })) return;
+    entry?.controller.abort();
+  }
+
+  // ---- Reads ----
+
+  /** The caller's own ask, else `unknown_ask`, the same for every other case. */
+  private own(caller: PeerAskCaller, askId: string): PeerTurn {
+    const row = this.store.get(askId);
+    if (
+      row === null ||
+      row.caller_session_id !== caller.sessionId ||
+      row.profile_id !== caller.profileId
+    )
+      throw new PeerRouteError('unknown_ask');
+    return row;
+  }
+
+  /** The record as the caller sees it, with the reply when completed and `withReply`. */
+  private record(row: PeerTurn, withReply: boolean): PeerAskRecord {
+    let title: string | null = null;
+    let account: string | null = null;
+    let provider: string | null = null;
+    try {
+      const chat = this.deps.sessions.get(row.target_session_id);
+      title = chat.title ?? chat.agent_title ?? null;
+      account = accountIn(this.deps.accounts, chat.account_id, row.profile_id)?.label ?? null;
+      provider = chat.agent_type ?? null;
+    } catch {
+      // A chat that is gone still has its ask.
+    }
+    let reply: string | undefined;
+    if (withReply && row.status === 'completed' && row.turn !== null) {
+      const result = new RuntimeObservationStore(this.deps.db).turn(row.runtime_id!, row.turn);
+      if (result?.status === 'completed') reply = result.reply;
+    }
+    return {
+      ask_id: row.ask_id,
+      request_id: row.request_id,
+      chat_id: row.target_session_id,
+      title,
+      account,
+      provider,
+      status: row.status,
+      created_at: row.created_at,
+      deadline_at: row.deadline_at,
+      settled_at: row.settled_at,
+      error: row.error_code,
+      reply_bytes: row.reply_bytes,
+      ...(reply !== undefined ? { reply } : {}),
+    };
+  }
+
+  /** The current state: an open ask observes the child first. */
+  private current(row: PeerTurn): PeerTurn {
+    if (isOpenAsk(row.status) && row.turn !== null) this.caller(row.ask_id).observe();
+    return this.store.get(row.ask_id) ?? row;
+  }
+
+  view(caller: PeerAskCaller, askId: string): PeerAskRecord {
+    return this.record(this.current(this.own(caller, askId)), true);
+  }
+
+  /** Whether an ask the caller owns has settled. Unknown ids count as settled. */
+  settled(caller: PeerAskCaller, askId: string): boolean {
+    const row = this.store.get(askId);
+    return (
+      row === null ||
+      row.caller_session_id !== caller.sessionId ||
+      row.profile_id !== caller.profileId ||
+      !isOpenAsk(row.status)
+    );
+  }
+
+  /** The longest wait the caller's own provider may hold (3.11). */
+  waitCap(caller: PeerAskCaller): number {
+    try {
+      const type = this.deps.sessions.get(caller.sessionId).agent_type;
+      return peerWaitCap(
+        type !== null && this.deps.adapters.has(type) ? this.deps.adapters.get(type) : null,
+      );
+    } catch {
+      return peerWaitCap(null);
+    }
+  }
+
+  /**
+   * Waits up to `seconds` (default 45) for the ask to settle, waking on its
+   * row's change, the settle event of its result, or a fallback read that
+   * starts at 100 ms and doubles to 2 s. Nothing is left behind when it ends.
+   */
+  async wait(
+    caller: PeerAskCaller,
+    askId: string,
+    seconds: number | undefined,
+    signal: AbortSignal,
+  ): Promise<PeerAskRecord> {
+    const limit = seconds ?? PEER_ASK_LIMITS.waitDefaultSeconds;
+    let row = this.own(caller, askId);
+    if (limit > this.waitCap(caller)) throw new PeerRouteError('invalid_request');
+    const end = this.now() + limit * 1000;
+    let fallback = ASK_READ_MS;
+    for (;;) {
+      row = this.current(row);
+      const remaining = end - this.now();
+      if (!isOpenAsk(row.status) || signal.aborted || remaining <= 0) return this.record(row, true);
+      const done = new AbortController();
+      const both = AbortSignal.any([signal, done.signal]);
+      const waiters = this.changed.get(askId) ?? new Set<() => void>();
+      this.changed.set(askId, waiters);
+      let resolveChange!: () => void;
+      const change = new Promise<void>((resolve) => (resolveChange = resolve));
+      waiters.add(resolveChange);
+      const sleeping = this.sleep(Math.min(fallback, remaining), both);
+      try {
+        await Promise.race([
+          sleeping,
+          change,
+          ...(row.turn !== null ? [this.settles.next(row.runtime_id!, row.turn, both)] : []),
+        ]);
+      } catch {
+        // An aborted sleep: the loop reads the current state and returns.
+      } finally {
+        done.abort();
+        sleeping.catch(() => {});
+        waiters.delete(resolveChange);
+        if (waiters.size === 0 && this.changed.get(askId) === waiters) this.changed.delete(askId);
+      }
+      fallback = Math.min(fallback * 2, ASK_FALLBACK_MAX_MS);
+    }
+  }
+
+  list(caller: PeerAskCaller, open: boolean): PeerAsksResponse {
+    return {
+      asks: this.store
+        .list(caller.sessionId, open, PEER_ASK_LIMITS.asks)
+        .filter((row) => row.profile_id === caller.profileId)
+        .map((row) => this.record(row, false)),
+    };
+  }
+
+  /** What the daemon recorded for one of the caller's request ids. */
+  observe(caller: PeerAskCaller, requestId: string): PeerObserveResponse {
+    const ask = this.store.byRequest(caller.sessionId, requestId);
+    if (ask !== null && ask.profile_id === caller.profileId)
+      return { request_id: requestId, kind: 'ask', ask: this.record(this.current(ask), false) };
+    const cancel = this.store.byCancelRequest(caller.sessionId, requestId);
+    if (cancel !== null && cancel.profile_id === caller.profileId && cancel.cancel_outcome !== null)
+      return {
+        request_id: requestId,
+        kind: 'cancel',
+        ask_id: cancel.ask_id,
+        outcome: cancel.cancel_outcome,
+      };
+    const start = this.deps.links.byRequest(caller.sessionId, requestId);
+    if (start !== null && start.profile_id === caller.profileId)
+      return { request_id: requestId, kind: 'start', chat_id: start.session_id };
+    throw new PeerRouteError('unknown_request');
+  }
+
+  /** Open asks of a caller, and the open ask on a chat, for `whoami` and `chats`. */
+  openCount(sessionId: string): number {
+    return this.store.openByCaller(sessionId);
+  }
+
+  openOn(chatId: string): string | null {
+    return this.store.openOn(chatId)?.ask_id ?? null;
+  }
+
+  asksToday(rootSessionId: string, at: Date): number {
+    return this.store.asksInLastDay(rootSessionId, at).count;
+  }
+
+  // ---- Mutations after the ask ----
+
+  /** Marks a printed reply consumed, so its capacity can be reclaimed (3.12). */
+  ack(caller: PeerAskCaller, askId: string): PeerAckResponse {
+    const row = this.own(caller, askId);
+    if (isOpenAsk(row.status) || row.turn === null)
+      return { ask_id: row.ask_id, acknowledged: false };
+    return { ask_id: row.ask_id, acknowledged: this.store.consume(row.runtime_id!, row.turn) };
+  }
+
+  /**
+   * At most one cancel per ask. While the child probably waits on its owner
+   * it refuses with `waiting_owner` and writes nothing. An ask not yet sent
+   * settles in Puddle only. A cancel whose send was claimed but not confirmed
+   * answers `uncertain` and is never sent again.
+   */
+  async cancel(
+    caller: PeerAskCaller,
+    askId: string,
+    requestId: string,
+  ): Promise<PeerCancelResponse> {
+    const row = this.own(caller, askId);
+    const repeated = this.store.byCancelRequest(caller.sessionId, requestId);
+    if (repeated !== null) {
+      if (repeated.ask_id !== row.ask_id || repeated.cancel_outcome === null)
+        throw new PeerRouteError('request_conflict');
+      return { ask_id: row.ask_id, outcome: repeated.cancel_outcome };
+    }
+    if (
+      this.store.byRequest(caller.sessionId, requestId) !== null ||
+      this.deps.links.byRequest(caller.sessionId, requestId) !== null
+    )
+      throw new PeerRouteError('request_conflict');
+    const current = this.current(row);
+    if (!isOpenAsk(current.status)) {
+      this.store.recordCancel(row.ask_id, requestId, 'already_settled');
+      return { ask_id: row.ask_id, outcome: 'already_settled' };
+    }
+    if (current.turn === null) {
+      if (this.settle(row.ask_id, 'cancelled', { error_code: 'cancelled' })) {
+        this.active.get(row.ask_id)?.controller.abort();
+        this.store.recordCancel(row.ask_id, requestId, 'cancelled_unsent');
+        return { ask_id: row.ask_id, outcome: 'cancelled_unsent' };
+      }
+      this.store.recordCancel(row.ask_id, requestId, 'already_settled');
+      return { ask_id: row.ask_id, outcome: 'already_settled' };
+    }
+    if (
+      current.status === 'waiting_owner' ||
+      childState(this.deps, current.target_session_id, current.child_busy === 1).waiting
+    )
+      throw new PeerRouteError('waiting_owner');
+    if (current.cancellation_attempted === 1) {
+      this.store.recordCancel(row.ask_id, requestId, 'cancel_sent');
+      return { ask_id: row.ask_id, outcome: 'cancel_sent' };
+    }
+    const turnCaller = this.caller(row.ask_id);
+    this.store.recordCancel(row.ask_id, requestId, 'cancel_sent');
+    try {
+      await this.deps.turns.cancelFor(
+        current.target_session_id,
+        turnCaller,
+        { session_id: current.target_session_id, segment_id: current.segment_id! },
+        current.turn,
+        () => true,
+      );
+    } catch (error) {
+      if (error instanceof PeerRouteError && error.code === 'waiting_owner') throw error;
+      throw new PeerRouteError('uncertain');
+    }
+    return { ask_id: row.ask_id, outcome: 'cancel_sent' };
+  }
+
+  /**
+   * The profile's peer switch changed. Turned off, it ends each open ask of
+   * the profile once: one exact cancel, or in Puddle only while the child
+   * probably waits on its owner (3.9, 3.12).
+   */
+  profileChanged(profileId: string): void {
+    if (this.deps.profiles.getSettings(profileId).peerControl === true) return;
+    for (const row of this.store.openInProfile(profileId))
+      this.end(row.ask_id, 'cancelled', 'peer_control_off');
+  }
+
+  /** Stops the background work without a cancel or a settle: rows stay open (X26). */
+  async close(): Promise<void> {
+    this.closed = true;
+    const works: Promise<void>[] = [];
+    for (const entry of this.active.values()) {
+      entry.preserve = true;
+      this.timers.clear(entry.deadline);
+      entry.controller.abort();
+      works.push(entry.work);
+    }
+    await Promise.allSettled(works);
+    for (const waiters of this.changed.values()) for (const resolve of waiters) resolve();
+  }
+}
