@@ -7,3 +7,6 @@ docs/
 AGENTS.md
 # Vitest file snapshots are compared byte for byte with what a test writes.
 __snapshots__/
+# Generated from the shared peer guide by scripts/build-peer-skill.mjs and
+# pinned byte for byte by its digest.
+packages/daemon/src/agents/claude-code/skills/puddle-peers/SKILL.md

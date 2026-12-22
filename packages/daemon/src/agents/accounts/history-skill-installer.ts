@@ -6,12 +6,13 @@ import { historySkillEnabled } from '../../history/skill-setting.js';
 import type { PuddlePaths } from '../../paths.js';
 import type {
   AgentAdapter,
+  HistorySkillContext,
   HistorySkillOutcome,
   HistorySkillSharedCheck,
   HistorySkillState,
 } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
-import { assertPuddleOwnedConfigDir } from './owned-dir.js';
+import { assertPuddleOwnedConfigDir, isPathWithin } from './owned-dir.js';
 import type { ProfileSharedConfig } from './shared-config.js';
 
 export interface HistorySkillInstallerDeps {
@@ -24,6 +25,69 @@ export interface HistorySkillInstallerDeps {
   /** console.warn by default. */
   log?: (line: string) => void;
 }
+
+export interface AccountSkillInstallerDeps extends HistorySkillInstallerDeps {
+  /** The skills each run reconciles, in this order. */
+  skills: readonly AccountSkill[];
+}
+
+type SkillHook = (enabled: boolean, context?: HistorySkillContext) => Promise<HistorySkillOutcome>;
+
+/**
+ * One Puddle skill the installer keeps in Puddle-owned accounts (SPEC §5,
+ * "History skill" and "Peer skill"). Agent-neutral: the adapter supplies the
+ * hook. Every skill of a run shares the account's one lock, since an agent may
+ * keep one ledger and one staging folder for all of them.
+ */
+export interface AccountSkill {
+  /** For the daemon log: `account N: <label> not updated: ...`. */
+  readonly label: string;
+  /** Whether the adapter offers this skill at all. */
+  offered(adapter: AgentAdapter): boolean;
+  /** Read inside the lock from the stored rows. A failed read is off. */
+  enabled(profiles: Pick<ProfileStore, 'getSettings'>, account: Account): boolean;
+  /** The adapter's hook for this account, or null for nothing to do. Throws to refuse. */
+  hook(adapter: AgentAdapter, account: Account): SkillHook | null;
+}
+
+/** The past-chat search skill (M13), on the profile's `historySkill`. */
+export const HISTORY_ACCOUNT_SKILL: AccountSkill = Object.freeze({
+  label: 'history skill',
+  offered: (adapter: AgentAdapter) => adapter.reconcileHistorySkill !== undefined,
+  enabled: (profiles: Pick<ProfileStore, 'getSettings'>, account: Account) =>
+    historySkillEnabled(profiles, account.profile_id),
+  hook: (adapter: AgentAdapter, account: Account): SkillHook | null => {
+    const reconcile = adapter.reconcileHistorySkill;
+    if (!reconcile) return null;
+    return (enabled, context) => reconcile.call(adapter, account, enabled, context);
+  },
+});
+
+/**
+ * The peer skill (peer agents X18), through `peerGuidanceTarget`: on when the
+ * profile's `peerControl` is on and the account may call (`full` or
+ * `call_only`). Only a `skill` target is installed, and only one whose root
+ * lies inside the account's config folder.
+ */
+export const PEER_ACCOUNT_SKILL: AccountSkill = Object.freeze({
+  label: 'peer skill',
+  offered: (adapter: AgentAdapter) => adapter.peerGuidanceTarget !== undefined,
+  enabled: (profiles: Pick<ProfileStore, 'getSettings'>, account: Account) => {
+    if (account.peer_access !== 'full' && account.peer_access !== 'call_only') return false;
+    try {
+      return profiles.getSettings(account.profile_id)?.peerControl === true;
+    } catch {
+      return false;
+    }
+  },
+  hook: (adapter: AgentAdapter, account: Account): SkillHook | null => {
+    const target = adapter.peerGuidanceTarget?.(account) ?? null;
+    if (target === null || target.kind !== 'skill') return null;
+    if (!isPathWithin(account.config_dir, target.root))
+      throw new Error(`refusing ${target.root}: outside the account's config folder`);
+    return (enabled, context) => target.reconcile(enabled, context);
+  },
+});
 
 /** One profile's history skill, read only, for the report (M14b). */
 export interface HistorySkillProfileInspection {
@@ -46,27 +110,28 @@ export class HistorySkillEndingError extends Error {
   }
 }
 
-type SkillAdapter = AgentAdapter & Required<Pick<AgentAdapter, 'reconcileHistorySkill'>>;
+type HistoryAdapter = AgentAdapter & Required<Pick<AgentAdapter, 'reconcileHistorySkill'>>;
 
 /**
- * Puddle's history skill in each Puddle-owned account (SPEC §5, "History
- * skill"), through the adapter hook `reconcileHistorySkill`. Agent-neutral:
- * an adapter without the hook costs nothing. One lock per account, and the
- * setting is read inside it, so the value stored last decides.
+ * Puddle's skills in each Puddle-owned account (SPEC §5, "History skill" and
+ * "Peer skill"), each through its descriptor's adapter hook. Agent-neutral:
+ * an adapter that offers none costs nothing. One lock per account for every
+ * skill, and the settings and the account row are read inside it, so the
+ * values stored last decide. Every write is behind assertPuddleOwnedConfigDir.
  *
  * It runs only when the owner causes it: account creation and import, the
- * boot reconcile batch, before a launch, and a changed `historySkill` in the
- * settings PATCH. It adds no pause participant and no shutdown step: every
+ * boot reconcile batch, before a launch, a changed `historySkill` or
+ * `peerControl` in the settings PATCH and a changed `peer_access`. It adds no pause participant and no shutdown step: every
  * caller already runs inside an admission the update pause and shutdown
  * drain (the boot batch on `upkeep`, the routes inside host request
  * admission, the pre-launch step inside session operations).
  */
-export class HistorySkillInstaller {
+export class AccountSkillInstaller {
   private readonly ending = new Map<string, number>();
   private readonly runs = new Map<string, Set<Promise<unknown>>>();
   private readonly log: (line: string) => void;
 
-  constructor(private readonly deps: HistorySkillInstallerDeps) {
+  constructor(private readonly deps: AccountSkillInstallerDeps) {
     this.log = deps.log ?? ((line) => console.warn(line));
   }
 
@@ -75,9 +140,11 @@ export class HistorySkillInstaller {
     try {
       const adapter = this.adapterOf(account);
       if (!adapter || this.ending.has(account.profile_id)) return;
+      const skills = this.offered(adapter);
+      if (skills.length === 0) return;
       const beforeLaunch = options?.beforeLaunch === true;
       const run = this.deps.mutex.run(this.key(account.id), () =>
-        this.apply(account, adapter, beforeLaunch),
+        this.apply(account, adapter, skills, beforeLaunch),
       );
       this.track(account.profile_id, run);
       await run;
@@ -86,15 +153,17 @@ export class HistorySkillInstaller {
     }
   }
 
-  /** A changed setting: each account with the hook, one after the other, in list order. */
+  /** A changed setting: each account with a skill, one after the other, in list order. */
   async profileChanged(profileId: string): Promise<void> {
     for (const account of this.deps.accounts.list(profileId)) {
-      if (this.adapterOf(account)) await this.account(account);
+      const adapter = this.adapterOf(account);
+      if (adapter && this.offered(adapter).length > 0) await this.account(account);
     }
   }
 
   /**
-   * The report's read (S16): writes nothing, logs nothing and keeps nothing.
+   * The report's read (S16) of the history skill only: writes nothing, logs
+   * nothing and keeps nothing.
    * One account at a time under its lock, at most `limit` accounts with the
    * hook. Rejects with HistorySkillEndingError while the profile is ending.
    */
@@ -112,7 +181,7 @@ export class HistorySkillInstaller {
     let inspected = 0;
     let limited = false;
     for (const listed of this.deps.accounts.list(profileId)) {
-      const adapter = this.adapterOf(listed);
+      const adapter = this.historyAdapterOf(listed);
       if (!adapter) continue;
       if (limit !== undefined && inspected >= limit) {
         limited = true;
@@ -154,18 +223,34 @@ export class HistorySkillInstaller {
     };
   }
 
+  /** One lock per account for every skill: they share the ledger and the staging folder. */
   private key(accountId: number): string {
-    return `history-skill:${accountId}`;
+    return `skills:${accountId}`;
   }
 
-  private adapterOf(account: Account): SkillAdapter | null {
+  private adapterOf(account: Account): AgentAdapter | null {
     try {
       if (!this.deps.adapters.has(account.agent_type)) return null;
-      const adapter = this.deps.adapters.get(account.agent_type);
-      return adapter.reconcileHistorySkill ? (adapter as SkillAdapter) : null;
+      return this.deps.adapters.get(account.agent_type);
     } catch {
       return null;
     }
+  }
+
+  private historyAdapterOf(account: Account): HistoryAdapter | null {
+    if (!this.deps.skills.includes(HISTORY_ACCOUNT_SKILL)) return null;
+    const adapter = this.adapterOf(account);
+    return adapter?.reconcileHistorySkill ? (adapter as HistoryAdapter) : null;
+  }
+
+  private offered(adapter: AgentAdapter): AccountSkill[] {
+    return this.deps.skills.filter((skill) => {
+      try {
+        return skill.offered(adapter);
+      } catch {
+        return false;
+      }
+    });
   }
 
   private track(profileId: string, run: Promise<unknown>): void {
@@ -198,40 +283,49 @@ export class HistorySkillInstaller {
 
   private async apply(
     listed: Account,
-    adapter: SkillAdapter,
+    adapter: AgentAdapter,
+    skills: readonly AccountSkill[],
     beforeLaunch: boolean,
   ): Promise<void> {
     const account = this.current(listed);
     if (!account) return;
-    const enabled = historySkillEnabled(this.deps.profiles, account.profile_id);
     try {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
     } catch (error) {
-      this.log(`account ${account.id}: history skill not updated: ${messageOf(error)}`);
+      for (const skill of skills)
+        this.log(`account ${account.id}: ${skill.label} not updated: ${messageOf(error)}`);
       return;
     }
+    // One skill's failure never stops the next.
+    for (const skill of skills) await this.applyOne(account, adapter, skill, beforeLaunch);
+  }
+
+  private async applyOne(
+    account: Account,
+    adapter: AgentAdapter,
+    skill: AccountSkill,
+    beforeLaunch: boolean,
+  ): Promise<void> {
+    const failed = (detail: string) =>
+      this.log(`account ${account.id}: ${skill.label} not updated: ${detail}`);
     let outcome: HistorySkillOutcome;
     try {
-      outcome = await adapter.reconcileHistorySkill(account, enabled, {
-        inspect: false,
-        sharedDir: null,
-        beforeLaunch,
-      });
+      const enabled = skill.enabled(this.deps.profiles, account);
+      const hook = skill.hook(adapter, account);
+      if (hook === null) return;
+      outcome = await hook(enabled, { inspect: false, sharedDir: null, beforeLaunch });
     } catch (error) {
-      this.log(`account ${account.id}: history skill not updated: ${messageOf(error)}`);
+      failed(messageOf(error));
       return;
     }
     // Only a failure is logged, so a copy the owner keeps edited writes no
     // line at every launch.
-    if (outcome.state === 'failed')
-      this.log(
-        `account ${account.id}: history skill not updated: ${outcome.logDetail ?? 'unknown error'}`,
-      );
+    if (outcome.state === 'failed') failed(outcome.logDetail ?? 'unknown error');
   }
 
   private async inspectOne(
     listed: Account,
-    adapter: SkillAdapter,
+    adapter: HistoryAdapter,
     enabled: boolean,
   ): Promise<{
     account: Account;
@@ -267,4 +361,14 @@ export class HistorySkillInstaller {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The history skill's installer (M13): the shared installer with the history
+ * skill alone unless told otherwise. The daemon builds it with both skills.
+ */
+export class HistorySkillInstaller extends AccountSkillInstaller {
+  constructor(deps: HistorySkillInstallerDeps & { skills?: readonly AccountSkill[] }) {
+    super({ ...deps, skills: deps.skills ?? [HISTORY_ACCOUNT_SKILL] });
+  }
 }

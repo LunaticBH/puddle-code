@@ -2,6 +2,7 @@
 # otherwise embed CRLF shell installers and fail prettier/eslint checks.
 * text=auto eol=lf
 packages/daemon/src/agents/claude-code/skills/puddle-history/bin/puddle-history text eol=lf
+packages/daemon/src/agents/claude-code/skills/puddle-peers/bin/puddle-peer text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
 

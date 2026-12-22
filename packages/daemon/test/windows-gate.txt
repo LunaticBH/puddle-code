@@ -6,6 +6,7 @@ packages/daemon/test/agents/accounts/login-folder.test.ts
 packages/daemon/test/agents/accounts/login-outcome.test.ts
 packages/daemon/test/agents/accounts/login-watch.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
+packages/daemon/test/agents/accounts/peer-skill.test.ts
 packages/daemon/test/agents/accounts/shared-links.test.ts
 packages/daemon/test/agents/accounts/usage-attribution.test.ts
 packages/daemon/test/agents/accounts/usage-runs.test.ts

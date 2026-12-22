@@ -750,6 +750,21 @@ export interface HistorySkillOutcome {
   readonly logDetail: string | null;
 }
 
+/**
+ * The place an agent reads the static peer guide (peer agents X18). `skill`:
+ * a skill folder under `root` that `reconcile` installs, updates or removes,
+ * with the history skill's outcome shapes. `instructions` and `argv` are
+ * reserved for agents with no skill folder: the core installs nothing for them.
+ */
+export type PeerGuidanceTarget =
+  | {
+      readonly kind: 'skill';
+      readonly root: string;
+      reconcile(enabled: boolean, context?: HistorySkillContext): Promise<HistorySkillOutcome>;
+    }
+  | { readonly kind: 'instructions'; readonly file: string }
+  | { readonly kind: 'argv' };
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -908,6 +923,15 @@ export interface AgentAdapter {
     enabled: boolean,
     context?: HistorySkillContext,
   ): Promise<HistorySkillOutcome>;
+  /**
+   * Where this agent reads the static peer guide (peer agents X18, roadmap
+   * 3.13, SPEC §5 "Peer skill"). Absent or null: the agent gets no installed
+   * guide. Only `skill` is installed today: the core checks that `root` lies
+   * inside the account's Puddle-owned config folder, then calls `reconcile`
+   * under the account's skills lock with whether the profile's `peerControl`
+   * is on and the account may call (`full` or `call_only`).
+   */
+  peerGuidanceTarget?(account: Account): PeerGuidanceTarget | null;
   /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with

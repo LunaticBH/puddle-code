@@ -31,6 +31,7 @@ import { carryClaudeAccountState } from './carry.js';
 import { claudeFolderTrust } from './folder-trust.js';
 import { claudeSharedConfig } from './shared-config.js';
 import { reconcileClaudeHistorySkill } from './history-skill.js';
+import { reconcileClaudePeerSkill } from './peer-skill.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
@@ -390,6 +391,13 @@ export const claudeCode: AgentAdapter = {
   declaresHistorySkill: true,
   reconcileHistorySkill: (account, enabled, context) =>
     reconcileClaudeHistorySkill(account.config_dir, enabled, context),
+  // The puddle-peers skill (peer agents X18): the static peer guide with the
+  // launcher, in the account's own skills folder.
+  peerGuidanceTarget: (account) => ({
+    kind: 'skill',
+    root: join(account.config_dir, 'skills'),
+    reconcile: (enabled, context) => reconcileClaudePeerSkill(account.config_dir, enabled, context),
+  }),
 
   conversationDiscovery: {
     watchRoots: (account) => [

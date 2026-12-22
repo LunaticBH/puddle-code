@@ -1,10 +1,12 @@
 import type { HistorySkillState } from '../../adapter.js';
 import { ensureFolder, type SkillLayout } from './copy.js';
+import type { ClaudeSkill } from './descriptor.js';
 import type { HistorySkillIo } from './io.js';
 import { withEntry, writeSkillLedger, type SkillEntry, type SkillLedger } from './ledger.js';
 
 /** One apply run's state: the ledger as last written, and whether it wrote anything. */
 export interface SkillRun {
+  readonly skill: ClaudeSkill;
   readonly io: HistorySkillIo;
   readonly layout: SkillLayout;
   readonly beforeLaunch: boolean;
@@ -23,11 +25,15 @@ export const settled = (state: HistorySkillState): Settled => ({ state });
 export const failed = (detail: string): Settled => ({ state: 'failed', detail });
 
 /** The detail of the one recovery state that cannot settle by itself (contract T24). */
-export const BOTH_COPIES = 'skills/puddle-history and the set-aside copy both exist';
+export const bothCopies = (name: string) => `skills/${name} and the set-aside copy both exist`;
 
-/** Writes the ledger with the history skill's entry replaced, or deleted when null. */
+/** The detail when a set-aside copy could not be renamed back. */
+export const putBackFailed = (name: string) =>
+  failed(`the set-aside copy could not be put back in skills/${name}`);
+
+/** Writes the ledger with the run's skill entry replaced, or deleted when null. */
 export async function record(run: SkillRun, entry: SkillEntry | null): Promise<void> {
-  const next = withEntry(run.ledger, entry);
+  const next = withEntry(run.ledger, run.skill.name, entry);
   run.touched = true;
   await writeSkillLedger(run.io, run.layout.config, next, run.beforeLaunch);
   run.ledger = next;

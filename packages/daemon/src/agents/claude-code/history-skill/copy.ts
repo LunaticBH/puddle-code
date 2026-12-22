@@ -1,11 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Dir } from 'node:fs';
 import { dirname, join } from 'node:path';
-import {
-  HISTORY_SKILL_FILES,
-  HISTORY_SKILL_LAUNCHER,
-  HISTORY_SKILL_NAME,
-} from '../skills/puddle-history-assets.js';
+import type { ClaudeSkillFile } from './descriptor.js';
 import {
   entryKind,
   errorCode,
@@ -32,20 +28,16 @@ export interface SkillLayout {
   readonly staging: string;
 }
 
-export function skillLayout(configDir: string): SkillLayout {
+/** The layout of the skill named `name`: every skill shares `skills/` and the staging folder. */
+export function skillLayout(configDir: string, name: string): SkillLayout {
   const skills = join(configDir, 'skills');
   return {
     config: configDir,
     skills,
-    copy: join(skills, HISTORY_SKILL_NAME),
+    copy: join(skills, name),
     staging: join(configDir, HISTORY_SKILL_STAGING),
   };
 }
-
-/** The shipped digest map, `{ name: sha256 }`, from M13's generated module. */
-export const SHIPPED_FILES: DigestMap = Object.freeze(
-  Object.fromEntries(HISTORY_SKILL_FILES.map((file) => [file.name, file.sha256])),
-);
 
 /**
  * Makes a folder Puddle needs when it is missing (mode 0o700, never
@@ -85,6 +77,7 @@ export async function unchanged(
   io: HistorySkillIo,
   folder: string,
   files: DigestMap,
+  launcher: string,
 ): Promise<boolean> {
   try {
     if ((await entryKind(io, folder)) !== 'dir') return false;
@@ -101,8 +94,8 @@ export async function unchanged(
       if (read.kind !== 'bytes') return false;
       if (createHash('sha256').update(read.bytes).digest('hex') !== files[name]) return false;
     }
-    if (io.platform !== 'win32' && Object.hasOwn(files, HISTORY_SKILL_LAUNCHER)) {
-      const stats = await io.lstat(inCopy(folder, HISTORY_SKILL_LAUNCHER));
+    if (io.platform !== 'win32' && Object.hasOwn(files, launcher)) {
+      const stats = await io.lstat(inCopy(folder, launcher));
       if ((stats.mode & 0o100) === 0) return false;
     }
     return true;
@@ -171,17 +164,21 @@ async function listNames(io: HistorySkillIo, folder: string, limit: number): Pro
 }
 
 /**
- * Writes the shipped copy into a fresh staging folder: an exclusive mkdir
+ * Writes a skill's shipped copy into a fresh staging folder: an exclusive mkdir
  * (EEXIST fails), then each file created exclusively, written and synced.
  * The launcher goes into the folder `bin`, made once before it, with mode
  * 0o700 on POSIX (F3). Every other file is 0o600.
  * On POSIX the folder is synced after the last file, so a power loss can
  * never put a folder with missing files under `skills/`.
  */
-export async function writeStagingCopy(io: HistorySkillIo, folder: string): Promise<void> {
+export async function writeStagingCopy(
+  io: HistorySkillIo,
+  folder: string,
+  files: readonly ClaudeSkillFile[],
+): Promise<void> {
   await io.mkdir(folder, 0o700);
   let bin: string | null = null;
-  for (const file of HISTORY_SKILL_FILES) {
+  for (const file of files) {
     if (file.name.includes('/') && bin === null) {
       bin = join(folder, 'bin');
       await io.mkdir(bin, 0o700);

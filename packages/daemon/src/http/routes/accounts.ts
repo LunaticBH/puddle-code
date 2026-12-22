@@ -71,8 +71,9 @@ export interface AccountRouteDeps {
    */
   logins?: Pick<AccountObservations, 'opened' | 'closeLogin' | 'forget' | 'verify'>;
   /**
-   * Puddle's history skill copy (M14a): installed for a new or imported
-   * account, and settled before a deleted account's folder is removed.
+   * Puddle's skill copies (M14a, X18): installed for a new or imported
+   * account and after a changed `peer_access`, and settled before a deleted
+   * account's folder is removed.
    */
   historySkill?: Pick<HistorySkillInstaller, 'account' | 'settled'>;
 }
@@ -354,12 +355,17 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
           }
         }
       }
-      // Peer agents X7 (28.95): stored only, validated by the shared schema above.
+      // Peer agents X7 (28.95): stored, validated by the shared schema above.
       if (body.peer_access !== undefined || body.peer_note !== undefined) {
+        const previousAccess = deps.accounts.get(id).peer_access;
         deps.accounts.setPeerSettings(id, {
           ...(body.peer_access !== undefined ? { peer_access: body.peer_access } : {}),
           ...(body.peer_note !== undefined ? { peer_note: body.peer_note } : {}),
         });
+        // The peer skill (X18) follows whether the account may call. Only a
+        // changed value runs it, and with the stored row.
+        if (body.peer_access !== undefined && body.peer_access !== previousAccess)
+          await deps.historySkill?.account(deps.accounts.get(id));
       }
       deps.loginAnswers?.clear(id);
       return c.json(deps.accounts.get(id));

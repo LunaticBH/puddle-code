@@ -105,8 +105,9 @@ export function profileRoutes(deps: {
    */
   historyGrants?: Pick<HistoryGrants, 'settingChanged'>;
   /**
-   * Puddle's history skill copies (M14a): a changed `historySkill` installs
-   * or removes them in every account of the profile, after the grants.
+   * Puddle's skill copies (M14a, X18): a changed `historySkill` installs or
+   * removes them in every account of the profile, after the grants, and a
+   * changed `peerControl` does the same for the peer skill.
    */
   historySkill?: Pick<HistorySkillInstaller, 'profileChanged'>;
   /** The folder steps of a deletion (`profile-folder.ts`). Tests inject them. */
@@ -479,6 +480,10 @@ export function profileRoutes(deps: {
           await deps.historyGrants?.settingChanged(id, settings.historySkill);
           await deps.historySkill?.profileChanged(id);
         }
+        // The peer skill (X18) follows peerControl. One run serves every skill,
+        // so a patch that changes both runs the accounts twice, which is harmless.
+        if (previous.peerControl !== settings.peerControl)
+          await deps.historySkill?.profileChanged(id);
         // A changed retention floor protects the shared store now, not at the next boot.
         if (settings.transcriptRetentionDays !== previous.transcriptRetentionDays) {
           for (const account of deps.accounts.list(id)) {

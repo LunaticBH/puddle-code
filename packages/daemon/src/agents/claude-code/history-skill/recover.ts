@@ -3,8 +3,9 @@ import { ensureFolder, removeRecorded, renameFolder, unchanged } from './copy.js
 import { entryKind } from './io.js';
 import type { DigestMap, SkillEntry } from './ledger.js';
 import {
-  BOTH_COPIES,
+  bothCopies,
   failed,
+  putBackFailed,
   prepareStaging,
   record,
   settled,
@@ -25,7 +26,7 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
   const entry = run.ledger.entry;
   const pending = entry?.pending;
   if (!entry || !pending) return null;
-  const { io, layout } = run;
+  const { io, layout, skill } = run;
   // Checked before any call that writes, renames or removes, so nothing
   // ever goes through a link or junction.
   const skills = await entryKind(io, layout.skills);
@@ -41,7 +42,9 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
 
   if (pending.action === 'install') {
     const landed =
-      copy === 'dir' && (await unchanged(io, layout.copy, pending.files)) ? pending.files : null;
+      copy === 'dir' && (await unchanged(io, layout.copy, pending.files, skill.launcher))
+        ? pending.files
+        : null;
     await removeRecorded(io, join(layout.staging, pending.staging));
     await record(run, kept(landed ?? old));
     return null;
@@ -69,7 +72,7 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
     if (folder === 'link') return settled('link_refused');
     if (folder === 'blocked') return settled('blocked');
     if ((await renameFolder(io, aside, layout.copy, run.beforeLaunch)) !== 'done')
-      return failed('the set-aside copy could not be put back in skills/puddle-history');
+      return putBackFailed(skill.name);
     await dropStaging();
     await record(run, kept(old));
     return null;
@@ -78,7 +81,7 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
     pending.action === 'update' &&
     'files' in pending &&
     copy === 'dir' &&
-    (await unchanged(io, layout.copy, pending.files))
+    (await unchanged(io, layout.copy, pending.files, skill.launcher))
   ) {
     // The new copy landed after the aside was checked.
     await dropStaging();
@@ -90,7 +93,7 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
     await record(run, { files: pending.files });
     return null;
   }
-  if (old !== null && (await unchanged(io, aside, old))) {
+  if (old !== null && (await unchanged(io, aside, old, skill.launcher))) {
     // The aside is Puddle's unchanged old copy, and Puddle cannot prove it
     // wrote the copy now in place: that copy reads as the owner's from now on.
     await dropStaging();
@@ -104,5 +107,5 @@ export async function recover(run: SkillRun): Promise<Settled | null> {
   }
   // Both copies exist and the aside changed: nothing of the owner's is
   // touched, and this stays failed until the owner removes one (T24).
-  return failed(BOTH_COPIES);
+  return failed(bothCopies(skill.name));
 }

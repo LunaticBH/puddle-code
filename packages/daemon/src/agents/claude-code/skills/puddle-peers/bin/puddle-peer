@@ -1,0 +1,31 @@
+#!/bin/sh
+# Puddle's peer launcher (SPEC section 5, "Peer skill"). It runs the pinned
+# helper puddle-peer.mjs from this session's helpers folder on the Node that
+# Puddle chose for this session, with every argument unchanged. It never runs
+# a script from this skill folder and never tries another Node or helper.
+node=${PUDDLE_AGENT_HELPER_NODE-}
+dir=${PUDDLE_AGENT_HELPER_DIR-}
+if [ -z "$node" ] || [ -z "$dir" ]; then
+  echo 'error not_set_up: peer chats are not set up in this session. They work only in sessions that Puddle starts.' >&2
+  exit 8
+fi
+# A drive path is a full path only in Git Bash, MSYS or Cygwin on Windows,
+# which all have /proc/cygdrive. Elsewhere it names a folder C: in the
+# working folder.
+full() {
+  case $1 in
+    /*) return 0 ;;
+    [A-Za-z]:[\\/]*) [ -d /proc/cygdrive ] ;;
+    *) return 1 ;;
+  esac
+}
+if ! full "$node" || [ ! -f "$node" ] || [ ! -x "$node" ]; then
+  echo 'error not_set_up: PUDDLE_AGENT_HELPER_NODE does not name a Node program by its full path.' >&2
+  exit 8
+fi
+helper=$dir/puddle-peer.mjs
+if ! full "$dir" || [ ! -f "$helper" ]; then
+  echo 'error not_set_up: PUDDLE_AGENT_HELPER_DIR does not name a folder that holds puddle-peer.mjs by its full path.' >&2
+  exit 8
+fi
+exec "$node" "$helper" "$@"

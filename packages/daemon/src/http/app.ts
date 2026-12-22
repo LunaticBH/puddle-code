@@ -27,7 +27,7 @@ import type { ProxySocketTracker } from '../proxy/sockets.js';
 import type { ConversationShare } from '../sessions/conversation-share.js';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
-import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
+import type { AccountSkillInstaller } from '../agents/accounts/history-skill-installer.js';
 import type { ConversationCatalogue } from '../sessions/conversation-catalogue.js';
 import type { HistoryGrants } from '../security/history-grants.js';
 import type { PeerGrants } from '../security/peer-grants.js';
@@ -167,7 +167,7 @@ export interface AppDeps {
      * Puddle's history skill copies (M14a): account creation and deletion, the
      * settings PATCH and profile deletion bring them up to date or settle them.
      */
-    historySkill?: HistorySkillInstaller;
+    historySkill?: AccountSkillInstaller;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
     /** Project memory's places, reads and writes (28.87, M18a). */

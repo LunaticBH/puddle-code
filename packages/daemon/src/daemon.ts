@@ -15,7 +15,11 @@ import type { AgentAdapter } from './agents/adapter.js';
 import { LoginAnswers } from './agents/accounts/login-answers.js';
 import { AccountObservations } from './agents/accounts/observations.js';
 import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
-import { HistorySkillInstaller } from './agents/accounts/history-skill-installer.js';
+import {
+  AccountSkillInstaller,
+  HISTORY_ACCOUNT_SKILL,
+  PEER_ACCOUNT_SKILL,
+} from './agents/accounts/history-skill-installer.js';
 import { loginChanged } from './agents/accounts/usage-reads.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
@@ -502,15 +506,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       mutex: new KeyedMutex(),
       isAccountIdle: (accountId) => !accountHasLiveSession({ sessions, runtimes }, accountId),
     });
-    // Puddle's history skill copy in each account (SPEC §5, "History skill"):
-    // creation, boot reconcile, pre-launch and a changed setting only.
-    const historySkill = new HistorySkillInstaller({
+    // Puddle's skill copies in each account (SPEC §5, "History skill" and
+    // "Peer skill"): creation, boot reconcile, pre-launch and a changed
+    // setting only, under one lock per account.
+    const historySkill = new AccountSkillInstaller({
       accounts,
       adapters,
       profiles,
       paths,
       sharedConfig,
       mutex: new KeyedMutex(),
+      skills: [HISTORY_ACCOUNT_SKILL, PEER_ACCOUNT_SKILL],
     });
     // One login answer per account (D4), shared by parity, the connectors
     // check and the guard before a launch, and cleared where its doc says.

@@ -20,6 +20,7 @@ import { collectLaunchSettings, writeClaudeLaunchSettings } from './launch-setti
 import { claudeMcpOverlay } from './shared-mcp.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
 import { HISTORY_SKILL_NAME } from './skills/puddle-history-assets.js';
+import { PEER_SKILL_NAME } from './skills/puddle-peers-assets.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
 /**
@@ -78,14 +79,15 @@ const MANAGED_FOLDERS = [
 ] as const;
 
 /**
- * Claude's linked skills folder. `synced` is Claude's own. `puddle-history` is
- * Puddle's history skill copy, kept under its own ledger (SPEC §5, "History
- * skill"), so shared config never lists, links, reports or removes it.
+ * Claude's linked skills folder. `synced` is Claude's own. `puddle-history` and
+ * `puddle-peers` are Puddle's skill copies, kept under their own ledger (SPEC
+ * §5, "History skill" and "Peer skill"), so shared config never lists, links,
+ * reports or removes them.
  */
 export const CLAUDE_SKILLS_FOLDER: LinkedFolder = {
   category: 'skills',
   folder: 'skills',
-  reserved: ['synced', HISTORY_SKILL_NAME],
+  reserved: ['synced', HISTORY_SKILL_NAME, PEER_SKILL_NAME],
 };
 const SKILLS = CLAUDE_SKILLS_FOLDER;
 

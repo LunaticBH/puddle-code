@@ -1,9 +1,8 @@
 import { join } from 'node:path';
 import { z } from 'zod';
-import { HISTORY_SKILL_NAME } from '../skills/puddle-history-assets.js';
 import { readBounded, syncFolder, windowsBusy, writeNewFile, type HistorySkillIo } from './io.js';
 
-/** The history skill's ledger in the account's config folder (SPEC §5, "History skill"). */
+/** The ledger of Puddle's skills in the account's config folder (SPEC §5, "History skill"), one entry per skill. */
 export const HISTORY_SKILL_LEDGER = 'puddle-skills.json';
 /** Staging and set-aside copies, at the config folder's root, never inside `skills/`. */
 export const HISTORY_SKILL_STAGING = 'puddle-skills-staging';
@@ -61,7 +60,7 @@ export interface SkillEntry {
   readonly pending?: SkillPending;
 }
 
-/** A ledger as read: the whole document, kept as it is, and the history skill's entry. */
+/** A ledger as read: the whole document, kept as it is, and one skill's entry. */
 export interface SkillLedger {
   readonly document: Readonly<Record<string, unknown>> & {
     readonly skills: Readonly<Record<string, unknown>>;
@@ -84,7 +83,11 @@ export function ledgerPath(configDir: string): string {
   return join(configDir, HISTORY_SKILL_LEDGER);
 }
 
-export async function readSkillLedger(io: HistorySkillIo, configDir: string): Promise<LedgerRead> {
+export async function readSkillLedger(
+  io: HistorySkillIo,
+  configDir: string,
+  name: string,
+): Promise<LedgerRead> {
   const read = await readBounded(io, ledgerPath(configDir), HISTORY_SKILL_LEDGER_MAX_BYTES);
   if (read.kind === 'missing') return { kind: 'absent' };
   if (read.kind === 'refused') return { kind: 'unreadable' };
@@ -96,7 +99,7 @@ export async function readSkillLedger(io: HistorySkillIo, configDir: string): Pr
   }
   const parsed = ledgerSchema.safeParse(value);
   if (!parsed.success) return { kind: 'unreadable' };
-  const raw = parsed.data.skills[HISTORY_SKILL_NAME];
+  const raw = parsed.data.skills[name];
   let entry: SkillEntry | null = null;
   if (raw !== undefined) {
     const checked = entrySchema.safeParse(raw);
@@ -109,11 +112,15 @@ export async function readSkillLedger(io: HistorySkillIo, configDir: string): Pr
 /** The empty ledger a first write starts from. */
 export const EMPTY_LEDGER: SkillLedger = { document: { version: 1, skills: {} }, entry: null };
 
-/** The ledger with the history skill's entry replaced, or deleted when null. Other keys stay. */
-export function withEntry(ledger: SkillLedger, entry: SkillEntry | null): SkillLedger {
+/** The ledger with one skill's entry replaced, or deleted when null. Other keys stay. */
+export function withEntry(
+  ledger: SkillLedger,
+  name: string,
+  entry: SkillEntry | null,
+): SkillLedger {
   const skills: Record<string, unknown> = { ...ledger.document.skills };
-  if (entry === null) delete skills[HISTORY_SKILL_NAME];
-  else skills[HISTORY_SKILL_NAME] = entry;
+  if (entry === null) delete skills[name];
+  else skills[name] = entry;
   return { document: { ...ledger.document, skills }, entry };
 }
 
