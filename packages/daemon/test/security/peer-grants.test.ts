@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { HISTORY_ROUTE_FILE } from '../../src/history/route-file.js';
+import { loginChangedListeners } from '../../src/peers/login-listeners.js';
 import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
 import { HistoryGrants } from '../../src/security/history-grants.js';
 import {
@@ -260,6 +261,26 @@ it.each([
   await w.grants.settled();
   const after = w.route(runtime);
   if (after) expect(after.token).not.toBe(route.token);
+});
+
+it('a logout revokes at once even when another login listener throws', async () => {
+  const w = world();
+  const runtime = w.launch(w.root);
+  const route = (await w.attach(runtime))!;
+  const told: number[] = [];
+  // The daemon's composition: the login answers and the gateway beside the peer store.
+  w.accounts.onLoggedInChanged = loginChangedListeners(
+    (accountId) => w.grants.accountChanged(accountId),
+    () => {
+      throw new Error('a socket send failed');
+    },
+    (account) => told.push(account.id),
+  );
+  w.accounts.setLoggedIn(w.account!.id, false);
+  expect(w.grants.lookup(route.token)).toBeNull();
+  // A listener after the one that threw still hears the change.
+  expect(told).toEqual([w.account!.id]);
+  await w.grants.settled();
 });
 
 it('the owner taking over a child revokes its own grant at once and grants nothing after', async () => {

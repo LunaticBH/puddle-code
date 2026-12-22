@@ -21,6 +21,7 @@ import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
 import { HistoryGrants } from './security/history-grants.js';
 import { PeerGrants } from './security/peer-grants.js';
+import { loginChangedListeners } from './peers/login-listeners.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
@@ -896,12 +897,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // flight to carry it — the push is what turns the accounts UI green (15.1).
     // A changed login also makes the agent's kept usage wrong (28.56): it is dropped first.
     // A flag that changed to logged out also drops the kept login answer (D4).
-    accounts.onLoggedInChanged = loginChanged(adapters, (account) => {
-      loginAnswers.flagChanged(account);
-      gateway.accountChanged(account);
-      // A logout withholds the caller grant of every runtime on the account.
-      void peerGrants.accountChanged(account.id);
-    });
+    // A logout withholds the caller grant of every runtime on the account. It runs
+    // first, and each listener on its own, so a throw elsewhere never skips it (X10).
+    accounts.onLoggedInChanged = loginChanged(
+      adapters,
+      loginChangedListeners(
+        (accountId) => peerGrants.accountChanged(accountId),
+        (account) => loginAnswers.flagChanged(account),
+        (account) => gateway.accountChanged(account),
+      ),
+    );
     // Claude app export imports (28.77). Nothing starts here: the worker thread,
     // its timer and the history folders appear only when an import starts.
     const historyWorkers = new HistoryWorkers();
