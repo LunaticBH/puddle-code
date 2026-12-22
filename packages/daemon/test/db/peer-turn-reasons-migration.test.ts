@@ -51,7 +51,7 @@ it('leaves the reason of rows from 064 and 065 null and stores new reasons', () 
 
   const db = openDatabase(file);
   dbs.push(db);
-  expect(DATABASE_SCHEMA_VERSION).toBe(66);
+  expect(MIGRATIONS.find((m) => m.version === 66)?.name).toBe('peer-turn-reasons');
   expect(db.pragma('user_version', { simple: true })).toBe(DATABASE_SCHEMA_VERSION);
   const column = (
     db.pragma('table_info(peer_turns)') as Array<{
