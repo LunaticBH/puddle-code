@@ -1,5 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { runtimeRequestSchema, type RuntimePlacement } from '@puddle/shared';
+import {
+  runtimeRequestSchema,
+  type RuntimeAgentState,
+  type RuntimePlacement,
+} from '@puddle/shared';
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import { ApiError } from '../../http/errors.js';
 import { ProgrammeTurnStore, type ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
@@ -60,6 +64,18 @@ export class RuntimeProgrammeTurns {
       handle: { runtime_id: owner.runtime_id, session_id: owner.active_session_id },
       ready: client.state.agent.control_ready && !this.pending.has(owner.runtime_id),
     };
+  }
+
+  /**
+   * The agent status the runtime last published, or null when it has none.
+   * It stays `starting` until launch preparation has spoken, so a caller can
+   * tell the `fallback` a runtime starts with from one it latched later
+   * (peer agents X35, D27). A read only, with no request to the owner.
+   */
+  agentStatus(reference: string): RuntimeAgentState['status'] | null {
+    const owner = this.runtimes.get(reference) ?? this.runtimes.ownerOf(reference);
+    if (!owner) return null;
+    return this.connections.get(owner.runtime_id)?.state?.agent?.status ?? null;
   }
 
   private target(reference: string): Target {

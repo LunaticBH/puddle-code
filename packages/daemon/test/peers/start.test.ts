@@ -57,6 +57,10 @@ function setup(options: SetupOptions = {}) {
   const adapter: AgentAdapter = {
     ...base,
     scriptedTurns: true,
+    // The exact channel of each mode, as every adapter with scripted turns has.
+    // The recorded launcher never calls them.
+    prepareLifecycleLaunch: () => Promise.reject(new Error('Not launched in this test')),
+    prepareHeadlessLaunch: () => Promise.reject(new Error('Not launched in this test')),
     launchOptions: { models: [{ value: 'sonnet', label: 'Sonnet' }], efforts: ['low', 'high'] },
     launchArgs: (opts) => {
       calls.push({ kind: 'launch', opts });
@@ -605,6 +609,24 @@ describe('the account', () => {
   it('refuses an account whose chats cannot take asks', async () => {
     const t = setup({ adapter: { scriptedTurns: false } });
     expect((await t.refusal())?.code).toBe('peer_not_askable');
+  });
+
+  it('refuses a mode with no exact channel and creates nothing (X35)', async () => {
+    const interactive = setup({ adapter: { prepareLifecycleLaunch: undefined } });
+    const before = interactive.count('sessions');
+    expect((await interactive.refusal())?.code).toBe('peer_not_askable');
+    expect(interactive.create).not.toHaveBeenCalled();
+    expect(interactive.launch).not.toHaveBeenCalled();
+    expect(interactive.count('peer_links')).toBe(0);
+    expect(interactive.count('sessions')).toBe(before);
+    // Its headless channel still starts a headless chat.
+    await interactive.start({ mode: 'headless' });
+
+    const headless = setup({ adapter: { prepareHeadlessLaunch: undefined } });
+    expect((await headless.refusal({ mode: 'headless' }))?.code).toBe('peer_not_askable');
+    expect(headless.create).not.toHaveBeenCalled();
+    expect(headless.count('peer_links')).toBe(0);
+    await headless.start();
   });
 
   it('answers another profile’s account by id or label as it answers a missing one', async () => {

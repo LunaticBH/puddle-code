@@ -3566,8 +3566,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # account holds, among the caller's profile's accounts only. So another profile's account by
                 # id or label gets the same 409 account_unavailable as a missing one. 409 account_peer_off
                 # unless its peer_access is full or start_only. 409 account_logged_out. 409 account_limited by
-                # the `peers` limit rule. 409 peer_not_askable without exact turns. The mode: headless needs
-                # the adapter's headless launch, else 400 launch_options_unsupported. Model and effort as
+                # the `peers` limit rule. 409 peer_not_askable without exact turns, or when the chosen mode has
+                # no exact channel (an interactive chat needs the adapter's lifecycle launch, a headless one its
+                # headless launch, X35). Nothing waits for the child here. Model and effort as
                 # create checks them (400 effort_unsupported, 400 launch_options_unsupported), with
                 # `effort_optional` dropping the effort only when the provider lists none for that model. A
                 # selected runtime release that does not name the agent, which create refuses with 409, also
@@ -3609,7 +3610,14 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # ask on the chat (409 peer_busy) and a full result store (409 results_full, tried in a rolled-back
                 # admission). Then one `peer_turns` row and 202. In the background the child is waited for in steps of at
                 # most 100 ms, only while the ask is awaiting_ready, for at most 3 minutes, else child_not_ready with
-                # nothing sent. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
+                # nothing sent. A child that cannot take exact asks is never waited for (X35): when its runtime is
+                # reconciled and reads native_sync fallback after launch preparation (its agent status is no longer
+                # starting), the ask is refused 409 peer_not_askable at admission with nothing written, and an ask
+                # that meets that reading after admission, in the readiness step or in the send's own inspection,
+                # settles not_sent with error peer_not_askable at once. The fallback a runtime starts with, read while
+                # its status is starting, is waited for like agent_not_live and runtime_busy. Ready means exact control
+                # and an idle provider control: the hook-based controls stay not ready during a launch turn and any
+                # running turn. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
                 # takeover, account and chat checks and whose reserve writes the turn on the row inside the turn admission
                 # transaction before the one send. A lost send is observed, never resent. Any other failed send settles
                 # not_sent only when askFor released the reservation, which it does only when nothing was sent or the

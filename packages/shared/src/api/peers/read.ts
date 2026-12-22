@@ -170,7 +170,10 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
       409,
       'Open a chat on that account in this folder once and answer its trust question.',
     ),
-    peer_not_askable: entry(409, "That account's chats cannot take asks. Pick another account."),
+    peer_not_askable: entry(
+      409,
+      'That chat cannot take exact asks, now or ever. Nothing was sent. Pick another account or start a new peer.',
+    ),
     depth_exceeded: entry(409, 'You reached the depth the owner set. Do the work yourself.'),
     children_exceeded: entry(
       409,

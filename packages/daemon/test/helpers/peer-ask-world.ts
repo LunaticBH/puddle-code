@@ -57,6 +57,17 @@ export interface Child {
   ready: boolean;
   /** Whether the daemon holds a connection to it at all. */
   connected: boolean;
+  /** The runtime's published `native_sync` (X35). */
+  nativeSync: 'full' | 'fallback';
+  /** The runtime's published agent status: `starting` until launch preparation has spoken (X35). */
+  status: 'starting' | 'running' | 'waiting_input' | 'exited';
+  /**
+   * A real provider control whose `ready` is the runtime's `control_ready`,
+   * in place of `ready` (X35 pins the hook-based control's launch-turn wait).
+   */
+  control?: { readonly ready: boolean };
+  /** Called at each `inspect` request, before it is answered. */
+  onInspect?: () => void;
   /** Called at each start-turn, before the owner accepts it. */
   onSend?: (turn: number) => void;
   /** The next start-turn loses its reply after the owner accepted it. */
@@ -122,6 +133,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       writes: [],
       ready: true,
       connected: true,
+      nativeSync: 'full',
+      status: 'running',
       loseNextSend: false,
       failNextSend: null,
       loseNextCancel: false,
@@ -140,11 +153,17 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     return entry;
   };
 
+  const controlReady = (entry: Child) => (entry.control ? entry.control.ready : entry.ready);
   const client = (entry: Child) => ({
     get state() {
       const binding = entry.binding();
       return {
-        agent: { native_sync: 'full', control_ready: entry.ready, agent_session_ref: null },
+        agent: {
+          native_sync: entry.nativeSync,
+          status: entry.status,
+          control_ready: controlReady(entry),
+          agent_session_ref: null,
+        },
         binding: { session_id: binding.active_session_id, segment_id: binding.active_segment_id },
       };
     },
@@ -154,15 +173,17 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
         ...(message.prompt !== undefined ? { prompt: message.prompt } : {}),
         ...(message.turn !== undefined ? { turn: message.turn } : {}),
       });
-      if (message.t === 'inspect')
+      if (message.t === 'inspect') {
+        entry.onInspect?.();
         return Promise.resolve({
           t: 'state',
           state: {
-            agent: { control_ready: entry.ready, agent_session_ref: null },
+            agent: { control_ready: controlReady(entry), agent_session_ref: null },
             protocol: { major: 1, minor: 3 },
             turn: null,
           },
         });
+      }
       if (message.t === 'start-turn') {
         entry.onSend?.(message.turn!);
         const failure = entry.failNextSend;

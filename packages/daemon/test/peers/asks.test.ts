@@ -21,6 +21,7 @@ import {
   peerStartRequestSchema,
   puddlangStartSchema,
 } from '@puddle/shared';
+import { InteractiveControl } from '../../src/agents/interactive/control.js';
 import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../src/peers/helper/assets.js';
 import { PeerStarts } from '../../src/peers/start.js';
 import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
@@ -31,6 +32,7 @@ import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
 
 const PORT = 40_531;
 const HUMAN_INPUT = 'Human input interrupted the automated turn';
+const NONCE = 'x35-signal-nonce-0001';
 let world: PeerAskWorld | null = null;
 let server: ServerType | null = null;
 afterEach(async () => {
@@ -393,6 +395,187 @@ describe('sending an ask', () => {
     await post(x, token, kid.id, {});
     await x.settle();
     expect(starts(x, kid.id)[1]!.turn).toBe(4);
+  });
+});
+
+describe('asks only to a child with exact control (X35)', () => {
+  /** One native turn of a hook-based control, from its start to its end. */
+  const nativeTurn = (control: InteractiveControl, ref: string, turnId: string) => ({
+    start: () =>
+      control.signal({
+        nonce: NONCE,
+        event: 'turn_start',
+        agent_session_ref: ref,
+        turn_id: turnId,
+      }),
+    end: () =>
+      control.signal({
+        nonce: NONCE,
+        event: 'turn_complete',
+        agent_session_ref: ref,
+        turn_id: turnId,
+        reply: 'Done.',
+      }),
+  });
+
+  it('refuses a child whose runtime reads fallback after launch, writing nothing', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.nativeSync = 'fallback';
+    kid.status = 'running';
+    const before = x.written();
+    const refused = await post(x, token, kid.id, {});
+    expect(refused.status).toBe(409);
+    expect(await json(refused)).toEqual({
+      error: {
+        code: 'peer_not_askable',
+        message: PEER_ROUTE_ERRORS.peer_not_askable.message,
+      },
+    });
+    await x.settle();
+    // No ask row, no event, no turn reservation, and nothing reached the child.
+    expect(x.written()).toEqual(before);
+    expect(kid.requests).toEqual([]);
+    expect(x.openTimers()).toEqual([]);
+    expect(x.openSleeps()).toEqual([]);
+  });
+
+  it('settles an admitted ask not_sent at once when the child turns fallback', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askFor = vi.spyOn(x.turns, 'askFor');
+    kid.ready = false;
+    const record = await json(await post(x, token, kid.id, {}));
+    const askId = record.ask_id as string;
+    await x.drive(() => x.sleeps.length >= 3);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    // The lifecycle bridge reports itself unavailable: fallback is latched.
+    kid.nativeSync = 'fallback';
+    const at = x.now();
+    await x.drive(() => x.row(askId)!.status !== 'awaiting_ready');
+    expect(x.row(askId)).toMatchObject({
+      status: 'not_sent',
+      error_code: 'peer_not_askable',
+      runtime_id: null,
+      turn: null,
+    });
+    // Within the readiness step that was already running, not after 3 minutes.
+    expect(x.now() - at).toBeLessThanOrEqual(100);
+    expect(askFor).not.toHaveBeenCalled();
+    expect(kid.requests).toEqual([]);
+    expect(x.openSleeps()).toEqual([]);
+    expect(x.openTimers()).toEqual([]);
+    const read = await json(await x.call('GET', `/asks/${askId}`, token));
+    expect(read).toMatchObject({ status: 'not_sent', error: 'peer_not_askable' });
+  });
+
+  it('settles not_sent when the send meets fallback before anything is reserved', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // Fallback is published while askFor awaits its own inspection.
+    kid.onInspect = () => {
+      kid.nativeSync = 'fallback';
+    };
+    const at = x.now();
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.drive(() => x.row(record.ask_id as string)!.status !== 'awaiting_ready');
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'not_sent',
+      error_code: 'peer_not_askable',
+      turn: null,
+    });
+    expect(x.now() - at).toBe(0);
+    expect(kid.requests.map((request) => request.t)).toEqual(['inspect']);
+    expect(x.written().turns).toBe(0);
+    expect(x.openSleeps()).toEqual([]);
+  });
+
+  it('waits for a child whose fallback was read before launch preparation ended', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // The value a runtime starts with, before prepare publishes its reading.
+    kid.nativeSync = 'fallback';
+    kid.status = 'starting';
+    const accepted = await post(x, token, kid.id, {});
+    expect(accepted.status).toBe(202);
+    const askId = (await json(accepted)).ask_id as string;
+    await x.drive(() => x.sleeps.length >= 5);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    expect(starts(x, kid.id)).toHaveLength(0);
+    // Prepare resolves: full, while the status is still starting.
+    kid.nativeSync = 'full';
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+    await x.drive(() => false, 20);
+    expect(starts(x, kid.id)).toHaveLength(1);
+  });
+
+  it('still waits on agent_not_live and runtime_busy, then sends once', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // Not live: the daemon holds no connection to the child yet.
+    kid.connected = false;
+    const first = await json(await post(x, token, kid.id, {}));
+    await x.drive(() => x.sleeps.length >= 4);
+    expect(x.row(first.ask_id as string)).toMatchObject({ status: 'awaiting_ready' });
+    kid.connected = true;
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'One.' });
+    await x.settle();
+
+    // Busy: the control stops being ready while askFor inspects the owner.
+    kid.onInspect = () => {
+      kid.onInspect = undefined;
+      kid.ready = false;
+    };
+    const second = await json(await post(x, token, kid.id, {}));
+    const askId = second.ask_id as string;
+    await x.drive(() => x.sleeps.length >= 8);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready', turn: null });
+    expect(starts(x, kid.id)).toHaveLength(1);
+    kid.ready = true;
+    await x.drive(() => starts(x, kid.id).length > 1);
+    expect(starts(x, kid.id)).toHaveLength(2);
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+  });
+
+  it('sends to a hook-based child only after its launch turn completes', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // A launch with a prompt: the control waits for that first native turn.
+    const control = new InteractiveControl(() => {}, '\u001b', true);
+    control.lifecycle('native-ref', false);
+    kid.control = control;
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.drive(() => x.sleeps.length >= 4);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    const launch = nativeTurn(control, 'native-ref', 'launch-turn');
+    launch.start();
+    await x.drive(() => x.sleeps.length >= 8);
+    expect(starts(x, kid.id)).toHaveLength(0);
+    launch.end();
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+  });
+
+  it('sends to a hook-based child only after a turn it is running completes', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const control = new InteractiveControl(() => {}, '\u001b', false);
+    control.lifecycle('native-ref', false);
+    kid.control = control;
+    const own = nativeTurn(control, 'native-ref', 'own-turn');
+    own.start();
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.drive(() => x.sleeps.length >= 6);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    expect(starts(x, kid.id)).toHaveLength(0);
+    own.end();
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
   });
 });
 

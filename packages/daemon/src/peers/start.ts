@@ -9,8 +9,9 @@
  * 2. The account, by id then by label, only among the caller's profile's
  *    accounts, so another profile's account is answered as a missing one.
  * 3. The account's peer access, login and limit, and whether its chats can
- *    take exact asks.
- * 4. The mode, model and effort, as creation checks them.
+ *    take exact asks in the chosen mode: scripted turns and that mode's exact
+ *    channel (X35).
+ * 4. The model and effort, as creation checks them.
  * 5. Folder trust: the target account's own recorded answer, read only.
  * 6. Each limit the owner set, and the one live writer per folder.
  *
@@ -192,11 +193,13 @@ export class PeerStarts {
     const chatLimited = limitedByChat(deps.sessions).has(account.id);
     if (peerLimitReading(account, adapter, chatLimited).state === 'limited')
       throw new PeerRouteError('account_limited');
-    if (adapter.scriptedTurns !== true) throw new PeerRouteError('peer_not_askable');
-    // 4. Mode, model and effort.
+    // The chosen mode needs its exact channel, the one the owner prepares (X35).
+    // A CLI too old for it reads fallback and is refused at the first ask.
     const mode = body.mode ?? 'interactive';
-    if (mode === 'headless' && !adapter.prepareHeadlessLaunch)
-      throw new PeerRouteError('launch_options_unsupported');
+    const channel =
+      mode === 'headless' ? adapter.prepareHeadlessLaunch : adapter.prepareLifecycleLaunch;
+    if (adapter.scriptedTurns !== true || !channel) throw new PeerRouteError('peer_not_askable');
+    // 4. Model and effort.
     const choice = this.choice(adapter, body);
     // 5. Folder trust: read only, nothing is carried while nobody is present.
     const folder = own.worktree_path;

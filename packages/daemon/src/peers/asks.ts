@@ -113,7 +113,7 @@ export interface PeerAskDeps {
     has(id: string): boolean;
     get(id: string): Pick<AgentAdapter, 'scriptedTurns' | 'peerWaitCapSeconds'>;
   };
-  turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'askFor' | 'cancelFor'>;
+  turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'agentStatus' | 'askFor' | 'cancelFor'>;
   /** Whether a chat has an open prompt its adapter reports (3.12). */
   pendingPrompt?: (sessionId: string) => boolean;
   limits?: ResultCapacityLimits;
@@ -234,6 +234,12 @@ export class PeerAsks {
       deps.adapters.get(chat.agent_type).scriptedTurns !== true
     )
       throw new PeerRouteError('peer_not_askable');
+    // A reconciled child without exact control can never take this ask (D27).
+    try {
+      deps.turns.inspect(chatId);
+    } catch (error) {
+      if (this.notAskable(chatId, error)) throw new PeerRouteError('peer_not_askable');
+    }
     const deadline = this.deadline(caller.profileId, intent.deadlineSeconds);
     const at = this.now();
     const position = deps.links.position(caller.sessionId) ?? {
@@ -419,7 +425,12 @@ export class PeerAsks {
       let ready: boolean;
       try {
         ready = this.deps.turns.inspect(row.target_session_id)?.ready === true;
-      } catch {
+      } catch (error) {
+        // Fallback latched after launch preparation is final: nothing is sent.
+        if (this.notAskable(row.target_session_id, error)) {
+          this.settle(row.ask_id, 'not_sent', { error_code: 'peer_not_askable' });
+          return;
+        }
         ready = false;
       }
       if (ready) {
@@ -486,6 +497,10 @@ export class PeerAsks {
         return 'done';
       }
       if (failure instanceof PeerAskEnded) return 'done';
+      if (this.notAskable(row.target_session_id, failure)) {
+        this.settle(row.ask_id, 'not_sent', { error_code: 'peer_not_askable' });
+        return 'done';
+      }
       // The child was not live or ready, or its runtime changed: wait again.
       if (failure instanceof ApiError || (failure as Error)?.message === RUNTIME_CHANGED)
         return 'not_ready';
@@ -629,6 +644,20 @@ export class PeerAsks {
         return;
       }
     }
+  }
+
+  /**
+   * Whether an inspection error says the child can never take an exact ask
+   * (X35, D27): its runtime has no automated-turn channel, and the reading is
+   * final because it was published after launch preparation. A runtime starts
+   * with `fallback` and status `starting`, and prepare may still publish
+   * `full`, so a reading while the status is `starting` is waited for, as are
+   * `agent_not_live` and `runtime_busy`. Read in the same tick as the error.
+   */
+  private notAskable(chatId: string, error: unknown): boolean {
+    if (!(error instanceof ApiError) || error.code !== 'scripted_turns_unavailable') return false;
+    const status = this.deps.turns.agentStatus(chatId);
+    return status !== null && status !== 'starting';
   }
 
   private open(askId: string): boolean {

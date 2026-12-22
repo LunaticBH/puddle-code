@@ -285,7 +285,8 @@ valid prints "usage error: message" and exits 2. Check its options.
 - launch_options_unsupported, effort_unsupported, model_refused: run list
   and pick a listed value.
 - start_failed: the peer did not start. Tell the owner.
-- peer_not_askable: that account's chats cannot take asks. Pick another.
+- peer_not_askable: that chat cannot take exact asks, now or ever. Nothing
+  was sent. Do not ask it again. Pick another account or start a new peer.
 - peer_busy: the peer is in a turn. Wait for it, or interrupt your ask
   first.
 - waiting_owner: the peer waits on the owner. See rule 1.

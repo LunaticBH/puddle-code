@@ -284,6 +284,8 @@ describe('the start windows through the guard', () => {
       id: 'runtime-test',
       displayName: 'Runtime test',
       scriptedTurns: true,
+      // The exact channel of an interactive chat (X35). Nothing launches here.
+      prepareLifecycleLaunch: () => Promise.reject(new Error('Not launched in this test')),
     } as AgentAdapter;
     const r = rig({ adapter, now: () => now });
     const { w } = r;
