@@ -30,6 +30,7 @@ import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
 import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
 import type { ConversationCatalogue } from '../sessions/conversation-catalogue.js';
 import type { HistoryGrants } from '../security/history-grants.js';
+import type { PeerGrants } from '../security/peer-grants.js';
 import type { SessionService } from '../sessions/service.js';
 import type { CompilationService } from '../compilation/service.js';
 import type { LatexProvider } from '../latex/provider.js';
@@ -137,6 +138,8 @@ export interface AppDeps {
      * profile's tokens, and the search routes (M12b) look tokens up here.
      */
     historyGrants?: HistoryGrants;
+    /** Peer grants (peer agents X10): profile deletion ends a profile's peer tokens. */
+    peerGrants?: Pick<PeerGrants, 'endProfile'>;
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
      * settings PATCH and profile deletion bring them up to date or settle them.
@@ -202,6 +205,7 @@ export function buildApp(deps: AppDeps): Hono {
           ...(api.historyIndex ? { historyIndex: api.historyIndex } : {}),
           ...(api.historySearch ? { historySearch: api.historySearch } : {}),
           ...(api.historyGrants ? { historyGrants: api.historyGrants } : {}),
+          ...(api.peerGrants ? { peerGrants: api.peerGrants } : {}),
           ...(api.historySkill ? { historySkill: api.historySkill } : {}),
         }),
       }),

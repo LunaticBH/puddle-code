@@ -175,3 +175,47 @@ it('tells the store nothing of a huddle owner attach or retirement', () =>
     expect(sink.attached).not.toHaveBeenCalled();
     expect(sink.retired).not.toHaveBeenCalled();
   }));
+
+it('tells the history sink then the peer sink, and one that throws never skips the other (peer agents X10)', async () => {
+  const order: string[] = [];
+  const throwing: HistoryGrantSink = {
+    attached: (id) => {
+      order.push(`history-attached:${id}`);
+      throw new Error('synthetic history sink failure');
+    },
+    retired: (id) => {
+      order.push(`history-retired:${id}`);
+      throw new Error('synthetic history sink failure');
+    },
+  };
+  const peer: HistoryGrantSink = {
+    attached: (id) => order.push(`peer-attached:${id}`),
+    retired: (id) => order.push(`peer-retired:${id}`),
+  };
+  const f = runtimeDatabase('interactive', 'runtime-test', {
+    historyGrants: throwing,
+    peerGrants: peer,
+  });
+  try {
+    const id = f.binding.runtime_id;
+    await f.reconciler.attach(id, scriptedOwner(f, order));
+    expect(order.slice(0, 2)).toEqual([`history-attached:${id}`, `peer-attached:${id}`]);
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+  order.length = 0;
+  // No owner ever held this one's claim, so it is retired.
+  const g = runtimeDatabase('interactive', 'runtime-test', {
+    historyGrants: throwing,
+    peerGrants: peer,
+  });
+  try {
+    const id = g.binding.runtime_id;
+    expect(await g.reconciler.retire(id)).toBe(true);
+    expect(order).toEqual([`history-retired:${id}`, `peer-retired:${id}`]);
+  } finally {
+    await g.reconciler.close();
+    g.db.close();
+  }
+});

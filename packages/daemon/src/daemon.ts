@@ -20,6 +20,8 @@ import { loginChanged } from './agents/accounts/usage-reads.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
 import { HistoryGrants } from './security/history-grants.js';
+import { PeerGrants } from './security/peer-grants.js';
+import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
 import { LogRetention } from './logs/retention.js';
@@ -340,6 +342,20 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       enabled: (id) => historySkillEnabled(profiles, id),
     });
     failedStartup.push(() => historyGrants.close());
+    // Peer grants (peer agents X10): minted only here too, after the daemon listens.
+    const peerGrants = new PeerGrants({
+      home: paths.home,
+      runtimes,
+      sessions,
+      accounts,
+      profiles,
+      links: new PeerLinkStore(db),
+    });
+    failedStartup.push(() => peerGrants.close());
+    // Each change that can narrow a grant revokes synchronously, then checks again.
+    profiles.onPeerChanged = (id) => void peerGrants.profileChanged(id);
+    sessions.onPeerControlChanged = (id) => void peerGrants.chatChanged(id);
+    accounts.onPeerSettingsChanged = (id) => void peerGrants.accountChanged(id);
     const runtimeReconciler = new RuntimeReconciler({
       home: paths.home,
       db,
@@ -350,6 +366,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       captureEnabled: (profileId) => profiles.getSettings(profileId).captureSessionEnv,
       theme: () => terminalTheme.colours(),
       historyGrants,
+      peerGrants,
     });
     profiles.onCaptureChanged = (id) => runtimeReconciler.refreshProfile(id);
     const runtimeConnections = new RuntimeConnections(
@@ -882,6 +899,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     accounts.onLoggedInChanged = loginChanged(adapters, (account) => {
       loginAnswers.flagChanged(account);
       gateway.accountChanged(account);
+      // A logout withholds the caller grant of every runtime on the account.
+      void peerGrants.accountChanged(account.id);
     });
     // Claude app export imports (28.77). Nothing starts here: the worker thread,
     // its timer and the history folders appear only when an import starts.
@@ -1015,6 +1034,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       admission,
       api: {
         historyGrants,
+        peerGrants,
         historySkill,
         historyImports,
         historyArchive,
@@ -1106,6 +1126,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Agent spawns from here on carry the /agent-signal env pair (SPEC §4).
     service.setSignalPort(port);
     historyGrants.listening(port);
+    peerGrants.listening(port);
     const ownerSettled = (id: string) =>
       runtimeReconciler.settled(id) &&
       (!!runtimeConnections.get(id) ||
@@ -1363,6 +1384,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       connections: runtimeConnections,
       reconciler: runtimeReconciler,
       historyGrants,
+      peerGrants,
       refreshAccounts: () => accountObservations.refresh(),
     };
     updateCoordinator = new HostUpdateCoordinator({
@@ -1497,6 +1519,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const historyClosed = historyImports.close().catch(() => undefined);
         // Every search token dies here at once; route files stay for the next daemon.
         const grantsClosed = historyGrants.close().catch(() => undefined);
+        // Every peer token dies with them; route files stay for the next daemon.
+        const peersClosed = peerGrants.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1549,6 +1573,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await shutdownClosed;
           await runtimeReconciler.close();
           await grantsClosed;
+          await peersClosed;
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.

@@ -323,7 +323,12 @@ describe('the owner taking over', () => {
     const id = randomUUID();
     const response = await app.request(`/api/sessions/${id}/resume`, { method: 'POST' });
     expect(response.status).toBe(200);
-    expect(resume).toHaveBeenCalledWith(id, { continuePending: true, byOwner: true });
+    // Peer agents X10: a local lease names its origin.
+    expect(resume).toHaveBeenCalledWith(id, {
+      continuePending: true,
+      byOwner: true,
+      origin: 'local',
+    });
   });
 
   it('the first keystroke into the chat clears it, and terminal replies or a shell do not', async () => {

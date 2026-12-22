@@ -20,7 +20,7 @@ import { prepare } from './runtime-fixture.js';
 export function runtimeDatabase(
   mode?: 'interactive' | 'headless',
   agentType = 'runtime-test',
-  options?: { historyGrants?: HistoryGrantSink },
+  options?: { historyGrants?: HistoryGrantSink; peerGrants?: HistoryGrantSink },
 ) {
   const fixture = prepare(mode);
   const { home, launch, directory } = fixture;
@@ -90,6 +90,7 @@ export function runtimeDatabase(
     conversations,
     events,
     ...(options?.historyGrants ? { historyGrants: options.historyGrants } : {}),
+    ...(options?.peerGrants ? { peerGrants: options.peerGrants } : {}),
   });
   return {
     ...fixture,

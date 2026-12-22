@@ -41,6 +41,8 @@ export class AccountStore {
    * consumer, wired once at boot; an EventEmitter would be ceremony for it.
    */
   onLoggedInChanged: ((account: Account) => void) | null = null;
+  /** `peer_access` or `peer_note` written (peer agents X10): the account's peer grants rotate. */
+  onPeerSettingsChanged?: (accountId: number) => void;
 
   constructor(private readonly db: Db) {}
 
@@ -139,7 +141,9 @@ export class AccountStore {
   /**
    * The peer agent settings of an account (peer agents X7): what peers may do
    * with it and the owner's note, null or empty for none. Only the fields
-   * given change. Stored only: nothing grants or revokes peer authority yet.
+   * given change. `onPeerSettingsChanged` is told synchronously after the
+   * write, so peer grants of the account's chats are revoked before any await
+   * (X10).
    */
   setPeerSettings(
     id: number,
@@ -156,6 +160,7 @@ export class AccountStore {
           .prepare(`UPDATE accounts SET peer_note = ? WHERE id = ?`)
           .run(patch.peer_note === '' ? null : patch.peer_note, id);
     })();
+    this.onPeerSettingsChanged?.(id);
     return this.get(id);
   }
 

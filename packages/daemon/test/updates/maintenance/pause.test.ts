@@ -384,6 +384,74 @@ it('pauses and drains history route writes after the reconciler, for updates and
   expect(order).toEqual(expected);
 });
 
+it('pauses and drains peer route writes beside the history ones, for updates and release collection (peer agents X10)', async () => {
+  // Peer route writes are queued by the same attach and retire, so they share the last stage.
+  const order: string[] = [];
+  const recorded = (name: string) => ({
+    pause: () => {
+      order.push(`pause:${name}`);
+      return {
+        drain: async () => {
+          order.push(`drain:${name}`);
+        },
+        release: () => order.push(`release:${name}`),
+      };
+    },
+  });
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const participants = {
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions: inert,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: recorded('reconciler'),
+    historyGrants: recorded('grants'),
+    peerGrants: recorded('peers'),
+    refreshAccounts: () => {},
+  };
+  for (const pause of [daemonUpdatePause, releaseCollectionPause]) {
+    order.length = 0;
+    const held = await pause({ ...participants, clients: [inert] })();
+    held.release();
+    // Both start only once the reconciler has drained, and both release before it.
+    expect(order.slice(0, 2)).toEqual(['pause:reconciler', 'drain:reconciler']);
+    expect(order.at(-1)).toBe('release:reconciler');
+    const last = order.slice(2, -1);
+    expect([...last].sort()).toEqual(
+      [
+        'pause:grants',
+        'drain:grants',
+        'release:grants',
+        'pause:peers',
+        'drain:peers',
+        'release:peers',
+      ].sort(),
+    );
+    expect(last.indexOf('drain:peers')).toBeGreaterThan(last.indexOf('pause:peers'));
+    expect(last.indexOf('release:peers')).toBeGreaterThan(last.indexOf('drain:peers'));
+  }
+  // Without history grants the peer grants still pause last.
+  order.length = 0;
+  const { historyGrants: _history, ...peersOnly } = participants;
+  (await daemonUpdatePause({ ...peersOnly, clients: [inert] })()).release();
+  expect(order).toEqual([
+    'pause:reconciler',
+    'drain:reconciler',
+    'pause:peers',
+    'drain:peers',
+    'release:peers',
+    'release:reconciler',
+  ]);
+});
+
 it('pauses continues before the imports and the launcher for updates, never for release collection (M16c)', async () => {
   // A continue calls the session service, so it pauses before it, and its
   // build ends through its own cancel before the imports' pause.

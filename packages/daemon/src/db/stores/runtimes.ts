@@ -435,6 +435,15 @@ export class RuntimeStore {
     codeRunDirectory?: string;
     programme?: ProgrammeOperation;
     creation?: SessionLaunchCaller;
+    /**
+     * Who asked for this launch or resume (peer agents X10, rule 9): `remote`
+     * through a remote lease, `local` by the owner on this computer or over
+     * SSH. Absent for one nobody asked for (boot auto-resume, a migration, a
+     * restart): it keeps the origin of the placement's previous runtime.
+     * Recorded beside the binding, never in the launch record or its
+     * fingerprint.
+     */
+    origin?: 'remote' | 'local';
     huddle?: {
       id: string;
       capabilities: HuddleRuntimeCapabilities;
@@ -568,6 +577,12 @@ export class RuntimeStore {
         this.db
           .prepare('INSERT INTO huddle_recoveries(source_runtime_id, runtime_id) VALUES (?, ?)')
           .run(recovery.runtime_id, identity.runtime_id);
+      if (this.launchOriginRemote(identity, input.origin))
+        this.db
+          .prepare(
+            "INSERT INTO runtime_launch_origins (runtime_id, origin, recorded_at) VALUES (?, 'remote', ?)",
+          )
+          .run(identity.runtime_id, new Date().toISOString());
       if (!input.huddle) {
         this.db
           .prepare(
@@ -589,6 +604,40 @@ export class RuntimeStore {
           .run(identity.runtime_id, input.codeRunDirectory);
       return this.get(identity.runtime_id)!;
     })();
+  }
+
+  /**
+   * Whether this runtime's latest launch or resume was requested through a
+   * remote lease (peer agents X10, roadmap 3.3 rule 9). Committed rows only.
+   */
+  remoteLaunch(runtimeId: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM runtime_launch_origins WHERE runtime_id = ?')
+        .get(runtimeId) !== undefined
+    );
+  }
+
+  /**
+   * The origin a new binding records. An unasked launch takes the origin of
+   * the newest earlier runtime of its placement, so only the owner's own
+   * create or Resume on this computer gives a remotely launched chat its
+   * `caller` grant back.
+   */
+  private launchOriginRemote(
+    identity: RuntimeIdentity,
+    origin: 'remote' | 'local' | undefined,
+  ): boolean {
+    if (origin !== undefined) return origin === 'remote';
+    const previous = this.db
+      .prepare(
+        `SELECT o.runtime_id FROM runtime_bindings r
+      LEFT JOIN runtime_launch_origins o USING (runtime_id)
+      WHERE r.active_session_id = ? AND r.runtime_id != ?
+      ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`,
+      )
+      .get(identity.session_id, identity.runtime_id) as { runtime_id: string | null } | undefined;
+    return previous !== undefined && previous.runtime_id !== null;
   }
 
   /**

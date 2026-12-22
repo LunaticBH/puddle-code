@@ -13,6 +13,7 @@ import type { HistoryImports } from './import/coordinator.js';
 import type { HistoryIndexService } from './index/service.js';
 import type { HistorySearch } from './search-service.js';
 import type { HistoryGrants } from '../security/history-grants.js';
+import type { PeerGrants } from '../security/peer-grants.js';
 import type { HistorySkillInstaller } from '../agents/accounts/history-skill-installer.js';
 
 export interface ProfileDeletionHistory {
@@ -57,6 +58,12 @@ export function profileDeletionHistory(options: {
    */
   historyGrants?: Pick<HistoryGrants, 'endProfile'>;
   /**
+   * Absent when peer grants are not wired (peer agents X10). Ended beside the
+   * search grants, so a deleted profile leaves no live peer token, and released
+   * last with them.
+   */
+  peerGrants?: Pick<PeerGrants, 'endProfile'>;
+  /**
    * Absent when the history skill installer is not wired (M14a). Ended after
    * the grants, so no skill run holds a file in the profile's folders when
    * they are renamed aside, and released just before them.
@@ -89,12 +96,15 @@ export function profileDeletionHistory(options: {
       const grants = options.historyGrants
         ? await options.historyGrants.endProfile(profile)
         : () => {};
+      let peers = () => {};
       let skill = () => {};
       let continues = () => {};
       let archive = () => {};
       let search = () => {};
       let index = () => {};
       try {
+        // Peer grants with them: no peer token of the profile stays live either.
+        if (options.peerGrants) peers = await options.peerGrants.endProfile(profile);
         // The skill copies next: no run is left, and none starts, in the profile's accounts.
         if (options.historySkill) skill = await options.historySkill.endProfile(profile);
         // The continue next: its build stops and its folder goes before the
@@ -122,6 +132,7 @@ export function profileDeletionHistory(options: {
           archive();
           continues();
           skill();
+          peers();
           grants();
         };
       } catch (error) {
@@ -130,6 +141,7 @@ export function profileDeletionHistory(options: {
         archive();
         continues();
         skill();
+        peers();
         grants();
         throw error;
       }

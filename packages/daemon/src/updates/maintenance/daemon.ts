@@ -60,6 +60,11 @@ export function daemonUpdatePause(deps: {
    * runtime folder's times, which a retention sweep's proof stamp records.
    */
   historyGrants?: Participant;
+  /**
+   * Peer route writes (peer agents X10). In the same last stage as the
+   * history grants, for the same reasons, and kept by release collection too.
+   */
+  peerGrants?: Participant;
   refreshAccounts(): void;
 }) {
   const pause = new HostUpdatePause([
@@ -89,7 +94,14 @@ export function daemonUpdatePause(deps: {
     [deps.notifications, deps.cleanup],
     [deps.connections],
     [deps.reconciler],
-    ...(deps.historyGrants ? [[deps.historyGrants]] : []),
+    ...(deps.historyGrants || deps.peerGrants
+      ? [
+          [
+            ...(deps.historyGrants ? [deps.historyGrants] : []),
+            ...(deps.peerGrants ? [deps.peerGrants] : []),
+          ],
+        ]
+      : []),
   ]);
   return async (
     timeoutMs?: number,
@@ -143,6 +155,6 @@ export function releaseCollectionPause(deps: Parameters<typeof daemonUpdatePause
     history: undefined,
     historySearch: undefined,
     historyIndex: undefined,
-    // historyGrants stays: no route file may change a runtime folder under a sweep.
+    // historyGrants and peerGrants stay: no route file may change a runtime folder under a sweep.
   });
 }

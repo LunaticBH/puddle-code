@@ -174,6 +174,8 @@ const SESSION_SELECT = `
 const ACTIVE = `('starting', 'running', 'waiting_input', 'exited', 'interrupted')`;
 
 export class SessionStore {
+  /** A chat's own peer switch changed (peer agents X10): its peer grant rotates at once. */
+  onPeerControlChanged?: (sessionId: string) => void;
   constructor(private readonly db: Db) {}
 
   create(
@@ -714,12 +716,15 @@ export class SessionStore {
 
   /**
    * An agent chat's own peer switch (peer agents X7, 28.95): null follows the
-   * profile's `peerControl`. Stored only: nothing grants or revokes yet.
+   * profile's `peerControl`. `onPeerControlChanged` is told synchronously
+   * after the write, so the chat's peer grant is revoked before any await
+   * (X10).
    */
   setPeerControl(id: string, value: boolean | null): void {
     this.db
       .prepare(`UPDATE sessions SET peer_control = ? WHERE id = ?`)
       .run(value === null ? null : value ? 1 : 0, id);
+    this.onPeerControlChanged?.(id);
   }
 
   /**

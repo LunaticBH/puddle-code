@@ -59,8 +59,13 @@ interface ReconcileDeps {
   reapConsoles?: (rootsFile: string, ownerBoot: string | null) => Promise<ConsoleReapResult>;
   /** The clock that bounds how long a kept console record holds retirement (tests). */
   now?: () => number;
-  /** Told each session owner's attach and retirement (memory and history M12a). */
+  /**
+   * Told each session owner's attach and retirement: the history search
+   * grants (memory and history M12a) and the peer grants (peer agents X10).
+   * Each sink is called on its own, so one that throws never skips the other.
+   */
   historyGrants?: HistoryGrantSink;
+  peerGrants?: HistoryGrantSink;
 }
 
 /**
@@ -125,6 +130,18 @@ export class RuntimeReconciler extends EventEmitter {
     this.prompts = new RuntimePrompts(deps.runtimes, deps.sessions);
   }
 
+  /** The two grant sinks, history then peer, each on its own: neither fails attach or retire. */
+  private grantSinks(call: (sink: HistoryGrantSink) => void): void {
+    for (const sink of [this.deps.historyGrants, this.deps.peerGrants]) {
+      if (!sink) continue;
+      try {
+        call(sink);
+      } catch {
+        // A grant store never fails its owner's attach or retirement.
+      }
+    }
+  }
+
   private announcePrompts(events: PromptEvent[]): void {
     for (const event of events) this.emit('prompt', event);
   }
@@ -162,7 +179,7 @@ export class RuntimeReconciler extends EventEmitter {
       if (this.attached.get(id) === entry) this.announcePrompts(this.prompts.forget(id));
     });
     // Launch, boot discovery and reconnect all attach here; a disconnect alone revokes nothing.
-    this.deps.historyGrants?.attached(id);
+    this.grantSinks((sink) => sink.attached(id));
     await this.refresh(id);
   }
 
@@ -503,7 +520,7 @@ export class RuntimeReconciler extends EventEmitter {
     if (retired !== 'retired') return false;
     if (entry?.timer) clearTimeout(entry.timer);
     this.attached.delete(id);
-    this.deps.historyGrants?.retired(id);
+    this.grantSinks((sink) => sink.retired(id));
     this.announcePrompts(this.prompts.forget(id));
     return true;
   }

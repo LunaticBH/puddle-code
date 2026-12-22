@@ -796,8 +796,10 @@ export class SessionService extends EventEmitter {
      * Private to the daemon, never on the wire. `unattended`: a chat a huddle
      * spawned with nobody present (artifacts and schedules A7). Its launches
      * carry the adapter's `unattendedEnv()` until the owner takes over.
+     * `origin`: the create route's lease, remote or local (peer agents X10,
+     * rule 9), recorded beside the runtime binding.
      */
-    options?: { unattended?: boolean },
+    options?: { unattended?: boolean; origin?: 'remote' | 'local' },
   ): Promise<Session> {
     if (creation) {
       if (
@@ -952,6 +954,9 @@ export class SessionService extends EventEmitter {
         undefined,
         undefined,
         creation,
+        undefined,
+        false,
+        options?.origin,
       );
     if (
       agentMode !== 'headless' &&
@@ -1348,7 +1353,12 @@ export class SessionService extends EventEmitter {
    */
   async resume(
     id: string,
-    options: { continuePending?: boolean; byOwner?: boolean } = {},
+    options: {
+      continuePending?: boolean;
+      byOwner?: boolean;
+      /** The Resume route's lease (peer agents X10, rule 9). Absent keeps the previous origin. */
+      origin?: 'remote' | 'local';
+    } = {},
   ): Promise<Session> {
     return this.lifecycleMutex.run('native-conversation-switch', () =>
       this.resumeCore(
@@ -1360,6 +1370,7 @@ export class SessionService extends EventEmitter {
         false,
         options.continuePending,
         options.byOwner,
+        options.origin,
       ),
     );
   }
@@ -1383,6 +1394,7 @@ export class SessionService extends EventEmitter {
     launchPrepared = false,
     continuePending = false,
     byOwner = false,
+    origin?: 'remote' | 'local',
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1506,6 +1518,7 @@ export class SessionService extends EventEmitter {
       takesContinue: continuePending,
       ...(pending === null ? {} : { pendingContinue: pending }),
       ...(byOwner ? { byOwner: true } : {}),
+      ...(origin === undefined ? {} : { origin }),
     });
     // A Resume that sent a kept continue message names it by digest, never its
     // text (28.68): Claude writes the message after this marker, so the chat
@@ -1567,6 +1580,8 @@ export class SessionService extends EventEmitter {
       freshRef?: string;
       /** The owner's own Resume: launch attended and clear the unattended mark (A7). */
       byOwner?: boolean;
+      /** Who asked for this Resume (peer agents X10, rule 9). */
+      origin?: 'remote' | 'local';
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
@@ -1642,6 +1657,7 @@ export class SessionService extends EventEmitter {
       opts.caller,
       settleContinue,
       opts.byOwner === true,
+      opts.origin,
     );
     this.legacy.bindRuntimeConversation(session.id);
     if (!this.deps.runtimes?.usesExternalTerminals(session.id))
@@ -2735,6 +2751,8 @@ export class SessionService extends EventEmitter {
     beforeIntent?: () => void,
     /** The owner is present (his Resume): never the unattended variables (A7). */
     attended = false,
+    /** Who asked for this launch (peer agents X10, rule 9). Absent keeps the previous origin. */
+    origin?: 'remote' | 'local',
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
     await this.deps.storage?.assertAdmission([
@@ -2802,6 +2820,7 @@ export class SessionService extends EventEmitter {
             ...(replacesRef === undefined ? {} : { replacesRef }),
             ...(adapter.unsetEnv?.length ? { accountEnv: true } : {}),
             ...(adapter.runtimeProviderListed === true ? { listedProvider: adapter.id } : {}),
+            ...(origin === undefined ? {} : { origin }),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,

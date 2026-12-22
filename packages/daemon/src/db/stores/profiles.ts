@@ -33,6 +33,12 @@ export class ProfileStore {
   onCaptureChanged?: (profileId: string) => void;
   /** Automatic continue was turned off: its stored second decisions are cancelled (K13). */
   onAutoContinueOff?: (profileId: string) => void;
+  /**
+   * `peerControl` or `peerLimits.maxDepth` changed (peer agents X10). Called
+   * synchronously after the write, so every peer grant of the profile is
+   * revoked before the caller next awaits.
+   */
+  onPeerChanged?: (profileId: string) => void;
   constructor(private readonly db: Db) {}
 
   create(input: { name: string; branch_prefix: string }): Profile {
@@ -122,6 +128,11 @@ export class ProfileStore {
       .run(JSON.stringify(merged), id);
     if (previous.captureSessionEnv !== merged.captureSessionEnv) this.onCaptureChanged?.(id);
     if (previous.autoContinue && !merged.autoContinue) this.onAutoContinueOff?.(id);
+    if (
+      previous.peerControl !== merged.peerControl ||
+      previous.peerLimits.maxDepth !== merged.peerLimits.maxDepth
+    )
+      this.onPeerChanged?.(id);
     return merged;
   }
 }

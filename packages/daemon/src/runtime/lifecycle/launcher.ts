@@ -85,6 +85,12 @@ interface LaunchOptions {
    * no such adapter and would fail after the launch intent was written.
    */
   listedProvider?: string;
+  /**
+   * Peer agents X10, rule 9: who asked for this launch or resume, recorded
+   * beside the prepared binding (never in `launch.json`). Absent keeps the
+   * placement's previous origin.
+   */
+  origin?: 'remote' | 'local';
 }
 
 /**
@@ -507,6 +513,7 @@ export class RuntimeLauncher {
       replacesRef,
       accountEnv,
       listedProvider,
+      origin,
     }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
@@ -590,6 +597,7 @@ export class RuntimeLauncher {
         releasePath: config.releasePath,
         programme,
         creation,
+        ...(origin === undefined ? {} : { origin }),
         ...(codeRunDirectory === undefined
           ? {}
           : { codeRunDirectory: realpathSync(codeRunDirectory) }),

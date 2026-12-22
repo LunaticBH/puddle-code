@@ -316,6 +316,9 @@ packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
 packages/daemon/test/peers/helper-assets.test.ts
+packages/daemon/test/peers/launch-origin.test.ts
+packages/daemon/test/peers/launch-unchanged.test.ts
+packages/daemon/test/peers/no-secrets-logged.test.ts
 packages/daemon/test/peers/peer-links.test.ts
 packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
@@ -474,6 +477,7 @@ packages/daemon/test/security/history-grants.test.ts
 packages/daemon/test/security/host-control-proof.test.ts
 packages/daemon/test/security/host-updates.test.ts
 packages/daemon/test/security/login-access.test.ts
+packages/daemon/test/security/peer-grants.test.ts
 packages/daemon/test/security/peer-owner-routes-access.test.ts
 packages/daemon/test/security/profile-access.test.ts
 packages/daemon/test/security/project-memory-access.test.ts

@@ -1,6 +1,6 @@
 import { requestAuthority } from '../../security/middleware.js';
 import { existsSync } from 'node:fs';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   agentSettingsRequestSchema,
   createSessionRequestSchema,
@@ -33,6 +33,14 @@ import {
 import { gitSummary } from '../../worktrees/inspect.js';
 import { ApiError } from '../errors.js';
 import { parseBody } from '../validate.js';
+
+/**
+ * Who asked for a create or Resume (peer agents X10, roadmap 3.3 rule 9): a
+ * remote lease sets `remoteProfile`, a local or SSH one does not.
+ */
+export function leaseOrigin(c: Context): 'remote' | 'local' {
+  return (c.var as { remoteProfile?: string }).remoteProfile !== undefined ? 'remote' : 'local';
+}
 
 const TRANSCRIPT_STATUS: Record<TranscriptServiceErrorCode, number> = {
   transcript_unsupported: 404,
@@ -91,7 +99,13 @@ export function sessionRoutes(deps: {
       })
       .post('/', async (c) => {
         const body = await parseBody(c, createSessionRequestSchema);
-        return c.json(await deps.service.create(body), 201);
+        // Peer agents X10, rule 9: a chat created through a remote lease gets no caller grant.
+        return c.json(
+          await deps.service.create(body, undefined, undefined, undefined, {
+            origin: leaseOrigin(c),
+          }),
+          201,
+        );
       })
       .get('/:id', async (c) => {
         const session = deps.service.get(c.req.param('id'));
@@ -110,7 +124,11 @@ export function sessionRoutes(deps: {
       // It is the owner's: it ends an unattended chat's mark (A7).
       .post('/:id/resume', async (c) =>
         c.json(
-          await deps.service.resume(c.req.param('id'), { continuePending: true, byOwner: true }),
+          await deps.service.resume(c.req.param('id'), {
+            continuePending: true,
+            byOwner: true,
+            origin: leaseOrigin(c),
+          }),
         ),
       )
       // The stored model and effort (SPEC §5 and §6, 28.54). PUT stores them and
