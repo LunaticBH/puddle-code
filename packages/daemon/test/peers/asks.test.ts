@@ -376,6 +376,25 @@ describe('sending an ask', () => {
     expect(bareLines[bareAt + 1]).toMatch(/^Your reply: /);
   });
 
+  it('leaves the folder note out of a child in a chat project, which never gets it (X37 review)', async () => {
+    const { x, me, kid } = setup();
+    // A chat project's chats get neither the preamble nor the concurrency
+    // note (SPEC §4 item 2), so a peer child there gets none in its header.
+    x.db
+      .prepare(
+        "UPDATE projects SET kind = 'chat' WHERE id = (SELECT project_id FROM sessions WHERE id = ?)",
+      )
+      .run(kid.id);
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, { prompt: 'Read the plan.' });
+    await x.settle();
+    const lines = starts(x, kid.id)[0]!.prompt!.split('\n');
+    expect(lines[0]).toBe('[Puddle peer chat]');
+    expect(lines).not.toContain(DEFAULT_CONCURRENT_TEMPLATE);
+    const folder = lines.findIndex((line) => line.startsWith('Folder: '));
+    expect(lines[folder + 1]).toMatch(/^Your reply: /);
+  });
+
   it('puts the folder note in a relay sent as the first message (X37)', async () => {
     const { x, me, kid } = setup();
     const target = x.child(me);

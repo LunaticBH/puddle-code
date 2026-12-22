@@ -51,6 +51,7 @@ import type { EventStore } from '../db/stores/events.js';
 import type { PeerLinkStore } from '../db/stores/peer-links.js';
 import { isOpenAsk, PeerTurnStore, type PeerTurn } from '../db/stores/peer-turns.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
+import { ProjectStore } from '../db/stores/projects.js';
 import { RuntimeObservationStore } from '../db/stores/runtime-observations.js';
 import { reserveRuntimeTurn } from '../db/stores/runtime-results/admission.js';
 import { ResultRetentionFull } from '../db/stores/runtime-results/capacity.js';
@@ -335,7 +336,12 @@ export class PeerAsks {
       others,
       mayStart: calls && (maxDepth === undefined || link.depth < maxDepth),
       // The child launched with no prompt, so the folder note comes here (X37).
-      folderNote: buildConcurrentWorktreeNote(settings.concurrentTemplate, null),
+      // A chat project's chats never get the note (SPEC §4), so neither does
+      // a child there.
+      folderNote:
+        new ProjectStore(deps.db).get(chat.project_id).kind === 'chat'
+          ? undefined
+          : buildConcurrentWorktreeNote(settings.concurrentTemplate, null),
       task,
     });
   }
