@@ -524,6 +524,7 @@ packages/daemon/test/sessions/migration/preflight-owner.test.ts
 packages/daemon/test/sessions/migration/preflight-ps.test.ts
 packages/daemon/test/sessions/migration/preflight-wrappers.test.ts
 packages/daemon/test/sessions/migration/preflight.test.ts
+packages/daemon/test/sessions/migration/private-options.test.ts
 packages/daemon/test/sessions/migration/service.test.ts
 packages/daemon/test/sessions/migration/switch-hold.test.ts
 packages/daemon/test/sessions/migration/switch-model.test.ts

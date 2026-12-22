@@ -12,12 +12,20 @@ import type { AccountStateCarry, AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
 import type { RuntimeSelectedRelease } from '../../runtime/lifecycle/launcher.js';
+import { checkAgentSettings } from '../agent-settings.js';
+import type { LaunchChoice } from '../launch-options.js';
 import type { SessionServiceDeps } from '../service.js';
 import { skipPermitted } from '../skip-permissions.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
 import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
 import type { CarryOutcome } from './carry.js';
 import type { FolderTrustOutlook } from './folder-trust.js';
+import {
+  folderTrustRequired,
+  targetAccountSkip,
+  trustedWithoutCarry,
+  type MoveOptions,
+} from './move-options.js';
 import { resumeOnSource } from './stay.js';
 
 type Dependencies = Pick<
@@ -56,7 +64,15 @@ interface Operations {
     adapter: AgentAdapter,
     ref: string,
     prompt: string | undefined,
+    /** What a move's private options will launch with in place of the stored values (X5). */
+    launch?: { choice?: LaunchChoice; skip?: boolean },
   ): void;
+  /**
+   * Whether the selected runtime release passes a model and effort to `agent`
+   * (peer agents X3). Asked only for a move's own `launchOptions` (X5). Absent
+   * reads as no.
+   */
+  launchOptionsSupported?(agent: string): boolean;
   kill(id: string, authorised: () => boolean): Promise<Session>;
   resume(
     session: Session,
@@ -199,7 +215,7 @@ export async function migrateSessionAccount(
      * minute guard (K13).
      */
     committed?: () => void;
-  } = {},
+  } & MoveOptions = {},
 ): Promise<void> {
   const {
     expectedPreflight,
@@ -209,6 +225,9 @@ export async function migrateSessionAccount(
     requireFolderTrust,
     expectedModel,
     committed,
+    launchOptions: choice,
+    carryTrust,
+    skip,
   } = options;
   const platform = deps.platform ?? process.platform;
   const changed = () =>
@@ -293,6 +312,19 @@ export async function migrateSessionAccount(
       `${adapter.displayName} cannot migrate this conversation to another account`,
     );
 
+  // A move's model and effort (peer agents X5): checked as agent-settings
+  // checks a choice, here and at every check before the source stops.
+  const checksChoice = () => {
+    if (choice)
+      checkAgentSettings(
+        session,
+        adapter,
+        choice,
+        (agent) => operations.launchOptionsSupported?.(agent) ?? false,
+      );
+  };
+  checksChoice();
+
   // The session's stored flag says how its current launch ran: every launch
   // writes back the skip it actually used (`resumeSpawn`), so this snapshot is
   // what the switch must keep, even after the target's launch turned it off.
@@ -317,7 +349,10 @@ export async function migrateSessionAccount(
     // prompts back on every account, the source included, so refusing would
     // only send the session back to the account at its limit. A cleared opt-in
     // on the target is still refused below, as any account change is.
-    if (!stopped) keepsPermissions();
+    if (!stopped) {
+      keepsPermissions();
+      checksChoice();
+    }
     const current = deps.sessions.get(id);
     if (!stopped) keepsModel(current);
     const account = deps.accounts.get(target.id);
@@ -356,7 +391,18 @@ export async function migrateSessionAccount(
   // run through cmd.exe. What that launch would refuse is refused here, after
   // the pre-launch step wrote its files and before anything stops.
   if (platform === 'win32' && operations.checkLaunch) {
-    operations.checkLaunch(verifiedTarget, adapter, ref, prompt);
+    operations.checkLaunch(verifiedTarget, adapter, ref, prompt, {
+      ...(choice ? { choice } : {}),
+      ...(skip === 'target_account'
+        ? {
+            skip: targetAccountSkip(
+              adapter,
+              deps.profiles.getSettings(project.profile_id),
+              verifiedTarget,
+            ),
+          }
+        : {}),
+    });
     check();
   }
   // Windows: a target that cannot hold a link to the shared store could never
@@ -385,6 +431,24 @@ export async function migrateSessionAccount(
     }
     check();
     if (outlook === 'asks') throw folderTrustRefused();
+  }
+  // A move carries no trust (peer agents X5): the target's own answer, read
+  // only, before anything stops and again before the account changes.
+  const targetTrusts = () =>
+    trustedWithoutCarry(adapter, session.agent_mode ?? 'interactive', () =>
+      operations.folderTrustOutlook
+        ? operations.folderTrustOutlook(
+            source,
+            deps.accounts.get(target.id),
+            adapter,
+            session.worktree_path,
+          )
+        : null,
+    );
+  if (carryTrust === false) {
+    const trusted = targetTrusts();
+    check();
+    if (!trusted) throw folderTrustRequired(verifiedTarget);
   }
   // Whether this switch stopped the session, so a failure may resume it again.
   let stopped = false;
@@ -421,6 +485,7 @@ export async function migrateSessionAccount(
     }
   }
   let rollback: (() => Promise<void>) | null = null;
+  let previousChoice: LaunchChoice | null = null;
   let carried: AccountStateCarry | null = null;
   let marker: number | undefined;
   const canRollback = () => {
@@ -557,18 +622,47 @@ export async function migrateSessionAccount(
     // has stopped and the reviewed impact held, so a switch its own checks
     // refused wrote nothing. A switch by hand goes on whatever this says, as
     // its review told him. An automatic one goes back to the source.
-    let trust: FolderTrustOutlook | null;
-    try {
-      trust =
-        operations.carryFolderTrust?.(source, verifiedTarget, adapter, session.worktree_path) ??
-        null;
-    } catch {
-      trust = 'asks';
+    if (carryTrust === false) {
+      const trusted = targetTrusts();
+      check(true);
+      if (!trusted) throw folderTrustRequired(verifiedTarget);
+    } else {
+      let trust: FolderTrustOutlook | null;
+      try {
+        trust =
+          operations.carryFolderTrust?.(source, verifiedTarget, adapter, session.worktree_path) ??
+          null;
+      } catch {
+        trust = 'asks';
+      }
+      check(true);
+      if (requireFolderTrust && trust === 'asks') throw folderTrustRefused();
     }
-    check(true);
-    if (requireFolderTrust && trust === 'asks') throw folderTrustRefused();
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
+    // A move's own choices (peer agents X5) are stored with the account, in the
+    // same tick, so a switch refused before here stored none of them.
+    if (choice) {
+      const current = deps.sessions.get(id);
+      previousChoice = {
+        model: current.agent_model ?? null,
+        effort: current.agent_effort ?? null,
+      };
+      deps.sessions.setLaunchOptions(id, choice);
+    }
+    // Skip from the target alone. Turned on here for a target that permits it.
+    // A target that does not permit it is turned off by the launch itself, the
+    // way any switch drops it, with the K25 check prepareLaunch already ran.
+    if (
+      skip === 'target_account' &&
+      !deps.sessions.get(id).skip_permissions &&
+      targetAccountSkip(
+        adapter,
+        deps.profiles.getSettings(project.profile_id),
+        deps.accounts.get(target.id),
+      )
+    )
+      deps.sessions.setSkipPermissions(id, true);
     check(true);
     const guard: SwitchLaunchGuard = (release) => {
       check(true);
@@ -595,7 +689,11 @@ export async function migrateSessionAccount(
         : {}),
     });
     await operations.resume(
-      session,
+      // The launch reads the requested skip from the snapshot it is given. A
+      // move's skip from the target was stored above, so it goes in its place.
+      skip === 'target_account'
+        ? { ...session, skip_permissions: deps.sessions.get(id).skip_permissions }
+        : session,
       verifiedTarget,
       adapter,
       project.profile_id,
@@ -631,6 +729,25 @@ export async function migrateSessionAccount(
     if (onSource && !mayRun) {
       try {
         if (deps.sessions.get(id).skip_permissions !== session.skip_permissions)
+          deps.sessions.setSkipPermissions(id, session.skip_permissions);
+      } catch {
+        /* The session went away: nothing to restore. */
+      }
+    }
+    // Back on the source, a move's choices go too (peer agents X5): the model
+    // and effort it stored, unless something changed them since, and the skip
+    // it took from the target, before the source resumes below.
+    if (onSource) {
+      try {
+        const current = deps.sessions.get(id);
+        if (
+          choice &&
+          previousChoice &&
+          (current.agent_model ?? null) === choice.model &&
+          (current.agent_effort ?? null) === choice.effort
+        )
+          deps.sessions.setLaunchOptions(id, previousChoice);
+        if (skip === 'target_account' && current.skip_permissions !== session.skip_permissions)
           deps.sessions.setSkipPermissions(id, session.skip_permissions);
       } catch {
         /* The session went away: nothing to restore. */

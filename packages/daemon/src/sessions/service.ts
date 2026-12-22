@@ -61,6 +61,7 @@ import { LegacySessionOwner } from './legacy/owner.js';
 import { FALLBACK_REPORTED, LaunchOptionsFallback } from './migration/launch-options.js';
 import { SwitchWatch } from './migration/switch-watch.js';
 import type { ConversationActivityReader } from './migration/activity.js';
+import type { MoveOptions } from './migration/move-options.js';
 import { migrateSessionAccount } from './migration/service.js';
 import {
   continueOnSourceAccount,
@@ -70,7 +71,7 @@ import type { OwnerActivity } from './migration/owner-activity.js';
 import { ownerTyped } from './migration/passive-input.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
-import { checkLaunchOptions, launchFields } from './launch-options.js';
+import { checkLaunchOptions, launchFields, type LaunchChoice } from './launch-options.js';
 import {
   launchRefusal,
   type LaunchLoginDetail,
@@ -1689,6 +1690,8 @@ export class SessionService extends EventEmitter {
     skip: boolean,
     prompt: string | undefined,
     nativeSessionId?: string,
+    /** A move's model and effort, planned before the switch stores them (peer agents X5). */
+    choice?: LaunchChoice,
   ): { launchOpts: LaunchOpts; args: string[] } {
     // The stored choice as it is now, not as the caller's snapshot saw it.
     const stored = this.deps.sessions.get(session.id);
@@ -1700,10 +1703,13 @@ export class SessionService extends EventEmitter {
       prompt: prompt?.trim() ? prompt : undefined,
       skipPermissions: skip,
       configDir: account.config_dir,
-      ...launchFields(adapter, {
-        model: stored.agent_model ?? null,
-        effort: stored.agent_effort ?? null,
-      }),
+      ...launchFields(
+        adapter,
+        choice ?? {
+          model: stored.agent_model ?? null,
+          effort: stored.agent_effort ?? null,
+        },
+      ),
     };
     const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
     return { launchOpts, args };
@@ -1721,12 +1727,28 @@ export class SessionService extends EventEmitter {
     adapter: AgentAdapter,
     ref: string,
     prompt: string | undefined,
+    /** A move's private options (peer agents X5), which the switch stores only later. */
+    planned: { choice?: LaunchChoice; skip?: boolean } = {},
   ): void {
     const stored = this.deps.sessions.get(sessionId);
     if (stored.agent_mode === 'headless') return;
     const profileId = this.deps.projects.get(stored.project_id).profile_id;
-    const skip = this.evaluateSkip(profileId, account, adapter, stored.skip_permissions);
-    const { launchOpts, args } = this.resumeLaunch(stored, account, adapter, ref, skip, prompt);
+    const skip = this.evaluateSkip(
+      profileId,
+      account,
+      adapter,
+      planned.skip ?? stored.skip_permissions,
+    );
+    const { launchOpts, args } = this.resumeLaunch(
+      stored,
+      account,
+      adapter,
+      ref,
+      skip,
+      prompt,
+      undefined,
+      planned.choice,
+    );
     // The launch's own variables over the daemon's, which the owner starts from.
     const captured =
       this.deps.profiles.getSettings(profileId).captureSessionEnv !== false
@@ -1771,7 +1793,7 @@ export class SessionService extends EventEmitter {
       failed?: () => void;
       /** Called once when the switch got past its own refusals (K13, `migrateSessionAccount`). */
       committed?: () => void;
-    } = {},
+    } & MoveOptions = {},
   ): Promise<Session> {
     const { continueInterrupted, failed, ...switchOptions } = options;
     await this.lifecycleAdmission.run(() =>
@@ -1790,8 +1812,9 @@ export class SessionService extends EventEmitter {
             {
               checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
               prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
-              checkLaunch: (account, adapter, ref, prompt) =>
-                this.checkWindowsResume(id, account, adapter, ref, prompt),
+              checkLaunch: (account, adapter, ref, prompt, planned) =>
+                this.checkWindowsResume(id, account, adapter, ref, prompt, planned),
+              launchOptionsSupported: (agent) => this.launchOptionsSupported(agent),
               kill: (sessionId, check) => this.kill(sessionId, check),
               // The model fallback watches this launch (SPEC §5, "Model and effort"),
               // and on the target the switch watch does ("A switch that does not start").
