@@ -200,6 +200,19 @@ resume is recorded beside the binding in `runtime_launch_origins` (§3), never i
 launch record. Runtime storage accounting counts the file as metadata and its temporary
 name as temporary.
 
+An agent runtime folder may also hold `runtimes/<runtime id>/lifecycle-fallback.json`
+(peer agents X36). The owner writes it once, the first time the agent loses exact
+lifecycle control, as one JSON line `{"version":1,"reason":"…","at":"<ISO time>"}`.
+The reason is `client_closed` (the terminal's bridge connection closed before disposal),
+`signal_failed` (a lifecycle signal could not be delivered), `start_failed` (the launch's
+control channel failed to start, such as the Codex app-server missing its 5 second
+readiness deadline) or `unspecified` (an adapter that names none). A later loss changes
+nothing. It is written with the route files' private writer through the fixed temporary
+file `lifecycle-fallback.json.tmp` and a rename, never creates a folder and never fails a
+launch. It is not part of the published runtime state or any wire shape, so it adds no
+protocol or capability. Runtime storage accounting counts it as metadata and its
+temporary name as temporary.
+
 Every agent runtime pins the peer helper, `helpers/puddle-peer.mjs`, beside its adapter's
 own helpers (peer agents X9, `docs/roadmap/peer-agents.md` 3.11). It is a core asset, merged
 before the single pin of the runtime's helpers, so every agent launch, Codex included, now
@@ -3419,7 +3432,14 @@ with the same id in both tags (`[A-Za-z0-9_-]{1,64}`), line feeds alone outside 
 and the turn marker at the end of its inner text. Every other prompt is hashed raw
 and fails to match as before. Gemini CLI and OpenCode are unchanged. An owner keeps
 the helper it pinned at launch, so a runtime started before this fix keeps failing
-wrapped asks until it is restarted. Human input/native switches reject pending hook-driven asks
+wrapped asks until it is restarted. A Codex launch with a positional prompt starts a
+turn of its own, and its control is not ready until it sees that turn end (peer agents
+X36): the first `turn/completed` for the bound thread, whether or not its start was
+seen, or 60 seconds after the bind when none is seen, so the chat never stays
+unaskable. A terminal request never ends that wait. Codex 0.177.4 on Windows took an
+exact ask while its launch turn was working in real run 1. The order of the launch
+turn's events and the bind is not yet confirmed (XF20). An owner started before this
+fix keeps the earlier readiness until it is restarted. Human input/native switches reject pending hook-driven asks
 (an owner's approval through `answer-prompt` inside a running native turn keeps
 one open on an owner with `promptAnswerKeepsTurn: 1`, peer agents X29, and does
 not end that turn's native observation);
@@ -3617,7 +3637,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # settles not_sent with error peer_not_askable at once. The fallback a runtime starts with, read while
                 # its status is starting, is waited for like agent_not_live and runtime_busy. Ready means exact control
                 # and an idle provider control: the hook-based controls stay not ready during a launch turn and any
-                # running turn. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
+                # running turn. The Codex control (X36) is not ready while a launch prompt's turn is outstanding: until
+                # the first turn/completed it sees for the bound thread, or 60 s after the bind when it sees none. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
                 # takeover, account and chat checks and whose reserve writes the turn on the row inside the turn admission
                 # transaction before the one send. A lost send is observed, never resent. Any other failed send settles
                 # not_sent only when askFor released the reservation, which it does only when nothing was sent or the

@@ -13,7 +13,14 @@ import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
 export async function codexBridgeFixture(
   allowance?: RuntimeByteAllowance,
-  options: { version?: string; skipPermissions?: boolean; args?: string[] } = {},
+  options: {
+    version?: string;
+    skipPermissions?: boolean;
+    args?: string[];
+    prompt?: string;
+    /** The owner refuses every delivered signal, as a closed runtime does. */
+    refuseSignals?: boolean;
+  } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'puddle-codex-bridge-'));
   const nonce = randomUUID();
@@ -31,7 +38,9 @@ export async function codexBridgeFixture(
   const events: Array<{ event: AgentNativeTurn; bound: string | null }> = [];
   const gaps: Array<[string, string]> = [];
   let bound: string | null = null,
-    unavailable = false;
+    unavailable = false,
+    readyReports = 0;
+  const reasons: unknown[] = [];
   try {
     const resource = await prepareCodexLifecycle({
       account: { config_dir: directory },
@@ -39,8 +48,10 @@ export async function codexBridgeFixture(
         sessionId: randomUUID(),
         worktreePath: directory,
         skipPermissions: options.skipPermissions ?? false,
+        ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
       },
-      args: options.args ?? [],
+      // A launch prompt is the TUI's positional argument, as `launchArgs` gives it.
+      args: options.args ?? (options.prompt !== undefined ? [options.prompt] : []),
       env: { PATH: path },
       signalUrl: 'http://127.0.0.1:1/unused-direct-delivery',
       signalNonce: nonce,
@@ -49,10 +60,14 @@ export async function codexBridgeFixture(
         signals.push(signal);
         if ('event' in signal && signal.event === 'session_start')
           bound = signal.agent_session_ref!;
-        return true;
+        return options.refuseSignals !== true;
       },
-      reportLifecycleUnavailable: () => {
+      reportLifecycleUnavailable: (reason?: unknown) => {
         unavailable = true;
+        reasons.push(reason);
+      },
+      reportControlReady: () => {
+        readyReports += 1;
       },
       reportNativeTurn: (event) => events.push({ event, bound }),
       reportNativeTurnGap: (ref, id) => gaps.push([ref, id]),
@@ -77,6 +92,8 @@ export async function codexBridgeFixture(
       gaps,
       received,
       unavailable: () => unavailable,
+      reasons,
+      readyReports: () => readyReports,
       async close() {
         socket.terminate();
         await resource.dispose();

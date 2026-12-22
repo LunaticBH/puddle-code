@@ -17,6 +17,7 @@ import type {
   AgentControl,
   LaunchOpts,
   LifecycleLaunchResource,
+  LifecycleUnavailableReason,
   PromptAnswer,
   PromptAnswerTarget,
 } from '../../agents/adapter.js';
@@ -28,6 +29,7 @@ import { RuntimeSignals } from './signals.js';
 import { pinRuntimeAssets } from './assets.js';
 import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../peers/helper/assets.js';
 import { runtimeDirectory } from '../ownership/storage.js';
+import { writeLifecycleFallback } from './lifecycle-fallback.js';
 import type { RuntimeByteAllowance } from '../resources/budget.js';
 import type { RuntimeLimitSource } from '../state/limit.js';
 
@@ -95,6 +97,9 @@ export class RuntimeAgent {
   private resource: LifecycleLaunchResource | null = null;
   private signalPort: number | null = null;
   private lifecycleUnavailable = false;
+  /** The first reason exact delivery was lost, kept beside the latch (X36). */
+  private fallbackReason: LifecycleUnavailableReason | null = null;
+  private fallbackWrite: Promise<unknown> | null = null;
   private nativeSync: RuntimeAgentState['native_sync'] = 'fallback';
   private status: RuntimeAgentState['status'] = 'starting';
   /** `status` is the quiet wait at the start of a launch that sent nothing. */
@@ -179,14 +184,17 @@ export class RuntimeAgent {
           account,
           opts,
           bufferAllowance: this.bufferAllowance,
-          reportLifecycleUnavailable: () => {
+          reportLifecycleUnavailable: (reason) => {
             if (this.lifecycleUnavailable) return;
+            this.recordFallback(reason ?? 'unspecified');
             // Prompts are no longer known once exact delivery is lost.
             this.endPrompt();
             this.lifecycleUnavailable = true;
             this.nativeSync = 'fallback';
             this.publish();
           },
+          // A control that turns ready without a signal (Codex's launch turn, X36).
+          reportControlReady: () => this.publish(),
           args,
           signalUrl,
           signalNonce: this.nonce,
@@ -247,6 +255,7 @@ export class RuntimeAgent {
     } catch (error) {
       if (headless || error instanceof AgentLaunchError) throw error;
       // Installed-version failures must still permit ordinary interactive use.
+      this.recordFallback('start_failed');
       this.nativeSync = 'fallback';
     }
     this.publish();
@@ -469,6 +478,21 @@ export class RuntimeAgent {
     this.quiet = quiet;
     this.publish();
   }
+  /**
+   * Keeps the first fallback reason and writes it once to the owner-only
+   * `lifecycle-fallback.json` (peer agents X36). Later reasons change nothing.
+   */
+  private recordFallback(reason: LifecycleUnavailableReason): void {
+    if (this.fallbackReason !== null || this.closed) return;
+    this.fallbackReason = reason;
+    this.fallbackWrite = writeLifecycleFallback(
+      this.home,
+      this.launch.identity.runtime_id,
+      reason,
+      new Date(),
+    );
+  }
+
   private publish(): void {
     if (!this.closed) this.observers.state(this.state(), this.quiet);
   }
@@ -493,6 +517,8 @@ export class RuntimeAgent {
       }
     } finally {
       this.claim.close();
+      // The diagnostic never throws; let it land before the owner reports closed.
+      await this.fallbackWrite;
     }
   }
 }

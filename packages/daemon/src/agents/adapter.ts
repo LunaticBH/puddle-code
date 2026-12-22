@@ -330,6 +330,15 @@ export interface AgentControl {
   answeredPrompt?(): boolean;
 }
 
+/**
+ * Why exact lifecycle delivery was lost (peer agents X36): the terminal's
+ * connection closed before disposal, a lifecycle signal could not be delivered,
+ * the launch's control channel failed to start, or an adapter that names no
+ * reason. Owner-private, never on the wire.
+ */
+export type LifecycleUnavailableReason =
+  'client_closed' | 'signal_failed' | 'start_failed' | 'unspecified';
+
 export interface LifecycleLaunchContext {
   /** A saved native copy has released its writer while its parent remains bound. */
   detachedFork?: {
@@ -343,8 +352,16 @@ export interface LifecycleLaunchContext {
   reportNativeTurnGap?(agentSessionRef: string, nativeTurnId: string): void;
   /** Puddle-owned bridge buffers share the runtime owner's managed allowance. */
   bufferAllowance?: RuntimeByteAllowance;
-  /** Exact lifecycle delivery became unavailable; never claim a successful native sync. */
-  reportLifecycleUnavailable?(): void;
+  /**
+   * Exact lifecycle delivery became unavailable; never claim a successful native
+   * sync. The reason is kept privately by the owner (peer agents X36).
+   */
+  reportLifecycleUnavailable?(reason?: LifecycleUnavailableReason): void;
+  /**
+   * The control turned ready with no lifecycle or status signal to say so, as
+   * the Codex control does when its launch turn ends (X36). The owner republishes.
+   */
+  reportControlReady?(): void;
   /** Live execution needs isolation configuration, not mutable application account metadata. */
   account: Pick<Account, 'config_dir'>;
   opts: LaunchOpts;

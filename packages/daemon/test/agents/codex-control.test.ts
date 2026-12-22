@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { CodexControl } from '../../src/agents/codex/control.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CODEX_LAUNCH_TURN_DEADLINE_MS, CodexControl } from '../../src/agents/codex/control.js';
 
 function fixture() {
   const control = new CodexControl();
@@ -99,6 +99,121 @@ describe('Codex exact scripted turns', () => {
     result = f.control.ask('task', f.abort.signal);
     f.control.disconnect();
     await expect(result).rejects.toThrow('closed');
+  });
+
+  describe('a launch prompt still outstanding (peer agents X36)', () => {
+    const terminalTurn = { method: 'turn/start', params: { threadId: 'thread' } };
+    function launched(prompt: boolean) {
+      const ready = vi.fn();
+      const control = new CodexControl(undefined, undefined, { prompt, ready });
+      const sent: Array<Record<string, unknown>> = [];
+      control.connect((message) => sent.push(message));
+      return { control, sent, ready };
+    }
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('refuses an ask until the launch turn completes, where today the terminal interrupts it', async () => {
+      // One candidate order of real run 1 (XF20): an ask sent on the bound
+      // thread, then the terminal's own turn/start for the same thread.
+      const today = launched(false);
+      today.control.bind('thread');
+      expect(today.control.ready).toBe(true);
+      const interrupted = today.control.ask('task', new AbortController().signal);
+      expect(today.sent).toHaveLength(1);
+      today.control.client(terminalTurn);
+      await expect(interrupted).rejects.toThrow(
+        'Human or native input interrupted the automated turn',
+      );
+
+      const f = launched(true);
+      f.control.bind('thread');
+      expect(f.control.ready).toBe(false);
+      await expect(f.control.ask('task', new AbortController().signal)).rejects.toThrow(
+        'Agent is busy or not ready',
+      );
+      expect(f.sent).toEqual([]);
+      // A terminal request never clears the launch wait.
+      f.control.client(terminalTurn);
+      expect(f.control.ready).toBe(false);
+      f.control.server(completed('launch'));
+      expect(f.control.ready).toBe(true);
+      expect(f.ready).toHaveBeenCalledOnce();
+      const result = f.control.ask('task', new AbortController().signal);
+      expect(f.sent).toHaveLength(1);
+      f.control.server({
+        id: f.sent[0]!.id,
+        result: { turn: { id: 'owned', status: 'inProgress' } },
+      });
+      f.control.server(item('owned', 'answer'));
+      f.control.server(completed('owned'));
+      await expect(result).resolves.toBe('answer');
+      expect(f.ready).toHaveBeenCalledOnce();
+      f.control.disconnect();
+    });
+
+    it('waits for a launch turn whose start came before the bind', () => {
+      const f = launched(true);
+      // Before the bind the control ignores the launch turn's start.
+      f.control.client(terminalTurn);
+      f.control.server({
+        method: 'turn/started',
+        params: { threadId: 'thread', turn: { id: 'launch', status: 'inProgress' } },
+      });
+      f.control.bind('thread');
+      expect(f.control.ready).toBe(false);
+      f.control.server(item('launch', 'note read'));
+      expect(f.control.ready).toBe(false);
+      f.control.server({
+        method: 'turn/completed',
+        params: { threadId: 'side', turn: { id: 'other', status: 'completed', items: [] } },
+      });
+      expect(f.control.ready).toBe(false);
+      f.control.server(completed('launch'));
+      expect(f.control.ready).toBe(true);
+      expect(f.ready).toHaveBeenCalledOnce();
+      f.control.disconnect();
+    });
+
+    it('becomes ready at the deadline after the bind when no launch event is seen', () => {
+      vi.useFakeTimers();
+      const f = launched(true);
+      vi.advanceTimersByTime(CODEX_LAUNCH_TURN_DEADLINE_MS * 2);
+      // The deadline runs from the bind, never from construction.
+      expect(f.control.ready).toBe(false);
+      f.control.bind('thread');
+      vi.advanceTimersByTime(CODEX_LAUNCH_TURN_DEADLINE_MS - 1);
+      expect(f.control.ready).toBe(false);
+      expect(f.ready).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(f.control.ready).toBe(true);
+      expect(f.ready).toHaveBeenCalledOnce();
+      // A late launch completion changes nothing.
+      f.control.server(completed('launch'));
+      expect(f.ready).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      f.control.disconnect();
+    });
+
+    it('arms no timer without a launch prompt and drops it on disconnect', () => {
+      vi.useFakeTimers();
+      const plain = launched(false);
+      plain.control.bind('thread');
+      expect(vi.getTimerCount()).toBe(0);
+      const f = launched(true);
+      f.control.bind('thread');
+      expect(vi.getTimerCount()).toBe(1);
+      f.control.disconnect();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(f.control.ready).toBe(false);
+      f.control.connect(() => {});
+      f.control.bind('thread');
+      expect(vi.getTimerCount()).toBe(1);
+      f.control.server(completed('launch'));
+      expect(vi.getTimerCount()).toBe(0);
+      expect(f.control.ready).toBe(true);
+    });
   });
 
   it('rejects interrupted turns and bounded reply overflow', async () => {

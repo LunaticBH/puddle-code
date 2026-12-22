@@ -73,6 +73,8 @@ describe('Codex interactive fallback lifetime', () => {
         expect(resource.args).toEqual(['--no-daemon', ...args]);
         expect(context.args).toEqual(args);
         expect(context.reportLifecycleUnavailable).toHaveBeenCalledOnce();
+        // The reason the owner keeps (peer agents X36).
+        expect(context.reportLifecycleUnavailable).toHaveBeenCalledWith('start_failed');
         expect(resource.control).toBeUndefined();
         expect(resource.sidecarPids).toBeUndefined();
         const pid = Number(readFileSync(join(context.opts.worktreePath, 'sidecar.pid'), 'utf8'));

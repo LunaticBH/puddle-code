@@ -301,6 +301,14 @@ it('accounts the history route file as metadata and only its fixed temporary nam
     expect(runtimeStorageCategory(path, false)).not.toBe('temporary');
 });
 
+it('accounts the lifecycle fallback record as metadata and only its fixed temporary name as temporary (peer agents X36)', () => {
+  expect(runtimeStorageCategory('lifecycle-fallback.json', false)).toBe('metadata');
+  expect(runtimeStorageCategory('lifecycle-fallback.json.tmp', false)).toBe('temporary');
+  expect(runtimeStorageCategory('lifecycle-fallback.json', true)).toBe('unknown');
+  for (const path of ['helpers/lifecycle-fallback.json.tmp', 'lifecycle-fallback.json.tmp2'])
+    expect(runtimeStorageCategory(path, false)).not.toBe('temporary');
+});
+
 it('accounts the peer route file as metadata and only its fixed temporary name as temporary (peer agents X10)', () => {
   expect(runtimeStorageCategory('peer-route.json', false)).toBe('metadata');
   expect(runtimeStorageCategory('peer-route.json.tmp', false)).toBe('temporary');

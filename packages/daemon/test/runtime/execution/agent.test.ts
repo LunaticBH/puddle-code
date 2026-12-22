@@ -1,9 +1,12 @@
 import { placement } from '../../helpers/runtime-placement.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
+import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
+import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import {
@@ -285,6 +288,112 @@ describe('runtime-owned provider resources', () => {
         });
         await waitForSnapshot(client, term.generation, 'fallback-running');
       }
+    }
+  });
+});
+
+describe('the first lifecycle fallback reason (peer agents X36)', () => {
+  const FILE = 'lifecycle-fallback.json';
+  function runtimeWith(prepareLifecycleLaunch: (context: LifecycleLaunchContext) => unknown) {
+    const { home, launch, directory } = prepare('interactive');
+    const state = vi.fn();
+    const adapter = {
+      ...fakeAdapter({ id: 'runtime-test' }),
+      prepareLifecycleLaunch,
+    } as ReturnType<typeof fakeAdapter>;
+    const runtime = new RuntimeAgent(home, launch, adapter, {
+      writeInput: vi.fn(),
+      lifecycle: vi.fn(),
+      collision: vi.fn(),
+      state,
+    });
+    return { runtime, directory, state };
+  }
+  const read = (directory: string) =>
+    JSON.parse(readFileSync(join(directory, FILE), 'utf8')) as Record<string, unknown>;
+
+  it('writes the first reason once, and a later report changes nothing', async () => {
+    let provider!: LifecycleLaunchContext;
+    const control = { ready: true, ask: vi.fn(async () => 'answer') };
+    const { runtime, directory } = runtimeWith(async (context) => {
+      provider = context;
+      return { args: context.args, control, dispose: async () => {} };
+    });
+    try {
+      await runtime.prepare();
+      expect(existsSync(join(directory, FILE))).toBe(false);
+      provider.reportLifecycleUnavailable?.('signal_failed');
+      provider.reportLifecycleUnavailable?.('client_closed');
+      provider.reportLifecycleUnavailable?.();
+    } finally {
+      await runtime.close();
+    }
+    const record = read(directory);
+    expect(Object.keys(record).sort()).toEqual(['at', 'reason', 'version']);
+    expect(record).toMatchObject({ version: 1, reason: 'signal_failed' });
+    expect(Number.isNaN(Date.parse(String(record['at'])))).toBe(false);
+    expect(readFileSync(join(directory, FILE), 'utf8').endsWith('}\n')).toBe(true);
+    expect(existsSync(join(directory, `${FILE}.tmp`))).toBe(false);
+  });
+
+  it('names an adapter that gives no reason unspecified', async () => {
+    let provider!: LifecycleLaunchContext;
+    const { runtime, directory } = runtimeWith(async (context) => {
+      provider = context;
+      return { args: context.args, dispose: async () => {} };
+    });
+    try {
+      await runtime.prepare();
+      provider.reportLifecycleUnavailable?.();
+    } finally {
+      await runtime.close();
+    }
+    expect(read(directory)).toMatchObject({ reason: 'unspecified' });
+  });
+
+  it('writes start_failed when preparation throws', async () => {
+    const { runtime, directory } = runtimeWith(async () => {
+      throw new Error('Codex app-server did not become ready');
+    });
+    try {
+      await runtime.prepare();
+      expect(runtime.state().native_sync).toBe('fallback');
+    } finally {
+      await runtime.close();
+    }
+    expect(read(directory)).toMatchObject({ version: 1, reason: 'start_failed' });
+  });
+
+  it('writes nothing for a launch that keeps its exact control', async () => {
+    const { runtime, directory } = runtimeWith(async (context) => ({
+      args: context.args,
+      dispose: async () => {},
+    }));
+    try {
+      await runtime.prepare();
+    } finally {
+      await runtime.close();
+    }
+    expect(existsSync(join(directory, FILE))).toBe(false);
+  });
+
+  it('republishes its state when the control turns ready on its own', async () => {
+    let provider!: LifecycleLaunchContext;
+    const control = { ready: false, ask: vi.fn(async () => 'answer') };
+    const { runtime, state } = runtimeWith(async (context) => {
+      provider = context;
+      return { args: context.args, control, dispose: async () => {} };
+    });
+    try {
+      await runtime.prepare();
+      const published = state.mock.calls.length;
+      expect(state.mock.calls.at(-1)?.[0]).toMatchObject({ control_ready: false });
+      control.ready = true;
+      provider.reportControlReady?.();
+      expect(state.mock.calls.length).toBe(published + 1);
+      expect(state.mock.calls.at(-1)?.[0]).toMatchObject({ control_ready: true });
+    } finally {
+      await runtime.close();
     }
   });
 });

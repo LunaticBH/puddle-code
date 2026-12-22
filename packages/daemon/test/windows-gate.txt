@@ -58,6 +58,7 @@ packages/daemon/test/agents/codex.test.ts
 packages/daemon/test/agents/codex/launch.test.ts
 packages/daemon/test/agents/codex/lifecycle/buffers.test.ts
 packages/daemon/test/agents/codex/lifecycle/control-budget.test.ts
+packages/daemon/test/agents/codex/lifecycle/launch-turn.test.ts
 packages/daemon/test/agents/codex/lifecycle/messages.test.ts
 packages/daemon/test/agents/codex/lifecycle/native-observation.test.ts
 packages/daemon/test/agents/codex/lifecycle/permissions.test.ts

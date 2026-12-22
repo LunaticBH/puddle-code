@@ -136,6 +136,8 @@ export async function prepareCodexLifecycle(
   const control = new CodexControl(
     context.bufferAllowance,
     scriptedTurns && context.receiveSignal ? context : undefined,
+    // A positional launch prompt starts a turn the control must wait for (X36).
+    { prompt: context.opts.prompt !== undefined, ready: () => context.reportControlReady?.() },
   );
   // The fork viewer is a /bin/sh programme; the adapter never asks for one on
   // Windows (detachedForks), so a request from elsewhere is ignored there.
@@ -188,7 +190,7 @@ export async function prepareCodexLifecycle(
         reportLifecycleUnavailable: () => {
           // An outstanding scripted turn cannot outlive uncertain native identity.
           control.disconnect();
-          context.reportLifecycleUnavailable?.();
+          context.reportLifecycleUnavailable?.('signal_failed');
         },
       },
       budgets.signals,
@@ -217,7 +219,7 @@ export async function prepareCodexLifecycle(
         forkReleaseId !== null &&
         forkViewer?.replacing &&
         upstream.readyState === WebSocket.OPEN;
-      if (!disposed && !transferring) context.reportLifecycleUnavailable?.();
+      if (!disposed && !transferring) context.reportLifecycleUnavailable?.('client_closed');
       if (owner === client) {
         owner = null;
         control.disconnect();

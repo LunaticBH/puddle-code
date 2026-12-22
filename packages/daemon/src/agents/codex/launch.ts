@@ -15,7 +15,8 @@ export async function prepareCodexLaunch(
     // Older CLIs retain their original fallback arguments.
     if (!(await lifecycleVersionAtLeast('codex', ['--version'], [0, 164, 0], context.env, true)))
       throw error;
-    context.reportLifecycleUnavailable?.();
+    // The bridge failed to start, for example the app-server's readiness deadline (X36).
+    context.reportLifecycleUnavailable?.('start_failed');
     console.warn(
       'Codex lifecycle bridge unavailable; using a foreground CLI without its shared daemon',
     );

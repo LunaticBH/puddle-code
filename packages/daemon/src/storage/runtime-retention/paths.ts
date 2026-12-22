@@ -1,6 +1,10 @@
 import { RUNTIME_LIMITS, runtimeIdentitySchema, runtimeTerminalSchema } from '@puddle/shared';
 import { HISTORY_ROUTE_FILE, HISTORY_ROUTE_TEMPORARY } from '../../history/route-file.js';
 import { PEER_ROUTE_FILE, PEER_ROUTE_TEMPORARY } from '../../peers/route-file.js';
+import {
+  LIFECYCLE_FALLBACK_FILE,
+  LIFECYCLE_FALLBACK_TEMPORARY,
+} from '../../runtime/execution/lifecycle-fallback.js';
 import { SCREEN_LIMITS } from '../../pty/screen/limits.js';
 
 export type RuntimeStorageCategory =
@@ -21,6 +25,7 @@ const metadata = new Set([
   'runtime.plist',
   HISTORY_ROUTE_FILE,
   PEER_ROUTE_FILE,
+  LIFECYCLE_FALLBACK_FILE,
 ]);
 const temporary =
   /\.(?:[a-f0-9]{64}|[a-f0-9-]{36})\.tmp$|\.tmp-[1-9][0-9]*(?:-[0-9]+)?$|\.retention-[a-f0-9-]{36}$/;
@@ -44,6 +49,7 @@ export function runtimeStorageCategory(
       '.state-0.tmp',
       HISTORY_ROUTE_TEMPORARY,
       PEER_ROUTE_TEMPORARY,
+      LIFECYCLE_FALLBACK_TEMPORARY,
     ].includes(relative)
   )
     return 'temporary';

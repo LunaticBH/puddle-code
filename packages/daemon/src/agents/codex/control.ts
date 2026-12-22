@@ -15,11 +15,43 @@ const diagnostic = (value: unknown, fallback: string) =>
 const record = (v: unknown): RecordValue =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as RecordValue) : {};
 
-/** Exact turn control on the TUI's existing connection; Codex 0.159.0 schema. */
+/**
+ * How long after the bind a launch prompt's turn may stay unseen before the
+ * control turns ready anyway (peer agents X36). Real run 1's launch turn took
+ * a few seconds. The exact order of its events is open (XF20), and peer asks
+ * wait 3 minutes for readiness, so the deadline sits well inside that wait.
+ */
+export const CODEX_LAUNCH_TURN_DEADLINE_MS = 60_000;
+
+/** The launch this control serves. */
+export interface CodexLaunchTurn {
+  /** The launch carried a positional prompt, so Codex starts a turn of its own. */
+  prompt?: boolean;
+  /** Called once when the launch wait ends, so the owner republishes readiness. */
+  ready?(): void;
+  /** Tests only. */
+  deadlineMs?: number;
+}
+
+/**
+ * Exact turn control on the TUI's existing connection; Codex 0.159.0 schema.
+ *
+ * A launch prompt (peer agents X36, D28): codex-cli 0.177.4 on Windows
+ * received an exact ask while its launch turn was still working in real run 1,
+ * and the ask was ended 1 ms after it started. The launch turn's events most
+ * likely came before the bind, which waits for the queued `session_start`
+ * delivery, so the busy tracking below never saw them. With a launch prompt the
+ * control is therefore not ready until the first `turn/completed` it sees for
+ * the bound thread, or until a fixed deadline after the bind. A terminal
+ * request never ends that wait: before the bind `client()` ignores turns of
+ * any thread. The real order is still open (XF20).
+ */
 export class CodexControl implements AgentControl {
   private send: ((message: RecordValue) => void) | null = null;
   private thread: string | null = null;
   private busy = false;
+  private launchPending: boolean;
+  private launchTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly abandoned = new Map<string, { thread: string; release(): void }>();
   private readonly turns: RuntimeBufferBudget;
   private readonly requests: RuntimeBufferBudget;
@@ -28,7 +60,9 @@ export class CodexControl implements AgentControl {
   constructor(
     allowance?: RuntimeByteAllowance,
     observers?: Pick<LifecycleLaunchContext, 'reportNativeTurn' | 'reportNativeTurnGap'>,
+    private readonly launch: CodexLaunchTurn = {},
   ) {
+    this.launchPending = launch.prompt === true;
     this.observations = observers?.reportNativeTurn
       ? new CodexTurnObservations(
           allowance,
@@ -51,7 +85,13 @@ export class CodexControl implements AgentControl {
   } | null = null;
 
   get ready(): boolean {
-    return this.send !== null && this.thread !== null && !this.busy && !this.pending;
+    return (
+      this.send !== null &&
+      this.thread !== null &&
+      !this.busy &&
+      !this.pending &&
+      !this.launchPending
+    );
   }
   get nativeTurnEvents(): boolean {
     return this.observations !== null;
@@ -69,6 +109,22 @@ export class CodexControl implements AgentControl {
       this.thread = thread;
       this.busy = false;
     }
+    // One bounded wait per bind: the launch turn never keeps a chat unaskable.
+    if (this.launchPending && !this.launchTimer) {
+      this.launchTimer = setTimeout(
+        () => this.launchSettled(),
+        this.launch.deadlineMs ?? CODEX_LAUNCH_TURN_DEADLINE_MS,
+      );
+      this.launchTimer.unref?.();
+    }
+  }
+
+  private launchSettled(): void {
+    if (this.launchTimer) clearTimeout(this.launchTimer);
+    this.launchTimer = null;
+    if (!this.launchPending) return;
+    this.launchPending = false;
+    this.launch.ready?.();
   }
 
   disconnect(): void {
@@ -77,6 +133,9 @@ export class CodexControl implements AgentControl {
     this.send = null;
     this.thread = null;
     this.busy = false;
+    // The wait itself stays: the next bind arms a fresh deadline.
+    if (this.launchTimer) clearTimeout(this.launchTimer);
+    this.launchTimer = null;
     for (const entry of this.abandoned.values()) entry.release();
     this.abandoned.clear();
   }
@@ -225,7 +284,11 @@ export class CodexControl implements AgentControl {
     const params = record(message['params']);
     if (params['threadId'] !== this.thread) return false;
     if (message['method'] === 'turn/started') this.busy = true;
-    if (message['method'] === 'turn/completed') this.busy = false;
+    if (message['method'] === 'turn/completed') {
+      this.busy = false;
+      // The launch turn's end, whether or not its start was seen (X36).
+      if (this.launchPending) this.launchSettled();
+    }
     if (
       pending &&
       pending.turn === null &&
