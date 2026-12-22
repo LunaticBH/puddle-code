@@ -92,13 +92,14 @@ const OPEN_STATUSES = new Set(['awaiting_ready', 'running', 'waiting_owner']);
 // 3, peer agents X39, roadmap 3.13.1). Each line is fixed text: nothing of the
 // record is spliced in. The daemon sends a code from PEER_ASK_REASONS only, so
 // any other value gets REASON_UNKNOWN. Keep these in step with the guide's
-// section "When an ask fails".
+// section "When an ask fails": helper-assets.test.ts checks each line
+// against the guide's entry for its reason.
 const REASON_ACTIONS = Object.freeze({
   __proto__: null,
   prompt_replaced:
-    'Another prompt reached the peer first, or Puddle could not match yours. Do not resend now. Run status for that peer, and when it is idle ask once more with a new request id. If it happens again, stop using that peer and tell the owner.',
+    'Another prompt reached the peer first, or Puddle could not match yours. Do not resend at once. Run status, and when the peer is idle ask once more with a new request id. If it happens again, stop using that peer and tell the owner.',
   input_interrupted:
-    "The peer's own program started another turn over yours. Do not resend now. Run status, ask once more when the peer is idle, and tell the owner if it repeats.",
+    "The peer's own program started another turn over yours. Do not resend at once. Run status, ask once more when the peer is idle, and tell the owner if it repeats.",
   not_acknowledged:
     'The peer did not show it received the prompt. Do not resend. Run status, follow rule 1 of the guide if it waits on the owner, else tell the owner.',
   agent_ended:
@@ -115,7 +116,7 @@ const REASON_ACTIONS = Object.freeze({
     'The provider reported a failure, and Puddle withholds its text. Check list for a limit, then try once more or pick another account.',
   cancelled:
     'A deadline, a stop or your own interrupt ended it. Ask again only if you still need it.',
-  other: 'Run status for that peer, and tell the owner if it repeats.',
+  other: 'Run status, and tell the owner if it repeats.',
 });
 const REASON_UNKNOWN =
   'Puddle gave a reason this helper does not know. Do not resend. Run status for that peer, and tell the owner if it repeats.';

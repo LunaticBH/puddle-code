@@ -15,7 +15,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PEER_ASK_REASONS, PEER_HELPER_VERSION, runtimeAgentCapabilities } from '@puddle/shared';
+import {
+  PEER_ASK_REASONS,
+  PEER_GUIDE_TEMPLATE,
+  PEER_HELPER_VERSION,
+  runtimeAgentCapabilities,
+} from '@puddle/shared';
 import { defaultAdapters } from '../../src/agents/defaults.js';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import {
@@ -47,8 +52,9 @@ const PINNED: Record<number, string> = {
   1: 'af4fc7a30cab8716378afb0290c977b28eb54c40d9bee8d12a4244378db5a33f',
   // X15: `report` is sent from `caller` scope too.
   2: 'edc72c8817c538c683372bad86ca7f5471f21ec5b24e69be164d6d5c467a9953',
-  // X39: an action line after a failed ask with a reason.
-  3: 'a2686667138576b3fd03fdf25e390cc5345a2fa6eb343552cab6292450140026',
+  // X39: an action line after a failed ask with a reason. Its review settled
+  // the wording before any release pinned helper 3.
+  3: '02d3991189f6889ae544cbb57da829370d8b0096731c3331217263be0279e9f2',
 };
 
 /** Helper 2 as it shipped, kept to show what an older pinned helper prints. */
@@ -1151,6 +1157,31 @@ describe('the reason of a failed ask (helper 3, X39)', () => {
     }
     // One line of its own for each reason.
     expect(new Set(lines.values()).size).toBe(PEER_ASK_REASONS.length);
+  });
+
+  it('prints the same advice per reason as the guide, word for word', async () => {
+    // The guide's entry "- <reason>: <advice>" may wrap onto indented lines.
+    const guide = new Map<string, string>();
+    let current: string | null = null;
+    for (const line of PEER_GUIDE_TEMPLATE.split('\n')) {
+      const start = /^- ([a-z_]+): (.*)$/.exec(line);
+      if (start && (PEER_ASK_REASONS as readonly string[]).includes(start[1]!)) {
+        current = start[1]!;
+        guide.set(current, start[2]!);
+      } else if (current !== null && line.startsWith('  ')) {
+        guide.set(current, `${guide.get(current)!} ${line.trim()}`);
+      } else current = null;
+    }
+    const normal = (text: string) => {
+      const flat = text.replace(/\s+/g, ' ').trim();
+      return flat.charAt(0).toLowerCase() + flat.slice(1);
+    };
+    for (const reason of PEER_ASK_REASONS) {
+      const p = await peer(asks(settled('failed', reason)));
+      const [line] = actions((await p.run(['wait', 'a1', '--timeout', '5'])).stdout);
+      expect(guide.has(reason), reason).toBe(true);
+      expect(normal(line!.slice(ACTION.length)), reason).toBe(normal(guide.get(reason)!));
+    }
   });
 
   it('prints the line after an interrupted ask, and after ask and reply too', async () => {

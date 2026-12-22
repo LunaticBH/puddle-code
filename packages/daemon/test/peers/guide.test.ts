@@ -230,8 +230,8 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X39 added the section "When an ask fails".
-      '4ea34694bef2764edd238dfd14fad283449af99662ee9cc0d43982a556b70f80',
+      // X39 added the section "When an ask fails" (wording settled in its review).
+      'd014b471ad70e9ab04a06a6f5e8a8314bd6f5f55ed79fb48ccc45efb93098674',
     );
   });
 
