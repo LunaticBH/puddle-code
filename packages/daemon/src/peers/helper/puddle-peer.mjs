@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 
-const HELPER = 2;
+const HELPER = 3;
 const HELPER_HEADER = 'Puddle-Peer-Helper';
 const REPLY_HEADER = 'puddle-peer-reply'; // lower-cased as node:http gives it
 const ROUTE_FILE = 'peer-route.json';
@@ -87,6 +87,38 @@ const STATUS_EXIT = {
   unknown: EXIT.uncertain,
 };
 const OPEN_STATUSES = new Set(['awaiting_ready', 'running', 'waiting_owner']);
+
+// What to do after a settled ask that did not complete, by its reason (helper
+// 3, peer agents X39, roadmap 3.13.1). Each line is fixed text: nothing of the
+// record is spliced in. The daemon sends a code from PEER_ASK_REASONS only, so
+// any other value gets REASON_UNKNOWN. Keep these in step with the guide's
+// section "When an ask fails".
+const REASON_ACTIONS = Object.freeze({
+  __proto__: null,
+  prompt_replaced:
+    'Another prompt reached the peer first, or Puddle could not match yours. Do not resend now. Run status for that peer, and when it is idle ask once more with a new request id. If it happens again, stop using that peer and tell the owner.',
+  input_interrupted:
+    "The peer's own program started another turn over yours. Do not resend now. Run status, ask once more when the peer is idle, and tell the owner if it repeats.",
+  not_acknowledged:
+    'The peer did not show it received the prompt. Do not resend. Run status, follow rule 1 of the guide if it waits on the owner, else tell the owner.',
+  agent_ended:
+    "The peer's program ended. Run chats, and start a new peer only if you still need one.",
+  conversation_changed:
+    'The peer switched conversation and lost the ask and its context. Ask again only if needed, with the full brief.',
+  control_lost:
+    'Puddle lost its link to the peer. Do not resend. Run status, and tell the owner if it stays.',
+  no_reply: 'The turn ended without a final message. Ask the peer to state its result.',
+  reply_too_large: 'Ask for a shorter answer, or for the full text in a file and its path.',
+  capacity: 'Collect your finished replies with reply, try once more, then tell the owner.',
+  not_ready: 'Wait until status shows the peer idle, then ask once more.',
+  agent_failed:
+    'The provider reported a failure, and Puddle withholds its text. Check list for a limit, then try once more or pick another account.',
+  cancelled:
+    'A deadline, a stop or your own interrupt ended it. Ask again only if you still need it.',
+  other: 'Run status for that peer, and tell the owner if it repeats.',
+});
+const REASON_UNKNOWN =
+  'Puddle gave a reason this helper does not know. Do not resend. Run status for that peer, and tell the owner if it repeats.';
 
 // A 404 with one of these codes names a missing chat, ask or request. Any
 // other 404 is a route this Puddle does not have yet.
@@ -967,6 +999,13 @@ function requestIdOf(options) {
   return options['--request-id'] ?? randomUUID();
 }
 
+/** The fixed action line of a reason, or the generic one for a code this helper does not know. */
+function reasonAction(reason) {
+  return typeof reason === 'string' && Object.hasOwn(REASON_ACTIONS, reason)
+    ? REASON_ACTIONS[reason]
+    : REASON_UNKNOWN;
+}
+
 /** One ask record printed, an answer acknowledged, and its exit code. */
 async function settleAsk(session, body, step = 'body') {
   show(body, step);
@@ -979,6 +1018,16 @@ async function settleAsk(session, body, step = 'body') {
         ? `The peer waits on the owner. Tell the owner, then run puddle-peer wait ${body.ask_id} later.`
         : `The peer is still working. Carry on and run puddle-peer wait ${body.ask_id} later.`,
     );
+  // Helper 3: one action line after a settled ask that did not complete and
+  // carries a reason. Never under --json, whose document is the body alone.
+  if (
+    !json &&
+    status !== 'completed' &&
+    !OPEN_STATUSES.has(status) &&
+    body.reason !== undefined &&
+    body.reason !== null
+  )
+    out(`What to do: ${reasonAction(body.reason)}`);
   return Object.hasOwn(STATUS_EXIT, status) ? STATUS_EXIT[status] : EXIT.uncertain;
 }
 

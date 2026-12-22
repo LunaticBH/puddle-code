@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import {
+  PEER_ASK_REASONS,
   PEER_COMMAND_FORMS,
   PEER_GUIDE_BLOCKS,
   PEER_GUIDE_TEMPLATE,
@@ -229,8 +230,8 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X35 rewrote the peer_not_askable line.
-      '57f19dca8fe62e419fef5d53b0fe94114b341c6ed30b284c49ae9153fc88ac2a',
+      // X39 added the section "When an ask fails".
+      '4ea34694bef2764edd238dfd14fad283449af99662ee9cc0d43982a556b70f80',
     );
   });
 
@@ -287,6 +288,32 @@ describe('the static guide', () => {
     );
     for (const code of [...PEER_ROUTE_ERROR_CODES, ...VERB_REFUSALS])
       expect(listed.has(code) && mentions(errors, code), code).toBe(true);
+  });
+
+  it('says what to do when an ask fails, naming every reason and its error codes (X39)', () => {
+    const failing = section(PEER_GUIDE_TEMPLATE, 'When an ask fails');
+    for (const code of [
+      'turn_failed',
+      'interrupted',
+      'runtime_ended',
+      'runtime_outcome_unknown',
+      'peer_stopped',
+    ])
+      expect(mentions(failing, code), code).toBe(true);
+    // One advice entry per reason, each a list item of its own.
+    for (const reason of PEER_ASK_REASONS)
+      expect(failing.split('\n'), reason).toContainEqual(expect.stringMatching(`^- ${reason}: `));
+    expect(failing.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(
+      PEER_ASK_REASONS.length,
+    );
+    // Told again never to send the same request twice, and that the peer may have answered.
+    expect(failing).toMatch(/Never\s+send\s+the\s+same\s+request\s+twice/);
+    expect(failing).toMatch(/rule 2/);
+    expect(failing).toMatch(/may\s+have\s+answered/);
+    // It comes before the error list, which stays the last section.
+    expect(PEER_GUIDE_TEMPLATE.indexOf('\n## When an ask fails\n')).toBeLessThan(
+      PEER_GUIDE_TEMPLATE.indexOf('\n## Errors\n'),
+    );
   });
 
   it('fills every block, and refuses a missing or unknown one', () => {

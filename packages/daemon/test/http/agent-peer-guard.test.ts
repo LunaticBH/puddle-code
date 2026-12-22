@@ -192,7 +192,7 @@ describe('the agent peer guard', () => {
     expect(probe.status).toBe(200);
     expect(probe.headers.get(PEER_REPLY_HEADER)).toBe(me.reply);
     expect(probe.headers.get('cache-control')).toBe('no-store');
-    expect(await probe.json()).toEqual({ helpers: [1, 2] });
+    expect(await probe.json()).toEqual({ helpers: [1, 2, 3] });
     const whoami = await call('/whoami', { token: me.token });
     expect(whoami.status).toBe(200);
     const who = peerWhoamiResponseSchema.parse(await whoami.json());
@@ -309,8 +309,8 @@ describe('the agent peer guard', () => {
   it('answers 409 helper_outdated for a helper number it does not serve, before any work', async () => {
     const { w, call, json, calls } = rig();
     const me = await caller(w);
-    // Helpers 1 and 2 are served (X15): 3 is the first unknown number.
-    for (const helper of [null, '0', '3', 'one', '1, 2', '']) {
+    // Helpers 1, 2 and 3 are served (X39): 4 is the first unknown number.
+    for (const helper of [null, '0', '4', 'one', '1, 2', '']) {
       for (const [path, init] of [
         ['', {}],
         ['/whoami', {}],
@@ -324,6 +324,18 @@ describe('the agent peer guard', () => {
       }
     }
     expect(calls).toEqual({});
+  });
+
+  it('serves helpers 1, 2 and 3 (X39): a chat keeps the helper it pinned', async () => {
+    const { w, call } = rig();
+    const me = await caller(w);
+    for (const helper of ['1', '2', '3']) {
+      const probe = await call('', { token: me.token, helper });
+      expect(probe.status, helper).toBe(200);
+      const whoami = await call('/whoami', { token: me.token, helper });
+      expect(whoami.status, helper).toBe(200);
+      expect(whoami.headers.get(PEER_REPLY_HEADER)).toBe(me.reply);
+    }
   });
 
   it('lets a child scope reach only the probe, whoami, guide and report', async () => {

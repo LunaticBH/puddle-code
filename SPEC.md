@@ -223,8 +223,12 @@ has `PUDDLE_AGENT_HELPER_DIR`, `PUDDLE_AGENT_HELPER_NODE` and `PUDDLE_AGENT_TURN
 An adapter may not declare the same file name. The helper changes no launch record. It is
 generated into `daemon/src/peers/helper/assets.ts` by `scripts/build-peer-helper.mjs`
 (`--check` finds drift), and its number, `PEER_HELPER_VERSION`, is `peerHelper` in
-`RUNTIME_AGENT_CAPABILITIES.json` (§5). Helper 2 (X15) sends `report` from either scope, and
-the daemon still serves helper 1. The helper imports only Node's own modules and reads
+`RUNTIME_AGENT_CAPABILITIES.json` (§5). Helper 2 (X15) sends `report` from either scope.
+Helper 3 (X39) prints one fixed line `What to do: <advice>` after a settled ask that did not
+complete and carries a `reason`, from a table in the helper by reason code, with one generic
+line for a code it does not know. It prints none under `--json` and changes no exit code.
+The daemon still serves helpers 1 and 2, which print the reason as a plain `reason: <code>`
+line and no advice. The helper imports only Node's own modules and reads
 no environment variable. It reads one file of its own, `peer-route.json` in the runtime
 folder that holds its `helpers` folder, after checking that folder sits at
 `runtimes/<id>/helpers`, with the history script's ownership, mode and handle checks. It
@@ -3512,7 +3516,7 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
                 # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
                 # the work settled is written no body and no reply key
-Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2]} since 28.101
+Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2, 3]} since helper 3 (X39)
            GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
            GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
@@ -3525,6 +3529,7 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            GET  /agent-peer/asks?open=1                     # 28.99 (X13): the caller's asks, newest first, at most 50
            GET  /agent-peer/asks/:id?wait=N                 # 28.99 (X13): one ask, with the reply when completed; wait is a long poll
                                                             # 28.102 (X38): a failed or interrupted ask's record carries `reason`
+                                                            # helper 3 (X39) prints an action line for it, the guide's "When an ask fails"
            POST /agent-peer/asks/:id/cancel {request_id}    # 28.99 (X13): at most one cancel → {ask_id, outcome}
            POST /agent-peer/asks/:id/ack {}                 # 28.99 (X13): a printed reply is consumed → {ask_id, acknowledged}
            GET  /agent-peer/requests/:id                    # 28.99 (X13): what a request id did: a start, an ask or a cancel
@@ -3584,7 +3589,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # wait cap of the caller's provider (50 s, or a lower `peerWaitCapSeconds` an adapter
                 # declares). Every live value is cleaned to one line of ASCII, so the guide is ASCII with
                 # LF only. The static text names every helper verb and option, every ask status and exit
-                # code and every route error code. Shapes, bounds and codes are in
+                # code and every route error code. Its section "When an ask fails" (X39) names the ask
+                # error codes and gives one piece of advice per `PEER_ASK_REASONS` code, and says again
+                # never to send the same request twice. Shapes, bounds and codes are in
                 # `api/peers/read.ts`. A request whose client left is written no body and no reply key.
                 # Start (28.98, peer agents X12, `peers/start.ts`, shapes in `api/peers/start.ts`), a caller
                 # grant only. The body is strict and holds no permission field, so `skip_permissions` is 400

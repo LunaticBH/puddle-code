@@ -39,10 +39,12 @@ export const PEER_REPLY_HEADER = 'Puddle-Peer-Reply';
 
 /**
  * The helper numbers this daemon serves. Others get 409 `helper_outdated`.
- * Helper 1 stays served (X15): a chat keeps the helper it pinned until it
- * restarts, and helper 2 differs only in sending `report` from `caller` scope.
+ * A chat keeps the helper it pinned until it restarts, so older helpers stay
+ * served. Helper 2 (X15) differs from 1 only in sending `report` from `caller`
+ * scope, and helper 3 (X39) from 2 only in printing an action line after a
+ * failed ask with a reason.
  */
-export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, PEER_HELPER_VERSION]);
+export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, 2, PEER_HELPER_VERSION]);
 
 export const PEER_ROUTE_LIMITS = {
   /** Bytes of a POST or PUT body. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   PEER_HELPER_VERSION,
+  PEER_SERVED_HELPERS,
   runtimeAgentCapabilities,
   runtimeAgentCapabilitiesSchema,
 } from '../src/index.js';
@@ -18,6 +19,14 @@ describe('peerHelper', () => {
   it('is optional, so a release from before it still reads', () => {
     const { peerHelper: _omitted, ...older } = runtimeAgentCapabilities('1.2.3');
     expect(runtimeAgentCapabilitiesSchema.parse(older).peerHelper).toBeUndefined();
+  });
+
+  it('is helper 3 (X39), and the daemon still serves helpers 1 and 2', () => {
+    // Helper 3 prints an action line after a failed ask with a reason. A chat
+    // keeps the helper it pinned until it restarts, so 1 and 2 stay served.
+    expect(PEER_HELPER_VERSION).toBe(3);
+    expect(runtimeAgentCapabilities('1.2.3').peerHelper).toBe(3);
+    expect(PEER_SERVED_HELPERS).toEqual([1, 2, 3]);
   });
 
   it('accepts a later helper number and refuses anything but a positive integer', () => {

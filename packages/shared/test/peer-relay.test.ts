@@ -45,9 +45,10 @@ describe('agent peer relay and report shapes (28.101)', () => {
     expect(supportsApplicationFeature({ major: 28, minor: 102 }, PEER_RELAY_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_RELAY_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 100 }, PEER_RELAY_FEATURE)).toBe(false);
-    expect(PEER_HELPER_VERSION).toBe(2);
-    // A chat that pinned helper 1 keeps working until it restarts.
-    expect(PEER_SERVED_HELPERS).toEqual([1, 2]);
+    // Helper 2 is X15's. A later helper (X39's 3) keeps 1 and 2 served: a
+    // chat that pinned either keeps working until it restarts.
+    expect(PEER_HELPER_VERSION).toBeGreaterThanOrEqual(2);
+    expect(PEER_SERVED_HELPERS).toEqual(expect.arrayContaining([1, 2]));
   });
 
   it('reads the relay body helper 1 sends, and nothing else', () => {

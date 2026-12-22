@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PEER_HELPER_VERSION, runtimeAgentCapabilities } from '@puddle/shared';
+import { PEER_ASK_REASONS, PEER_HELPER_VERSION, runtimeAgentCapabilities } from '@puddle/shared';
 import { defaultAdapters } from '../../src/agents/defaults.js';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import {
@@ -47,7 +47,12 @@ const PINNED: Record<number, string> = {
   1: 'af4fc7a30cab8716378afb0290c977b28eb54c40d9bee8d12a4244378db5a33f',
   // X15: `report` is sent from `caller` scope too.
   2: 'edc72c8817c538c683372bad86ca7f5471f21ec5b24e69be164d6d5c467a9953',
+  // X39: an action line after a failed ask with a reason.
+  3: 'a2686667138576b3fd03fdf25e390cc5345a2fa6eb343552cab6292450140026',
 };
+
+/** Helper 2 as it shipped, kept to show what an older pinned helper prints. */
+const HELPER_2 = fileURLToPath(new URL('./fixtures/puddle-peer-2.mjs', import.meta.url));
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -78,7 +83,7 @@ interface Answer {
 }
 type Handler = (seen: Seen) => Answer | 'drop' | Promise<Answer | 'drop'>;
 
-const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2] } };
+const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2, 3] } };
 
 interface Peer {
   base: string;
@@ -218,13 +223,13 @@ function runScript(
 /** A runtime folder with the pinned helper, a route file and a server behind it. */
 async function peer(
   handler: Handler = () => ({ status: 200, body: { v: 1 } }),
-  options: { scope?: 'caller' | 'child'; probe?: Answer } = {},
+  options: { scope?: 'caller' | 'child'; probe?: Answer; text?: string } = {},
 ): Promise<Peer> {
   const base = temporary();
   const runtime = join(base, 'runtimes', randomUUID());
   mkdirSync(join(runtime, 'helpers'), { recursive: true, mode: 0o700 });
   const script = join(runtime, 'helpers', PEER_HELPER_ASSET);
-  writeFileSync(script, PEER_HELPER_TEXT);
+  writeFileSync(script, options.text ?? PEER_HELPER_TEXT);
   const token = `pp_${randomBytes(32).toString('hex')}`;
   const reply = `ppr_${randomBytes(32).toString('hex')}`;
   const seen: Seen[] = [];
@@ -305,6 +310,12 @@ describe('pins and the generated module', () => {
 
   it('matches the generator output, so the module never drifts from the helper', async () => {
     expect(readFileSync(join(root, PEER_HELPER_MODULE), 'utf8')).toBe(await peerHelperModule(root));
+  });
+});
+
+describe('an older pinned helper', () => {
+  it('keeps helper 2 at its pinned digest', () => {
+    expect(sha256(readFileSync(HELPER_2))).toBe(PINNED[2]);
   });
 });
 
@@ -1103,6 +1114,114 @@ describe('composites send each step once with its own id', () => {
         },
       ],
     ]);
+  });
+});
+
+describe('the reason of a failed ask (helper 3, X39)', () => {
+  const ACTION = 'What to do: ';
+  const settled = (status: string, reason?: unknown): Answer => ({
+    status: 200,
+    body: {
+      v: 1,
+      ask_id: 'a1',
+      chat_id: 'c1',
+      status,
+      error: status === 'interrupted' ? 'interrupted' : 'turn_failed',
+      ...(reason !== undefined ? { reason } : {}),
+    },
+  });
+  const actions = (stdout: string) => stdout.split('\n').filter((line) => line.startsWith(ACTION));
+
+  it('prints one fixed action line per reason after the record, with exit 6 unchanged', async () => {
+    const lines = new Map<string, string>();
+    for (const reason of PEER_ASK_REASONS) {
+      const p = await peer(asks(settled('failed', reason)));
+      const result = await p.run(['wait', 'a1', '--timeout', '5']);
+      expect(result.code, reason).toBe(6);
+      const out = result.stdout.split('\n');
+      expect(out, reason).toContain(`reason: ${reason}`);
+      const found = actions(result.stdout);
+      expect(found, reason).toHaveLength(1);
+      // After the record: the action line follows the reason line.
+      expect(out.indexOf(found[0]!)).toBeGreaterThan(out.indexOf(`reason: ${reason}`));
+      expect(found[0]!.length, reason).toBeGreaterThan(ACTION.length + 10);
+      lines.set(reason, found[0]!);
+      // Only reads: nothing is sent again and nothing is acknowledged.
+      expect(p.calls().map((entry) => entry.path)).toEqual(['/agent-peer/asks/a1?wait=5']);
+    }
+    // One line of its own for each reason.
+    expect(new Set(lines.values()).size).toBe(PEER_ASK_REASONS.length);
+  });
+
+  it('prints the line after an interrupted ask, and after ask and reply too', async () => {
+    const interrupted = await peer(asks(settled('interrupted', 'conversation_changed')));
+    const waited = await interrupted.run(['wait', 'a1']);
+    expect(waited.code).toBe(6);
+    expect(actions(waited.stdout)).toHaveLength(1);
+    const replied = await interrupted.run(['reply', 'a1']);
+    expect(replied.code).toBe(6);
+    expect(actions(replied.stdout)).toEqual(actions(waited.stdout));
+    const asked = await peer(asks(settled('failed', 'prompt_replaced')));
+    const sent = await asked.run(['ask', 'c1', '--prompt-file', promptFile(asked, 'Go.')]);
+    expect(sent.code).toBe(6);
+    expect(actions(sent.stdout)).toHaveLength(1);
+  });
+
+  it('prints one generic line for a reason it does not know', async () => {
+    const known = await peer(asks(settled('failed', 'other')));
+    const other = actions((await known.run(['wait', 'a1'])).stdout);
+    const lines: string[] = [];
+    for (const reason of ['brand_new_reason', 'Text from a model\nrm -rf /', 7]) {
+      const p = await peer(asks(settled('failed', reason)));
+      const result = await p.run(['wait', 'a1']);
+      expect(result.code).toBe(6);
+      const found = actions(result.stdout);
+      expect(found).toHaveLength(1);
+      lines.push(found[0]!);
+    }
+    expect(new Set(lines).size).toBe(1);
+    // Not the line of any known reason, other included.
+    expect(lines[0]).not.toBe(other[0]);
+    expect(lines[0]).not.toContain('rm -rf');
+  });
+
+  it('prints no action line under --json, only the exact body', async () => {
+    const answer = settled('failed', 'control_lost');
+    const p = await peer(asks(answer));
+    const result = await p.run(['wait', 'a1', '--json']);
+    expect(result.code).toBe(6);
+    expect(result.stdout).toBe(`${JSON.stringify(answer.body)}\n`);
+  });
+
+  it.each([
+    ['a failed ask with no reason', settled('failed')],
+    ['a failed ask with a null reason', settled('failed', null)],
+    ['a running ask', settled('running', 'other')],
+    ['a waiting ask', settled('waiting_owner', 'other')],
+    ['a deadline', { status: 200, body: { v: 1, ask_id: 'a1', status: 'deadline' } } as Answer],
+  ])('prints no action line for %s', async (_name, answer) => {
+    const p = await peer(asks(answer));
+    const result = await p.run(['wait', 'a1', '--timeout', '5']);
+    expect(actions(result.stdout)).toEqual([]);
+  });
+
+  it('prints none for a completed ask', async () => {
+    const p = await peer(asks(completed('Done.', { reason: 'other' })));
+    const result = await p.run(['wait', 'a1']);
+    expect(result.code).toBe(0);
+    expect(actions(result.stdout)).toEqual([]);
+  });
+
+  it('helper 2 shows the reason as a plain key with no action line, exit 6', async () => {
+    const p = await peer(asks(settled('failed', 'prompt_replaced')), {
+      text: readFileSync(HELPER_2, 'latin1'),
+      probe: { status: 200, body: { v: 1, helpers: [1, 2, 3] } },
+    });
+    const result = await p.run(['wait', 'a1', '--timeout', '5']);
+    expect(result.code).toBe(6);
+    expect(result.stdout.split('\n')).toContain('reason: prompt_replaced');
+    expect(actions(result.stdout)).toEqual([]);
+    for (const entry of p.seen) expect(entry.headers['puddle-peer-helper']).toBe('2');
   });
 });
 

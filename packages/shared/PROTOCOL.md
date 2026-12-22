@@ -97,6 +97,14 @@ one `reason: <code>` line to a failed or interrupted ask and nothing to any othe
 gains migration 066 (`peer_turns.reason`). No runtime protocol change: the reason is read from
 end texts older pinned owners already send, which never change.
 
+Unversioned, on 28.102 (peer agents X39): `PEER_HELPER_VERSION` becomes 3, so
+`RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 3` and a new runtime pins helper 3. It
+differs from helper 2 only in printing one fixed action line after a settled ask that did not
+complete and carries a `reason`, never under `--json`. Its requests and exit codes are
+unchanged. `PEER_SERVED_HELPERS` becomes `[1, 2, 3]`, so the probe lists helpers 1, 2 and 3,
+and a chat that pinned helper 1 or 2 keeps working. No request or reply schema changes and no
+application, runtime or database version changes.
+
 Application **28.101** (peer agents X15) adds relay and report. Additive: two rows join the
 local agent peer route table. `POST /agent-peer/relays`, caller scope, takes
 `peerRelayRequestSchema` in `api/peers/relay.ts` (`request_id`, `ask_id`, `chat_id`,
