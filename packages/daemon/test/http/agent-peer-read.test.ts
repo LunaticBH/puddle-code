@@ -1,6 +1,12 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
-import { peerChatsResponseSchema, peerWhoamiResponseSchema } from '@puddle/shared';
+import {
+  PEER_REPLY_HEADER,
+  PEER_ROUTE_ERRORS,
+  peerChatsResponseSchema,
+  peerWhoamiResponseSchema,
+} from '@puddle/shared';
 import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerReadRoutes, type PeerReadDeps } from '../../src/http/routes/agent-peer/read.js';
 import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world.js';
@@ -110,22 +116,21 @@ describe('whoami', () => {
 
 describe('chats', () => {
   it("lists only the caller's own children, live or archived in the last day, newest first", async () => {
-    const { w, get, tokenOf } = rig();
-    // Rows keep their creation time, so the chats are made a few milliseconds apart.
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-    const first = w.chat(w.root);
-    await tick();
-    const old = w.chat(w.root);
-    await tick();
-    const recent = w.chat(w.root);
-    await tick();
-    const second = w.chat(w.root);
-    const grandchild = w.chat(first);
+    // Every time is fixed, so the order never rests on the clock or a random id.
+    const now = Date.parse('2026-12-22T12:00:00.000Z');
+    const hoursAgo = (hours: number) => new Date(now - hours * 60 * 60 * 1000);
+    const { w, get, tokenOf } = rig({ now: () => now });
+    const first = w.chat(w.root, hoursAgo(4));
+    const old = w.chat(w.root, hoursAgo(3));
+    const recent = w.chat(w.root, hoursAgo(2));
+    const second = w.chat(w.root, hoursAgo(1));
+    const grandchild = w.chat(first, hoursAgo(1));
+    const touched = (id: string, at: Date) =>
+      w.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(at.toISOString(), id);
     w.sessions.setStatus(old, 'archived');
-    w.db
-      .prepare('UPDATE sessions SET updated_at = ? WHERE id = ?')
-      .run(new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), old);
+    touched(old, hoursAgo(48));
     w.sessions.setStatus(recent, 'archived');
+    touched(recent, hoursAgo(0.5));
     const token = await tokenOf(w.root);
     const reply = peerChatsResponseSchema.parse(await (await get('/chats', token)).json());
     const ids = reply.chats.map((chat) => chat.chat_id);
@@ -144,6 +149,16 @@ describe('chats', () => {
     expect(own.chats.map((chat) => chat.chat_id)).toEqual([grandchild]);
   });
 
+  it('breaks a tie in creation time by chat id, newest id first', async () => {
+    const at = new Date('2026-12-22T11:00:00.000Z');
+    const { w, get, tokenOf } = rig({ now: () => at.getTime() + 1000 });
+    const ids = [w.chat(w.root, at), w.chat(w.root, at), w.chat(w.root, at)];
+    const reply = peerChatsResponseSchema.parse(
+      await (await get('/chats', await tokenOf(w.root))).json(),
+    );
+    expect(reply.chats.map((chat) => chat.chat_id)).toEqual([...ids].sort().reverse());
+  });
+
   it('answers 409 peer_control_off for the list when the owner turned peers off', async () => {
     const { w, get, tokenOf } = rig({
       profiles: {
@@ -154,5 +169,72 @@ describe('chats', () => {
     const response = await get('/peers', token);
     expect(response.status).toBe(409);
     expect((await response.json()).error.code).toBe('peer_control_off');
+  });
+});
+
+describe("the caller's profile", () => {
+  /** A second profile with an account of the fixture's agent. */
+  function otherProfile(w: PeerGrantWorld) {
+    const profile = w.profiles.create({ name: 'other', branch_prefix: '' });
+    const account = w.accounts.create({
+      profile_id: profile.id,
+      agent_type: 'runtime-test',
+      label: 'elsewhere',
+      config_dir: join(w.home, 'elsewhere'),
+      skip_permissions_default: false,
+    });
+    return { profile, account };
+  }
+
+  it('answers the fixed 401 when the runtime binding now sits in another profile', async () => {
+    const { w, get } = rig();
+    const other = otherProfile(w);
+    const runtime = w.launch(w.root);
+    const route = await w.attach(runtime);
+    expect((await get('/whoami', route!.token)).status).toBe(200);
+    w.db
+      .prepare('UPDATE runtime_bindings SET profile_id = ? WHERE runtime_id = ?')
+      .run(other.profile.id, runtime);
+    const moved = await get('/whoami', route!.token);
+    expect(moved.status).toBe(401);
+    expect(moved.headers.get(PEER_REPLY_HEADER)).toBeNull();
+    expect(await moved.json()).toEqual({
+      error: { code: 'not_set_up', message: PEER_ROUTE_ERRORS.not_set_up.message },
+    });
+  });
+
+  it('names no account of another profile in whoami or chats', async () => {
+    const { w, get, tokenOf } = rig();
+    const other = otherProfile(w);
+    const kid = w.chat(w.root);
+    const token = await tokenOf(kid);
+    w.db.prepare('UPDATE sessions SET account_id = ? WHERE id = ?').run(other.account.id, kid);
+    const who = peerWhoamiResponseSchema.parse(await (await get('/whoami', token)).json());
+    expect(who).toMatchObject({ chat_id: kid, account: null, account_id: null });
+    const chats = peerChatsResponseSchema.parse(
+      await (await get('/chats', await tokenOf(w.root))).json(),
+    );
+    expect(chats.chats.map((chat) => [chat.chat_id, chat.account, chat.account_id])).toEqual([
+      [kid, null, null],
+    ]);
+  });
+
+  it('never lists a link row of another profile, even one naming the caller', async () => {
+    const { w, get, tokenOf } = rig();
+    const other = otherProfile(w);
+    const mine = w.chat(w.root);
+    const stray = w.chat();
+    // The store refuses this row, so it is written by hand as a damaged row would be.
+    w.db
+      .prepare(
+        `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id,
+        depth, kind, pattern, access, lifetime, created_at)
+        VALUES (?, ?, ?, ?, 1, 'child', 'delegate', 'read', 'caller', ?)`,
+      )
+      .run(stray, other.profile.id, w.root, w.root, new Date().toISOString());
+    const chats = peerChatsResponseSchema.parse(
+      await (await get('/chats', await tokenOf(w.root))).json(),
+    );
+    expect(chats.chats.map((chat) => chat.chat_id)).toEqual([mine]);
   });
 });

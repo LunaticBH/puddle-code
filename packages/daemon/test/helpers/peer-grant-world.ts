@@ -102,21 +102,28 @@ export function peerGrantWorld(port = 40_500) {
 
   const root = f.session.id;
 
-  /** A new agent chat in the fixture's project, started by `caller` when given. */
-  const chat = (caller?: string): string => {
+  /**
+   * A new agent chat in the fixture's project, started by `caller` when given.
+   * `at` stamps its `peer_links` row, which no update may change afterwards.
+   */
+  const chat = (caller?: string, at?: Date): string => {
     const id = randomUUID();
     const requestId = randomUUID();
     const creation = caller
-      ? peerCreationCaller(links, {
-          kind: 'child',
-          profileId: f.profile.id,
-          callerSessionId: caller,
-          pattern: 'delegate',
-          access: 'write',
-          lifetime: 'caller',
-          requestId,
-          intentDigest: digest(requestId),
-        })
+      ? peerCreationCaller(
+          links,
+          {
+            kind: 'child',
+            profileId: f.profile.id,
+            callerSessionId: caller,
+            pattern: 'delegate',
+            access: 'write',
+            lifetime: 'caller',
+            requestId,
+            intentDigest: digest(requestId),
+          },
+          at ? { now: () => at } : {},
+        )
       : undefined;
     f.sessions.create(
       {
