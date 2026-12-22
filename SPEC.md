@@ -3412,7 +3412,14 @@ refuse it by name (409 `scripted_turns_unavailable`), even with full native sync
 and no headless session of it can be opened. Interactive is the default: Codex 0.159.0+ uses
 its TUI app-server proxy; Claude Code 2.1.300+, OpenCode 1.18.10+ and Gemini CLI
 0.53.1+ use native hooks/plugins with exact prompt hashes/turn markers and bounded
-assistant replies. Human input/native switches reject pending hook-driven asks
+assistant replies. Claude Code 2.1.303 can store a long bracketed paste inside one
+`<pasted_content id="…">` block (peer agents X34). Claude's pinned turn helper then
+takes the id and hash from the inner text, only when the prompt is that one block
+with the same id in both tags (`[A-Za-z0-9_-]{1,64}`), line feeds alone outside it
+and the turn marker at the end of its inner text. Every other prompt is hashed raw
+and fails to match as before. Gemini CLI and OpenCode are unchanged. An owner keeps
+the helper it pinned at launch, so a runtime started before this fix keeps failing
+wrapped asks until it is restarted. Human input/native switches reject pending hook-driven asks
 (an owner's approval through `answer-prompt` inside a running native turn keeps
 one open on an owner with `promptAnswerKeepsTurn: 1`, peer agents X29, and does
 not end that turn's native observation);

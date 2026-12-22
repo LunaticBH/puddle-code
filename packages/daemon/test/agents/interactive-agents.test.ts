@@ -20,6 +20,7 @@ import { geminiRuntimeAssets } from '../../src/agents/gemini-cli/runtime-assets.
 import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
 import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
 import { hookArgs, runHook, type HookEntry } from '../helpers/hook-commands.js';
+import { claudePastedBlock, pinnedTurnHook } from '../helpers/pinned-turn-hook.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -545,5 +546,88 @@ describe('generated native hooks', () => {
         reply: 'late',
       }),
     ).toBe(false);
+  });
+});
+
+/**
+ * Peer agents X34 (D26): Claude Code 2.1.303 stored a long bracketed paste
+ * inside one `<pasted_content id="…">` block (real run 1). Only the pinned
+ * Claude turn helper removes exactly that one block, and only when its inner
+ * text ends with the turn marker. Every other shape is hashed raw, as before.
+ */
+describe('Claude pasted prompt wrapper', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  async function start(provider: 'claude' | 'gemini', prompt: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-pasted-'));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const run = pinnedTurnHook(
+      join(dir, 'owner'),
+      provider === 'claude' ? claudeRuntimeAssets() : geminiRuntimeAssets(),
+    );
+    const server = await hookServer();
+    const nonce = randomUUID();
+    const result = await run('start', { session_id: randomUUID(), prompt }, server.url, nonce);
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(server.messages).toHaveLength(1);
+    return server.messages[0] as AgentTurnSignal;
+  }
+  const marked = (turn: string, body = '[Puddle peer chat]\nTask:\nReply with plum.') =>
+    `${body}\n\n[puddle-turn:${turn}]`;
+
+  it("matches the run's shape by the ask's own turn id and the hash of Puddle's text", async () => {
+    const turn = randomUUID();
+    const text = marked(turn);
+    const signal = await start('claude', claudePastedBlock(text));
+    expect(signal).toMatchObject({ event: 'turn_start', turn_id: turn, prompt_hash: sha(text) });
+  });
+
+  it.each([
+    ['the same id', '74b3'],
+    ['another id', 'x9_Q-2'],
+  ])('removes only the outer tags around a nested block with %s', async (_name, nestedId) => {
+    const turn = randomUUID();
+    const text = marked(
+      turn,
+      `Review this:\n<pasted_content id="${nestedId}">\nquoted\n</pasted_content id="${nestedId}">\nThanks.`,
+    );
+    const signal = await start('claude', claudePastedBlock(text, '74b3'));
+    expect(signal).toMatchObject({ turn_id: turn, prompt_hash: sha(text) });
+  });
+
+  const turn = randomUUID();
+  const text = marked(turn);
+  const wrap = (id: string, inner: string) =>
+    `<pasted_content id="${id}">\n${inner}\n</pasted_content id="${id}">`;
+  it.each([
+    [
+      'different open and close ids',
+      `\n\n<pasted_content id="a1">\n${text}\n</pasted_content id="b2">\n`,
+    ],
+    ['two blocks', `\n\n${wrap('a1', 'first')}\n${wrap('b2', text)}\n`],
+    ['text before the block', `Before\n${claudePastedBlock(text)}`],
+    ['text after the block', `${claudePastedBlock(text)}after`],
+    ['no marker inside', claudePastedBlock('[Puddle peer chat]\nTask:\nReply with plum.')],
+    ['a marker before the block', `[puddle-turn:${turn}]\n\n${wrap('a1', 'plain')}\n`],
+    ['a marker after the block', `\n\n${wrap('a1', 'plain')}\n[puddle-turn:${turn}]\n`],
+    ['a CRLF variant', claudePastedBlock(text).replaceAll('\n', '\r\n')],
+    [
+      'CRLF inside the tags',
+      `\n\n<pasted_content id="a1">\r\n${text}\r\n</pasted_content id="a1">\n`,
+    ],
+    ['an id outside the bounded set', claudePastedBlock(text, 'a b')],
+    ['an id longer than 64 characters', claudePastedBlock(text, 'a'.repeat(65))],
+  ])('hashes the raw prompt with a random id for %s', async (_name, prompt) => {
+    const signal = await start('claude', prompt);
+    expect(signal.turn_id).not.toBe(turn);
+    expect(signal.turn_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(signal).toMatchObject({ prompt_hash: sha(prompt) });
+  });
+
+  it('leaves the Gemini CLI helper raw for the same wrapped prompt', async () => {
+    const prompt = claudePastedBlock(text);
+    const signal = await start('gemini', prompt);
+    expect(signal.turn_id).not.toBe(turn);
+    expect(signal).toMatchObject({ event: 'turn_start', prompt_hash: sha(prompt) });
   });
 });

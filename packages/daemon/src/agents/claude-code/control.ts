@@ -12,6 +12,7 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { runsManagedHelper, writeManagedHelper } from '../managed-helpers.js';
+import { CLAUDE_PASTED_PROMPT_SOURCE } from './pasted-prompt.js';
 import {
   CLAUDE_PROMPT_HOOKS_FROM,
   claudePromptHooksWanted,
@@ -21,11 +22,17 @@ import {
   type ClaudeVersion,
 } from './prompt-hooks.js';
 
-/** Native UserPromptSubmit/Stop payloads, Claude Code 2.1.300 hook contract. */
+/**
+ * Native UserPromptSubmit/Stop payloads, Claude Code 2.1.300 hook contract.
+ * Only the start case unwraps the prompt: Claude Code 2.1.303 stored a long
+ * bracketed paste inside one `<pasted_content id="…">` block in real run 1
+ * (peer agents X34, `pasted-prompt.ts`). The end cases carry no prompt.
+ */
 export const CLAUDE_TURN_SOURCE = turnHookSource(`
+  ${CLAUDE_PASTED_PROMPT_SOURCE}
   if (input.agent_id || process.env.CLAUDE_JOB_DIR) return null;
   const ref = input.session_id;
-  if (mode === 'start') return { kind: 'start', ref, prompt: input.prompt };
+  if (mode === 'start') return { kind: 'start', ref, prompt: unwrapClaudePastedPrompt(input.prompt) };
   if (mode === 'failed') return { kind: 'end', ref, error: input.error_details || input.error || 'Claude turn failed' };
   return { kind: 'end', ref, reply: input.last_assistant_message };
 `);

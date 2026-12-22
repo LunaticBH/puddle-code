@@ -37,6 +37,7 @@ packages/daemon/test/agents/claude-code/history-skill-launcher.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/memory.test.ts
+packages/daemon/test/agents/claude-code/pasted-prompt.test.ts
 packages/daemon/test/agents/claude-code/shell-wrapper.test.ts
 packages/daemon/test/agents/claude-code/transcript-hooks.test.ts
 packages/daemon/test/agents/claude-code/transcript-io.test.ts

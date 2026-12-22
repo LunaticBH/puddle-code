@@ -16,6 +16,8 @@ import {
   waitForOwner,
 } from '../../helpers/runtime-fixture.js';
 import { placement } from '../../helpers/runtime-placement.js';
+import { claudePastedBlock, pinnedTurnHook } from '../../helpers/pinned-turn-hook.js';
+import { claudeRuntimeAssets } from '../../../src/agents/claude-code/runtime-assets.js';
 
 async function fixture() {
   const f = prepare('interactive');
@@ -130,6 +132,46 @@ it('retains the exact automated turn and originating huddle ids alongside the na
       records: [
         { event: 'started', origin: { kind: 'automation', turn: 1, huddle: origin } },
         { event: 'completed', origin: { kind: 'automation', turn: 1, huddle: origin } },
+      ],
+    },
+  });
+});
+
+it("settles an ask stored inside Claude's paste wrapper as completed with an automation origin", async () => {
+  // Peer agents X34: Claude Code 2.1.303 stored a long bracketed paste inside
+  // one `<pasted_content id="…">` block (real run 1). The pinned Claude turn
+  // helper reports it with the ask's own turn id and hash.
+  const f = await fixture();
+  await f.client.request({
+    t: 'start-turn',
+    placement: placement(f.client),
+    turn: 1,
+    expected_ref: f.ref,
+    prompt: 'automated question\nover two lines',
+  });
+  const { data } = readRuntimeJson(join(f.home, 'native-input.json')) as { data: string };
+  const hook = readRuntimeJson(join(f.home, `${f.launch.identity.session_id}.signals.json`)) as {
+    url: string;
+    nonce: string;
+  };
+  const run = pinnedTurnHook(join(f.home, 'claude-hook-owner'), claudeRuntimeAssets());
+  for (const [mode, input] of [
+    ['start', { session_id: f.ref, prompt: claudePastedBlock(data.slice(6, -6)) }],
+    ['complete', { session_id: f.ref, last_assistant_message: 'automated reply' }],
+  ] as const)
+    expect(await run(mode, input, hook.url, hook.nonce)).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: '',
+    });
+  const response = await f.client.request({ t: 'native-turns', after: f.cursor });
+  expect(response).toMatchObject({
+    t: 'native-turns',
+    page: {
+      state: 'events',
+      records: [
+        { event: 'started', origin: { kind: 'automation', turn: 1 } },
+        { event: 'completed', reply: 'automated reply', origin: { kind: 'automation', turn: 1 } },
       ],
     },
   });
