@@ -13,6 +13,7 @@ import {
   type PeerRouteSpec,
 } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
+import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 import { PeerFloodGuard, PEER_FLOOD } from '../../src/peers/limits.js';
 import { deferred, peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world.js';
 
@@ -134,6 +135,7 @@ function rig(options: { flood?: PeerFloodGuard; maintenance?: boolean } = {}) {
                 enter: () => {
                   throw new Error('held');
                 },
+                pausing: () => AbortSignal.abort(),
               },
             }
           : {}),
@@ -396,6 +398,64 @@ describe('the agent peer guard', () => {
     expect(response.status).toBe(401);
     expect(response.headers.get(PEER_REPLY_HEADER)).toBeNull();
     expect((await response.json()).error.code).toBe('not_set_up');
+  });
+
+  it('ends an open wait at once when maintenance pauses, so the drain settles', async () => {
+    const w = peerGrantWorld(PORT);
+    world = w;
+    const admission = new HostAdmission();
+    const entered = deferred();
+    const free = deferred();
+    const signals: AbortSignal[] = [];
+    const app = new Hono();
+    app.route(
+      '/agent-peer',
+      agentPeerRoutes({ grants: w.grants, runtimes: w.runtimes, admission }, [
+        {
+          method: 'GET',
+          path: '/asks/:id',
+          scopes: ['caller'],
+          kind: 'read',
+          query: z.strictObject({ wait: z.string().optional() }),
+          wait: {
+            key: ({ params, query }) =>
+              (query as { wait?: string }).wait === undefined ? null : params.id!,
+          },
+          handle: async ({ signal, query }) => {
+            signals.push(signal);
+            if ((query as { wait?: string }).wait === undefined) return { body: { read: true } };
+            entered.resolve();
+            // A real wait returns the ask's current status when its signal aborts.
+            const aborted = new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+            await Promise.race([free.promise, aborted]);
+            return { body: { status: signal.aborted ? 'running' : 'released by the test' } };
+          },
+        },
+      ]),
+    );
+    const me = await caller(w);
+    const headers = { host: HOST, authorization: `Bearer ${me.token}`, 'puddle-peer-helper': '1' };
+    try {
+      // A read that waits on nothing gets the request's own signal.
+      await app.request('/agent-peer/asks/a1', { headers });
+      const pending = app.request('/agent-peer/asks/a1?wait=50', { headers });
+      await entered.promise;
+      const hold = admission.pause();
+      // The routine pause of release collection is enough: the wait hears it at once.
+      expect(signals[1]!.aborted).toBe(true);
+      const response = await pending;
+      expect(response.status).toBe(200);
+      expect(response.headers.get(PEER_REPLY_HEADER)).toBe(me.reply);
+      expect(await response.json()).toEqual({ status: 'running' });
+      // Nothing holds admission any more, so the drain settles at once.
+      await hold.drain();
+      hold.release();
+      expect(signals[0]!.aborted).toBe(false);
+    } finally {
+      free.resolve();
+    }
   });
 
   it('turns a refusal the work throws into its code, with the reply key', async () => {

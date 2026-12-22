@@ -21,7 +21,9 @@
  * 8. Maintenance admission, 503 `host_maintenance` while held.
  * 9. The flood guard (`peers/limits.ts`) for cheap requests, 429
  *    `rate_limited` with `Retry-After`. Owner limits belong to the work.
- * 10. The work, with the request's signal.
+ * 10. The work, with the request's signal. An open wait's signal also aborts
+ *     when any maintenance pause is taken, and the work then answers the
+ *     current status, so a wait never holds admission through a drain.
  * 11. The grant still current. A read whose grant changed gets the fixed 401
  *     and its reply is dropped. A mutating request gets 409 `grant_changed`
  *     with only its request id, so the helper observes instead of resending.
@@ -76,6 +78,10 @@ export interface PeerRequest {
   readonly query: unknown;
   /** The body as the row's schema parsed it, else undefined. */
   readonly body: unknown;
+  /**
+   * The request's signal. An open wait's also aborts on a maintenance pause,
+   * and the wait then returns the current state, as `immediate` does.
+   */
   readonly signal: AbortSignal;
   /** A wait that must return the current state at once. */
   readonly immediate: boolean;
@@ -117,7 +123,8 @@ export class PeerRouteError extends Error {
 export interface PeerGuardDeps {
   grants: Pick<PeerGrants, 'lookup' | 'isCurrent' | 'port'>;
   runtimes: Pick<RuntimeStore, 'get'>;
-  admission?: Pick<HostAdmission, 'enter'>;
+  /** `pausing` ends open waits when maintenance pauses. Absent: no admission at all. */
+  admission?: Pick<HostAdmission, 'enter' | 'pausing'>;
   flood?: PeerFloodGuard;
   /** The helper numbers served. Default `PEER_SERVED_HELPERS`. */
   served?: readonly number[];
@@ -360,7 +367,12 @@ export function agentPeerRoutes(deps: PeerGuardDeps, routes: readonly PeerRouteS
       let reply: PeerReply | null = null;
       let code: PeerRouteErrorCode | null = null;
       try {
-        reply = await spec.handle({ ...request, signal: c.req.raw.signal, immediate });
+        // An open wait also ends when maintenance pauses, the routine pause
+        // included, and answers the current status. So it never holds
+        // admission through a pause's drain, and the helper simply waits again.
+        const pausing = waitKey !== null ? deps.admission?.pausing() : undefined;
+        const signal = pausing ? AbortSignal.any([c.req.raw.signal, pausing]) : c.req.raw.signal;
+        reply = await spec.handle({ ...request, signal, immediate });
       } catch (error) {
         if (error instanceof PeerRouteError) code = error.code;
         else if (error instanceof ApiError && error.code === 'host_maintenance')

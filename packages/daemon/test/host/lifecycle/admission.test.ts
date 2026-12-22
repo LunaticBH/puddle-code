@@ -161,3 +161,26 @@ describe('the draining signal (memory and history X3 review)', () => {
     expect(admission.draining().aborted).toBe(true);
   });
 });
+
+describe('the pausing signal (peer agents X11 review)', () => {
+  it('fires for every pause, the routine one included, and for close', () => {
+    const admission = new HostAdmission();
+    const first = admission.pausing();
+    const routine = admission.pause();
+    expect(first.aborted).toBe(true);
+    // Work that asks while a pause is held is told at once.
+    expect(admission.pausing().aborted).toBe(true);
+    // The routine pause still leaves long work running.
+    expect(admission.draining().aborted).toBe(false);
+    routine.release();
+    const second = admission.pausing();
+    expect(second.aborted).toBe(false);
+    admission.pause({ stopLongWork: true }).release();
+    expect(second.aborted).toBe(true);
+    const third = admission.pausing();
+    expect(third.aborted).toBe(false);
+    admission.close();
+    expect(third.aborted).toBe(true);
+    expect(admission.pausing().aborted).toBe(true);
+  });
+});

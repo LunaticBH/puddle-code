@@ -3442,7 +3442,10 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # minute, else 429 rate_limited with Retry-After 1 to 60, and at most 32 at once, the rest
                 # waiting for a slot. Starts, asks, set, move, relay, stop, cancel, ack, report and an open
                 # wait are never counted. A second wait on one ask returns the current status at once. 10.
-                # The work, with the request's signal. 11. The grant still current: a read whose grant
+                # The work, with the request's signal. An open wait's signal also aborts when any
+                # maintenance pause is taken (`HostAdmission.pausing`), release collection's routine pause
+                # included, and the wait answers the current status, so no drain waits out a long poll.
+                # 11. The grant still current: a read whose grant
                 # changed gets the fixed 401 and its reply is dropped, a mutating request gets 409
                 # grant_changed carrying only its request id. Every reply after an accepted token, success or
                 # error, carries `Puddle-Peer-Reply: <reply key>`, and none before it does. Every reply is

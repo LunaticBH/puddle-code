@@ -16,6 +16,8 @@ export class HostAdmission {
   private readonly awaiting = new Set<() => void>();
   /** Aborted while a pause that stops long work is held, and from close on. */
   private stopping = new AbortController();
+  /** Aborted while any pause is held, and from close on. */
+  private paused = new AbortController();
 
   /**
    * Aborts when admission closes (shutdown) or a pause taken with
@@ -26,6 +28,16 @@ export class HostAdmission {
    */
   draining(): AbortSignal {
     return this.stopping.signal;
+  }
+
+  /**
+   * Aborts while any pause is held, the routine one included, and from close
+   * on. Only for admitted work that can end early with nothing lost, such as a
+   * peer long-poll that then answers the current status, so no pause waits
+   * out its wait. A fresh signal follows the pause's release.
+   */
+  pausing(): AbortSignal {
+    return this.paused.signal;
   }
 
   assertOpen(): void {
@@ -90,6 +102,7 @@ export class HostAdmission {
   } {
     this.assertOpen();
     this.held = true;
+    this.paused.abort(unavailable());
     if (options.stopLongWork) this.stopping.abort(unavailable());
     let released = false;
     return {
@@ -98,6 +111,7 @@ export class HostAdmission {
         if (released) return;
         released = true;
         this.held = false;
+        if (!this.closed) this.paused = new AbortController();
         if (this.stopping.signal.aborted && !this.closed) this.stopping = new AbortController();
         this.notify();
       },
@@ -107,6 +121,7 @@ export class HostAdmission {
   /** Shutdown is irreversible even when a preceding coordinator releases its pause. */
   close(): void {
     this.closed = true;
+    this.paused.abort(unavailable());
     this.stopping.abort(unavailable());
     this.notify();
   }
