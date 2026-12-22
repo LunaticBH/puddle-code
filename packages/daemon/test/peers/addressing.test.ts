@@ -45,6 +45,78 @@ interface RigOptions {
   now?: () => number;
 }
 
+/** A chat with no caller in its own project of another profile. */
+function foreignProfile(w: PeerGrantWorld) {
+  const profile = w.profiles.create({ name: 'other', branch_prefix: '' });
+  const repo = new RepoStore(w.db).create({
+    path: join(w.home, 'other-repo'),
+    default_base_branch: 'main',
+    onboarding_notes: null,
+    fetch_enabled: false,
+  });
+  const project = new ProjectStore(w.db).create({
+    profile_id: profile.id,
+    repo_id: repo.id,
+    name: 'other',
+  });
+  const account = new AccountStore(w.db).create({
+    profile_id: profile.id,
+    agent_type: 'runtime-test',
+    label: 'faraway',
+    config_dir: join(w.home, 'faraway'),
+    skip_permissions_default: false,
+  });
+  w.accounts.setLoggedIn(account.id, true);
+  w.accounts.setPeerSettings(account.id, { peer_access: 'full' });
+  const id = randomUUID();
+  w.sessions.create({
+    id,
+    project_id: project.id,
+    account_id: account.id,
+    worktree_path: join(w.home, 'other-repo'),
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    kind: 'agent',
+    agent_type: 'runtime-test',
+    agent_mode: 'interactive',
+    title: null,
+    skip_permissions: false,
+  });
+  return { id, account };
+}
+
+/** A chat with no caller in another project of the same profile. */
+function otherProject(w: PeerGrantWorld): string {
+  const repo = new RepoStore(w.db).create({
+    path: join(w.home, 'second-repo'),
+    default_base_branch: 'main',
+    onboarding_notes: null,
+    fetch_enabled: false,
+  });
+  const project = new ProjectStore(w.db).create({
+    profile_id: w.profile.id,
+    repo_id: repo.id,
+    name: 'second',
+  });
+  const id = randomUUID();
+  w.sessions.create({
+    id,
+    project_id: project.id,
+    account_id: w.account!.id,
+    worktree_path: join(w.home, 'second-repo'),
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    kind: 'agent',
+    agent_type: 'runtime-test',
+    agent_mode: 'interactive',
+    title: null,
+    skip_permissions: false,
+  });
+  return id;
+}
+
 function rig(options: RigOptions = {}) {
   const w = peerGrantWorld(PORT);
   world = w;
@@ -102,78 +174,15 @@ function rig(options: RigOptions = {}) {
     turns: count('runtime_turns'),
   });
 
-  /** A chat with no caller in its own project of another profile. */
-  const foreignProfile = () => {
-    const profile = w.profiles.create({ name: 'other', branch_prefix: '' });
-    const repo = new RepoStore(w.db).create({
-      path: join(w.home, 'other-repo'),
-      default_base_branch: 'main',
-      onboarding_notes: null,
-      fetch_enabled: false,
-    });
-    const project = new ProjectStore(w.db).create({
-      profile_id: profile.id,
-      repo_id: repo.id,
-      name: 'other',
-    });
-    const account = new AccountStore(w.db).create({
-      profile_id: profile.id,
-      agent_type: 'runtime-test',
-      label: 'faraway',
-      config_dir: join(w.home, 'faraway'),
-      skip_permissions_default: false,
-    });
-    w.accounts.setLoggedIn(account.id, true);
-    w.accounts.setPeerSettings(account.id, { peer_access: 'full' });
-    const id = randomUUID();
-    w.sessions.create({
-      id,
-      project_id: project.id,
-      account_id: account.id,
-      worktree_path: join(w.home, 'other-repo'),
-      base_branch: 'main',
-      branch: 'main',
-      separate_branch: false,
-      kind: 'agent',
-      agent_type: 'runtime-test',
-      agent_mode: 'interactive',
-      title: null,
-      skip_permissions: false,
-    });
-    return { id, account };
+  return {
+    w,
+    call,
+    tokenOf,
+    written,
+    foreignProfile: () => foreignProfile(w),
+    otherProject: () => otherProject(w),
+    create,
   };
-
-  /** A chat with no caller in another project of the same profile. */
-  const otherProject = () => {
-    const repo = new RepoStore(w.db).create({
-      path: join(w.home, 'second-repo'),
-      default_base_branch: 'main',
-      onboarding_notes: null,
-      fetch_enabled: false,
-    });
-    const project = new ProjectStore(w.db).create({
-      profile_id: w.profile.id,
-      repo_id: repo.id,
-      name: 'second',
-    });
-    const id = randomUUID();
-    w.sessions.create({
-      id,
-      project_id: project.id,
-      account_id: w.account!.id,
-      worktree_path: join(w.home, 'second-repo'),
-      base_branch: 'main',
-      branch: 'main',
-      separate_branch: false,
-      kind: 'agent',
-      agent_type: 'runtime-test',
-      agent_mode: 'interactive',
-      title: null,
-      skip_permissions: false,
-    });
-    return id;
-  };
-  return { w, call, tokenOf, written, foreignProfile, otherProject, create };
 }
 
 describe('addressing a tree', () => {
@@ -318,13 +327,16 @@ describe('addressing asks (X13)', () => {
   it('answers ask, wait, reply, ack and interrupt outside the caller’s own asks with the same 404', async () => {
     const x = peerAskWorld(ASK_PORT);
     askWorld = x;
-    // root -> me -> mine -> grandchild, root -> sibling -> nephew, as above.
+    // root -> me -> mine -> grandchild, root -> sibling -> nephew, and a chat in
+    // another project and in another profile, as above.
     const me = x.chat(x.root);
     const mine = x.child(me);
     const grandchild = x.chat(mine.id);
     const sibling = x.chat(x.root);
     const nephew = x.child(sibling);
     const ownersOwn = x.chat();
+    const elsewhere = otherProject(x);
+    const foreign = foreignProfile(x).id;
     const token = await x.tokenOf(me);
     const siblingToken = await x.tokenOf(sibling);
 
@@ -350,7 +362,8 @@ describe('addressing asks (X13)', () => {
       reply: response.headers.get(PEER_REPLY_HEADER),
     });
     const chats: Array<Awaited<ReturnType<typeof read>>> = [];
-    for (const id of [nephew.id, grandchild, ownersOwn, x.root, sibling, randomUUID()])
+    const askTargets = [nephew.id, grandchild, ownersOwn, x.root, sibling, elsewhere, foreign];
+    for (const id of [...askTargets, randomUUID()])
       chats.push(
         await read(
           await x.call('POST', `/chats/${id}/asks`, token, {
@@ -359,6 +372,7 @@ describe('addressing asks (X13)', () => {
           }),
         ),
       );
+    expect(chats).toHaveLength(8);
     expect(chats[0]!.status).toBe(404);
     expect(JSON.parse(chats[0]!.text)).toEqual({
       error: { code: 'unknown_chat', message: PEER_ROUTE_ERRORS.unknown_chat.message },
