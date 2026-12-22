@@ -270,7 +270,8 @@ export function buildApp(deps: AppDeps): Hono {
       '/api/sessions',
       sessionRoutes({
         ...api,
-        // The owner's list of the chats a chat started (X12): it shares the peer stores.
+        // The owner's list of the chats a chat started (X12): it shares the peer
+        // stores, and names each child's open ask (X13) as the caller's `chats` does.
         ...(api.agentPeer?.chats
           ? {
               peers: {
@@ -278,6 +279,7 @@ export function buildApp(deps: AppDeps): Hono {
                 accounts: api.accounts,
                 projects: api.projects,
                 links: api.agentPeer.reads.links,
+                ...(api.agentPeer.chats.asks ? { asks: api.agentPeer.chats.asks } : {}),
               },
             }
           : {}),

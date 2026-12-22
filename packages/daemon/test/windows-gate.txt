@@ -239,6 +239,7 @@ packages/daemon/test/http/migration-folder-trust-route.test.ts
 packages/daemon/test/http/migration-skip-downgrade-route.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
+packages/daemon/test/http/owner-peers-open-ask.test.ts
 packages/daemon/test/http/peer-settings-routes.test.ts
 packages/daemon/test/http/profile-delete-history.test.ts
 packages/daemon/test/http/profile-folder.test.ts
