@@ -26,8 +26,8 @@ export interface MoveOptions {
   carryTrust?: boolean;
   /**
    * `target_account`: the chat skips permission prompts exactly when
-   * `skipRefusal` passes for the target account. The source's choice is never
-   * copied.
+   * `skipRefusal` passes for the target account and the profile's
+   * `peerLimits.neverSkip` is off. The source's choice is never copied.
    */
   skip?: 'target_account';
 }
@@ -59,11 +59,16 @@ export function trustedWithoutCarry(
   }
 }
 
-/** The skip the chat runs with on the target under `skip: 'target_account'`. */
+/**
+ * The skip the chat runs with on the target under `skip: 'target_account'`:
+ * the rule of roadmap 3.7 and D4. `skipRefusal` passes for the target account
+ * and the profile's `peerLimits.neverSkip` is off. Only a model's move passes
+ * this option, so the setting always applies and no caller can leave it out.
+ */
 export function targetAccountSkip(
   adapter: Pick<AgentAdapter, 'capabilities'>,
-  settings: Pick<ProfileSettings, 'allowSkipPermissions'>,
+  settings: Pick<ProfileSettings, 'allowSkipPermissions' | 'peerLimits'>,
   target: Pick<Account, 'skip_permissions_default'>,
 ): boolean {
-  return skipRefusal(adapter, settings, target) === null;
+  return !settings.peerLimits.neverSkip && skipRefusal(adapter, settings, target) === null;
 }

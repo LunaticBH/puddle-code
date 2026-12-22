@@ -62,7 +62,7 @@ import { FALLBACK_REPORTED, LaunchOptionsFallback } from './migration/launch-opt
 import { SwitchWatch } from './migration/switch-watch.js';
 import type { ConversationActivityReader } from './migration/activity.js';
 import type { MoveOptions } from './migration/move-options.js';
-import { migrateSessionAccount } from './migration/service.js';
+import { migrateSessionAccount, type PlannedLaunch } from './migration/service.js';
 import {
   continueOnSourceAccount,
   type ContinueOnSourceOptions,
@@ -1583,13 +1583,22 @@ export class SessionService extends EventEmitter {
       byOwner?: boolean;
       /** Who asked for this Resume (peer agents X10, rule 9). */
       origin?: 'remote' | 'local';
+      /** A move's skip from the target account (peer agents X5), in place of the session's flag. */
+      requestedSkip?: boolean;
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
     this.assertStoredLaunchOptions(session.id, adapter);
     this.assertAccountEnv(adapter);
     this.assertRuntimeProvider(adapter);
-    const skip = this.evaluateSkip(profileId, account, adapter, session.skip_permissions);
+    // A move's skip from the target (peer agents X5) is requested in place of
+    // the session's flag. The downgrade is still measured from that flag.
+    const skip = this.evaluateSkip(
+      profileId,
+      account,
+      adapter,
+      opts.requestedSkip ?? session.skip_permissions,
+    );
     const downgraded = session.skip_permissions && !skip;
     // K25: prepareLaunch asked the adapter about this downgrade. One it never
     // asked about (the gate closed after it ran) is refused, never assumed safe.
@@ -1728,7 +1737,7 @@ export class SessionService extends EventEmitter {
     ref: string,
     prompt: string | undefined,
     /** A move's private options (peer agents X5), which the switch stores only later. */
-    planned: { choice?: LaunchChoice; skip?: boolean } = {},
+    planned: PlannedLaunch = {},
   ): void {
     const stored = this.deps.sessions.get(sessionId);
     if (stored.agent_mode === 'headless') return;
@@ -1811,7 +1820,8 @@ export class SessionService extends EventEmitter {
             authorised,
             {
               checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
-              prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
+              prepareLaunch: (account, adapter, planned) =>
+                this.prepareLaunch(id, account, adapter, planned ? { planned } : {}),
               checkLaunch: (account, adapter, ref, prompt, planned) =>
                 this.checkWindowsResume(id, account, adapter, ref, prompt, planned),
               launchOptionsSupported: (agent) => this.launchOptionsSupported(agent),
@@ -1827,6 +1837,7 @@ export class SessionService extends EventEmitter {
                 beforeLaunch,
                 prompt,
                 marker,
+                requestedSkip,
               ) => {
                 this.launchOptionsFallback.arm(id, prompt);
                 if (session.account_id !== null && account.id !== session.account_id)
@@ -1844,6 +1855,7 @@ export class SessionService extends EventEmitter {
                     // The legacy backend runs the same guard just before its spawn,
                     // which tells the switch a failure after it may have started.
                     beforeLegacySpawn: () => beforeLaunch(),
+                    ...(requestedSkip === undefined ? {} : { requestedSkip }),
                   });
                   this.launchOptionsFallback.bind(id);
                   this.switchWatch.bind(id);
@@ -2513,10 +2525,14 @@ export class SessionService extends EventEmitter {
     sessionId: string,
     account: Account,
     adapter: AgentAdapter,
-    opts: { freshConversation?: boolean } = {},
+    opts: {
+      freshConversation?: boolean;
+      /** A move's private options (peer agents X5), checked in place of the stored values. */
+      planned?: PlannedLaunch;
+    } = {},
   ): Promise<void> {
     // Resume, restart and migrate call this before anything is stopped or written.
-    this.assertStoredLaunchOptions(sessionId, adapter);
+    this.assertStoredLaunchOptions(sessionId, adapter, opts.planned?.choice);
     this.assertAccountEnv(adapter);
     this.assertRuntimeProvider(adapter);
     await this.assertPromptsRestorable(
@@ -2524,6 +2540,7 @@ export class SessionService extends EventEmitter {
       account,
       adapter,
       opts.freshConversation === true,
+      opts.planned?.skip,
     );
     const launchDir = this.deps.sessions.get(sessionId).worktree_path;
     const sharedConfigError = await this.prepareLaunchQuietly(
@@ -2547,6 +2564,8 @@ export class SessionService extends EventEmitter {
     account: Account,
     adapter: AgentAdapter,
     freshConversation: boolean,
+    /** The skip a move requests from the target (X5), in place of the session's flag. */
+    requested = true,
   ): Promise<void> {
     const key = promptsRestoreKey(sessionId, account.id);
     this.promptsRestorable.delete(key);
@@ -2554,7 +2573,7 @@ export class SessionService extends EventEmitter {
     const session = this.deps.sessions.get(sessionId);
     if (!session.skip_permissions) return;
     const profileId = this.deps.projects.get(session.project_id).profile_id;
-    if (this.evaluateSkip(profileId, account, adapter, true)) return;
+    if (this.evaluateSkip(profileId, account, adapter, requested)) return;
     const refusal = await adapter.promptsRestoreRefusal(account);
     if (refusal !== null) throw ApiError.conflict('skip_downgrade_unsupported', refusal);
     this.promptsRestorable.add(key);
@@ -2567,10 +2586,19 @@ export class SessionService extends EventEmitter {
    * drop the choice without an error. Refused with 409, never
    * dropped (SPEC §5, "Model and effort").
    */
-  private assertStoredLaunchOptions(sessionId: string, adapter: AgentAdapter): void {
-    const row = this.deps.sessions.get(sessionId);
+  private assertStoredLaunchOptions(
+    sessionId: string,
+    adapter: AgentAdapter,
+    /** A move's pair (peer agents X5): the launch carries it in place of the stored one. */
+    planned?: LaunchChoice,
+  ): void {
+    let pair = planned;
+    if (!pair) {
+      const row = this.deps.sessions.get(sessionId);
+      pair = { model: row.agent_model ?? null, effort: row.agent_effort ?? null };
+    }
     // `launchFields` passes nothing to an agent without a catalogue, so there is nothing to check.
-    if (!adapter.launchOptions || (!row.agent_model && !row.agent_effort)) return;
+    if (!adapter.launchOptions || (!pair.model && !pair.effort)) return;
     if (
       this.launchBackend.kind === 'independent' &&
       !this.launchBackend.launcher.launchOptionsSupported(adapter.id)

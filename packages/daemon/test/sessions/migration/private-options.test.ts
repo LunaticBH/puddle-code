@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLaunchOptions } from '@puddle/shared';
 import type { AgentAdapter, FolderTrustHooks } from '../../../src/agents/adapter.js';
 import { ApiError } from '../../../src/http/errors.js';
-import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
+import type {
+  RuntimeLauncher,
+  RuntimeSelectedRelease,
+} from '../../../src/runtime/lifecycle/launcher.js';
 import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
 
 /**
@@ -32,9 +35,11 @@ interface Setup {
   named?: boolean;
   /** The target account's own recorded trust answer for the worktree. */
   targetTrusts?: boolean;
+  /** The platform the session service decides by, the real one by default. */
+  platform?: NodeJS.Platform;
 }
 
-async function setup({ named = true, targetTrusts = false }: Setup = {}) {
+async function setup({ named = true, targetTrusts = false, platform }: Setup = {}) {
   const read = vi.fn<FolderTrustHooks['read']>((account) =>
     account.config_dir === target.config_dir && !targetTrusts ? 'not_accepted' : 'accepted',
   );
@@ -50,6 +55,7 @@ async function setup({ named = true, targetTrusts = false }: Setup = {}) {
   const f = fixture({
     adapter,
     runtimeLauncher: { launch, launchOptionsSupported } as unknown as RuntimeLauncher,
+    ...(platform ? { platform } : {}),
   });
   fixtures.push(f);
   f.stores.profiles.patchSettings(f.ids.profile, { allowSkipPermissions: true });
@@ -186,6 +192,23 @@ describe('a new model and effort with the account switch', () => {
     expect(f.service.get(session.id)).toMatchObject({ account_id: f.ids.account });
   });
 
+  it('clears a stored pair the selected release cannot launch, since the target launch carries none', async () => {
+    const { f, session, target, launch } = await setup({ named: false });
+    // The stored {sonnet, low} alone would refuse a plain resume on this release.
+    await f.service.migrate(session.id, target.id, () => true, {
+      launchOptions: { model: null, effort: null },
+    });
+    expect(f.service.kill).toHaveBeenCalledOnce();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(provider(launch, 0)).toMatchObject({ config_dir: target.config_dir });
+    expect(provider(launch, 0)?.model).toBeUndefined();
+    expect(provider(launch, 0)?.effort).toBeUndefined();
+    const moved = f.service.get(session.id);
+    expect(moved.account_id).toBe(target.id);
+    expect(moved.agent_model ?? null).toBeNull();
+    expect(moved.agent_effort ?? null).toBeNull();
+  });
+
   it('refuses when the release stops naming the agent while the switch checks the target', async () => {
     const { f, session, target, launch, launchOptionsSupported } = await setup();
     f.stores.sessions.setLaunchOptions(session.id, { model: null, effort: null });
@@ -288,6 +311,69 @@ describe('skip taken from the target account', () => {
     expect(provider(launch, 0)).toMatchObject({ skip_permissions: false });
   });
 
+  it("runs with prompts when the profile's neverSkip is on, though the target opted in", async () => {
+    const { f, session, target, launch } = await setup({ targetTrusts: true });
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.sessions.setSkipPermissions(session.id, false);
+    f.stores.profiles.patchSettings(f.ids.profile, { peerLimits: { neverSkip: true } });
+    await f.service.migrate(session.id, target.id, () => true, fromTarget);
+    expect(provider(launch, 0)).toMatchObject({
+      config_dir: target.config_dir,
+      skip_permissions: false,
+    });
+    expect(f.service.get(session.id).skip_permissions).toBe(false);
+  });
+
+  it("turns a source's skip off when neverSkip is on, though the target opted in", async () => {
+    const { f, session, target, launch } = await setup({ targetTrusts: true });
+    f.stores.accounts.setSkipPermissionsDefault(f.ids.account, true);
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.sessions.setSkipPermissions(session.id, true);
+    f.stores.profiles.patchSettings(f.ids.profile, { peerLimits: { neverSkip: true } });
+    await f.service.migrate(session.id, target.id, () => true, fromTarget);
+    expect(provider(launch, 0)).toMatchObject({
+      config_dir: target.config_dir,
+      skip_permissions: false,
+    });
+    expect(f.service.get(session.id).skip_permissions).toBe(false);
+  });
+
+  it('refuses before the stop when neverSkip would drop a skip the agent cannot take back', async () => {
+    const { f, session, target, launch, adapter } = await setup({ targetTrusts: true });
+    adapter.promptsRestoreRefusal = async () => 'The agent keeps running without prompts.';
+    f.stores.accounts.setSkipPermissionsDefault(f.ids.account, true);
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.sessions.setSkipPermissions(session.id, true);
+    f.stores.profiles.patchSettings(f.ids.profile, { peerLimits: { neverSkip: true } });
+    await expect(
+      f.service.migrate(session.id, target.id, () => true, fromTarget),
+    ).rejects.toMatchObject({ code: 'skip_downgrade_unsupported' });
+    expect(f.service.kill).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: f.ids.account,
+      skip_permissions: true,
+    });
+  });
+
+  it('leaves the skip the target launch wrote when that launch may have run', async () => {
+    const { f, session, target, launch } = await setup({ targetTrusts: true });
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.sessions.setSkipPermissions(session.id, false);
+    // The guard called with no release is the legacy backend's signal that its
+    // spawn may follow: a failure after it may have started the target.
+    launch.mockImplementationOnce(async (_id, _build, options) => {
+      options?.beforeLaunch?.(undefined as unknown as RuntimeSelectedRelease);
+      throw new Error('lost after the spawn');
+    });
+    await expect(f.service.migrate(session.id, target.id, () => true, fromTarget)).rejects.toThrow(
+      'lost after the spawn',
+    );
+    // No source resume follows a launch that may have run.
+    expect(launch).toHaveBeenCalledOnce();
+    expect(f.service.get(session.id).skip_permissions).toBe(true);
+  });
+
   it('puts the source skip choice back when the target launch is refused', async () => {
     const { f, session, target, launch } = await setup({ targetTrusts: true });
     f.stores.accounts.setSkipPermissionsDefault(target.id, true);
@@ -304,6 +390,56 @@ describe('skip taken from the target account', () => {
       account_id: f.ids.account,
       skip_permissions: false,
     });
+  });
+});
+
+describe('the Windows check of the target launch', () => {
+  interface Planned {
+    launchOpts: { model?: string; effort?: string; skipPermissions: boolean };
+    args: string[];
+  }
+  const plans = (f: ReturnType<typeof fixture>) => {
+    const service = f.service as unknown as {
+      checkWindowsResume(...args: unknown[]): void;
+      resumeLaunch(...args: unknown[]): Planned;
+    };
+    const check = vi.spyOn(service, 'checkWindowsResume');
+    const plan = vi.spyOn(service, 'resumeLaunch');
+    return { check, plan };
+  };
+
+  it("plans the move's pair and the target's skip before anything is stored", async () => {
+    const { f, session, target, launch } = await setup({ targetTrusts: true, platform: 'win32' });
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.sessions.setSkipPermissions(session.id, false);
+    const { check, plan } = plans(f);
+    await f.service.migrate(session.id, target.id, () => true, {
+      launchOptions: { model: 'opus', effort: 'high' },
+      skip: 'target_account',
+    });
+    expect(check).toHaveBeenCalledOnce();
+    expect(check.mock.calls[0]![5]).toEqual({
+      choice: { model: 'opus', effort: 'high' },
+      skip: true,
+    });
+    // The first plan is the check's, made while the row still holds the old pair.
+    const planned = plan.mock.results[0]!.value as Planned;
+    expect(planned.launchOpts).toMatchObject({
+      model: 'opus',
+      effort: 'high',
+      skipPermissions: true,
+    });
+    expect(launch).toHaveBeenCalledOnce();
+  });
+
+  it("plans prompts when the profile's neverSkip is on", async () => {
+    const { f, session, target } = await setup({ targetTrusts: true, platform: 'win32' });
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.profiles.patchSettings(f.ids.profile, { peerLimits: { neverSkip: true } });
+    const { check, plan } = plans(f);
+    await f.service.migrate(session.id, target.id, () => true, { skip: 'target_account' });
+    expect(check.mock.calls[0]![5]).toEqual({ skip: false });
+    expect((plan.mock.results[0]!.value as Planned).launchOpts.skipPermissions).toBe(false);
   });
 });
 

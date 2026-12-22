@@ -50,10 +50,20 @@ type Dependencies = Pick<
  */
 export type SwitchLaunchGuard = (release?: RuntimeSelectedRelease) => void;
 
+/** What a move's private options (X5) will launch with in place of the stored values. */
+export interface PlannedLaunch {
+  choice?: LaunchChoice;
+  /** The skip requested from the target account (`targetAccountSkip`). */
+  skip?: boolean;
+}
+
 interface Operations {
   checkLoggedIn(account: Account, adapter: AgentAdapter): Promise<void>;
-  /** The pre-launch step for the target, run before the source is stopped. */
-  prepareLaunch?(account: Account, adapter: AgentAdapter): Promise<void>;
+  /**
+   * The pre-launch step for the target, run before the source is stopped. A
+   * move's private options (X5) are checked in place of the stored values.
+   */
+  prepareLaunch?(account: Account, adapter: AgentAdapter, planned?: PlannedLaunch): Promise<void>;
   /**
    * Windows only: plans the target's resume launch with `prompt` (binary
    * resolution and command line, never a spawn) and throws what that launch
@@ -65,7 +75,7 @@ interface Operations {
     ref: string,
     prompt: string | undefined,
     /** What a move's private options will launch with in place of the stored values (X5). */
-    launch?: { choice?: LaunchChoice; skip?: boolean },
+    launch?: PlannedLaunch,
   ): void;
   /**
    * Whether the selected runtime release passes a model and effort to `agent`
@@ -85,6 +95,11 @@ interface Operations {
     prompt: string | undefined,
     /** The `migrated` event this launch's switch recorded, absent on the source's resume. */
     marker?: number,
+    /**
+     * A move's skip from the target account (X5), requested in place of the
+     * session's flag. Absent: the launch requests the session's flag.
+     */
+    requestedSkip?: boolean,
   ): Promise<unknown>;
   /**
    * The migration preflight fingerprint (SPEC §5) for the current session and
@@ -382,27 +397,34 @@ export async function migrateSessionAccount(
   await operations.checkLoggedIn(target, adapter);
   const verifiedTarget = deps.accounts.get(target.id);
   check();
+  // What a move's private options (X5) will launch with, planned before the
+  // switch stores them: its pair, and the skip the target account permits now.
+  const planned = (): PlannedLaunch => ({
+    ...(choice ? { choice } : {}),
+    ...(skip === 'target_account'
+      ? {
+          skip: targetAccountSkip(
+            adapter,
+            deps.profiles.getSettings(project.profile_id),
+            deps.accounts.get(target.id),
+          ),
+        }
+      : {}),
+  });
+  // Whether a move's private options change what the target launch carries.
+  const moves = choice !== undefined || skip === 'target_account';
   // A refused retention floor must leave the source running and the account unchanged.
   if (operations.prepareLaunch) {
-    await operations.prepareLaunch(verifiedTarget, adapter);
+    if (moves) await operations.prepareLaunch(verifiedTarget, adapter, planned());
+    else await operations.prepareLaunch(verifiedTarget, adapter);
     check();
   }
   // Windows: the target's launch puts the prompt on a command line that may
   // run through cmd.exe. What that launch would refuse is refused here, after
   // the pre-launch step wrote its files and before anything stops.
   if (platform === 'win32' && operations.checkLaunch) {
-    operations.checkLaunch(verifiedTarget, adapter, ref, prompt, {
-      ...(choice ? { choice } : {}),
-      ...(skip === 'target_account'
-        ? {
-            skip: targetAccountSkip(
-              adapter,
-              deps.profiles.getSettings(project.profile_id),
-              verifiedTarget,
-            ),
-          }
-        : {}),
-    });
+    if (moves) operations.checkLaunch(verifiedTarget, adapter, ref, prompt, planned());
+    else operations.checkLaunch(verifiedTarget, adapter, ref, prompt);
     check();
   }
   // Windows: a target that cannot hold a link to the shared store could never
@@ -650,28 +672,25 @@ export async function migrateSessionAccount(
       };
       deps.sessions.setLaunchOptions(id, choice);
     }
-    // Skip from the target alone. Turned on here for a target that permits it.
-    // A target that does not permit it is turned off by the launch itself, the
-    // way any switch drops it, with the K25 check prepareLaunch already ran.
-    if (
-      skip === 'target_account' &&
-      !deps.sessions.get(id).skip_permissions &&
-      targetAccountSkip(
-        adapter,
-        deps.profiles.getSettings(project.profile_id),
-        deps.accounts.get(target.id),
-      )
-    )
+    // Skip from the target alone, by the rule of 3.7 (neverSkip included).
+    // Turned on here for a target that permits it. Otherwise the launch
+    // requests none and turns a source's skip off, the way any switch drops
+    // it, with the K25 check prepareLaunch ran for this planned skip.
+    const targetSkip = skip === 'target_account' ? planned().skip : undefined;
+    if (targetSkip && !deps.sessions.get(id).skip_permissions)
       deps.sessions.setSkipPermissions(id, true);
     check(true);
     const guard: SwitchLaunchGuard = (release) => {
       check(true);
       // resumeSpawn recalculates this flag for the target. Do not let a later
       // profile/account policy change cross the asynchronous launch boundary.
+      // A move's skip also follows the profile's neverSkip (peer agents X5).
+      const settings = deps.profiles.getSettings(project.profile_id);
       if (
         deps.sessions.get(id).skip_permissions &&
-        (!deps.profiles.getSettings(project.profile_id).allowSkipPermissions ||
-          !deps.accounts.get(target.id).skip_permissions_default)
+        (!settings.allowSkipPermissions ||
+          !deps.accounts.get(target.id).skip_permissions_default ||
+          (skip === 'target_account' && settings.peerLimits.neverSkip))
       )
         throw changed();
       if (release === undefined) legacySpawn = true;
@@ -688,20 +707,32 @@ export async function migrateSessionAccount(
         ? { prompt_sha256: createHash('sha256').update(continued, 'utf8').digest('hex') }
         : {}),
     });
-    await operations.resume(
-      // The launch reads the requested skip from the snapshot it is given. A
-      // move's skip from the target was stored above, so it goes in its place.
-      skip === 'target_account'
-        ? { ...session, skip_permissions: deps.sessions.get(id).skip_permissions }
-        : session,
-      verifiedTarget,
-      adapter,
-      project.profile_id,
-      ref,
-      guard,
-      prompt,
-      marker,
-    );
+    // A move's skip from the target is requested in place of the session's
+    // flag, which the downgrade is measured from: the snapshot carries the flag
+    // as stored above.
+    if (targetSkip === undefined)
+      await operations.resume(
+        session,
+        verifiedTarget,
+        adapter,
+        project.profile_id,
+        ref,
+        guard,
+        prompt,
+        marker,
+      );
+    else
+      await operations.resume(
+        { ...session, skip_permissions: deps.sessions.get(id).skip_permissions },
+        verifiedTarget,
+        adapter,
+        project.profile_id,
+        ref,
+        guard,
+        prompt,
+        marker,
+        targetSkip,
+      );
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.
@@ -734,21 +765,18 @@ export async function migrateSessionAccount(
         /* The session went away: nothing to restore. */
       }
     }
-    // Back on the source, a move's choices go too (peer agents X5): the model
-    // and effort it stored, unless something changed them since, and the skip
-    // it took from the target, before the source resumes below.
-    if (onSource) {
+    // Back on the source, a move's model and effort go too (peer agents X5),
+    // unless something changed them since, before the source resumes below.
+    // The skip a move turned on goes back only through the restore above: a
+    // launch that may have run keeps the skip it was given.
+    if (onSource && choice && previousChoice) {
       try {
         const current = deps.sessions.get(id);
         if (
-          choice &&
-          previousChoice &&
           (current.agent_model ?? null) === choice.model &&
           (current.agent_effort ?? null) === choice.effort
         )
           deps.sessions.setLaunchOptions(id, previousChoice);
-        if (skip === 'target_account' && current.skip_permissions !== session.skip_permissions)
-          deps.sessions.setSkipPermissions(id, session.skip_permissions);
       } catch {
         /* The session went away: nothing to restore. */
       }
