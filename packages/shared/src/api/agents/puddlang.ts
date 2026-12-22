@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { profileId, sessionId } from '../common.js';
+import { agentEffortSchema, agentModelSchema } from './launch-options.js';
 import { agentModeSchema } from './sessions.js';
 
 export const PUDDLANG_MAX_SOURCE = 256 * 1024;
@@ -26,6 +27,13 @@ export const puddlangSpawnSchema = z
      * every chat applies again at creation. Standalone programmes refuse it.
      */
     skip_permissions: z.boolean().optional(),
+    /**
+     * The model and effort the spawned chat launches with (28.97, peer agents
+     * X6), checked as a start checks them and stored with the chat. A huddle
+     * node must bind a matching `model` or `effort` parameter.
+     */
+    model: agentModelSchema.optional(),
+    effort: agentEffortSchema.optional(),
   })
   .refine((v) => Boolean(v.path) !== Boolean(v.project), 'Choose path or project')
   .refine((v) => !v.path || !v.worktree, 'worktree requires project');

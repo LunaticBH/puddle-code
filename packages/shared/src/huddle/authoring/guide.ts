@@ -119,6 +119,11 @@ On host 28.91 with completedCleanup:1, execution.cleanup stop-completed stops th
 agents a run spawned once the run completes. A failed, timed out, interrupted or
 stopped run leaves them live, as does a chat the owner took over or one at a limit
 that automatic continue has yet to continue.
+On host 28.97 with spawnOptions:2, string parameters with editor model and effort
+choose the model and effort of the node's spawns. Bind an account in the same node
+and pass model: bindings.NAME and effort: bindings.NAME to puddlang.spawn, as the
+Spawn agent template does. Start/Apply refuse an effort the agent does not take
+(effort_unsupported), a release that would drop the choice and an invalid value.
 
 templates/{transform,format-text,condition,merge,join}/ match the editable flow
 nodes in Add node on application 28.25+. Transform starts as an identity script;

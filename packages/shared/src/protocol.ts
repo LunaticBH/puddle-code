@@ -497,7 +497,10 @@
 // 28.96: the local agent peer routes outside `/api`: the probe `GET /agent-peer`,
 // `GET /agent-peer/whoami`, `/peers` and `/chats`, the `guide` shape, the `Puddle-Peer-Helper`
 // and `Puddle-Peer-Reply` headers and the route error codes (peer agents X11, 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 96 } as const;
+// 28.97: optional `model` and `effort` on puddlang spawn options and the private huddle spawn
+// request, the huddle parameter editors `model` and `effort`, and the 400
+// `invalid_launch_options` refusal of huddle Start and Apply (peer agents X6, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 97 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

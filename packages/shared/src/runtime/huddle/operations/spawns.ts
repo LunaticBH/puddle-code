@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentEffortSchema, agentModelSchema } from '../../../api/agents/launch-options.js';
 import { agentModeSchema } from '../../../api/agents/sessions.js';
 import { huddleAgentTargetSchema, huddleTurnScopeSchema } from './agents.js';
 import { huddleRevisionSchema } from '../../../api/huddle/events.js';
@@ -16,6 +17,12 @@ export const huddleSpawnRequestSchema = z.strictObject({
    * shape, intent and receipt of earlier owners (spawnOptions 1).
    */
   skipPermissions: z.literal(true).optional(),
+  /**
+   * Present only when set (spawnOptions 2, peer agents X6), never null, so a
+   * request without a choice keeps the shape, intent and receipt above.
+   */
+  model: agentModelSchema.optional(),
+  effort: agentEffortSchema.optional(),
 });
 export type HuddleSpawnRequest = z.infer<typeof huddleSpawnRequestSchema>;
 export const huddleSpawnScopeSchema = huddleTurnScopeSchema.omit({ target: true });

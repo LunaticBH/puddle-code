@@ -44,6 +44,19 @@ export function huddleBoundSpawn(
     )
   )
     throw new Error('Spawn skip_permissions must match a declared permissions binding');
+  // A model or effort must equal a declared binding of that editor, which Start
+  // or Apply checked against the node's account (X6). The host checks it again.
+  const launchOption = (editor: 'model' | 'effort', value: string | undefined) => {
+    if (
+      value !== undefined &&
+      !Object.entries(component.parameters).some(
+        ([name, parameter]) => parameter.editor === editor && bindings[name] === value,
+      )
+    )
+      throw new Error(`Spawn ${editor} must match a declared ${editor} binding`);
+  };
+  launchOption('model', options.model);
+  launchOption('effort', options.effort);
   return huddleSpawnRequestSchema.parse({
     projectId,
     worktree,
@@ -53,5 +66,7 @@ export function huddleBoundSpawn(
     title: options.title ?? component.title,
     // Absent unless true, so a request that does not skip keeps its earlier shape.
     ...(options.skip_permissions === true ? { skipPermissions: true as const } : {}),
+    ...(options.model === undefined ? {} : { model: options.model }),
+    ...(options.effort === undefined ? {} : { effort: options.effort }),
   });
 }

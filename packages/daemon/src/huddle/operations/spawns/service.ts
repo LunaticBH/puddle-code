@@ -34,7 +34,8 @@ import {
  * joined as it is, with no branch or folder of its own. `skip_permissions`
  * appears only when the request skips (A6), so every other spawn sends what it
  * always sent. The created session stores the choice, and every later launch
- * of the chat reuses it, a resume included.
+ * of the chat reuses it, a resume included. `model` and `effort` follow the
+ * same rule (peer agents X6): create checks them as a start does.
  */
 export function huddleSpawnCreateInput(value: HuddleSpawnRequest): CreateSessionRequest {
   return {
@@ -45,6 +46,8 @@ export function huddleSpawnCreateInput(value: HuddleSpawnRequest): CreateSession
     separate_worktree: false,
     title: value.title,
     ...(value.skipPermissions ? { skip_permissions: true } : {}),
+    ...(value.model === undefined ? {} : { model: value.model }),
+    ...(value.effort === undefined ? {} : { effort: value.effort }),
   };
 }
 

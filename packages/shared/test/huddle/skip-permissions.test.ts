@@ -57,13 +57,15 @@ describe('skip permissions on huddle spawns (28.90)', () => {
     );
   });
 
-  it('advertises spawnOptions 1 and keeps older owners supported', () => {
-    expect(HUDDLE_RUNTIME_CAPABILITIES.spawnOptions).toBe(1);
+  it('keeps spawnOptions 1 and older owners supported', () => {
+    // 28.97 advertises 2, skip plus model and effort (peer agents X6), and an
+    // owner with 1 still runs skip. spawn-options.test.ts covers 2 and 3.
+    expect(HUDDLE_RUNTIME_CAPABILITIES.spawnOptions).toBe(2);
     expect(supportsHuddleRuntime(HUDDLE_RUNTIME_CAPABILITIES)).toBe(true);
+    expect(supportsHuddleRuntime({ ...HUDDLE_RUNTIME_CAPABILITIES, spawnOptions: 1 })).toBe(true);
     const older = { ...HUDDLE_RUNTIME_CAPABILITIES };
     delete older.spawnOptions;
     expect(supportsHuddleRuntime(older)).toBe(true);
-    expect(supportsHuddleRuntime({ ...HUDDLE_RUNTIME_CAPABILITIES, spawnOptions: 2 })).toBe(false);
   });
 
   it('refuses spawnOptions without spawns, as PROTOCOL.md says', () => {

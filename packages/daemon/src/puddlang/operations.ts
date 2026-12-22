@@ -159,6 +159,10 @@ export class PuddlangOperations {
           separate_worktree: false,
           join_worktree: location.path,
           title: options.title ?? 'puddlang agent',
+          // Create checks both against the catalogue and the selected release
+          // before any row exists, as a start does (peer agents X6).
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.effort === undefined ? {} : { effort: options.effort }),
         },
         options.mode ?? 'interactive',
         operationId === undefined

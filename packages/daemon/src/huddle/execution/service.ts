@@ -99,7 +99,7 @@ interface Dependencies extends HuddleResourceStores {
   definitions: HuddleService;
   controls: HuddleRuntimeControls;
   launcher?: Pick<RuntimeLauncher, 'launchHuddle' | 'checkHuddleAvailable'> &
-    Partial<Pick<RuntimeLauncher, 'recoverHuddle'>>;
+    Partial<Pick<RuntimeLauncher, 'recoverHuddle' | 'launchOptionsSupported'>>;
   offlineReadouts?: HuddleOfflineReadouts;
   storage?: Pick<StorageMonitor, 'assertAdmission'>;
   /** Folder trust for spawned agents (A5). Needed once a spawn's agent asks about folders. */
@@ -308,7 +308,21 @@ export class HuddleExecutionService {
         });
         const resources = (component: HuddleComponent, values: Record<string, HuddleJson>) => {
           secrets(component, values);
-          return huddleResourceBindings(this.deps, profile, session.project_id, component, values);
+          // The selected release is read on every call, so admission sees a
+          // release that changed during its waits (peer agents X6).
+          const launcher = this.deps.launcher;
+          return huddleResourceBindings(
+            {
+              ...this.deps,
+              ...(launcher?.launchOptionsSupported
+                ? { launchOptionsSupported: (agent) => launcher.launchOptionsSupported!(agent) }
+                : {}),
+            },
+            profile,
+            session.project_id,
+            component,
+            values,
+          );
         };
         let prepared: ReturnType<typeof prepareHuddleActivation>;
         try {

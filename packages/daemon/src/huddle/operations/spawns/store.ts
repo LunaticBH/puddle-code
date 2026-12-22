@@ -113,13 +113,19 @@ export class HuddleSpawnStore {
       this.db
         .prepare(`SELECT 1 FROM sessions WHERE id = ? AND skip_permissions = ?`)
         .get(sessionId, request.skipPermissions ? 1 : 0);
+    // The created chat carries exactly the requested model and effort (X6).
+    // Like skip, this is checked at creation only.
+    const launchOptionsMatch = (sessionId: string) =>
+      this.db
+        .prepare(`SELECT 1 FROM sessions WHERE id = ? AND agent_model IS ? AND agent_effort IS ?`)
+        .get(sessionId, request.model ?? null, request.effort ?? null);
     const caller: SessionCreationCaller = {
       identity: digest(intent),
       check: () => check('dispatch'),
       record: (sessionId) => {
         check('dispatch');
         if (mapping()) throw new Error('Huddle spawn already created a placement; observe it');
-        if (!sessionMatches(sessionId) || !skipMatches(sessionId))
+        if (!sessionMatches(sessionId) || !skipMatches(sessionId) || !launchOptionsMatch(sessionId))
           throw new Error('Created agent differs from huddle spawn intent');
         const counts = this.db
           .prepare(

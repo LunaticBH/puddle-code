@@ -102,10 +102,16 @@ export function validateHuddleSpawn(
   // Skipping needs an owner that advertises spawn options and a retained node
   // that opted in through a `permissions` parameter (A6). The account's own
   // gates are checked again when the chat is created.
+  const spawnOptions = client.state.capabilities.spawnOptions ?? 0;
+  const declares = (editor: 'permissions' | 'model' | 'effort') =>
+    Object.values(component.parameters).some((parameter) => parameter.editor === editor);
+  if (operation.request.skipPermissions === true && (spawnOptions < 1 || !declares('permissions')))
+    throw new Error('Huddle spawn differs from its authenticated owner scope');
+  // A model or effort needs spawnOptions 2 and a retained node that declared
+  // that editor (X6). Creation checks the account's catalogue and release again.
   if (
-    operation.request.skipPermissions === true &&
-    (client.state.capabilities.spawnOptions !== 1 ||
-      !Object.values(component.parameters).some((parameter) => parameter.editor === 'permissions'))
+    (operation.request.model !== undefined && (spawnOptions < 2 || !declares('model'))) ||
+    (operation.request.effort !== undefined && (spawnOptions < 2 || !declares('effort')))
   )
     throw new Error('Huddle spawn differs from its authenticated owner scope');
   // A release in place of a stop (A8) needs an owner that advertises it and a

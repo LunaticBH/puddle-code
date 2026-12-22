@@ -52,8 +52,15 @@ export function huddleExecutionBindings(
     for (const [name, parameter] of Object.entries(component.parameters)) {
       const value = values[name];
       if (value === undefined) continue;
-      if (['account', 'project', 'agent', 'permissions'].includes(parameter.editor) && !resources)
-        unsupported('Account, agent, project and permissions resolution is unavailable');
+      if (
+        ['account', 'project', 'agent', 'permissions', 'model', 'effort'].includes(
+          parameter.editor,
+        ) &&
+        !resources
+      )
+        unsupported(
+          'Account, agent, project, permissions, model and effort resolution is unavailable',
+        );
       if (parameter.editor !== 'worktree') continue;
       if (typeof value !== 'string' || !isAbsolute(value))
         throw ApiError.badRequest(

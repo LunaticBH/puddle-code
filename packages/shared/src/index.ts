@@ -65,6 +65,7 @@ export {
 export * from './api/huddle/execution.js';
 export * from './api/huddle/folder-trust.js';
 export * from './api/huddle/skip-permissions.js';
+export * from './api/huddle/spawn-options.js';
 export * from './api/huddle/history.js';
 export * from './api/huddle/runs.js';
 export * from './api/huddle/triggers.js';

@@ -1,15 +1,20 @@
-import type {
-  Account,
-  HuddleComponent,
-  HuddleJson,
-  HuddleSkipRefusal,
-  HuddleSkipRefusalReason,
+import {
+  agentEffortSchema,
+  agentModelSchema,
+  type Account,
+  type AgentEffort,
+  type AgentModel,
+  type HuddleComponent,
+  type HuddleJson,
+  type HuddleSkipRefusal,
+  type HuddleSkipRefusalReason,
 } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { ProjectStore } from '../../db/stores/projects.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import { ApiError } from '../../http/errors.js';
+import { checkLaunchOptions } from '../../sessions/launch-options.js';
 import { skipRefusal } from '../../sessions/skip-permissions.js';
 
 export interface HuddleResourceStores {
@@ -18,6 +23,11 @@ export interface HuddleResourceStores {
   projects: Pick<ProjectStore, 'get'>;
   /** The profile gate for a node's `permissions` parameter (A6). */
   profiles?: Pick<ProfileStore, 'getSettings'>;
+  /**
+   * Whether the selected runtime release names an agent (peer agents X3), for
+   * a node's `model` and `effort` parameters (X6). Read on every call.
+   */
+  launchOptionsSupported?: (agent: string) => boolean;
 }
 
 /** Resolve explicit host resources; labels and current/default selections are not identities. */
@@ -33,6 +43,7 @@ export function huddleResourceBindings(
   const resolved: Account[] = [];
   const skips: string[] = [];
   const providers = new Set<string>();
+  const choice: { model?: AgentModel; effort?: AgentEffort } = {};
   for (const [name, parameter] of Object.entries(component.parameters)) {
     const value = values[name];
     if (value === undefined) continue;
@@ -89,15 +100,60 @@ export function huddleResourceBindings(
       // The owner lets a script skip only through a true binding (A6).
       bindings[name] = String(value);
       if (value) skips.push(name);
+    } else if (parameter.editor === 'model' || parameter.editor === 'effort') {
+      // The owner lets a script choose only through an equal binding (X6).
+      const parsed = (
+        parameter.editor === 'model' ? agentModelSchema : agentEffortSchema
+      ).safeParse(value);
+      if (!parsed.success)
+        throw ApiError.badRequest(
+          'invalid_launch_options',
+          parameter.editor === 'model'
+            ? 'Choose a model name of letters, digits, dots, dashes or brackets'
+            : 'Choose an effort level the agents list',
+        );
+      bindings[name] = parsed.data;
+      if (parameter.editor === 'model') choice.model = parsed.data;
+      else choice.effort = parsed.data as AgentEffort;
     }
   }
   if (skips.length) checkSkip(stores, profile, resolved);
+  if (choice.model !== undefined || choice.effort !== undefined)
+    checkChoice(stores, resolved, choice);
   if (accounts.some((provider) => !providers.has(provider)))
     throw ApiError.conflict(
       'huddle_account_provider_mismatch',
       'Every declared account needs a matching declared provider',
     );
   return bindings;
+}
+
+/**
+ * Model and effort on huddle spawns (peer agents X6). Every account the node
+ * binds must take the choice by the checks of a start (`checkLaunchOptions`):
+ * the agent's catalogue, its effort list for the model and the selected
+ * release. Start and Apply refuse here, read only, before anything is written,
+ * and admission repeats it after its waits. Creation checks it again.
+ */
+function checkChoice(
+  stores: HuddleResourceStores,
+  accounts: Account[],
+  choice: { model?: AgentModel; effort?: AgentEffort },
+) {
+  if (!accounts.length)
+    throw ApiError.badRequest(
+      'launch_options_unsupported',
+      'A model or effort needs an account in the same node',
+    );
+  const adapters = stores.adapters;
+  const supported = stores.launchOptionsSupported;
+  if (!adapters || !supported)
+    throw ApiError.conflict(
+      'huddle_execution_unsupported',
+      'Model and effort resolution is unavailable',
+    );
+  for (const account of accounts)
+    checkLaunchOptions(adapters.get(account.agent_type), choice, supported);
 }
 
 const SKIP_MESSAGES: Record<

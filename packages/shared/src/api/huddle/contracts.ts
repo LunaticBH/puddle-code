@@ -106,6 +106,10 @@ export const huddleParameterSchema = z.strictObject({
       // 28.90 (artifacts and schedules A6): a boolean asking that the node's
       // spawned agents skip permission questions, checked at Start and Apply.
       'permissions',
+      // 28.97 (peer agents X6): the model and effort of the node's spawned
+      // agents, checked at Start and Apply against the accounts it binds.
+      'model',
+      'effort',
     ])
     .default('json'),
 });

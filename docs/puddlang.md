@@ -125,6 +125,16 @@ logged-in account for that agent. An unavailable explicit/default account fails
 without fallback. Labels are scoped to profile and agent type; numeric selectors
 are account ids. Attaching retains the existing account.
 
+On a 28.97 host `spawn` also takes an optional `model` and `effort`, for example
+`spawn({ agent: 'claude-code', model: 'sonnet', effort: 'high' })`. They are checked as
+a start checks them, before any session exists. An agent with no model list refuses
+with `launch_options_unsupported`. An effort the agent does not take with the model
+refuses with `effort_unsupported`, naming the efforts it takes. A runtime that would
+drop the choice refuses with `launch_options_unsupported`. The chat stores both, so its
+launch and every resume use them. Leave them out to keep the account's own defaults.
+In a huddle node they must equal the node's `model` and `effort` bindings. See
+[the huddle guide](huddle.md#model-and-effort).
+
 `attach` accepts a live runtime id or its current placement id. Handles contain
 stable `runtime_id` and `session_id` at attachment time. Operations resolve the
 current placement and recheck profile ownership. Native conversation switches

@@ -1,3 +1,4 @@
+import { AGENT_EFFORTS } from '../../../api/agents/launch-options.js';
 import { huddleComponentSchema } from '../../../api/huddle/components.js';
 import { agentNodeParameters } from './prompt.js';
 import { agentHandleValueSchema } from './handle.js';
@@ -31,6 +32,20 @@ export const spawnAgentComponent = huddleComponentSchema.parse({
       schema: { type: 'string', minLength: 1, maxLength: 200 },
       default: 'Huddle agent',
     },
+    // Optional (peer agents X6, 28.97). Start and Apply check both against the
+    // account as a start does. Unset keeps the account's own defaults.
+    model: {
+      title: 'Model',
+      schema: { type: 'string', minLength: 1, maxLength: 100 },
+      editor: 'model',
+      required: false,
+    },
+    effort: {
+      title: 'Effort',
+      schema: { type: 'string', enum: [...AGENT_EFFORTS] },
+      editor: 'effort',
+      required: false,
+    },
     prompt: agentNodeParameters.prompt,
   },
   capabilities: ['sessions'],
@@ -53,6 +68,8 @@ export default HuddleNode({
       account: bindings.account,
       mode: parameters.mode as 'interactive' | 'headless',
       title: String(parameters.title),
+      ...(bindings.model ? { model: bindings.model } : {}),
+      ...(bindings.effort ? { effort: bindings.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' } : {}),
     });
     const reply = await agent.ask(prompt);
     await emit('turn', reply);

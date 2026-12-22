@@ -489,6 +489,39 @@ later also skips permission questions while the settings stay on. Graphs with th
 editor need runtime `spawnOptions: 1`, which older owners lack. Standalone puddlang
 programmes refuse `skip_permissions: true`.
 
+### Model and effort
+
+On application 28.97 a node may declare a parameter with the `model` editor, a model
+name, and one with the `effort` editor: `low`, `medium`, `high`, `xhigh` or `max`. They
+choose the model and effort of the agents the node spawns. The Spawn agent template has
+both as optional parameters. Leave them unset to keep each account's own defaults. The
+node must also bind an account. Start and Apply check every account the node binds with
+the checks a start makes:
+
+- an agent with no model list refuses with 400 `launch_options_unsupported`
+- an effort the agent does not take with that model refuses with 400
+  `effort_unsupported`, listing the efforts it takes
+- a selected runtime that would drop the choice refuses with 409
+  `launch_options_unsupported`
+- a value that is not a model name or an effort refuses with 400
+  `invalid_launch_options`
+
+The node's script passes the retained bindings on the spawn:
+
+```ts
+const agent = await puddlang.spawn({
+  ...resources,
+  ...(bindings.model ? { model: bindings.model } : {}),
+  ...(bindings.effort ? { effort: bindings.effort as 'high' } : {}),
+});
+```
+
+The owner admits a model or effort only when it equals the node's binding of that
+editor. Each spawn checks them again before any chat exists. The spawned chat stores
+them, so resuming it later uses the same model and effort. A spawned chat never gets a
+peer grant, whatever it chose. Graphs with these editors need runtime `spawnOptions: 2`.
+An owner with `spawnOptions: 1` still runs graphs that only skip permission questions.
+
 Custom downstream scripts in the same execution can call
 `puddlang.attach(inputs.agent.runtime_id)` with an explicit matching worktree
 binding. **Prompt spawned agent** and **Review spawned agent** expose a required

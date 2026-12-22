@@ -2025,14 +2025,14 @@ binds with the rule every launch uses (§11, `sessions/skip-permissions.ts`): th
 `profile` or `account`. A node that binds no account answers `reason: "no_account"` with
 no `account_id`. The check reads only, before anything is written, and admission repeats
 it after the storage wait. False or an absent parameter changes nothing. The binding is
-retained as `"true"` or `"false"`. A graph with the editor needs runtime `spawnOptions: 1`
-(with `spawns: 1`) at launch, Apply and owner admission. Apply to an older owner refuses
+retained as `"true"` or `"false"`. A graph with the editor needs runtime `spawnOptions` 1
+or later (with `spawns: 1`) at launch, Apply and owner admission. Apply to an older owner refuses
 with `huddle_execution_unsupported`. A script asks with `skip_permissions: true` on
 `puddlang.spawn`. The owner admits it only when the node binds a `permissions` parameter
 to true and then sends the private spawn request with `skipPermissions: true`. The field is
 absent otherwise, so other spawns keep their intent and receipt. The host's spawn authority
 (`huddle/operations/dispatch/authority.ts`) accepts `skipPermissions: true` only from an
-owner that advertises `spawnOptions: 1` and for a retained node that declares a
+owner that advertises `spawnOptions` 1 or later and for a retained node that declares a
 `permissions` parameter. At spawn time the host checks the three gates again before the sign-in check and fails the run before any session
 row or spawn mapping exists with "Skipping permission questions is no longer allowed for
 <label>. Open the huddle and apply it again to review the setting." It then creates the
@@ -2041,6 +2041,33 @@ spawn mapping is recorded only when the created session's stored choice matches 
 The chat keeps the choice like any other chat, so a resume launches it the same way while
 the gates stay open. A standalone puddlang programme refuses `skip_permissions: true` with
 400 `skip_permissions_unsupported`.
+**Model and effort on huddle spawns (application 28.97, peer agents X6).** A node
+parameter may use the `model` editor (a model name, `agentModelSchema`) or the `effort`
+editor (one of `low`, `medium`, `high`, `xhigh`, `max`). Start and Apply resolve each as a
+resource binding (`huddle/execution/resources.ts`) and retain the value itself. A value
+that is not a model name or an effort answers 400 `invalid_launch_options`. A node that
+sets either and binds no account answers 400 `launch_options_unsupported`, "A model or
+effort needs an account in the same node". Every account the node binds is then checked
+with the checks of a start (`checkLaunchOptions`, Model and effort in §5): an agent
+without a catalogue answers 400 `launch_options_unsupported`, an effort outside the
+agent's list for the model 400 `effort_unsupported` with `details.efforts`, and a selected
+runtime release that does not name the agent 409 `launch_options_unsupported`. The check
+reads only, before anything is written, and admission repeats it after the storage wait,
+reading the release again. An unset parameter changes nothing. A graph with either editor
+needs runtime `spawnOptions: 2` (with `spawns: 1`) at launch, Apply and owner admission,
+and Apply to an owner with `spawnOptions: 1` or none refuses with
+`huddle_execution_unsupported`. An owner with `spawnOptions: 1` still runs a graph that
+only skips. A script passes `model` and `effort` on `puddlang.spawn`. The owner admits
+each only when it equals a binding of that editor in the node, and sends it in the private
+spawn request. Both fields are absent otherwise, so other spawns keep their intent and
+receipt. The host's spawn authority accepts them only from an owner that advertises
+`spawnOptions: 2` and for a retained node that declares that editor. The host passes them
+to `SessionService.create`, which checks them once more before any row exists and stores
+them as the chat's `agent_model` and `agent_effort`. The spawn mapping is recorded only
+when the created session's stored pair matches the request. Every later launch of the
+chat, a resume included, reuses the stored pair. The Spawn agent template declares both
+as optional parameters. A spawned chat gets no peer grant whatever it chose (§6, Agent
+peer routes).
 **Unattended launch environment (artifacts and schedules A7).** A chat a huddle spawns is
 created with `sessions.unattended` set (migration 059, never on the wire). While it is set,
 every launch of the chat puts the adapter's optional `unattendedEnv()` values into the
@@ -3384,6 +3411,11 @@ headless session, `create` refuses headless mode for an agent without
 fall back to a different mode. Fallback interactive runtimes have no Puddlang
 control channel. Catalogue discovery stays metadata-only and never binds a
 headless runtime. See [the usage guide](docs/puddlang.md) for mode limitations.
+Since application 28.97 (peer agents X6) `spawn` takes optional `model` and `effort`.
+A standalone programme passes them to `SessionService.create`, which checks them as a
+start does (§5, Model and effort) before any row exists and stores them with the chat.
+The launch and every resume reuse them. Omitting both sends what a spawn always sent.
+In a huddle they must match a node binding (Model and effort on huddle spawns, above).
 
 All REST endpoints are JSON under `/api`. Request/response shapes live as zod schemas in `packages/shared` and are the single source of truth for both daemon and UI.
 

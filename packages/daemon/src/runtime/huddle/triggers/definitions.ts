@@ -83,9 +83,18 @@ export function requireHuddleFeatures(
       throw new Error('This runtime does not support huddle spawn resource bindings');
     if (
       Object.values(component.parameters).some((parameter) => parameter.editor === 'permissions') &&
-      (capabilities.spawnOptions !== 1 || capabilities.spawns !== 1)
+      ((capabilities.spawnOptions ?? 0) < 1 || capabilities.spawns !== 1)
     )
       throw new Error('This runtime does not support huddle spawn options');
+    // spawnOptions 2 adds a model and effort (peer agents X6). An owner with 1
+    // still runs a graph that only skips.
+    if (
+      Object.values(component.parameters).some(
+        (parameter) => parameter.editor === 'model' || parameter.editor === 'effort',
+      ) &&
+      ((capabilities.spawnOptions ?? 0) < 2 || capabilities.spawns !== 1)
+    )
+      throw new Error('This runtime does not support a model or effort on huddle spawns');
     if (
       node.source.kind === 'local' &&
       component.category === 'trigger' &&

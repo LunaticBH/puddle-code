@@ -17,7 +17,10 @@ import { gitDefinitions } from '../triggers/git/definitions.js';
 import { customTriggerDefinitions } from '../triggers/custom/definitions.js';
 import { HuddleRevisionStore } from '../state/revisions.js';
 
-/** Parameters the host resolves into retained bindings; `permissions` since A6. */
+/**
+ * Parameters the host resolves into retained bindings; `permissions` since A6,
+ * `model` and `effort` since peer agents X6.
+ */
 const HUDDLE_BOUND_EDITORS: readonly string[] = [
   'worktree',
   'account',
@@ -25,6 +28,8 @@ const HUDDLE_BOUND_EDITORS: readonly string[] = [
   'project',
   'agent',
   'permissions',
+  'model',
+  'effort',
 ];
 
 /** Pure source/binding validation shared by daemon admission and the independent owner. */

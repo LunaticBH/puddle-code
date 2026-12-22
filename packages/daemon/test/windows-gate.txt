@@ -275,6 +275,7 @@ packages/daemon/test/huddle/execution/routing.test.ts
 packages/daemon/test/huddle/node.test.ts
 packages/daemon/test/huddle/operations/quiet-dispatch.test.ts
 packages/daemon/test/huddle/operations/spawns/folder-trust.test.ts
+packages/daemon/test/huddle/operations/spawns/launch-options.test.ts
 packages/daemon/test/huddle/operations/spawns/skip-permissions.test.ts
 packages/daemon/test/huddle/operations/spawns/stop-completed.test.ts
 packages/daemon/test/huddle/state/activation.test.ts
@@ -368,6 +369,7 @@ packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
 packages/daemon/test/puddlang/outcomes.test.ts
 packages/daemon/test/puddlang/puddlang.test.ts
+packages/daemon/test/puddlang/spawn-launch-options.test.ts
 packages/daemon/test/runtime/ask-settle-event.test.ts
 packages/daemon/test/runtime/controller/checkpoint.test.ts
 packages/daemon/test/runtime/controller/console-reap.test.ts

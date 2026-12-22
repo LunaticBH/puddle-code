@@ -83,6 +83,39 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.97** (peer agents X6) adds a model and effort on puddlang and huddle
+spawns. Additive: the huddle parameter editor enum gains `model` and `effort`,
+`puddlangSpawnSchema` gains optional `model` (`agentModelSchema`) and `effort`
+(`agentEffortSchema`), and the existing local/SSH huddle Start and Apply routes gain one
+refusal code. The parameter schema belongs to huddle source that only a 28.97 host admits.
+The Spawn agent template gains the two optional parameters. Feature constant
+`HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE` (28.97) is in `api/huddle/spawn-options.ts`. Start
+and Apply also answer the existing `launch_options_unsupported` and `effort_unsupported`
+of session creation, with the same `details`. No reply or WS shape changes, and no
+migration is added.
+
+| Status | Code                         | When                                                                                 |
+| ------ | ---------------------------- | ------------------------------------------------------------------------------------ |
+| 400    | `invalid_launch_options`     | a `model` or `effort` binding is not a model name or an effort                       |
+| 400    | `launch_options_unsupported` | the node binds no account, or an account's agent has no catalogue                    |
+| 400    | `effort_unsupported`         | an account's agent does not take the effort with the model, `details`: `{ efforts }` |
+| 409    | `launch_options_unsupported` | the selected runtime release does not name an account's agent                        |
+
+A standalone puddlang `spawn` passes both to session creation, which answers the same
+refusals before any session exists.
+
+Runtime: the optional huddle capability `spawnOptions` accepts 2, still valid only with
+`spawns: 1`, and 2 is advertised by default. 1 is skip alone (28.90). 2 is skip plus model
+and effort. A graph with a `model` or `effort` parameter needs 2 at launch, Apply and owner
+admission. An owner with 1 still runs a graph that only skips. An owner with 2 admits a
+spawn's `model` or `effort` only when it equals the node's binding of that editor, and its
+private `huddleSpawnRequestSchema` request then carries `model` and `effort`. Each is absent
+otherwise, never null, so every other request, its intent digest and its receipt keep their
+earlier shape. The huddle capability check is closed, so a 28.90 to 28.96 daemon does not
+accept release or owner metadata that advertises `spawnOptions: 2`. The runtime protocol
+stays 1.3. The host records the spawn only when the created session stores the same model
+and effort.
+
 Application **28.96** (peer agents X11) adds the agent peer routes and their read shapes,
 in `api/peers/read.ts`. Additive: no existing shape changes. The routes are outside `/api`,
 for the pinned peer helper alone (`PEER_ROUTES_FEATURE`). The helper sends
