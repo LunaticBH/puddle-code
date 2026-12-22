@@ -65,10 +65,12 @@ describe('peer settings (28.95)', () => {
       for (const good of [1, 2, 3, 12, 300, 100_000])
         expect(peerLimitsSchema.parse({ [key]: good })[key], `${key} ${good}`).toBe(good);
       // An update takes the same values, and null as well.
+      // A settings PATCH, the only write path, refuses them.
+      const previous = profileSettingsSchema.parse({});
       for (const bad of [0, -1, 1.5]) {
         expect(peerLimitsUpdateSchema.safeParse({ [key]: bad }).success).toBe(false);
         expect(
-          profileSettingsSchema.safeParse({ peerLimits: { [key]: bad } }).success,
+          mergeProfileSettingsPatch(previous, { peerLimits: { [key]: bad } }).success,
           `${key} ${bad}`,
         ).toBe(false);
       }
@@ -110,6 +112,44 @@ describe('peer settings (28.95)', () => {
     expect(
       mergePeerLimits({ neverSkip: false, maxLive: 5 }, { maxLive: null, maxDepth: 1 }),
     ).toEqual({ neverSkip: false, maxDepth: 1 });
+  });
+
+  it('reads a stored limit it cannot take as unset rather than refusing the whole profile', () => {
+    // What a later build might store, read after a rollback to this one.
+    for (const bad of [0, -1, 1.5, 'ten', null, true, { minutes: 5 }]) {
+      for (const key of PEER_LIMIT_KEYS) {
+        const settings = profileSettingsSchema.parse({
+          autoContinue: true,
+          peerControl: true,
+          peerLimits: { [key]: bad, maxLive: 4, neverSkip: true },
+        });
+        expect(settings.autoContinue).toBe(true);
+        expect(settings.peerControl).toBe(true);
+        if (key !== 'maxLive') {
+          expect(settings.peerLimits[key], `${key} ${JSON.stringify(bad)}`).toBeUndefined();
+          expect(settings.peerLimits).toEqual({ maxLive: 4, neverSkip: true });
+          // Gone from the stored form a later save writes.
+          expect(JSON.parse(JSON.stringify(settings.peerLimits))).toEqual({
+            maxLive: 4,
+            neverSkip: true,
+          });
+        }
+      }
+    }
+    // A neverSkip or a whole peerLimits it cannot take reads as the default.
+    expect(profileSettingsSchema.parse({ peerLimits: { neverSkip: 'yes' } }).peerLimits).toEqual({
+      neverSkip: false,
+    });
+    for (const peerLimits of ['none', 3, null, [1]])
+      expect(profileSettingsSchema.parse({ peerLimits }).peerLimits).toEqual({ neverSkip: false });
+    // A PATCH that leaves peerLimits out still saves, dropping the unreadable limit.
+    const previous = profileSettingsSchema.parse({ peerLimits: { maxDepth: 0, maxLive: 2 } });
+    const saved = mergeProfileSettingsPatch(previous, { autoContinue: true });
+    expect(saved.success).toBe(true);
+    expect(JSON.parse(JSON.stringify(saved.data?.peerLimits))).toEqual({
+      maxLive: 2,
+      neverSkip: false,
+    });
   });
 
   it('refuses an update with an unknown limit, a bad value or no object, naming the field', () => {
@@ -178,7 +218,14 @@ describe('peer settings (28.95)', () => {
       peer_access: 'off',
       peer_note: null,
     });
-    expect(accountSchema.safeParse({ ...account, peer_access: 'maybe' }).success).toBe(false);
+    // A reply is read tolerantly, so one account never makes the list unreadable.
+    // An access this build does not know allows nothing, as the daemon reads it.
+    expect(accountSchema.parse({ ...account, peer_access: 'maybe' }).peer_access).toBe('off');
+    for (const note of ['a'.repeat(281), 'two\nlines'])
+      expect(accountSchema.parse({ ...account, peer_note: note }).peer_note).toBe(note);
+    expect(accountSchema.safeParse({ ...account, peer_note: 3 }).success).toBe(false);
+    // The account PATCH stays strict.
+    expect(patchAccountRequestSchema.safeParse({ peer_note: 'two\nlines' }).success).toBe(false);
 
     const session = {
       id: '00000000-0000-4000-8000-000000000000',

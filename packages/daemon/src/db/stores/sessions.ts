@@ -592,7 +592,12 @@ export class SessionStore {
       .run(mode, new Date().toISOString(), id);
   }
 
-  /** Runtime state follows an exact native switch; the target's title remains untouched. */
+  /**
+   * Runtime state follows an exact native switch; the target's title remains
+   * untouched. The chat's own peer switch goes with it (peer agents X7 review):
+   * it belongs to the live chat, so a /clear, resume or fork never hands a
+   * caller back a grant the owner switched off.
+   */
   adoptRuntimeState(sourceId: string, targetId: string): void {
     this.db
       .prepare(
@@ -603,10 +608,12 @@ export class SessionStore {
            native_sync = (SELECT native_sync FROM sessions WHERE id = ?),
            agent_mode = (SELECT agent_mode FROM sessions WHERE id = ?),
            unattended = (SELECT unattended FROM sessions WHERE id = ?),
+           peer_control = (SELECT peer_control FROM sessions WHERE id = ?),
            updated_at = ?
          WHERE id = ?`,
       )
       .run(
+        sourceId,
         sourceId,
         sourceId,
         sourceId,

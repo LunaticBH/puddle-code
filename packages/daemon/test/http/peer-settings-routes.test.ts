@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -95,6 +96,35 @@ function setup(adapter: AgentAdapter = fakeAdapter()) {
 
 const errorOf = async (response: Response) =>
   ((await response.json()) as { error: { code: string; message: string } }).error;
+
+describe('the per-chat switch across a native switch', () => {
+  it('follows the live chat: an off switch stays off in the placement the runtime moves to', () => {
+    const { f } = setup();
+    const base = {
+      project_id: f.ids.project,
+      account_id: f.ids.account,
+      worktree_path: f.repoPath,
+      base_branch: 'main',
+      branch: 'main',
+      separate_branch: false,
+      kind: 'agent' as const,
+      agent_type: 'fake',
+      title: null,
+      skip_permissions: false,
+    };
+    const source = f.stores.sessions.create({ ...base, id: randomUUID() });
+    const target = f.stores.sessions.create({ ...base, id: randomUUID() });
+    // A /clear, resume or fork moves the runtime from source to target.
+    for (const value of [false, true, null]) {
+      f.stores.sessions.setPeerControl(source.id, value);
+      f.stores.sessions.setPeerControl(target.id, value === false ? true : false);
+      f.stores.sessions.adoptRuntimeState(source.id, target.id);
+      const adopted = f.stores.sessions.get(target.id);
+      if (value === null) expect(adopted, 'null').not.toHaveProperty('peer_control');
+      else expect(adopted.peer_control, String(value)).toBe(value);
+    }
+  });
+});
 
 describe('PUT /api/sessions/:id/peer-control', () => {
   it('stores true, false and null, announces each change and never touches the agent', async () => {
@@ -296,5 +326,43 @@ describe('PATCH /api/profiles/:id/settings peer settings', () => {
       expect(error.message).toMatch(/^peer(Limits|Control)/);
     }
     expect(f.stores.profiles.getSettings(f.ids.profile)).toEqual(before);
+  });
+
+  it('reads a stored limit this build cannot take as unset, so the profile stays readable', async () => {
+    const { f, request } = setup();
+    const path = `/api/profiles/${f.ids.profile}/settings`;
+    // What a later build might store, read after a rollback to this one.
+    const raw = new Database(f.paths.dbFile);
+    try {
+      raw
+        .prepare(`UPDATE profiles SET settings = ? WHERE id = ?`)
+        .run(
+          JSON.stringify({ peerControl: true, peerLimits: { maxAskDeadline: 1.5, maxLive: 3 } }),
+          f.ids.profile,
+        );
+    } finally {
+      raw.close();
+    }
+    expect(f.stores.profiles.getSettings(f.ids.profile).peerLimits).toEqual({
+      maxLive: 3,
+      neverSkip: false,
+    });
+    const response = await request('GET', path);
+    expect(response.status).toBe(200);
+    expect(profileSettingsSchema.parse(await response.json()).peerLimits).toEqual({
+      maxLive: 3,
+      neverSkip: false,
+    });
+    // Saving another key drops the unreadable limit rather than refusing.
+    expect((await request('PATCH', path, { autoContinue: true })).status).toBe(200);
+    const raw2 = new Database(f.paths.dbFile, { readonly: true });
+    try {
+      const row = raw2.prepare(`SELECT settings FROM profiles WHERE id = ?`).get(f.ids.profile) as {
+        settings: string;
+      };
+      expect(JSON.parse(row.settings).peerLimits).toEqual({ maxLive: 3, neverSkip: false });
+    } finally {
+      raw2.close();
+    }
   });
 });

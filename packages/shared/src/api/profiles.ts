@@ -167,9 +167,9 @@ export type PeerLimitKey = (typeof PEER_LIMIT_KEYS)[number];
 const peerLimit = z.number().int().min(1);
 
 /**
- * The stored `peerLimits`. Unknown keys are dropped rather than refused, so a
- * value a newer host stored never makes the profile unreadable. `neverSkip`
+ * A valid set of `peerLimits`: what a settings PATCH can produce. `neverSkip`
  * ("never skip permission questions in chats a peer started") is not a limit.
+ * Stored settings are read with the tolerant `storedPeerLimitsSchema` instead.
  */
 export const peerLimitsSchema = z.object({
   maxDepth: peerLimit.optional(),
@@ -184,6 +184,31 @@ export const peerLimitsSchema = z.object({
   neverSkip: z.boolean().default(false),
 });
 export type PeerLimits = z.infer<typeof peerLimitsSchema>;
+
+const storedPeerLimit = peerLimit.optional().catch(undefined);
+
+/**
+ * The stored `peerLimits`, read tolerantly. Only a settings PATCH validates a
+ * value strictly. A key or a value this build cannot take, such as one a newer
+ * host stored before a rollback, is dropped rather than refused, so it never
+ * makes the profile unreadable: a limit reads as unset (no limit), `neverSkip`
+ * as false, and a `peerLimits` that is not an object as the defaults.
+ */
+const storedPeerLimitsSchema = z
+  .object({
+    maxDepth: storedPeerLimit,
+    maxChildren: storedPeerLimit,
+    maxLive: storedPeerLimit,
+    maxStartsPerDay: storedPeerLimit,
+    maxMovesPerDay: storedPeerLimit,
+    maxAsksPerDay: storedPeerLimit,
+    maxStartsPer10Min: storedPeerLimit,
+    maxOpenAsks: storedPeerLimit,
+    maxAskDeadline: storedPeerLimit,
+    neverSkip: z.boolean().default(false).catch(false),
+  })
+  .default({ neverSkip: false })
+  .catch({ neverSkip: false });
 
 /**
  * `peerLimits` in a settings PATCH: only the fields it names change. `null`
@@ -398,9 +423,10 @@ export const profileSettingsSchema = z.looseObject({
   /**
    * The optional limits of peer agents and `neverSkip` (28.95). Host-local like
    * `peerControl`. Every limit starts unset, which means no limit (D25). A PATCH
-   * changes only the fields it names (`mergeProfileSettingsPatch`).
+   * changes only the fields it names (`mergeProfileSettingsPatch`), and it is
+   * the only path that refuses a value: a stored value is read tolerantly.
    */
-  peerLimits: peerLimitsSchema.default({ neverSkip: false }),
+  peerLimits: storedPeerLimitsSchema,
   /**
    * Where new chat projects are created (28.55, SPEC §11). ABSENT falls back to
    * `DEFAULT_CHAT_PROJECTS_ROOT`. A host path, so it is host-local and never

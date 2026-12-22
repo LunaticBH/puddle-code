@@ -105,6 +105,13 @@ were never strict, so an older client strips them. An older daemon drops the new
 fields and answers 404 on the new route, so a client checks `PEER_SETTINGS_FEATURE` first.
 The new route and the new fields are local/SSH only: a remote lease gets 403 from the profile
 access default deny. The values are stored only. Nothing enforces them before X10.
+Only the write schemas check content: `peerLimitsUpdateSchema` and `patchAccountRequestSchema`.
+`profileSettingsSchema` reads a stored limit it cannot take as unset, a bad `neverSkip` as
+false and a `peerLimits` that is not an object as the defaults, and `accountSchema` takes any
+`peer_note` string and reads an unknown `peer_access` as `off`. So a value a later build
+stores never makes a profile or the account list unreadable after a rollback. This changes
+what a reader accepts, not what a writer sends, and was made before 28.95 shipped, so no
+version moves.
 
 Unversioned, on 28.94 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `promptAnswerKeepsTurn`, the literal 1, written by

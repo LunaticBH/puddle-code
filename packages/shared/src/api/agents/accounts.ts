@@ -38,10 +38,17 @@ export const accountSchema = z.object({
   skip_permissions_default: z.boolean(),
   logged_in: z.boolean(),
   created_at: isoTimestamp,
-  /** 28.95. Absent from older daemons. */
-  peer_access: peerAccessSchema.optional(),
-  /** 28.95. Null when the owner wrote none. Absent from older daemons. */
-  peer_note: peerNoteSchema.nullable().optional(),
+  /**
+   * 28.95. Absent from older daemons. Read tolerantly, so one account never
+   * makes a reply unreadable: a value this build does not know allows nothing,
+   * as the daemon reads its own column.
+   */
+  peer_access: peerAccessSchema.optional().catch('off'),
+  /**
+   * 28.95. Null when the owner wrote none. Absent from older daemons. Only the
+   * PATCH checks its length and characters: a reply takes any string.
+   */
+  peer_note: z.string().nullable().optional(),
 });
 export type Account = z.infer<typeof accountSchema>;
 
