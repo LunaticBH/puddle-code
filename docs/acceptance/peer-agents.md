@@ -595,7 +595,7 @@ Two findings, both real, both fixed. Neither belongs to another package.
 
 Tests: three in "the core installer" of `peer-skill.test.ts`, now 32 tests. An `instructions`, `argv` or null target writes nothing and logs nothing (passed before the fix, it pins the SPEC text). A link at `skills/puddle-peers` with `peerControl` on logs one line over two runs, a launch run among them, the owner's removal of the link installs the skill with no new line, and the same link after that logs again. An owner's own `puddle-peers` logs nothing while `peerControl` is off and one line over two runs once it is on, and the copy is unchanged. Failing first: the last two failed on Windows before the source change, each with an empty log where one line was expected.
 
-Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `peer-skill.test.ts`, `history-skill-installer.test.ts`, `history-skill-routes.test.ts` and `history-skill-install.test.ts` pass, 150 passed and 3 skipped.
+Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `peer-skill.test.ts`, `history-skill-installer.test.ts`, `history-skill-routes.test.ts` and `history-skill-install.test.ts` pass, 150 passed and 3 skipped. Linux (Ubuntu 24.04 under WSL): `pnpm typecheck` and `pnpm lint` pass, and the same four files pass, 151 passed and 2 skipped.
 
 Not tested: the line was seen only in a test log, not in a real daemon log. The in-memory record is not kept across a restart, so each restart logs a settled state once more. The history skill still logs only failures and keeps its report for the rest.
 
