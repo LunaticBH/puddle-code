@@ -207,7 +207,10 @@ The reason is `client_closed` (the terminal's bridge connection closed before di
 `signal_failed` (a lifecycle signal could not be delivered), `start_failed` (the launch's
 control channel failed to start, such as the Codex app-server missing its 5 second
 readiness deadline) or `unspecified` (an adapter that names none). A later loss changes
-nothing. It is written with the route files' private writer through the fixed temporary
+nothing. An ordinary exit closes the bridge connection before the owner has seen the
+PTY exit, so `client_closed` is written only when the agent is still open 10 seconds
+after the loss, with the time of the loss. An agent closed within that grace leaves no
+file. The grace timer runs only after such a loss and is cleared when the agent closes. It is written with the route files' private writer through the fixed temporary
 file `lifecycle-fallback.json.tmp` and a rename, never creates a folder and never fails a
 launch. It is not part of the published runtime state or any wire shape, so it adds no
 protocol or capability. Runtime storage accounting counts it as metadata and its

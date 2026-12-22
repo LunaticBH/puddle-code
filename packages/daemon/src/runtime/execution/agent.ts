@@ -29,7 +29,7 @@ import { RuntimeSignals } from './signals.js';
 import { pinRuntimeAssets } from './assets.js';
 import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../peers/helper/assets.js';
 import { runtimeDirectory } from '../ownership/storage.js';
-import { writeLifecycleFallback } from './lifecycle-fallback.js';
+import { LIFECYCLE_CLIENT_CLOSED_GRACE_MS, writeLifecycleFallback } from './lifecycle-fallback.js';
 import type { RuntimeByteAllowance } from '../resources/budget.js';
 import type { RuntimeLimitSource } from '../state/limit.js';
 
@@ -100,6 +100,8 @@ export class RuntimeAgent {
   /** The first reason exact delivery was lost, kept beside the latch (X36). */
   private fallbackReason: LifecycleUnavailableReason | null = null;
   private fallbackWrite: Promise<unknown> | null = null;
+  /** A `client_closed` record waiting to see whether the agent outlives it. */
+  private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private nativeSync: RuntimeAgentState['native_sync'] = 'fallback';
   private status: RuntimeAgentState['status'] = 'starting';
   /** `status` is the quiet wait at the start of a launch that sent nothing. */
@@ -118,6 +120,7 @@ export class RuntimeAgent {
     private readonly adapter: AgentAdapter,
     private readonly observers: AgentObservers,
     private readonly bufferAllowance?: RuntimeByteAllowance,
+    private readonly options: { /** Tests only. */ clientClosedGraceMs?: number } = {},
   ) {
     if (!launch.provider || adapter.id !== launch.provider.id)
       throw new Error('Runtime provider does not match its launch');
@@ -481,15 +484,34 @@ export class RuntimeAgent {
   /**
    * Keeps the first fallback reason and writes it once to the owner-only
    * `lifecycle-fallback.json` (peer agents X36). Later reasons change nothing.
+   *
+   * An ordinary exit closes the terminal's bridge connection before the owner
+   * has seen the PTY exit, so `client_closed` is written only when the agent
+   * outlives it by a grace (X36 review). An agent closed within it, which the
+   * owner does only after its PTY exit, leaves no record: the connection
+   * closed because the process ended, not mid-session.
    */
   private recordFallback(reason: LifecycleUnavailableReason): void {
     if (this.fallbackReason !== null || this.closed) return;
     this.fallbackReason = reason;
+    const at = new Date();
+    if (reason !== 'client_closed') {
+      this.writeFallback(reason, at);
+      return;
+    }
+    // One-shot and only after a lost connection: no timer runs otherwise.
+    this.fallbackTimer = setTimeout(() => {
+      this.fallbackTimer = null;
+      if (!this.closed) this.writeFallback(reason, at);
+    }, this.options.clientClosedGraceMs ?? LIFECYCLE_CLIENT_CLOSED_GRACE_MS);
+    this.fallbackTimer.unref?.();
+  }
+  private writeFallback(reason: LifecycleUnavailableReason, at: Date): void {
     this.fallbackWrite = writeLifecycleFallback(
       this.home,
       this.launch.identity.runtime_id,
       reason,
-      new Date(),
+      at,
     );
   }
 
@@ -501,6 +523,9 @@ export class RuntimeAgent {
     if (this.closed) return;
     this.closed = true;
     this.status = 'exited';
+    // The agent ended within the grace: its lost connection was the exit itself.
+    if (this.fallbackTimer) clearTimeout(this.fallbackTimer);
+    this.fallbackTimer = null;
     this.detector.dispose();
     try {
       await this.signals.close();

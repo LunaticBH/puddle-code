@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
+import { writeLifecycleFallback } from '../../../src/runtime/execution/lifecycle-fallback.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
@@ -27,6 +28,14 @@ import {
   waitForOwner,
   waitForSnapshot,
 } from '../../helpers/runtime-fixture.js';
+
+// Counts the fallback writes of in-process agents; the real writer still runs.
+// Owners launched as their own processes never see this mock.
+vi.mock('../../../src/runtime/execution/lifecycle-fallback.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/runtime/execution/lifecycle-fallback.js')>();
+  return { ...actual, writeLifecycleFallback: vi.fn(actual.writeLifecycleFallback) };
+});
 
 function hook(home: string, session: string) {
   return readRuntimeJson(join(home, `${session}.signals.json`)) as {
@@ -294,19 +303,29 @@ describe('runtime-owned provider resources', () => {
 
 describe('the first lifecycle fallback reason (peer agents X36)', () => {
   const FILE = 'lifecycle-fallback.json';
-  function runtimeWith(prepareLifecycleLaunch: (context: LifecycleLaunchContext) => unknown) {
+  function runtimeWith(
+    prepareLifecycleLaunch: (context: LifecycleLaunchContext) => unknown,
+    options?: ConstructorParameters<typeof RuntimeAgent>[5],
+  ) {
     const { home, launch, directory } = prepare('interactive');
     const state = vi.fn();
     const adapter = {
       ...fakeAdapter({ id: 'runtime-test' }),
       prepareLifecycleLaunch,
     } as ReturnType<typeof fakeAdapter>;
-    const runtime = new RuntimeAgent(home, launch, adapter, {
-      writeInput: vi.fn(),
-      lifecycle: vi.fn(),
-      collision: vi.fn(),
-      state,
-    });
+    const runtime = new RuntimeAgent(
+      home,
+      launch,
+      adapter,
+      {
+        writeInput: vi.fn(),
+        lifecycle: vi.fn(),
+        collision: vi.fn(),
+        state,
+      },
+      undefined,
+      options,
+    );
     return { runtime, directory, state };
   }
   const read = (directory: string) =>
@@ -362,6 +381,62 @@ describe('the first lifecycle fallback reason (peer agents X36)', () => {
       await runtime.close();
     }
     expect(read(directory)).toMatchObject({ version: 1, reason: 'start_failed' });
+  });
+
+  it('keeps a reason reported during preparation when preparation then throws (X36 review)', async () => {
+    const writes = vi.mocked(writeLifecycleFallback);
+    const before = writes.mock.calls.length;
+    const { runtime, directory } = runtimeWith(async (context) => {
+      context.reportLifecycleUnavailable?.('signal_failed');
+      throw new Error('Codex app-server did not become ready');
+    });
+    try {
+      await runtime.prepare();
+      expect(runtime.state().native_sync).toBe('fallback');
+    } finally {
+      await runtime.close();
+    }
+    expect(read(directory)).toMatchObject({ version: 1, reason: 'signal_failed' });
+    expect(writes.mock.calls.slice(before).map((call) => call[2])).toEqual(['signal_failed']);
+  });
+
+  it('drops client_closed when the agent exits within the grace (X36 review)', async () => {
+    // An ordinary exit closes the terminal's bridge connection first, and the
+    // owner closes the agent only once it has seen the PTY exit.
+    let provider!: LifecycleLaunchContext;
+    const { runtime, directory } = runtimeWith(async (context) => {
+      provider = context;
+      return { args: context.args, dispose: async () => {} };
+    });
+    try {
+      await runtime.prepare();
+      provider.reportLifecycleUnavailable?.('client_closed');
+      // The latch still moves at once: only the evidence file waits.
+      expect(runtime.state().native_sync).toBe('fallback');
+      provider.reportLifecycleUnavailable?.('signal_failed');
+    } finally {
+      await runtime.close();
+    }
+    expect(existsSync(join(directory, FILE))).toBe(false);
+  });
+
+  it('writes client_closed when the agent outlives the grace (X36 review)', async () => {
+    let provider!: LifecycleLaunchContext;
+    const { runtime, directory } = runtimeWith(
+      async (context) => {
+        provider = context;
+        return { args: context.args, dispose: async () => {} };
+      },
+      { clientClosedGraceMs: 0 },
+    );
+    try {
+      await runtime.prepare();
+      provider.reportLifecycleUnavailable?.('client_closed');
+      await vi.waitFor(() => expect(existsSync(join(directory, FILE))).toBe(true));
+    } finally {
+      await runtime.close();
+    }
+    expect(read(directory)).toMatchObject({ version: 1, reason: 'client_closed' });
   });
 
   it('writes nothing for a launch that keeps its exact control', async () => {

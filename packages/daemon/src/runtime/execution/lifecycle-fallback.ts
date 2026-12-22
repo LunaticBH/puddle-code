@@ -12,6 +12,15 @@ import type { LifecycleUnavailableReason } from '../../agents/adapter.js';
 export const LIFECYCLE_FALLBACK_FILE = 'lifecycle-fallback.json';
 export const LIFECYCLE_FALLBACK_TEMPORARY = 'lifecycle-fallback.json.tmp';
 
+/**
+ * How long an agent must outlive its terminal's lost bridge connection before
+ * `client_closed` is written (X36 review). An ordinary exit closes the
+ * connection first and the owner closes the agent once it has seen the PTY
+ * exit, which on Windows can follow a console teardown, so the grace is
+ * generous. A mid-session loss is still recorded, with the time of the loss.
+ */
+export const LIFECYCLE_CLIENT_CLOSED_GRACE_MS = 10_000;
+
 export interface LifecycleFallbackRecord {
   version: 1;
   reason: LifecycleUnavailableReason;
