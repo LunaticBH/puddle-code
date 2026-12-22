@@ -27,7 +27,10 @@ import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world
  * chat exists. Start answers another profile's account as a missing one. No
  * refusal writes a session event, a session row or a turn row. Asks (X13)
  * answer the same way: another caller's ask id or request id is a missing one.
- * Set, steer and stop (X14) too: nothing is stored, stopped or sent.
+ * Set, steer and stop (X14) too: nothing is stored, stopped or sent. A relay
+ * (X15) answers another caller's ask, another profile's ask and every chat but
+ * the caller's own children the same way, and sends nothing. A report from a
+ * chat no peer started is `not_permitted`, the same for every such chat.
  */
 const PORT = 40_517;
 const ASK_PORT = 40_519;
@@ -517,5 +520,147 @@ describe('addressing set, steer and stop (X14)', () => {
     expect(x.runtimes.ownerOf(ownersOwn.id)?.runtime_id).toBe(ownersOwn.runtimeId);
     expect(x.runtimes.ownerOf(sibling)).not.toBeNull();
     expect(nephew.requests.filter((request) => request.t === 'cancel-turn')).toEqual([]);
+  });
+});
+
+describe('addressing relay and report (X15)', () => {
+  const read = async (response: Response) => ({
+    status: response.status,
+    text: await response.text(),
+    reply: response.headers.get(PEER_REPLY_HEADER),
+  });
+  const starts = (child: { requests: Array<{ t: string }> }) =>
+    child.requests.filter((request) => request.t === 'start-turn').length;
+
+  it('answers a relay outside the caller’s own asks and children with the same 404, writing and sending nothing', async () => {
+    const x = peerAskWorld(ASK_PORT);
+    askWorld = x;
+    // root -> me -> source, target, mine -> grandchild, root -> sibling ->
+    // nephew, and a chat in another project and in another profile, as above.
+    const me = x.chat(x.root);
+    const source = x.child(me);
+    const target = x.child(me);
+    const grandchild = x.child(source.id);
+    const sibling = x.chat(x.root);
+    const nephew = x.child(sibling);
+    const ownersOwn = x.child(x.chat());
+    const elsewhere = otherProject(x);
+    const far = foreignProfile(x);
+    const foreign = far.id;
+    const token = await x.tokenOf(me);
+    const siblingToken = await x.tokenOf(sibling);
+
+    // A completed ask of the caller's own, and one of the sibling's.
+    const completed = async (callerToken: string, child: typeof source) => {
+      const sent = await x.call('POST', `/chats/${child.id}/asks`, callerToken, {
+        request_id: randomUUID().replace(/-/g, '').slice(0, 24),
+        prompt: 'Review the plan.',
+      });
+      expect(sent.status).toBe(202);
+      const askId = ((await sent.json()) as { ask_id: string }).ask_id;
+      await x.settle();
+      const turn = child.requests.filter((request) => request.t === 'start-turn').at(-1)!.turn!;
+      child.result(turn, { status: 'completed', reply: 'Done.' });
+      await x.settle();
+      expect(x.row(askId)).toMatchObject({ status: 'completed' });
+      return askId;
+    };
+    const mine = await completed(token, source);
+    const theirs = await completed(siblingToken, nephew);
+    // Completed asks of another profile, written by hand: one from that
+    // profile's own chat, and one that names the caller under that profile.
+    const foreignProfileId = far.account.profile_id;
+    const handWritten = (caller: string) => {
+      const id = randomUUID();
+      const at = new Date(x.now()).toISOString();
+      x.db
+        .prepare(
+          `INSERT INTO peer_turns (ask_id, profile_id, caller_session_id, root_session_id,
+          request_id, intent_digest, target_session_id, created_at, deadline_at, status)
+          VALUES (?, ?, ?, ?, ?, 'digest', ?, ?, ?, 'completed')`,
+        )
+        .run(id, foreignProfileId, caller, caller, randomUUID(), target.id, at, at);
+      return id;
+    };
+    const foreignAsk = handWritten(foreign);
+    const crossedAsk = handWritten(me);
+
+    const before = x.written();
+    const sentBefore = [source, target, grandchild, nephew, ownersOwn].map(starts);
+    const relay = (askId: string, chatId: string) =>
+      x.call('POST', '/relays', token, {
+        request_id: randomUUID().replace(/-/g, '').slice(0, 24),
+        ask_id: askId,
+        chat_id: chatId,
+        instruction: 'Check this.',
+      });
+
+    const chats: Array<Awaited<ReturnType<typeof read>>> = [];
+    const targets = [
+      nephew.id,
+      grandchild.id,
+      ownersOwn.id,
+      x.root,
+      sibling,
+      me,
+      elsewhere,
+      foreign,
+      randomUUID(),
+    ];
+    for (const id of targets) chats.push(await read(await relay(mine, id)));
+    expect(chats).toHaveLength(targets.length);
+    expect(chats[0]!.status).toBe(404);
+    expect(chats[0]!.reply).not.toBeNull();
+    expect(JSON.parse(chats[0]!.text)).toEqual({
+      error: { code: 'unknown_chat', message: PEER_ROUTE_ERRORS.unknown_chat.message },
+    });
+    for (const answer of chats) expect(answer).toEqual(chats[0]);
+
+    const asks: Array<Awaited<ReturnType<typeof read>>> = [];
+    for (const id of [theirs, foreignAsk, crossedAsk, randomUUID()])
+      asks.push(await read(await relay(id, target.id)));
+    expect(asks[0]!.status).toBe(404);
+    expect(asks[0]!.reply).not.toBeNull();
+    expect(JSON.parse(asks[0]!.text)).toEqual({
+      error: { code: 'unknown_ask', message: PEER_ROUTE_ERRORS.unknown_ask.message },
+    });
+    for (const answer of asks) expect(answer).toEqual(asks[0]);
+
+    expect(x.written()).toEqual(before);
+    expect([source, target, grandchild, nephew, ownersOwn].map(starts)).toEqual(sentBefore);
+    // The caller's own ask to its own child is accepted, so the refusals above
+    // are about the address and nothing else.
+    expect((await relay(mine, target.id)).status).toBe(202);
+  });
+
+  it('answers a report from the root and from an adopted chat the same way, writing nothing', async () => {
+    const x = peerAskWorld(ASK_PORT);
+    askWorld = x;
+    const me = x.chat(x.root);
+    // The adopt route comes later, so this row is written by hand.
+    const adopted = x.chat();
+    x.db
+      .prepare(
+        `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id,
+        depth, kind, pattern, access, lifetime, created_at)
+        VALUES (?, ?, ?, ?, 2, 'adopted', 'adopted', 'read', 'caller', ?)`,
+      )
+      .run(adopted, x.profile.id, me, x.root, new Date(x.now()).toISOString());
+    const rootToken = await x.tokenOf(x.root);
+    const adoptedToken = await x.tokenOf(adopted);
+    const before = x.written();
+    const report = (token: string) =>
+      x.call('POST', '/report', token, {
+        request_id: randomUUID().replace(/-/g, '').slice(0, 24),
+        text: 'Hello.',
+      });
+    const answers = [await read(await report(rootToken)), await read(await report(adoptedToken))];
+    expect(answers[0]!.status).toBe(403);
+    expect(JSON.parse(answers[0]!.text).error.code).toBe('not_permitted');
+    expect({ ...answers[1]!, reply: null }).toEqual({ ...answers[0]!, reply: null });
+    expect(answers[0]!.reply).not.toBeNull();
+    expect(answers[1]!.reply).not.toBeNull();
+    expect(x.written()).toEqual(before);
+    expect(x.links.get(adopted)?.report).toBeNull();
   });
 });
