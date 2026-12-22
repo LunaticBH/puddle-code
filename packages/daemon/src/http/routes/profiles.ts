@@ -6,7 +6,7 @@ import {
   patchProfileSettingsRequestSchema,
   continuePromptRefusal,
   chatProjectsRootRefusal,
-  profileSettingsSchema,
+  mergeProfileSettingsPatch,
   putUiStateRequestSchema,
   putUntitledRequestSchema,
   sharedConfigItemRequestSchema,
@@ -435,7 +435,8 @@ export function profileRoutes(deps: {
         const patch = await parseBody(c, patchProfileSettingsRequestSchema);
         const previous = deps.profiles.getSettings(id);
         // Refuse an invalid merge as 400 here rather than as a parse failure in the store.
-        const checked = profileSettingsSchema.safeParse({ ...previous, ...patch });
+        // `peerLimits` merges field by field: null clears a limit, absent keeps it (X7).
+        const checked = mergeProfileSettingsPatch(previous, patch);
         if (!checked.success) {
           const detail = checked.error.issues
             .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)

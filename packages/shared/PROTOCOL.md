@@ -83,6 +83,29 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.95** (peer agents X7) adds the owner's peer settings. Additive throughout.
+`profileSettingsSchema` gains `peerControl`, a boolean that defaults to false, and
+`peerLimits`, an object of nine optional whole-number limits of at least 1 (`maxDepth`,
+`maxChildren`, `maxLive`, `maxStartsPerDay`, `maxMovesPerDay`, `maxAsksPerDay`,
+`maxStartsPer10Min`, `maxOpenAsks`, `maxAskDeadline`) and `neverSkip`, false by default. An
+absent limit means no limit. `PATCH /api/profiles/:id/settings` merges `peerLimits` field by
+field through `mergeProfileSettingsPatch`: a limit sent as null is cleared, an absent one is
+kept, and 0, a negative, a fraction or an unknown key is refused with 400 `invalid_request`.
+Both keys stay on the host: settings export, import and the sync mirror never carry them.
+`accountSchema` gains optional `peer_access` (`full`, `call_only`, `start_only` or `off`) and
+`peer_note`, at most 280 characters with no control characters, or null.
+`PATCH /api/accounts/:id` takes both, where null or an empty note clears the note. A new
+account reads `full`, or `off` for an adapter that declares `peerAccessDefault`. Migration 062
+sets existing Gemini CLI and Antigravity accounts to `off` and the rest to `full`.
+`sessionSchema` gains optional `peer_control`, a boolean, absent while the chat follows the
+profile. The new `PUT /api/sessions/:id/peer-control` takes `{peer_control: boolean | null}`
+(`sessionPeerControlRequestSchema`, strict) and answers the session. A terminal or huddle
+answers 400 `peer_control_agent_only`. Every new field is optional on the read schemas, which
+were never strict, so an older client strips them. An older daemon drops the new PATCH
+fields and answers 404 on the new route, so a client checks `PEER_SETTINGS_FEATURE` first.
+The new route and the new fields are local/SSH only: a remote lease gets 403 from the profile
+access default deny. The values are stored only. Nothing enforces them before X10.
+
 Unversioned, on 28.94 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `promptAnswerKeepsTurn`, the literal 1, written by
 `puddler --agent-capabilities` as `PROMPT_ANSWER_KEEPS_TURN`. It says this release's owner

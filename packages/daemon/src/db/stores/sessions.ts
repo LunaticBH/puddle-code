@@ -50,6 +50,8 @@ interface Row {
   unattended: number;
   agent_model: string | null;
   agent_effort: string | null;
+  /** The chat's own peer switch (migration 062): null follows the profile, else 0 or 1. */
+  peer_control: number | null;
   joined_conversation_id: number | null;
   joined_agent_session_ref: string | null;
   joined_agent_title: string | null;
@@ -110,6 +112,7 @@ function toSession(r: Row): Session {
     agent_mode,
     agent_model,
     agent_effort,
+    peer_control,
     ...rest
   } = r;
   // A stored value this build cannot read is left out, so it is never passed on.
@@ -119,6 +122,8 @@ function toSession(r: Row): Session {
     ...rest,
     ...(model ? { agent_model: model } : {}),
     ...(effort ? { agent_effort: effort } : {}),
+    // Absent while it follows the profile (peer agents X7).
+    ...(peer_control === null ? {} : { peer_control: peer_control === 1 }),
     ...(huddle_id === null ? {} : { huddle_id }),
     ...(r.kind === 'huddle' ? {} : { agent_mode }),
     agent_session_ref: joined_agent_session_ref,
@@ -698,6 +703,16 @@ export class SessionStore {
     this.db
       .prepare(`UPDATE sessions SET agent_model = ?, agent_effort = ? WHERE id = ?`)
       .run(options.model, options.effort, id);
+  }
+
+  /**
+   * An agent chat's own peer switch (peer agents X7, 28.95): null follows the
+   * profile's `peerControl`. Stored only: nothing grants or revokes yet.
+   */
+  setPeerControl(id: string, value: boolean | null): void {
+    this.db
+      .prepare(`UPDATE sessions SET peer_control = ? WHERE id = ?`)
+      .run(value === null ? null : value ? 1 : 0, id);
   }
 
   /**

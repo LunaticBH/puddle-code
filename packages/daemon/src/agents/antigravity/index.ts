@@ -134,6 +134,8 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * `cli_windows_arm64.exe` (Google's manifests, read on 2026-12-13).
  */
 export const antigravity: AgentAdapter = {
+  // Peer agents X7: off until the owner has read Antigravity's terms on this use (D11).
+  peerAccessDefault: 'off',
   id: 'antigravity',
   displayName: 'Antigravity',
   binary: 'agy',

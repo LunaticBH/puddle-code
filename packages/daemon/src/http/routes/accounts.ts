@@ -283,6 +283,8 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
             label: body.label,
             config_dir: configDir,
             skip_permissions_default: body.skip_permissions_default ?? false,
+            // Peer agents X7: off for an agent whose terms on peer use are unread (D11).
+            peer_access: adapter.peerAccessDefault ?? 'full',
           });
         } catch (e) {
           // This request created configDir itself, so removing it touches no one else's.
@@ -351,6 +353,13 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
             // A missing adapter or unwritable config dir must not fail the toggle.
           }
         }
+      }
+      // Peer agents X7 (28.95): stored only, validated by the shared schema above.
+      if (body.peer_access !== undefined || body.peer_note !== undefined) {
+        deps.accounts.setPeerSettings(id, {
+          ...(body.peer_access !== undefined ? { peer_access: body.peer_access } : {}),
+          ...(body.peer_note !== undefined ? { peer_note: body.peer_note } : {}),
+        });
       }
       deps.loginAnswers?.clear(id);
       return c.json(deps.accounts.get(id));

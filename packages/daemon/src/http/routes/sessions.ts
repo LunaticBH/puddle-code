@@ -11,6 +11,7 @@ import {
   promptAnswerRequestSchema,
   sessionStatusSchema,
   restartSessionRuntimeRequestSchema,
+  sessionPeerControlRequestSchema,
   transcriptPageQuerySchema,
   type AgentSettings,
   type ClearSessionEnvResponse,
@@ -121,6 +122,12 @@ export function sessionRoutes(deps: {
       .put('/:id/agent-settings', async (c) => {
         const body = await parseBody(c, agentSettingsRequestSchema);
         return c.json<AgentSettings>(deps.service.updateAgentSettings(c.req.param('id'), body));
+      })
+      // The chat's own peer switch (SPEC §6, 28.95, peer agents X7). Stored only.
+      // Local/SSH only: neither the connector nor profile access admits it.
+      .put('/:id/peer-control', async (c) => {
+        const body = await parseBody(c, sessionPeerControlRequestSchema);
+        return c.json<Session>(deps.service.setPeerControl(c.req.param('id'), body.peer_control));
       })
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),

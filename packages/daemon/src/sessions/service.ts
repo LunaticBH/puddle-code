@@ -735,6 +735,20 @@ export class SessionService extends EventEmitter {
   }
 
   /**
+   * An agent chat's own peer switch (peer agents X7, 28.95). Null follows the
+   * profile's `peerControl`, false keeps peer authority from this chat. Stored
+   * only: grants and their revocation are X10, so nothing reaches the agent.
+   */
+  setPeerControl(id: string, value: boolean | null): Session {
+    const session = this.get(id);
+    if (session.kind !== 'agent')
+      throw ApiError.badRequest('peer_control_agent_only', 'Only an agent chat has a peer switch');
+    this.deps.sessions.setPeerControl(id, value);
+    this.emit('sessions-changed', { projectIds: [session.project_id] });
+    return this.get(id);
+  }
+
+  /**
    * Whether the selected runtime release passes a stored model and effort to
    * `agent` (peer agents X3: the release names that agent).
    */

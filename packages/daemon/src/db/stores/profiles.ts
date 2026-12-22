@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { profileSettingsSchema, type Profile, type ProfileSettings } from '@puddle/shared';
+import {
+  mergeProfileSettingsPatch,
+  profileSettingsSchema,
+  type Profile,
+  type ProfileSettings,
+} from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
 
@@ -108,7 +113,10 @@ export class ProfileStore {
 
   patchSettings(id: string, patch: Record<string, unknown>): ProfileSettings {
     const previous = this.getSettings(id);
-    const merged = profileSettingsSchema.parse({ ...previous, ...patch });
+    // `peerLimits` merges field by field: null clears a limit, absent keeps it (X7).
+    const result = mergeProfileSettingsPatch(previous, patch);
+    if (!result.success) throw result.error;
+    const merged = result.data;
     this.db
       .prepare(`UPDATE profiles SET settings = ? WHERE id = ?`)
       .run(JSON.stringify(merged), id);

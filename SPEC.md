@@ -1423,6 +1423,8 @@ CREATE TABLE accounts (
   skip_permissions_default INTEGER NOT NULL DEFAULT 0,  -- effective only when the profile's allowSkipPermissions gate is on (§11 Settings)
   logged_in INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
+  peer_access TEXT NOT NULL DEFAULT 'full',  -- full | call_only | start_only | off (migration 062, peer agents X7, §11)
+  peer_note TEXT,                       -- owner's note for peers, 1 to 280 characters, null for none (migration 062)
   UNIQUE(profile_id, agent_type, label)
 );
 
@@ -1495,6 +1497,7 @@ CREATE TABLE sessions (
   cwd TEXT,                             -- terminal-only, worktree-relative last prompt dir
   continue_pending TEXT,                -- a failed switch's continue message for the next Resume (migration 057, §5), never on the wire
   unattended INTEGER NOT NULL DEFAULT 0, -- 1 while nobody has taken over a chat a huddle spawned (migration 059, §4), never on the wire
+  peer_control INTEGER,                 -- the chat's peer switch: null follows the profile's peerControl, 0 off, 1 on (migration 062, §11)
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_activity_at TEXT
@@ -3614,6 +3617,8 @@ Agents     GET  /api/agents                  # registered adapters: id, display 
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
                 # 28.75: a second account of an agent with `single_account`, in any profile → 409 single_account (§5)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
+                # 28.95 (peer agents X7): optional peer_access (full | call_only | start_only | off) and peer_note
+                # (at most 280 characters, no control characters; null or '' clears it). Stored only. Local/SSH only
                 # Windows daemons (28.60): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
                 # of the same agent and profile only in case → 409 account_exists.
                 # Every host: a new account whose label names a renamed account's kept folder gets a fresh suffixed folder of
@@ -3695,6 +3700,9 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # 28.94: 400 effort_unsupported {details: {efforts}}, as create
                 # create, resume, runtime restart and migrate answer 409 retention_unconfirmed when the pre-launch step (§5)
                 # cannot confirm the transcript retention floor in the launching account; nothing changes
+           PUT  /api/sessions/:id/peer-control {peer_control: boolean|null}   # 28.95 (peer agents X7) → Session
+                # the chat's own peer switch, null to follow the profile's peerControl (§11). Stored only, never
+                # touches the agent. 400 peer_control_agent_only for a terminal or huddle. Local/SSH only
            POST /api/sessions/:id/archive | /unarchive          # reversible hide, no body (§4): archive kills a live
                 # session first, keeps the worktree/branch/conversation, and is idempotent on an archived one;
                 # unarchive → exited (resume disabled if worktree gone)
@@ -5309,6 +5317,8 @@ A settings panel, reachable from a gear icon and ⌘K → "Settings". Three scop
 | profile | `profiles.settings` JSON, via `/api/profiles/:id/settings` | branch prefix, default account & agent, permissions gate, env capture (`captureSessionEnv`), transcript retention floor (`transcriptRetentionDays`), shared agent config (`sharedAgentConfig`), past-chat search skill (`historySkill`), notification preferences, per-kind new-session defaults (`sessionDefaults`) |
 | daemon  | `config.json`, via `/api/config`                           | host display name (`displayName`), log size cap, ui_state GC retention, `autoResume` — marked in the UI as affecting all profiles. The port is CLI/config-file territory (`--port`), never shown in the UI                                                                                                           |
 
+**Peer settings** (application 28.95, peer agents X7, `PEER_SETTINGS_FEATURE`). The profile setting `peerControl` (default off) will let the profile's agent chats start and ask other chats. `peerLimits` holds nine optional whole-number limits of at least 1 (`maxDepth`, `maxChildren`, `maxLive`, `maxStartsPerDay`, `maxMovesPerDay`, `maxAsksPerDay`, `maxStartsPer10Min`, `maxOpenAsks`, `maxAskDeadline`), each unset by default, which means no limit, and `neverSkip`, false by default. A PATCH merges `peerLimits` field by field (`mergeProfileSettingsPatch` in `@puddle/shared`): a limit sent as null is cleared, an absent one is kept, and 0, a negative, a fraction or an unknown key is refused with 400 `invalid_request`. Both settings are host-local, like `autoContinue`: they act on this host's accounts, so settings export, import and the sync mirror never carry them. Each account has `peer_access` (`full`, `call_only`, `start_only` or `off`) and an optional `peer_note` of at most 280 characters, set through `PATCH /api/accounts/:id`. A new account is `full`, or `off` for an agent whose adapter declares `peerAccessDefault: 'off'` (Gemini CLI and Antigravity, roadmap D11). Migration 062 set existing accounts the same way. Each agent chat has its own switch, `PUT /api/sessions/:id/peer-control`, absent from the session while it follows the profile. All of these are stored only: nothing reads them before peer grants exist (X10). The route and the new fields are local/SSH only, refused to remote leases by the profile access default deny.
+
 The profile setting `historySkill` (protocol 28.82) switches the past-chat search skill for every account of the profile, whatever `sharedAgentConfig` says. It is on by default, synced between machines, and each host applies it to its own accounts (roadmap D6). The daemon reads it only through `historySkillEnabled` (`history/skill-setting.ts`), and a value it cannot read counts as off. It gates the profile's history grants and their route files (§2 Local security) as well as the skill's copy. Turned off, every token of the profile stops working before the reply, and then Puddle's own unchanged copy is removed from each Claude Code account of the profile, one account at a time, also before the reply. Turned on, the grants are checked again first and then the copy is installed into each account. An edited copy and a skill of that name the owner made are left in both directions, and a Windows copy whose rename stays busy is swapped at a later run (§5, "History skill"). Settings, Sessions shows it as "Let Claude search past chats", after "Share agent config between accounts", only on a local or SSH frontend whose host has protocol 28.84 (the report route), and hidden on remote frontends. The switch shows from the profile settings and never waits for the report. Under its description it lists a short line for each Claude account that needs attention, and for a shared skills folder conflict, from the history skill report (§5). A report still being read, or one whose `enabled` differs from the switch, shows no lines, and a failed read shows one line saying Puddle could not check the accounts.
 
 Appearance includes **Show host when returning to the window** (`showHostOnFocus`,
@@ -5359,7 +5369,7 @@ The app's **global** keyboard shortcuts are a customisable registry (Settings �
 
 Remote access and profile sync share the final settings sidebar entry, `#settings/remote-sync`, in the former Sync position. Legacy `#settings/remote` and `#settings/sync` links open that same section. Each group retains its own heading and host/profile scope. Remote status updates every five seconds without dimming controls, changing button labels, or disturbing drafts/focus. Explicit actions wait for any current status read before dispatch; periodic, focus and reconnect refreshes pause during mutations.
 
-Settings → Remote & Sync moves a profile's **machine-agnostic** settings between machines. It spans the per-browser client settings, the theme preference, the profile's settings JSON (including `captureSessionEnv`, `transcriptRetentionDays`, `sharedAgentConfig`, `historySkill`, `autoContinueTemplate` and the desktop/sound notification toggles — never `muted_projects`, whose project ids are host-local: they are stripped on export and preserved through import), a few profile columns (branch prefix, icon, colour), and the profile's **profile-scoped Scratchpad entries**, grouped for one shared checklist — **Appearance · Profile · Sessions · Editor · Hotkeys · Notifications · Scratchpad**, mirroring the settings sidebar's tab order (`lib/settings/settings-sync-manifest.ts` is the single definition; every sync path routes through it). It deliberately excludes anything that can't map onto another machine: accounts, repositories, project order, default account, the auto-continue toggle (`autoContinue`, which acts on this host's accounts), the daemon's agent search path, worktree paths, project-scoped scratchpad entries, and compilation commands whose executable paths belong to the connected host.
+Settings → Remote & Sync moves a profile's **machine-agnostic** settings between machines. It spans the per-browser client settings, the theme preference, the profile's settings JSON (including `captureSessionEnv`, `transcriptRetentionDays`, `sharedAgentConfig`, `historySkill`, `autoContinueTemplate` and the desktop/sound notification toggles — never `muted_projects`, whose project ids are host-local: they are stripped on export and preserved through import), a few profile columns (branch prefix, icon, colour), and the profile's **profile-scoped Scratchpad entries**, grouped for one shared checklist — **Appearance · Profile · Sessions · Editor · Hotkeys · Notifications · Scratchpad**, mirroring the settings sidebar's tab order (`lib/settings/settings-sync-manifest.ts` is the single definition; every sync path routes through it). It deliberately excludes anything that can't map onto another machine: accounts, repositories, project order, default account, the auto-continue toggle (`autoContinue`, which acts on this host's accounts), the peer settings `peerControl` and `peerLimits` (for the same reason), the daemon's agent search path, worktree paths, project-scoped scratchpad entries, and compilation commands whose executable paths belong to the connected host.
 
 Two carriers:
 

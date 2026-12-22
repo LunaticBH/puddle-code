@@ -1,4 +1,4 @@
-import type { Account } from '@puddle/shared';
+import { peerAccessSchema, type Account, type PeerAccess } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
 
@@ -11,6 +11,8 @@ interface Row {
   skip_permissions_default: number;
   logged_in: number;
   created_at: string;
+  peer_access: string;
+  peer_note: string | null;
 }
 
 function toAccount(r: Row): Account {
@@ -23,6 +25,9 @@ function toAccount(r: Row): Account {
     skip_permissions_default: r.skip_permissions_default === 1,
     logged_in: r.logged_in === 1,
     created_at: r.created_at,
+    // A value this build cannot read allows nothing (migration 062).
+    peer_access: peerAccessSchema.safeParse(r.peer_access).data ?? 'off',
+    peer_note: r.peer_note,
   };
 }
 
@@ -45,12 +50,17 @@ export class AccountStore {
     label: string;
     config_dir: string;
     skip_permissions_default: boolean;
+    /** Peer agents X7: the adapter's `peerAccessDefault`, else `full`. */
+    peer_access?: PeerAccess;
   }): Account {
     try {
+      // Without a stated access the column default (`full`) applies. Naming the
+      // column only when given keeps this usable on historical test schemas.
+      const peer = input.peer_access === undefined ? [] : [input.peer_access];
       const info = this.db
         .prepare(
-          `INSERT INTO accounts (profile_id, agent_type, label, config_dir, skip_permissions_default, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO accounts (profile_id, agent_type, label, config_dir, skip_permissions_default, created_at${peer.length ? ', peer_access' : ''})
+           VALUES (?, ?, ?, ?, ?, ?${peer.length ? ', ?' : ''})`,
         )
         .run(
           input.profile_id,
@@ -59,6 +69,7 @@ export class AccountStore {
           input.config_dir,
           input.skip_permissions_default ? 1 : 0,
           new Date().toISOString(),
+          ...peer,
         );
       return this.get(Number(info.lastInsertRowid));
     } catch (e) {
@@ -122,6 +133,29 @@ export class AccountStore {
     this.db
       .prepare(`UPDATE accounts SET skip_permissions_default = ? WHERE id = ?`)
       .run(skip ? 1 : 0, id);
+    return this.get(id);
+  }
+
+  /**
+   * The peer agent settings of an account (peer agents X7): what peers may do
+   * with it and the owner's note, null or empty for none. Only the fields
+   * given change. Stored only: nothing grants or revokes peer authority yet.
+   */
+  setPeerSettings(
+    id: number,
+    patch: { peer_access?: PeerAccess; peer_note?: string | null },
+  ): Account {
+    this.get(id); // 404 before a silent no-op UPDATE
+    this.db.transaction(() => {
+      if (patch.peer_access !== undefined)
+        this.db
+          .prepare(`UPDATE accounts SET peer_access = ? WHERE id = ?`)
+          .run(patch.peer_access, id);
+      if (patch.peer_note !== undefined)
+        this.db
+          .prepare(`UPDATE accounts SET peer_note = ? WHERE id = ?`)
+          .run(patch.peer_note === '' ? null : patch.peer_note, id);
+    })();
     return this.get(id);
   }
 

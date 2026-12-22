@@ -111,6 +111,7 @@ packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
+packages/daemon/test/db/peer-access-migration.test.ts
 packages/daemon/test/db/runtime-automated-launch.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
 packages/daemon/test/db/sessions-search-links.test.ts
@@ -234,6 +235,7 @@ packages/daemon/test/http/migration-folder-trust-route.test.ts
 packages/daemon/test/http/migration-skip-downgrade-route.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
+packages/daemon/test/http/peer-settings-routes.test.ts
 packages/daemon/test/http/profile-delete-history.test.ts
 packages/daemon/test/http/profile-folder.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
@@ -472,6 +474,7 @@ packages/daemon/test/security/history-grants.test.ts
 packages/daemon/test/security/host-control-proof.test.ts
 packages/daemon/test/security/host-updates.test.ts
 packages/daemon/test/security/login-access.test.ts
+packages/daemon/test/security/peer-owner-routes-access.test.ts
 packages/daemon/test/security/profile-access.test.ts
 packages/daemon/test/security/project-memory-access.test.ts
 packages/daemon/test/security/request-authority.test.ts

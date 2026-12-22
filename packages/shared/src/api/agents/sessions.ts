@@ -149,6 +149,12 @@ export const sessionSchema = z.object({
    */
   agent_model: agentModelSchema.nullable().optional(),
   agent_effort: agentEffortSchema.nullable().optional(),
+  /**
+   * This chat's own peer switch (28.95, roadmap peer agents X7). Absent or null
+   * follows the profile's `peerControl`. False gives the chat no peer authority
+   * and makes it refuse asks from its caller. Older daemons omit it.
+   */
+  peer_control: z.boolean().nullable().optional(),
   created_at: isoTimestamp,
   updated_at: isoTimestamp,
   last_activity_at: isoTimestamp.nullable(),
@@ -281,6 +287,16 @@ export type EffortUnsupportedDetails = z.infer<typeof effortUnsupportedDetailsSc
  * to the agent's own name (`agent_title`) and then the session-id prefix.
  */
 export const patchSessionRequestSchema = z.object({ title: z.string().max(200) });
+
+/**
+ * `PUT /api/sessions/:id/peer-control` (28.95, local/SSH, roadmap peer agents
+ * X7): sets an agent chat's own peer switch. Null follows the profile. The
+ * reply is the session.
+ */
+export const sessionPeerControlRequestSchema = z.strictObject({
+  peer_control: z.boolean().nullable(),
+});
+export type SessionPeerControlRequest = z.infer<typeof sessionPeerControlRequestSchema>;
 
 /**
  * `POST /api/sessions/:id/migrate` — tier-1 migration (SPEC §5, §6): move a

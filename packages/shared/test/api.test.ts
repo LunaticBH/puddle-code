@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.94 for the per-adapter effort check', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 94 });
+  it('declares protocol 28.95 for the owner settings of peer agents', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 95 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

@@ -107,6 +107,8 @@ export const geminiCli: AgentAdapter = {
   scriptedTurns: true,
   prepareHeadlessLaunch: prepareGeminiHeadless,
   prepareLifecycleLaunch: prepareGeminiInteractive,
+  // Peer agents X7: off until the owner has read Gemini CLI's terms on this use (D11).
+  peerAccessDefault: 'off',
   id: 'gemini-cli',
   displayName: 'Gemini CLI',
   binary: 'gemini',

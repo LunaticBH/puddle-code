@@ -755,6 +755,12 @@ export interface AgentAdapter {
   detachedForks?: boolean;
   /** Supports exact automated turns through its lifecycle resource. */
   scriptedTurns?: boolean;
+  /**
+   * The `peer_access` a new account of this agent starts with (peer agents
+   * X7). Absent → `full`. `off` for an agent whose terms on peer use have not
+   * been read (roadmap D11, open question 4). The owner may change it per account.
+   */
+  peerAccessDefault?: 'off';
   id: string;
   displayName: string;
   /** Executable name resolved on PATH. */

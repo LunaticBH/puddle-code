@@ -24,8 +24,10 @@ describe('per-model efforts (28.94)', () => {
     efforts: ['medium'],
   };
 
-  it('declares protocol 28.94', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 94 });
+  it('is served from protocol 28.94 on', () => {
+    // The exact current number is pinned once, in api.test.ts.
+    expect(PROTOCOL_VERSION.major).toBe(28);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(94);
   });
 
   it('keeps a model entry’s own efforts and leaves them optional', () => {

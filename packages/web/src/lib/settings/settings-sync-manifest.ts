@@ -86,6 +86,8 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'historySkill', store: 'profileSettings' },
       // `autoContinue` stays host-local: it acts on this host's accounts.
       // `chatProjectsRoot` stays host-local too: it names a folder on this host.
+      // `peerControl` and `peerLimits` (peer agents X7) stay host-local: they act on this
+      // host's accounts, so they are never exported, imported or mirrored.
       { key: 'autoContinueTemplate', store: 'profileSettings' },
     ],
   },

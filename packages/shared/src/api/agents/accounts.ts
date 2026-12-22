@@ -2,6 +2,33 @@ import { z } from 'zod';
 import { isoTimestamp, profileId, rowId } from '../common.js';
 import { fsSafeName } from '../profiles.js';
 
+/**
+ * What peer agents may do with an account (28.95, roadmap peer agents X7):
+ * `full` may call other accounts and be started by them, `call_only` only
+ * call, `start_only` only be started, `off` neither. New and existing accounts
+ * take `full`, except Gemini CLI and Antigravity accounts, which take `off`
+ * until the owner answers open question 4 (D11).
+ */
+export const PEER_ACCESS = ['full', 'call_only', 'start_only', 'off'] as const;
+export const peerAccessSchema = z.enum(PEER_ACCESS);
+export type PeerAccess = z.infer<typeof peerAccessSchema>;
+
+/** The owner's note on what an account is good for, shown to peers (28.95). */
+export const PEER_NOTE_MAX_CHARS = 280;
+
+/**
+ * At most 280 characters, counted as code points, on one line: no control
+ * character, so a note never breaks the lines of the peer list it is shown in.
+ */
+export const peerNoteSchema = z
+  .string()
+  .refine((text) => [...text].length <= PEER_NOTE_MAX_CHARS, {
+    message: `A note can hold at most ${PEER_NOTE_MAX_CHARS} characters.`,
+  })
+  .refine((text) => !/\p{Cc}/u.test(text), {
+    message: 'A note cannot hold a line break or another control character.',
+  });
+
 export const accountSchema = z.object({
   id: rowId,
   profile_id: profileId,
@@ -11,6 +38,10 @@ export const accountSchema = z.object({
   skip_permissions_default: z.boolean(),
   logged_in: z.boolean(),
   created_at: isoTimestamp,
+  /** 28.95. Absent from older daemons. */
+  peer_access: peerAccessSchema.optional(),
+  /** 28.95. Null when the owner wrote none. Absent from older daemons. */
+  peer_note: peerNoteSchema.nullable().optional(),
 });
 export type Account = z.infer<typeof accountSchema>;
 
@@ -33,6 +64,10 @@ export const createAccountRequestSchema = z.object({
 export const patchAccountRequestSchema = z.object({
   label: fsSafeName.optional(),
   skip_permissions_default: z.boolean().optional(),
+  /** 28.95, local/SSH. An older daemon drops it, so a client checks `PEER_SETTINGS_FEATURE`. */
+  peer_access: peerAccessSchema.optional(),
+  /** 28.95, local/SSH. Null or an empty note clears it. */
+  peer_note: peerNoteSchema.nullable().optional(),
 });
 
 /** Returned by POST /api/accounts/:id/login — attach to this PTY over the WS. */

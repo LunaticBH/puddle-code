@@ -142,6 +142,103 @@ export function chatProjectsRootRefusal(text: string): string | null {
     : 'The chat folder must be an absolute path or start with ~/ for the host home.';
 }
 
+/** The owner settings of peer agents (28.95, roadmap peer agents X7). */
+export const PEER_SETTINGS_FEATURE = { major: 28, minor: 95 } as const;
+
+/**
+ * The optional limits of peer agents (roadmap 3.6). Puddle sets none by
+ * default (D25): an unset limit is absent and means no limit. A set limit is a
+ * whole number of 1 or more, with no upper bound of Puddle's own.
+ * `maxAskDeadline` is in minutes.
+ */
+export const PEER_LIMIT_KEYS = [
+  'maxDepth',
+  'maxChildren',
+  'maxLive',
+  'maxStartsPerDay',
+  'maxMovesPerDay',
+  'maxAsksPerDay',
+  'maxStartsPer10Min',
+  'maxOpenAsks',
+  'maxAskDeadline',
+] as const;
+export type PeerLimitKey = (typeof PEER_LIMIT_KEYS)[number];
+
+const peerLimit = z.number().int().min(1);
+
+/**
+ * The stored `peerLimits`. Unknown keys are dropped rather than refused, so a
+ * value a newer host stored never makes the profile unreadable. `neverSkip`
+ * ("never skip permission questions in chats a peer started") is not a limit.
+ */
+export const peerLimitsSchema = z.object({
+  maxDepth: peerLimit.optional(),
+  maxChildren: peerLimit.optional(),
+  maxLive: peerLimit.optional(),
+  maxStartsPerDay: peerLimit.optional(),
+  maxMovesPerDay: peerLimit.optional(),
+  maxAsksPerDay: peerLimit.optional(),
+  maxStartsPer10Min: peerLimit.optional(),
+  maxOpenAsks: peerLimit.optional(),
+  maxAskDeadline: peerLimit.optional(),
+  neverSkip: z.boolean().default(false),
+});
+export type PeerLimits = z.infer<typeof peerLimitsSchema>;
+
+/**
+ * `peerLimits` in a settings PATCH: only the fields it names change. `null`
+ * clears a limit and an absent field keeps it. Strict, so a misspelt limit is
+ * refused rather than dropped.
+ */
+export const peerLimitsUpdateSchema = z.strictObject({
+  maxDepth: peerLimit.nullable().optional(),
+  maxChildren: peerLimit.nullable().optional(),
+  maxLive: peerLimit.nullable().optional(),
+  maxStartsPerDay: peerLimit.nullable().optional(),
+  maxMovesPerDay: peerLimit.nullable().optional(),
+  maxAsksPerDay: peerLimit.nullable().optional(),
+  maxStartsPer10Min: peerLimit.nullable().optional(),
+  maxOpenAsks: peerLimit.nullable().optional(),
+  maxAskDeadline: peerLimit.nullable().optional(),
+  neverSkip: z.boolean().optional(),
+});
+export type PeerLimitsUpdate = z.infer<typeof peerLimitsUpdateSchema>;
+
+/** The stored limits after an update: null removes a limit, absent keeps it. */
+export function mergePeerLimits(current: PeerLimits, update: PeerLimitsUpdate): PeerLimits {
+  const next: PeerLimits = { ...current };
+  for (const key of PEER_LIMIT_KEYS) {
+    const value = update[key];
+    if (value === null) delete next[key];
+    else if (value !== undefined) next[key] = value;
+  }
+  if (update.neverSkip !== undefined) next.neverSkip = update.neverSkip;
+  return next;
+}
+
+const peerLimitsPatchSchema = z.object({ peerLimits: peerLimitsUpdateSchema });
+
+/**
+ * A settings PATCH applied to the stored settings (SPEC §11): each key the
+ * patch names replaces the stored one, except `peerLimits`, which is merged
+ * field by field (`mergePeerLimits`). The daemon's settings route and store
+ * both use it, so the rule lives in one place.
+ */
+export function mergeProfileSettingsPatch(
+  previous: ProfileSettings,
+  patch: Record<string, unknown>,
+): z.ZodSafeParseResult<ProfileSettings> {
+  if (!('peerLimits' in patch)) return profileSettingsSchema.safeParse({ ...previous, ...patch });
+  const update = peerLimitsPatchSchema.safeParse({ peerLimits: patch.peerLimits });
+  if (!update.success)
+    return { success: false, error: update.error as unknown as z.ZodError<ProfileSettings> };
+  return profileSettingsSchema.safeParse({
+    ...previous,
+    ...patch,
+    peerLimits: mergePeerLimits(previous.peerLimits, update.data.peerLimits),
+  });
+}
+
 export const profileSchema = z.object({
   id: profileId,
   name: fsSafeName,
@@ -291,6 +388,19 @@ export const profileSettingsSchema = z.looseObject({
    * the settings route and the migration refuse it with `continuePromptRefusal`.
    */
   autoContinueTemplate: z.string().optional(),
+  /**
+   * Peer agents (28.95, roadmap peer agents X7): whether chats of this profile
+   * may start and use chats on its other accounts. Off by default. Host-local,
+   * never synced, exported or imported, as `autoContinue` is: it acts on this
+   * host's accounts. Nothing grants peer authority yet (X10).
+   */
+  peerControl: z.boolean().default(false),
+  /**
+   * The optional limits of peer agents and `neverSkip` (28.95). Host-local like
+   * `peerControl`. Every limit starts unset, which means no limit (D25). A PATCH
+   * changes only the fields it names (`mergeProfileSettingsPatch`).
+   */
+  peerLimits: peerLimitsSchema.default({ neverSkip: false }),
   /**
    * Where new chat projects are created (28.55, SPEC §11). ABSENT falls back to
    * `DEFAULT_CHAT_PROJECTS_ROOT`. A host path, so it is host-local and never

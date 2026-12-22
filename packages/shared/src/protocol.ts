@@ -491,7 +491,10 @@
 // 28.94: the 400 `effort_unsupported` refusal of create and agent-settings, with `details`
 // {efforts}, and optional per-model `efforts` in the launch option catalogue (peer agents X2,
 // 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 94 } as const;
+// 28.95: the owner settings of peer agents: profile settings `peerControl` and `peerLimits`,
+// account `peer_access` and `peer_note`, session `peer_control` and local/SSH
+// `PUT /api/sessions/:id/peer-control` (peer agents X7, 2026-12-21).
+export const PROTOCOL_VERSION = { major: 28, minor: 95 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
