@@ -115,11 +115,14 @@ export interface PeerRouteSpec {
 /**
  * A refusal the work answers with its code and the reply key. `retryAfter`, in
  * whole seconds, goes in `Retry-After` (an owner's start window, X12).
+ * `text` replaces the code's default copy where that copy would be untrue,
+ * and must be a fixed shared constant, never built from a request.
  */
 export class PeerRouteError extends Error {
   constructor(
     readonly code: PeerRouteErrorCode,
     readonly retryAfter?: number,
+    readonly text?: string,
   ) {
     super(code);
     this.name = 'PeerRouteError';
@@ -138,8 +141,8 @@ export interface PeerGuardDeps {
 
 type Status = (typeof PEER_ROUTE_ERRORS)[PeerRouteErrorCode]['status'] | 200 | 201 | 202;
 
-function errorBody(code: PeerRouteErrorCode) {
-  return { error: { code, message: PEER_ROUTE_ERRORS[code].message } };
+function errorBody(code: PeerRouteErrorCode, text?: string) {
+  return { error: { code, message: text ?? PEER_ROUTE_ERRORS[code].message } };
 }
 
 /** The one way a reply leaves. The reply key goes only with an accepted grant. */
@@ -158,8 +161,13 @@ function answer(
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-function refuse(code: PeerRouteErrorCode, grant: PeerGrant | null, retryAfter?: number): Response {
-  return answer(PEER_ROUTE_ERRORS[code].status, errorBody(code), grant, retryAfter);
+function refuse(
+  code: PeerRouteErrorCode,
+  grant: PeerGrant | null,
+  retryAfter?: number,
+  text?: string,
+): Response {
+  return answer(PEER_ROUTE_ERRORS[code].status, errorBody(code, text), grant, retryAfter);
 }
 
 /** What a request whose client left gets: no body and no reply key. */
@@ -373,6 +381,7 @@ export function agentPeerRoutes(deps: PeerGuardDeps, routes: readonly PeerRouteS
       let reply: PeerReply | null = null;
       let code: PeerRouteErrorCode | null = null;
       let retryAfter: number | undefined;
+      let text: string | undefined;
       try {
         // An open wait also ends when maintenance pauses, the routine pause
         // included, and answers the current status. So it never holds
@@ -384,6 +393,7 @@ export function agentPeerRoutes(deps: PeerGuardDeps, routes: readonly PeerRouteS
         if (error instanceof PeerRouteError) {
           code = error.code;
           retryAfter = error.retryAfter;
+          text = error.text;
         } else if (error instanceof ApiError && error.code === 'host_maintenance')
           code = 'host_maintenance';
         else {
@@ -404,7 +414,7 @@ export function agentPeerRoutes(deps: PeerGuardDeps, routes: readonly PeerRouteS
           grant,
         );
       }
-      if (code !== null) return refuse(code, grant, retryAfter);
+      if (code !== null) return refuse(code, grant, retryAfter, text);
       return answer(reply!.status ?? 200, reply!.body, grant);
     } catch (error) {
       logUnexpected(error);

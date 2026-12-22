@@ -17,6 +17,14 @@ export const PEER_REPORT_LIMITS = {
   reportBytes: 16_384,
 } as const;
 
+/**
+ * The message of a report's own `not_permitted`, from a chat no peer started.
+ * The code's default copy is the scope refusal's, which would tell such a chat,
+ * the owner's own included, that it may run nothing but whoami, guide and
+ * report. The error body keeps its shape: only the text differs.
+ */
+export const PEER_REPORT_NOT_PERMITTED = 'Only a chat that another chat started can send a report.';
+
 export const peerReportRequestSchema = z.strictObject({
   request_id: peerRequestIdSchema,
   /** Normalised and checked by the daemon, as a prompt is. */

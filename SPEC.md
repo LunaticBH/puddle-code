@@ -3677,7 +3677,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # line and the instruction. A new child's first ask has the child header and `Task:` round the same text
                 # instead of the later header. The source result is read, never consumed. Event `peer_relayed` on the
                 # caller ({ask_id, source_ask_id}), no text. A report takes either scope: it needs a `peer_links` row of
-                # kind child or move that names a caller in the profile, else 403 not_permitted. The text is normalised
+                # kind child or move that names a caller in the profile, else 403 not_permitted with its own message
+                # `Only a chat that another chat started can send a report.` (the code's default copy is the scope
+                # refusal's, untrue for the owner's own chat). The text is normalised
                 # as a prompt and at most 16 KiB (413 report_too_large). It replaces the last report on the row
                 # (`report`, `report_at`), which the caller reads in `GET /agent-peer/chats/:id` and `chats`
                 # (`last_report_at`). Event `peer_report` on the caller ({chat_id, report_bytes}). Report request ids are

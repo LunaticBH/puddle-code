@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  PEER_REPORT_NOT_PERMITTED,
   PEER_ROUTE_ERRORS,
   peerChatStatusResponseSchema,
   peerReportResponseSchema,
@@ -101,10 +102,13 @@ describe('who may report', () => {
     const before = x.written();
     const refused = await report(x, rootToken, 'Hello.');
     expect(refused.status).toBe(403);
+    // Its own wording: the root may run every caller verb, so the scope
+    // refusal's text, which says the chat was started by another, is wrong here.
     expect((await json(refused)).error).toEqual({
       code: 'not_permitted',
-      message: PEER_ROUTE_ERRORS.not_permitted.message,
+      message: PEER_REPORT_NOT_PERMITTED,
     });
+    expect(PEER_REPORT_NOT_PERMITTED).not.toBe(PEER_ROUTE_ERRORS.not_permitted.message);
     expect(x.written()).toEqual(before);
     // A chat a peer started may report: the same call from `me` is kept.
     expect((await report(x, token, 'Hello.')).status).toBe(200);

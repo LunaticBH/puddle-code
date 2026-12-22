@@ -94,7 +94,8 @@ helper 1 already sends. `peerChatStatusResponseSchema` moves to `api/peers/repor
 an optional `report`, the chat's last report. Only the helper reads it, and it prints any
 key. `peerObserveResponseSchema` gains the kind `report`. Three codes join
 `PEER_ROUTE_ERROR_CODES`: `reply_too_large` (413), `reply_unavailable` (409) and
-`report_too_large` (413). The probe now lists helpers 1 and 2 (`PEER_SERVED_HELPERS`).
+`report_too_large` (413). A report from a chat no peer started is 403 `not_permitted` with
+its own message, `PEER_REPORT_NOT_PERMITTED`, in the same error body. The probe now lists helpers 1 and 2 (`PEER_SERVED_HELPERS`).
 `PEER_RELAY_FEATURE` names the floor. No runtime or database version changes.
 
 Unversioned, on 28.101 (peer agents X15): `PEER_HELPER_VERSION` becomes 2, so

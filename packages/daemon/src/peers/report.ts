@@ -4,7 +4,9 @@
  *
  * The right follows provenance, not scope: the reporting chat needs a
  * `peer_links` row of kind `child` or `move` that names a caller in its own
- * profile, in either scope. Any other chat gets `not_permitted`. Checks run in
+ * profile, in either scope. Any other chat gets `not_permitted` with its own
+ * message, `PEER_REPORT_NOT_PERMITTED`, since the code's default copy is the
+ * scope refusal's and would be untrue for the owner's own chat. Checks run in
  * this order and a refusal writes nothing: peer control, provenance, the
  * text, normalised as a prompt is and at most 16 KiB (`report_too_large`),
  * then a repeated request id (the first answer, or `request_conflict`).
@@ -18,6 +20,7 @@
 import { createHash } from 'node:crypto';
 import {
   PEER_REPORT_LIMITS,
+  PEER_REPORT_NOT_PERMITTED,
   type PeerObserveResponse,
   type PeerReportRequest,
   type PeerReportResponse,
@@ -75,7 +78,7 @@ export class PeerReports {
       link.caller_session_id === null ||
       link.profile_id !== caller.profileId
     )
-      throw new PeerRouteError('not_permitted');
+      throw new PeerRouteError('not_permitted', undefined, PEER_REPORT_NOT_PERMITTED);
     const key = this.key(caller.sessionId, body.request_id);
     const text = normalisePeerText(body.text, PEER_REPORT_LIMITS.reportBytes, 'report_too_large');
     const digest = createHash('sha256').update(text).digest('hex');
@@ -92,7 +95,7 @@ export class PeerReports {
       throw new PeerRouteError('request_conflict');
     const at = new Date(this.now());
     if (!deps.links.setReport(caller.sessionId, text, at))
-      throw new PeerRouteError('not_permitted');
+      throw new PeerRouteError('not_permitted', undefined, PEER_REPORT_NOT_PERMITTED);
     const answer: PeerReportResponse = {
       chat_id: caller.sessionId,
       reported: true,

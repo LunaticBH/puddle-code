@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PEER_REPLY_HEADER,
+  PEER_REPORT_NOT_PERMITTED,
   PEER_ROUTE_ERRORS,
   peerChatSchema,
   peerChatsResponseSchema,
@@ -656,7 +657,9 @@ describe('addressing relay and report (X15)', () => {
       });
     const answers = [await read(await report(rootToken)), await read(await report(adoptedToken))];
     expect(answers[0]!.status).toBe(403);
-    expect(JSON.parse(answers[0]!.text).error.code).toBe('not_permitted');
+    expect(JSON.parse(answers[0]!.text)).toEqual({
+      error: { code: 'not_permitted', message: PEER_REPORT_NOT_PERMITTED },
+    });
     expect({ ...answers[1]!, reply: null }).toEqual({ ...answers[0]!, reply: null });
     expect(answers[0]!.reply).not.toBeNull();
     expect(answers[1]!.reply).not.toBeNull();
