@@ -117,6 +117,7 @@ packages/daemon/test/db/huddle-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/peer-access-migration.test.ts
 packages/daemon/test/db/peer-cancel-requests-migration.test.ts
+packages/daemon/test/db/peer-turn-reasons-migration.test.ts
 packages/daemon/test/db/runtime-automated-launch.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
 packages/daemon/test/db/sessions-search-links.test.ts
@@ -329,6 +330,7 @@ packages/daemon/test/notebooks/python-fixture.test.ts
 packages/daemon/test/peers/addressing.test.ts
 packages/daemon/test/peers/asks.test.ts
 packages/daemon/test/peers/control.test.ts
+packages/daemon/test/peers/failure-reason.test.ts
 packages/daemon/test/peers/first-message.test.ts
 packages/daemon/test/peers/guide.test.ts
 packages/daemon/test/peers/helper-assets.test.ts

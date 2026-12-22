@@ -512,7 +512,9 @@
 // 28.101: `POST /agent-peer/relays` and `/report`, the `report` observation, an optional
 // `report` on `GET /agent-peer/chats/:id`, the refusals `reply_too_large`, `reply_unavailable`
 // and `report_too_large`, and peer helper 2 served beside helper 1 (peer agents X15, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 101 } as const;
+// 28.102: an optional nullable `reason` on a peer ask record, from the closed `PEER_ASK_REASONS`,
+// and the code in the `peer_ask_settled` event (peer agents X38, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 102 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

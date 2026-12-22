@@ -83,6 +83,19 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.102** (peer agents X38) adds the reason of a failed peer ask. Additive:
+`peerAskRecordSchema` in `api/peers/asks.ts` gains an optional nullable `reason`, one code of
+the closed `PEER_ASK_REASONS` (`peerAskReasonSchema`): `prompt_replaced`, `input_interrupted`,
+`not_acknowledged`, `agent_ended`, `conversation_changed`, `control_lost`, `no_reply`,
+`reply_too_large`, `capacity`, `not_ready`, `agent_failed`, `cancelled` and `other`. A daemon
+of 28.102 sends it on every record, null unless the ask is `failed`, or `interrupted` by
+something other than human input. The `peer_ask_settled` event gains the same code as `reason`
+when there is one. Only the daemon builds these records, the peer helper prints any key it
+does not know, and the web reads neither, so an older reader is unaffected. A reader of 28.102
+treats an absent `reason` as unknown. `PEER_ASK_REASONS_FEATURE` names the floor. The database
+gains migration 066 (`peer_turns.reason`). No runtime protocol change: the reason is read from
+end texts older pinned owners already send, which never change.
+
 Application **28.101** (peer agents X15) adds relay and report. Additive: two rows join the
 local agent peer route table. `POST /agent-peer/relays`, caller scope, takes
 `peerRelayRequestSchema` in `api/peers/relay.ts` (`request_id`, `ask_id`, `chat_id`,

@@ -42,7 +42,7 @@ const status = {
 describe('agent peer relay and report shapes (28.101)', () => {
   it('arrives in application 28.101 and serves helpers 1 and 2', () => {
     expect(PEER_RELAY_FEATURE).toEqual({ major: 28, minor: 101 });
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 101 });
+    expect(supportsApplicationFeature({ major: 28, minor: 102 }, PEER_RELAY_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_RELAY_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 100 }, PEER_RELAY_FEATURE)).toBe(false);
     expect(PEER_HELPER_VERSION).toBe(2);

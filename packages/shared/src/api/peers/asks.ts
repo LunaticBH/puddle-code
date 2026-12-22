@@ -69,6 +69,33 @@ export const PEER_OPEN_ASK_STATUSES: readonly PeerAskStatus[] = Object.freeze([
   'waiting_owner',
 ]);
 
+/** The application minor a failed ask's `reason` arrived in (peer agents X38). */
+export const PEER_ASK_REASONS_FEATURE = { major: 28, minor: 102 } as const;
+
+/**
+ * What Puddle saw when a sent ask ended `failed`, or `interrupted` by
+ * something other than human input (roadmap 3.12, D31). The daemon classifies
+ * it from Puddle's own literal texts only, never from text of the child or its
+ * provider, and anything else is `other`. Every other status has no reason.
+ */
+export const PEER_ASK_REASONS = [
+  'prompt_replaced',
+  'input_interrupted',
+  'not_acknowledged',
+  'agent_ended',
+  'conversation_changed',
+  'control_lost',
+  'no_reply',
+  'reply_too_large',
+  'capacity',
+  'not_ready',
+  'agent_failed',
+  'cancelled',
+  'other',
+] as const;
+export const peerAskReasonSchema = z.enum(PEER_ASK_REASONS);
+export type PeerAskReason = z.infer<typeof peerAskReasonSchema>;
+
 /** `POST /agent-peer/chats/:id/asks`. */
 export const peerAskRequestSchema = z.strictObject({
   request_id: peerRequestIdSchema,
@@ -102,6 +129,8 @@ export const peerAskRecordSchema = z
       .regex(/^[a-z_]{1,64}$/)
       .nullable(),
     reply_bytes: z.number().int().nonnegative().nullable(),
+    /** 28.102 (X38): a code from `PEER_ASK_REASONS`, null for every other status. */
+    reason: peerAskReasonSchema.nullable().optional(),
     reply: z.string().optional(),
   })
   .refine((value) => value.reply === undefined || value.status === 'completed', {

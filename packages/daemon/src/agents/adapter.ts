@@ -1,7 +1,7 @@
 import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
 import type { AgentEffort, AgentLaunchOptions, AgentModel } from '@puddle/shared';
-import type { ArtifactChatMode, PeerShell } from '@puddle/shared';
+import type { ArtifactChatMode, PeerAskReason, PeerShell } from '@puddle/shared';
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
@@ -806,6 +806,13 @@ export interface AgentAdapter {
    * limit less 10 seconds.
    */
   peerWaitCapSeconds?: number;
+  /**
+   * This agent's own texts an exact turn may end with, each mapped to the
+   * reason a failed peer ask reports (peer agents X38, D31). Exact equality
+   * only. The provider-neutral texts are in `turn-errors.ts` and need no entry.
+   * A text the provider sends is never listed: it reads as `other`.
+   */
+  turnFailureReasons?: Readonly<Record<string, PeerAskReason>>;
   id: string;
   displayName: string;
   /** Executable name resolved on PATH. */

@@ -20,6 +20,7 @@
  */
 import { Hono } from 'hono';
 import type { AgentSettings, AgentSettingsRequest } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
 import type { RuntimeBinding } from '../../src/db/stores/runtimes.js';
 import { RuntimeObservationStore } from '../../src/db/stores/runtime-observations.js';
 import { runtimeHasUnsettledTurn } from '../../src/db/stores/runtime-results/pending.js';
@@ -91,7 +92,14 @@ export interface Child {
 
 export type PeerAskWorld = ReturnType<typeof peerAskWorld>;
 
-export function peerAskWorld(port: number, options: { limits?: ResultCapacityLimits } = {}) {
+export function peerAskWorld(
+  port: number,
+  options: {
+    limits?: ResultCapacityLimits;
+    /** The fake adapter's own texts and their reasons (X38), as Codex declares them. */
+    turnFailureReasons?: AgentAdapter['turnFailureReasons'];
+  } = {},
+) {
   const w = peerGrantWorld(port);
   w.accounts.setPeerSettings(w.account!.id, { peer_access: 'full' });
   const observations = new RuntimeObservationStore(w.db, options.limits);
@@ -230,7 +238,12 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
         signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
       ),
   );
-  const adapter = { id: 'runtime-test', displayName: 'Runtime test', scriptedTurns: true };
+  const adapter = {
+    id: 'runtime-test',
+    displayName: 'Runtime test',
+    scriptedTurns: true,
+    ...(options.turnFailureReasons ? { turnFailureReasons: options.turnFailureReasons } : {}),
+  };
   const pending = new Set<string>();
   /** A new ask service over the same database, as a restarted daemon builds it. */
   const makeAsks = () =>

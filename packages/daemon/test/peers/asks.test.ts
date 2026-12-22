@@ -22,7 +22,10 @@ import {
   peerStartRequestSchema,
   puddlangStartSchema,
 } from '@puddle/shared';
+import { codex } from '../../src/agents/codex/index.js';
+import { CODEX_TURN_ERRORS } from '../../src/agents/codex/turn-errors.js';
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
+import { TURN_ERRORS } from '../../src/agents/turn-errors.js';
 import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../src/peers/helper/assets.js';
 import { PeerStarts } from '../../src/peers/start.js';
 import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
@@ -473,6 +476,157 @@ describe('sending an ask', () => {
     await post(x, token, kid.id, {});
     await x.settle();
     expect(starts(x, kid.id)[1]!.turn).toBe(4);
+  });
+});
+
+describe('a reason with every failed ask (X38)', () => {
+  const settledEvents = (x: PeerAskWorld) =>
+    (
+      x.db
+        .prepare("SELECT payload FROM events WHERE type = 'peer_ask_settled' ORDER BY rowid")
+        .all() as Array<{ payload: string }>
+    ).map((row) => JSON.parse(row.payload) as Record<string, unknown>);
+
+  /** Sends one ask and ends its turn with `result`, as the owner retains it. */
+  async function ended(
+    x: PeerAskWorld,
+    token: string,
+    kid: ReturnType<PeerAskWorld['child']>,
+    result: { status: string; error?: string },
+  ) {
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    kid.result(starts(x, kid.id).at(-1)!.turn!, result);
+    await x.settle();
+    return askId;
+  }
+
+  it('settles a replaced prompt failed, turn_failed, with reason prompt_replaced and the code only', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = await ended(x, token, kid, {
+      status: 'failed',
+      error: TURN_ERRORS.promptReplaced,
+    });
+    const read = peerAskRecordSchema.parse(
+      await json(await x.call('GET', `/asks/${askId}`, token)),
+    );
+    expect(read).toMatchObject({
+      status: 'failed',
+      error: 'turn_failed',
+      reason: 'prompt_replaced',
+    });
+    expect(x.row(askId)).toMatchObject({ reason: 'prompt_replaced' });
+    const [event] = settledEvents(x);
+    expect(event).toEqual({
+      ask_id: askId,
+      chat_id: kid.id,
+      status: 'failed',
+      reason: 'prompt_replaced',
+    });
+    // Neither the row nor the event carries the text itself.
+    expect(JSON.stringify(x.row(askId))).not.toContain(TURN_ERRORS.promptReplaced);
+    expect(JSON.stringify(event)).not.toContain('replaced the');
+  });
+
+  it("reads real run 1's Codex text as input_interrupted, and never as a takeover", async () => {
+    const { x, me, kid } = setup({ turnFailureReasons: codex.turnFailureReasons });
+    const token = await x.tokenOf(me);
+    const askId = await ended(x, token, kid, {
+      status: 'failed',
+      error: CODEX_TURN_ERRORS.inputInterrupted,
+    });
+    expect(x.row(askId)).toMatchObject({
+      status: 'failed',
+      error_code: 'turn_failed',
+      reason: 'input_interrupted',
+    });
+    expect(settledEvents(x)[0]).toMatchObject({ status: 'failed', reason: 'input_interrupted' });
+  });
+
+  it('reads a Codex text as other for a child whose adapter does not declare it', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = await ended(x, token, kid, {
+      status: 'failed',
+      error: CODEX_TURN_ERRORS.inputInterrupted,
+    });
+    expect(x.row(askId)).toMatchObject({ status: 'failed', reason: 'other' });
+  });
+
+  it('settles a changed conversation interrupted with reason conversation_changed', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = await ended(x, token, kid, {
+      status: 'interrupted',
+      error: TURN_ERRORS.conversationChanged,
+    });
+    const read = peerAskRecordSchema.parse(
+      await json(await x.call('GET', `/asks/${askId}`, token)),
+    );
+    expect(read).toMatchObject({
+      status: 'interrupted',
+      error: 'interrupted',
+      reason: 'conversation_changed',
+    });
+    expect(settledEvents(x)[0]).toMatchObject({
+      status: 'interrupted',
+      reason: 'conversation_changed',
+    });
+  });
+
+  it('gives provider text other and every status but failed and interrupted no reason', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const provider = await ended(x, token, kid, {
+      status: 'failed',
+      error: 'Provider says: quota for gpt-x reached at 10:00',
+    });
+    expect(x.row(provider)).toMatchObject({ status: 'failed', reason: 'other' });
+    expect(JSON.stringify(settledEvents(x).at(-1))).not.toContain('quota');
+    const human = await ended(x, token, kid, {
+      status: 'interrupted',
+      error: TURN_ERRORS.humanInput,
+    });
+    expect(x.row(human)).toMatchObject({ status: 'owner_took_over', reason: null });
+    const done = await ended(x, token, kid, { status: 'completed', reply: 'Fine.' } as never);
+    const cancelled = await ended(x, token, kid, {
+      status: 'cancelled',
+      error: TURN_ERRORS.cancelled,
+    });
+    for (const id of [done, cancelled]) {
+      expect(x.row(id)).toMatchObject({ reason: null });
+      const read = peerAskRecordSchema.parse(await json(await x.call('GET', `/asks/${id}`, token)));
+      expect(read.reason).toBeNull();
+    }
+    for (const event of settledEvents(x).slice(1)) expect(event).not.toHaveProperty('reason');
+  });
+
+  it('keeps the reason after the runtime result is reclaimed', async () => {
+    const limits = { runtime: { turns: 1, bytes: 1 << 30 }, host: { turns: 8192, bytes: 1 << 30 } };
+    const { x, me, kid } = setup({ limits });
+    const token = await x.tokenOf(me);
+    const first = await ended(x, token, kid, {
+      status: 'failed',
+      error: TURN_ERRORS.promptReplaced,
+    });
+    const turn = starts(x, kid.id)[0]!.turn!;
+    expect((await x.call('POST', `/asks/${first}/ack`, token, {})).status).toBe(200);
+    // The next ask's reservation reclaims the consumed result of the first.
+    await ended(x, token, kid, { status: 'completed', reply: 'Next.' } as never);
+    expect(
+      x.db
+        .prepare('SELECT COUNT(*) AS n FROM runtime_turns WHERE runtime_id = ? AND turn = ?')
+        .get(kid.runtimeId, turn),
+    ).toEqual({ n: 0 });
+    const read = peerAskRecordSchema.parse(
+      await json(await x.call('GET', `/asks/${first}`, token)),
+    );
+    expect(read).toMatchObject({
+      status: 'failed',
+      error: 'turn_failed',
+      reason: 'prompt_replaced',
+    });
   });
 });
 

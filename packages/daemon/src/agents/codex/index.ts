@@ -1,4 +1,5 @@
 import { prepareCodexHeadless } from './headless.js';
+import { CODEX_TURN_FAILURE_REASONS } from './turn-errors.js';
 import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -93,6 +94,9 @@ export const codex: AgentAdapter = {
   // Windows PowerShell 5.1, which has no `&&`. So the live peer guide gives a
   // Codex chat on Windows only the PowerShell form, one call with no `&&`.
   windowsCommandShell: 'powershell',
+  // Peer agents X38: the Codex control's own texts and their reasons, such as
+  // real run 1's "Human or native input interrupted the automated turn".
+  turnFailureReasons: CODEX_TURN_FAILURE_REASONS,
   prepareHeadlessLaunch: prepareCodexHeadless,
   id: 'codex',
   displayName: 'Codex',

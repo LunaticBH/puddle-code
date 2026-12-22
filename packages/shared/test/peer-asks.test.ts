@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PEER_ASK_REASONS,
+  PEER_ASK_REASONS_FEATURE,
   PEER_ASK_STATUSES,
   PEER_ASKS_FEATURE,
   PEER_ASK_LIMITS,
@@ -7,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   peerAckRequestSchema,
   peerAckResponseSchema,
+  peerAskReasonSchema,
   peerAskRecordSchema,
   peerAskRequestSchema,
   peerAsksQuerySchema,
@@ -160,5 +163,63 @@ describe('agent peer ask shapes (28.99)', () => {
     expect(PEER_ROUTE_ERRORS.prompt_too_large.status).toBe(413);
     expect(PEER_ROUTE_ERRORS.prompt_control_bytes.status).toBe(400);
     expect(PEER_ROUTE_ERRORS.deadline_too_long.status).toBe(400);
+  });
+});
+
+describe('a reason with every failed ask (28.102, peer agents X38)', () => {
+  it('arrives in application 28.102', () => {
+    expect(PEER_ASK_REASONS_FEATURE).toEqual({ major: 28, minor: 102 });
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 102 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASK_REASONS_FEATURE)).toBe(true);
+    expect(supportsApplicationFeature({ major: 28, minor: 101 }, PEER_ASK_REASONS_FEATURE)).toBe(
+      false,
+    );
+  });
+
+  it('names the closed list of D31', () => {
+    expect([...PEER_ASK_REASONS]).toEqual([
+      'prompt_replaced',
+      'input_interrupted',
+      'not_acknowledged',
+      'agent_ended',
+      'conversation_changed',
+      'control_lost',
+      'no_reply',
+      'reply_too_large',
+      'capacity',
+      'not_ready',
+      'agent_failed',
+      'cancelled',
+      'other',
+    ]);
+  });
+
+  it('reads each reason on a record, and an absent or null one', () => {
+    for (const reason of PEER_ASK_REASONS) {
+      expect(peerAskReasonSchema.parse(reason)).toBe(reason);
+      const failed = { ...record, status: 'failed', error: 'turn_failed', reason };
+      expect(peerAskRecordSchema.parse(failed)).toEqual(failed);
+    }
+    expect(peerAskRecordSchema.parse(record)).toEqual(record);
+    expect(peerAskRecordSchema.parse({ ...record, reason: null })).toEqual({
+      ...record,
+      reason: null,
+    });
+  });
+
+  it('refuses free text and an unknown code', () => {
+    for (const reason of [
+      'Another prompt replaced the automated turn',
+      'Human or native input interrupted the automated turn',
+      'unknown_reason',
+      'Other',
+      '',
+      7,
+    ]) {
+      expect(peerAskReasonSchema.safeParse(reason).success).toBe(false);
+      expect(peerAskRecordSchema.safeParse({ ...record, status: 'failed', reason }).success).toBe(
+        false,
+      );
+    }
   });
 });

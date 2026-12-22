@@ -2,9 +2,17 @@
  * The `peer_turns` rows (migration 064, peer agents X13): one per exact ask,
  * ids and codes only. A settled row never changes status again: every status
  * write is conditional on the row still being open. Each cancel request of an
- * ask is a `peer_cancel_requests` row (migration 065).
+ * ask is a `peer_cancel_requests` row (migration 065). A settled ask may carry
+ * a reason code (migration 066, X38): only a code of `PEER_ASK_REASONS` is
+ * written, and a value this daemon does not know reads as `other`.
  */
-import { PEER_OPEN_ASK_STATUSES, type PeerAskStatus, type PeerCancelOutcome } from '@puddle/shared';
+import {
+  PEER_OPEN_ASK_STATUSES,
+  peerAskReasonSchema,
+  type PeerAskReason,
+  type PeerAskStatus,
+  type PeerCancelOutcome,
+} from '@puddle/shared';
 import type { Db } from '../db.js';
 
 export interface PeerTurn {
@@ -28,6 +36,8 @@ export interface PeerTurn {
   error_code: string | null;
   reply_bytes: number | null;
   settled_at: string | null;
+  /** What Puddle saw when the ask failed or was interrupted (X38). Null otherwise. */
+  reason: PeerAskReason | null;
 }
 
 export interface PeerCancelRequest {
@@ -54,6 +64,21 @@ export function isOpenAsk(status: PeerAskStatus): boolean {
   return PEER_OPEN_ASK_STATUSES.includes(status);
 }
 
+/** A stored reason as this daemon reads it: null, a known code, or `other`. */
+function reasonOf(value: unknown): PeerAskReason | null {
+  if (value === null || value === undefined) return null;
+  const known = peerAskReasonSchema.safeParse(value);
+  return known.success ? known.data : 'other';
+}
+
+function rowOf(value: unknown): PeerTurn | null {
+  if (value === undefined) return null;
+  const row = value as PeerTurn;
+  return { ...row, reason: reasonOf(row.reason) };
+}
+
+const rowsOf = (values: unknown[]): PeerTurn[] => values.map((value) => rowOf(value)!);
+
 export class PeerTurnStore {
   constructor(private readonly db: Db) {}
 
@@ -79,25 +104,22 @@ export class PeerTurnStore {
   }
 
   get(askId: string): PeerTurn | null {
-    return (
-      (this.db.prepare('SELECT * FROM peer_turns WHERE ask_id = ?').get(askId) as
-        PeerTurn | undefined) ?? null
-    );
+    return rowOf(this.db.prepare('SELECT * FROM peer_turns WHERE ask_id = ?').get(askId));
   }
 
   byTurn(runtimeId: string, turn: number): PeerTurn | null {
-    return (
-      (this.db
+    return rowOf(
+      this.db
         .prepare('SELECT * FROM peer_turns WHERE runtime_id = ? AND turn = ?')
-        .get(runtimeId, turn) as PeerTurn | undefined) ?? null
+        .get(runtimeId, turn),
     );
   }
 
   byRequest(callerSessionId: string, requestId: string): PeerTurn | null {
-    return (
-      (this.db
+    return rowOf(
+      this.db
         .prepare('SELECT * FROM peer_turns WHERE caller_session_id = ? AND request_id = ?')
-        .get(callerSessionId, requestId) as PeerTurn | undefined) ?? null
+        .get(callerSessionId, requestId),
     );
   }
 
@@ -115,10 +137,10 @@ export class PeerTurnStore {
 
   /** The open ask on a chat, if any. */
   openOn(targetSessionId: string): PeerTurn | null {
-    return (
-      (this.db
+    return rowOf(
+      this.db
         .prepare(`SELECT * FROM peer_turns WHERE target_session_id = ? AND ${OPEN} LIMIT 1`)
-        .get(targetSessionId) as PeerTurn | undefined) ?? null
+        .get(targetSessionId),
     );
   }
 
@@ -135,9 +157,9 @@ export class PeerTurnStore {
 
   /** Open asks of a profile, for the off switch. */
   openInProfile(profileId: string): PeerTurn[] {
-    return this.db
-      .prepare(`SELECT * FROM peer_turns WHERE profile_id = ? AND ${OPEN}`)
-      .all(profileId) as PeerTurn[];
+    return rowsOf(
+      this.db.prepare(`SELECT * FROM peer_turns WHERE profile_id = ? AND ${OPEN}`).all(profileId),
+    );
   }
 
   asksInLastDay(rootSessionId: string, now: Date): { count: number; oldest: string | null } {
@@ -153,12 +175,14 @@ export class PeerTurnStore {
 
   /** The caller's asks, newest first. A limit of -1 reads them all. */
   list(callerSessionId: string, open: boolean, limit: number): PeerTurn[] {
-    return this.db
-      .prepare(
-        `SELECT * FROM peer_turns WHERE caller_session_id = ? ${open ? `AND ${OPEN}` : ''}
-        ORDER BY created_at DESC, rowid DESC LIMIT ?`,
-      )
-      .all(callerSessionId, limit) as PeerTurn[];
+    return rowsOf(
+      this.db
+        .prepare(
+          `SELECT * FROM peer_turns WHERE caller_session_id = ? ${open ? `AND ${OPEN}` : ''}
+          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(callerSessionId, limit),
+    );
   }
 
   /** Inside the turn admission transaction: the turn this ask will send. */
@@ -194,20 +218,26 @@ export class PeerTurnStore {
     );
   }
 
-  /** Settles an open ask. False when it had already settled. */
+  /** Settles an open ask. False when it had already settled. A reason is always a known code. */
   settle(
     askId: string,
     status: PeerAskStatus,
     at: string,
-    fields: { error_code?: string | null; reply_bytes?: number | null } = {},
+    fields: {
+      error_code?: string | null;
+      reply_bytes?: number | null;
+      reason?: PeerAskReason | null;
+    } = {},
   ): boolean {
+    const reason = fields.reason == null ? null : peerAskReasonSchema.parse(fields.reason);
     return (
       this.db
         .prepare(
-          `UPDATE peer_turns SET status = ?, settled_at = ?, error_code = ?, reply_bytes = ?
-          WHERE ask_id = ? AND ${OPEN}`,
+          `UPDATE peer_turns SET status = ?, settled_at = ?, error_code = ?, reply_bytes = ?,
+          reason = ? WHERE ask_id = ? AND ${OPEN}`,
         )
-        .run(status, at, fields.error_code ?? null, fields.reply_bytes ?? null, askId).changes === 1
+        .run(status, at, fields.error_code ?? null, fields.reply_bytes ?? null, reason, askId)
+        .changes === 1
     );
   }
 

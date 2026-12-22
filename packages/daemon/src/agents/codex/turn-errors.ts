@@ -1,3 +1,5 @@
+import type { PeerAskReason } from '@puddle/shared';
+
 /**
  * The texts only the Codex control ends an exact turn with (peer agents X38,
  * D31). A retained result carries them as its `error`, and the Codex adapter's
@@ -31,3 +33,29 @@ export const CODEX_TURN_ERRORS = Object.freeze({
   /** A completed turn whose final reply was missing or over its bound. */
   noFinalReply: 'The completed turn has no bounded final reply',
 } as const);
+
+const REASONS: Record<keyof typeof CODEX_TURN_ERRORS, PeerAskReason> = {
+  conversationChanged: 'conversation_changed',
+  controlClosed: 'control_lost',
+  inputInterrupted: 'input_interrupted',
+  turnBufferCapacity: 'capacity',
+  requestCapacity: 'capacity',
+  rejected: 'agent_failed',
+  eventBuffer: 'reply_too_large',
+  metadataCapacity: 'capacity',
+  noFinalReply: 'no_reply',
+};
+
+/**
+ * The Codex adapter's `turnFailureReasons`: each Codex text and the reason a
+ * peer ask reports for it (X38). A text the app-server sends, such as a
+ * refusal message, is none of these and reads as `other`.
+ */
+export const CODEX_TURN_FAILURE_REASONS: Readonly<Record<string, PeerAskReason>> = Object.freeze(
+  Object.fromEntries(
+    (Object.keys(REASONS) as Array<keyof typeof CODEX_TURN_ERRORS>).map((key) => [
+      CODEX_TURN_ERRORS[key],
+      REASONS[key],
+    ]),
+  ),
+);

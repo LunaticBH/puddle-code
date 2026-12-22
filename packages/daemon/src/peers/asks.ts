@@ -25,6 +25,10 @@
  * runs while no ask is open. Events carry ids, codes and counts, never a
  * prompt or a reply.
  *
+ * A `failed` ask, and an `interrupted` one human input did not end, carries
+ * one reason code (X38, `failure-reason.ts`), read from Puddle's own literal
+ * end texts and never from a child's text. Every other status has none.
+ *
  * A daemon restart is X26: rows survive, but this service starts nothing for
  * them yet. Until then a read settles an open ask no work drives from what is
  * known (`settleUndriven`), so a restart never leaves a child `peer_busy`.
@@ -35,6 +39,7 @@ import {
   PEER_ASK_LIMITS,
   RUNTIME_LIMITS,
   type PeerAckResponse,
+  type PeerAskReason,
   type PeerAskRecord,
   type PeerAskRequest,
   type PeerAskStatus,
@@ -46,6 +51,7 @@ import {
 } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import { TURN_ERRORS } from '../agents/turn-errors.js';
+import { peerFailureReason } from './failure-reason.js';
 import type { Db } from '../db/db.js';
 import type { AccountStore } from '../db/stores/accounts.js';
 import type { EventStore } from '../db/stores/events.js';
@@ -113,7 +119,9 @@ export interface PeerAskDeps {
   events: Pick<EventStore, 'record'>;
   adapters: {
     has(id: string): boolean;
-    get(id: string): Pick<AgentAdapter, 'scriptedTurns' | 'peerWaitCapSeconds'>;
+    get(
+      id: string,
+    ): Pick<AgentAdapter, 'scriptedTurns' | 'peerWaitCapSeconds' | 'turnFailureReasons'>;
   };
   turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'agentStatus' | 'askFor' | 'cancelFor'>;
   /** Whether a chat has an open prompt its adapter reports (3.12). */
@@ -633,6 +641,7 @@ export class PeerAsks {
         }
         this.settle(row.ask_id, limited ? 'limited' : 'failed', {
           error_code: limited ? 'limited' : 'turn_failed',
+          reason: limited ? null : this.reasonOf(row, result.error),
         });
         return;
       }
@@ -650,10 +659,27 @@ export class PeerAsks {
           });
           return;
         }
-        this.settle(row.ask_id, 'interrupted', { error_code: 'interrupted' });
+        this.settle(row.ask_id, 'interrupted', {
+          error_code: 'interrupted',
+          reason: this.reasonOf(row, result.error),
+        });
         return;
       }
     }
+  }
+
+  /** The reason code for a retained end text, with the child's adapter literals (X38). */
+  private reasonOf(row: PeerTurn, error: string | undefined): PeerAskReason {
+    let reasons: AgentAdapter['turnFailureReasons'];
+    try {
+      const type = this.deps.sessions.get(row.target_session_id).agent_type;
+      if (type && this.deps.adapters.has(type)) {
+        reasons = this.deps.adapters.get(type).turnFailureReasons;
+      }
+    } catch {
+      // A chat that is gone still gets the shared reasons.
+    }
+    return peerFailureReason(error, reasons);
   }
 
   /**
@@ -679,7 +705,11 @@ export class PeerAsks {
   private settle(
     askId: string,
     status: PeerAskStatus,
-    fields: { error_code?: string | null; reply_bytes?: number | null } = {},
+    fields: {
+      error_code?: string | null;
+      reply_bytes?: number | null;
+      reason?: PeerAskReason | null;
+    } = {},
   ): boolean {
     const settled = this.store.settle(askId, status, new Date(this.now()).toISOString(), fields);
     if (settled) {
@@ -692,6 +722,7 @@ export class PeerAsks {
           chat_id: row.target_session_id,
           status,
           ...(row.reply_bytes !== null ? { reply_bytes: row.reply_bytes } : {}),
+          ...(row.reason !== null ? { reason: row.reason } : {}),
         });
       } catch {
         // The row is the record. A lost event changes no outcome.
@@ -765,6 +796,7 @@ export class PeerAsks {
       settled_at: row.settled_at,
       error: row.error_code,
       reply_bytes: row.reply_bytes,
+      reason: row.reason,
       ...(reply !== undefined ? { reply } : {}),
     };
   }
