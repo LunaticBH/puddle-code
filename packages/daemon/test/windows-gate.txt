@@ -112,6 +112,7 @@ packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/peer-access-migration.test.ts
+packages/daemon/test/db/peer-cancel-requests-migration.test.ts
 packages/daemon/test/db/runtime-automated-launch.test.ts
 packages/daemon/test/db/sessions-recent.test.ts
 packages/daemon/test/db/sessions-search-links.test.ts
