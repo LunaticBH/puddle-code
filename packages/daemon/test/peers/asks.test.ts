@@ -14,9 +14,15 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { createAdaptorServer, type ServerType } from '@hono/node-server';
-import { afterEach, describe, expect, it } from 'vitest';
-import { PEER_ROUTE_ERRORS, peerAskRecordSchema, puddlangStartSchema } from '@puddle/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PEER_ROUTE_ERRORS,
+  peerAskRecordSchema,
+  peerStartRequestSchema,
+  puddlangStartSchema,
+} from '@puddle/shared';
 import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../src/peers/helper/assets.js';
+import { PeerStarts } from '../../src/peers/start.js';
 import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
 import { PuddlangStore } from '../../src/puddlang/store.js';
 import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
@@ -550,6 +556,40 @@ describe('cancelling', () => {
     // A cancel id is not an ask's: reusing it for an ask is a conflict.
     const reused = await post(x, token, kid.id, { request_id: 'second-cancel' });
     expect(errorOf(await json(reused))).toBe('request_conflict');
+  });
+
+  it('refuses a start that reuses an ask or cancel request id, creating nothing', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, { request_id: 'ask-id' }))).ask_id;
+    await x.settle();
+    await cancel(x, token, askId as string, 'cancel-id');
+    const create = vi.fn(async () => {
+      throw new Error('A refused start must not create a chat');
+    });
+    const starts = new PeerStarts({
+      sessions: x.sessions,
+      accounts: x.accounts,
+      profiles: x.profiles,
+      links: x.links,
+      events: x.events,
+      adapters: { has: () => false, get: () => ({ id: 'none', displayName: 'None' }) as never },
+      paths: { profilesDir: join(x.home, 'profiles') },
+      service: { create },
+      asks: x.asks,
+    });
+    const before = x.written();
+    for (const requestId of ['ask-id', 'cancel-id'])
+      await expect(
+        starts.start(
+          { profileId: x.profile.id, sessionId: me },
+          peerStartRequestSchema.parse({ request_id: requestId, account: 'fixture' }),
+        ),
+      ).rejects.toMatchObject({ code: 'request_conflict' });
+    expect(create).not.toHaveBeenCalled();
+    expect(x.written()).toEqual(before);
+    // So observing the id still names the ask, never a chat.
+    expect((await observe(x, token, 'ask-id')).body).toMatchObject({ kind: 'ask' });
   });
 
   it('answers uncertain when the cancel reply is lost and never sends it again', async () => {

@@ -4,7 +4,8 @@
  * write runs first, in this order, and a refusal writes nothing:
  *
  * 1. The profile's peer switch, then a repeated request id, which returns the
- *    first chat, or 409 `request_conflict` for another body.
+ *    first chat, or 409 `request_conflict` for another body or an id the
+ *    caller gave an ask or a cancel.
  * 2. The account, by id then by label, only among the caller's profile's
  *    accounts, so another profile's account is answered as a missing one.
  * 3. The account's peer access, login and limit, and whether its chats can
@@ -67,6 +68,8 @@ export interface PeerStartDeps {
   adapters: { has(id: string): boolean; get(id: string): AgentAdapter };
   paths: Pick<PuddlePaths, 'profilesDir'>;
   service: Pick<SessionService, 'create'>;
+  /** The caller's ask and cancel request ids (X13), which share its namespace. */
+  asks?: { requestTaken(callerSessionId: string, requestId: string): boolean };
   now?: () => number;
 }
 
@@ -150,6 +153,9 @@ export class PeerStarts {
         throw new PeerRouteError('request_conflict');
       return this.reply(first, caller.profileId);
     }
+    // An ask or cancel id is never a start's: observing it must find one thing.
+    if (this.deps.asks?.requestTaken(caller.sessionId, body.request_id))
+      throw new PeerRouteError('request_conflict');
     const outcome = this.run(caller, body, digest);
     this.pending.set(key, { digest, outcome });
     try {

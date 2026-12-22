@@ -775,6 +775,14 @@ export class PeerAsks {
     throw new PeerRouteError('unknown_request');
   }
 
+  /** Whether the caller gave this request id to an ask or a cancel, for a start. */
+  requestTaken(callerSessionId: string, requestId: string): boolean {
+    return (
+      this.store.byRequest(callerSessionId, requestId) !== null ||
+      this.store.byCancelRequest(callerSessionId, requestId) !== null
+    );
+  }
+
   /** Open asks of a caller, and the open ask on a chat, for `whoami` and `chats`. */
   openCount(sessionId: string): number {
     return this.store.openByCaller(sessionId);

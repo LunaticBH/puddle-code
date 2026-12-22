@@ -3534,7 +3534,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # grant only. The body is strict and holds no permission field, so `skip_permissions` is 400
                 # invalid_request. The checks run before any write, in this order. The profile switch, else
                 # 409 peer_control_off. A repeated request id returns the first chat when its body digest
-                # (sha256 of the body without the id) matches, else 409 request_conflict. A second request
+                # (sha256 of the body without the id) matches, else 409 request_conflict. An id the caller
+                # gave an ask or a cancel (X13) is 409 request_conflict too. A second request
                 # with the same id while the first runs waits for it. The account, by id then by a label one
                 # account holds, among the caller's profile's accounts only. So another profile's account by
                 # id or label gets the same 409 account_unavailable as a missing one. 409 account_peer_off

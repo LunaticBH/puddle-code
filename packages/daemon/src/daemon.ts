@@ -1084,6 +1084,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
               adapters,
               paths,
               service,
+              asks: peerAsks,
             }),
           },
           // Asks, waits and acknowledgement (X13).
