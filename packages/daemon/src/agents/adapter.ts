@@ -318,7 +318,14 @@ export interface AgentControl {
   ): Promise<string>;
   signal?(event: AgentTurnSignal): 'working' | 'waiting_input' | undefined;
   lifecycle?(ref: string | undefined, ended: boolean): void;
+  /** Free human input reached the agent terminal: it ends a pending automated ask. */
   input?(): void;
+  /**
+   * The owner approved the open permission dialog through `answer-prompt`
+   * (peer agents X29). The key answers the dialog inside the running turn, so
+   * a pending ask stays open until that turn's own end.
+   */
+  answeredPrompt?(): void;
 }
 
 export interface LifecycleLaunchContext {

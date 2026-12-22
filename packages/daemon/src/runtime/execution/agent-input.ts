@@ -1,0 +1,44 @@
+import { PROMPT_ANSWER_KEEPS_TURN } from '@puddle/shared';
+import type { AgentControl } from '../../agents/adapter.js';
+import type { RuntimeTurns } from './turns.js';
+
+/** The owner's agent as input sees it (`RuntimeAgent`). */
+export interface AgentInputTarget {
+  humanInput(): void;
+  control(): AgentControl | null;
+}
+
+type Turns = Pick<RuntimeTurns, 'interrupt'>;
+
+const HUMAN_INPUT = 'Human input interrupted the automated turn';
+
+/**
+ * Free human input to the agent terminal ends an automated turn, a huddle's
+ * included: the human takes over the chat, and his keys may be a draft in the
+ * native composer.
+ */
+export function humanAgentInput(agent: AgentInputTarget | null, turns: Turns): void {
+  agent?.humanInput();
+  turns.interrupt(HUMAN_INPUT);
+}
+
+/**
+ * The owner's answer to the open permission dialog through `answer-prompt`,
+ * just before its key is typed. An owner that declares
+ * `promptAnswerKeepsTurn: 1` (peer agents X29, D21) keeps the running exact
+ * ask for an approval: the key answers the dialog inside that turn, so a
+ * manual-mode chat finishes its tool work and the turn's own reply settles
+ * the ask. A deny still ends it as human input: the agent then waits for the
+ * owner's own words, and whether its turn end is then reported is not
+ * confirmed. An owner without the capability reads every answer as human
+ * input, as before X29.
+ */
+export function promptAnswerInput(
+  agent: AgentInputTarget,
+  turns: Turns,
+  choice: 'approve' | 'deny',
+  keepsTurn: boolean = PROMPT_ANSWER_KEEPS_TURN === 1,
+): void {
+  if (keepsTurn && choice === 'approve') agent.control()?.answeredPrompt?.();
+  else humanAgentInput(agent, turns);
+}

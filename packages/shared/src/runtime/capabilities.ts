@@ -46,6 +46,11 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * names. A release without the field but with `launchOptions: 1` counts as
  * `LEGACY_LAUNCH_OPTION_AGENTS`, the agents with a catalogue when that flag
  * shipped, so an older owner never drops a choice for a later catalogue.
+ * `promptAnswerKeepsTurn: 1` (peer agents X29): this release's owner types an
+ * approval through `answer-prompt` without ending the exact ask that waits on
+ * the dialog, so the turn's own reply settles it. An older owner reads every
+ * prompt answer as human input and ends the ask. Absent on releases from
+ * before X29.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -60,6 +65,7 @@ export const runtimeAgentCapabilitiesSchema = z.object({
   providers: z.array(z.string().min(1).max(64)).max(64).optional(),
   peerHelper: z.number().int().min(1).max(999_999).optional(),
   launchOptionAgents: z.array(z.string().min(1).max(64)).max(64).optional(),
+  promptAnswerKeepsTurn: z.literal(1).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
 
@@ -69,6 +75,13 @@ export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSc
  * sends. Every change to the helper's verbs, options or request shapes bumps it.
  */
 export const PEER_HELPER_VERSION = 1;
+
+/**
+ * Whether this build's owner keeps an exact ask open across the owner's
+ * approval through `answer-prompt` (peer agents X29). The owner acts on it and
+ * the release metadata declares it, so the two cannot differ.
+ */
+export const PROMPT_ANSWER_KEEPS_TURN = 1;
 
 /** The agents a release with `launchOptions: 1` and no `launchOptionAgents` honours (X3). */
 export const LEGACY_LAUNCH_OPTION_AGENTS: readonly string[] = ['claude-code', 'antigravity'];
@@ -107,6 +120,7 @@ export function runtimeAgentCapabilities(
     ...(providers === undefined ? {} : { providers: [...providers] }),
     peerHelper: PEER_HELPER_VERSION,
     ...(launchOptionAgents === undefined ? {} : { launchOptionAgents: [...launchOptionAgents] }),
+    promptAnswerKeepsTurn: PROMPT_ANSWER_KEEPS_TURN,
   });
 }
 

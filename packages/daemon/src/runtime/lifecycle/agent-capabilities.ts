@@ -4,10 +4,12 @@ import {
   runtimeAgentCapabilitiesSchema,
   type RuntimeAgentCapabilities,
 } from '@puddle/shared';
+import type { RuntimeBinding } from '../../db/stores/runtimes.js';
 import { readReleaseText } from '../../host/releases/files.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 
 type SelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
+type ReleaseIdentity = Pick<SelectedRelease, 'releasePath' | 'build' | 'protocol'>;
 
 /**
  * A runtime release's agent-role metadata, read from that release's own
@@ -15,7 +17,7 @@ type SelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
  * selected release, not a live owner. Null when the file is missing,
  * unreadable or names another build or protocol.
  */
-function releaseAgentCapabilities(selected: SelectedRelease): RuntimeAgentCapabilities | null {
+function releaseAgentCapabilities(selected: ReleaseIdentity): RuntimeAgentCapabilities | null {
   try {
     const capabilities = runtimeAgentCapabilitiesSchema.parse(
       JSON.parse(
@@ -98,6 +100,26 @@ export function selectedReleaseAccountEnv(home: string): boolean {
  */
 export function releaseListsProvider(release: SelectedRelease, provider: string): boolean {
   return releaseAgentCapabilities(release)?.providers?.includes(provider) === true;
+}
+
+/**
+ * Whether a live owner keeps an exact ask open across the owner's approval
+ * through `answer-prompt` (peer agents X29), read from the release its binding
+ * pinned, not the selected one, since a running owner keeps its release. Fails
+ * closed like the above: an owner whose metadata does not declare
+ * `promptAnswerKeepsTurn: 1` reads a prompt answer as human input and ends the
+ * ask.
+ */
+export function runtimePromptAnswerKeepsTurn(
+  binding: Pick<RuntimeBinding, 'release_path' | 'build' | 'protocol_major' | 'protocol_minor'>,
+): boolean {
+  return (
+    releaseAgentCapabilities({
+      releasePath: binding.release_path,
+      build: binding.build,
+      protocol: { major: binding.protocol_major, minor: binding.protocol_minor },
+    })?.promptAnswerKeepsTurn === 1
+  );
 }
 
 /** `releaseListsProvider` for the selected release, or false without one. */

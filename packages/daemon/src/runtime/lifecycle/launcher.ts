@@ -20,7 +20,7 @@ import {
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { readHostBootIdentity } from '@puddle/shared/node/host-control';
 import type { CompilationCommandRunner } from '../../compilation/process.js';
-import type { RuntimeStore } from '../../db/stores/runtimes.js';
+import type { RuntimeBinding, RuntimeStore } from '../../db/stores/runtimes.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import type { ProjectStore } from '../../db/stores/projects.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
@@ -37,6 +37,7 @@ import {
   releaseListsProvider,
   releaseFreshRefs,
   releaseLaunchOptions,
+  runtimePromptAnswerKeepsTurn,
   selectedReleaseAccountEnv,
   selectedReleaseListsProvider,
   selectedReleaseFreshRefs,
@@ -212,6 +213,20 @@ export class RuntimeLauncher {
   launchOptionsSupported(agent: string): boolean {
     if ('installed' in this.configuration)
       return selectedReleaseLaunchOptions(this.deps.home, agent);
+    return true;
+  }
+
+  /**
+   * Whether the live owner of `binding` keeps an exact ask open across the
+   * owner's approval through `answer-prompt` (peer agents X29). An installed
+   * owner is read from the release it pinned, failing closed, so an older
+   * owner's answer counts as human input. Fixture configurations run this
+   * build's own owner, which keeps it.
+   */
+  promptAnswerKeepsTurn(
+    binding: Pick<RuntimeBinding, 'release_path' | 'build' | 'protocol_major' | 'protocol_minor'>,
+  ): boolean {
+    if ('installed' in this.configuration) return runtimePromptAnswerKeepsTurn(binding);
     return true;
   }
 

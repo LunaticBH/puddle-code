@@ -83,6 +83,18 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Unversioned, on 28.94 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILITIES.json`
+gains an optional `promptAnswerKeepsTurn`, the literal 1, written by
+`puddler --agent-capabilities` as `PROMPT_ANSWER_KEEPS_TURN`. It says this release's owner
+keeps a running exact ask open when the owner approves the open permission dialog through
+`answer-prompt`, so the turn's own reply settles the ask. A deny, and free typing in the
+agent terminal, still end the ask as human input. A release from before X29 omits the field,
+and its owner ends the ask on every prompt answer. The daemon reads the field from the release
+a live owner's binding pinned (`runtimePromptAnswerKeepsTurn`), failing closed. The file's
+schema was already open, so an older daemon reads a newer file and ignores the field. The
+`answer-prompt` request and its `prompt-answer` reply are unchanged, so no application version
+changes, and no runtime protocol bump, following the K23 entry.
+
 Unversioned, on 28.94 and runtime 1.3 (peer agents X3): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `launchOptionAgents`, at most 64 adapter ids of 1 to 64 characters,
 written by `puddler --agent-capabilities` as the adapters of that build that declare a

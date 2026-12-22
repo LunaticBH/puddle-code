@@ -427,6 +427,7 @@ packages/daemon/test/runtime/ownership/claims.test.ts
 packages/daemon/test/runtime/ownership/controller-contention.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/peer-helper-pin.test.ts
+packages/daemon/test/runtime/prompt-answer-keeps-turn.test.ts
 packages/daemon/test/runtime/resources/admission-wait.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts
 packages/daemon/test/runtime/resources/budget.test.ts

@@ -42,6 +42,7 @@ import { RuntimeNativeTurnJournal } from './state/native-turns/journal.js';
 import { RuntimeStateFile } from './state/snapshot.js';
 import { RuntimeTurns, RuntimeTurnError } from './execution/turns.js';
 import { RuntimeAgent } from './execution/agent.js';
+import { humanAgentInput, promptAnswerInput } from './execution/agent-input.js';
 import { AdapterRegistry } from '../agents/registry.js';
 import { defaultAdapters } from '../agents/defaults.js';
 import { RuntimeObservations } from './state/observations.js';
@@ -1048,10 +1049,8 @@ export class RuntimeHost {
           return;
         }
         if (request.term === 'agent') this.retirePrompt();
-        if (request.term === 'agent' && request.source === 'human') {
-          this.agent?.humanInput();
-          this.turns.interrupt('Human input interrupted the automated turn');
-        }
+        if (request.term === 'agent' && request.source === 'human')
+          humanAgentInput(this.agent, this.turns);
         this.ptys.write(stream, request.term, request.data, request.source);
         break;
       case 'resize': {
@@ -1160,11 +1159,10 @@ export class RuntimeHost {
     );
     if (!answer) return 'prompt_unchecked';
     if ('keys' in answer) {
-      // Typed as human input, like a key pressed in the terminal: it ends an
-      // automated turn and huddle takeover still applies.
+      // Typed as the owner's key. An approval keeps a running exact ask open
+      // (peer agents X29), a deny ends it as human input (`promptAnswerInput`).
       this.prompts.answered(open.id);
-      agent.humanInput();
-      this.turns.interrupt('Human input interrupted the automated turn');
+      promptAnswerInput(agent, this.turns, request.choice);
       this.ptys.write(stream, 'agent', answer.keys, 'human');
       return 'sent';
     }
