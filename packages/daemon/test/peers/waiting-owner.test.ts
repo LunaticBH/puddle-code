@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PEER_ROUTE_ERRORS } from '@puddle/shared';
+import { PeerTurnCaller } from '../../src/peers/turn-caller.js';
 import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
 
 const PORT = 40_533;
@@ -47,6 +48,13 @@ async function open(body: Record<string, unknown> = {}) {
 
 const cancels = (o: Awaited<ReturnType<typeof open>>) =>
   o.kid.requests.filter((request) => request.t === 'cancel-turn');
+
+/** The abort signal of the ask's send, to change the child while it is aborted. */
+function activeSignal(o: Awaited<ReturnType<typeof open>>): AbortSignal {
+  const active = (o.x.asks as unknown as { active: Map<string, { controller: AbortController }> })
+    .active;
+  return active.get(o.askId)!.controller.signal;
+}
 
 describe('a child waiting on its owner', () => {
   it('reads the idle prompt the ask found as running, and waiting_input after work as waiting_owner', async () => {
@@ -113,6 +121,75 @@ describe('a child waiting on its owner', () => {
     await o.x.settle();
     expect(o.x.row(o.askId)).toMatchObject({ status: 'cancelled', cancellation_attempted: 1 });
     expect(cancels(o)).toHaveLength(1);
+  });
+
+  it('writes nothing at the deadline when no read saw the child running before its dialogue', async () => {
+    const o = await open({ deadline_seconds: 120 });
+    // The child went running and then to a dialogue between two reads.
+    o.x.sessions.setStatus(o.kid.id, 'waiting_input');
+    expect(o.x.row(o.askId)).toMatchObject({ child_busy: 0 });
+    await o.x.advance(120_000);
+    expect(o.x.row(o.askId)).toMatchObject({ status: 'deadline', cancellation_attempted: 0 });
+    expect(o.kid.writes).toEqual([]);
+    expect(cancels(o)).toEqual([]);
+  });
+
+  it('refuses a direct cancel straight after the child turns waiting, writing nothing', async () => {
+    const o = await open();
+    o.x.sessions.setStatus(o.kid.id, 'waiting_input');
+    const caller = new PeerTurnCaller(
+      {
+        db: o.x.db,
+        asks: o.x.asks.store,
+        sessions: o.x.sessions,
+        accounts: o.x.accounts,
+        profiles: o.x.profiles,
+        links: o.x.links,
+        runtimes: o.x.runtimes,
+      },
+      o.askId,
+    );
+    const binding = o.kid.binding();
+    await expect(
+      o.x.turns.cancelFor(
+        o.kid.id,
+        caller,
+        { session_id: o.kid.id, segment_id: binding.active_segment_id! },
+        o.turn,
+        () => true,
+      ),
+    ).rejects.toMatchObject({ code: 'waiting_owner' });
+    expect(o.x.row(o.askId)).toMatchObject({ cancellation_attempted: 0 });
+    expect(o.kid.writes).toEqual([]);
+    expect(cancels(o)).toEqual([]);
+  });
+
+  it('sends no cancel when the child turns waiting while the deadline ends the send', async () => {
+    const o = await open({ deadline_seconds: 120 });
+    o.x.sessions.setStatus(o.kid.id, 'running');
+    expect(await o.status()).toBe('running');
+    // The deadline reads the child working, so the send is aborted for a
+    // cancel. The dialogue opens during that abort: the cancel's own check
+    // is the only guard left.
+    activeSignal(o).addEventListener('abort', () =>
+      o.x.sessions.setStatus(o.kid.id, 'waiting_input'),
+    );
+    await o.x.advance(120_000);
+    expect(o.x.row(o.askId)).toMatchObject({ status: 'deadline', cancellation_attempted: 0 });
+    expect(o.kid.writes).toEqual([]);
+    expect(cancels(o)).toEqual([]);
+  });
+
+  it('sends no cancel when the deadline found the child waiting, even if it works again', async () => {
+    const o = await open({ deadline_seconds: 120 });
+    await o.waitOnOwner();
+    // The deadline settles in Puddle only. Were the send aborted for a
+    // cancel, the child now reads as working and the cancel would pass.
+    activeSignal(o).addEventListener('abort', () => o.x.sessions.setStatus(o.kid.id, 'running'));
+    await o.x.advance(120_000);
+    expect(o.x.row(o.askId)).toMatchObject({ status: 'deadline', cancellation_attempted: 0 });
+    expect(o.kid.writes).toEqual([]);
+    expect(cancels(o)).toEqual([]);
   });
 
   it('settles owner_answered on a keystroke while waiting and keeps the caller in control', async () => {

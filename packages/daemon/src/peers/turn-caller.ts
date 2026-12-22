@@ -20,7 +20,7 @@ import type { RuntimePlacement, RuntimeTurnResult } from '@puddle/shared';
 import type { Db } from '../db/db.js';
 import type { AccountStore } from '../db/stores/accounts.js';
 import type { PeerLinkStore } from '../db/stores/peer-links.js';
-import { isOpenAsk, type PeerTurnStore } from '../db/stores/peer-turns.js';
+import { isOpenAsk, type PeerTurn, type PeerTurnStore } from '../db/stores/peer-turns.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
 import { RuntimeObservationStore } from '../db/stores/runtime-observations.js';
 import { reserveRuntimeTurn } from '../db/stores/runtime-results/admission.js';
@@ -51,24 +51,44 @@ export class PeerAskEnded extends Error {
   }
 }
 
-/** What the child looks like now: working, and probably waiting on its owner. */
+/**
+ * What the child looks like now. `waiting` is what wait and reply show: the
+ * idle prompt the ask found is not a wait, only waiting_input after work is.
+ * `mayWait` is the safe reading for anything that writes: any open prompt or
+ * waiting_input, since a dialogue can open between two reads before any read
+ * saw the child running, or the status detector can report running late.
+ */
 export function childState(
   deps: Pick<PeerTurnCallerDeps, 'sessions' | 'pendingPrompt'>,
   targetSessionId: string,
   busySeen: boolean,
-): { busy: boolean; waiting: boolean } {
+): { busy: boolean; waiting: boolean; mayWait: boolean } {
   let status: string;
   try {
     status = deps.sessions.get(targetSessionId).status;
   } catch {
-    return { busy: false, waiting: false };
+    return { busy: false, waiting: false, mayWait: false };
   }
   const busy = status === 'running';
-  // The idle prompt the ask found is not a wait: only waiting_input after work is.
-  const waiting =
-    deps.pendingPrompt?.(targetSessionId) === true ||
-    ((busySeen || busy) && status === 'waiting_input');
-  return { busy, waiting };
+  const prompt = deps.pendingPrompt?.(targetSessionId) === true;
+  const waiting = prompt || ((busySeen || busy) && status === 'waiting_input');
+  return { busy, waiting, mayWait: prompt || status === 'waiting_input' };
+}
+
+/**
+ * Whether nothing may be written to the child of a sent ask: it reads
+ * `waiting_owner`, or may wait on its owner now (3.12, hard rule 6). Every
+ * path that could send a cancel asks this, never the displayed status alone.
+ */
+export function ownerMayWait(
+  deps: Pick<PeerTurnCallerDeps, 'sessions' | 'pendingPrompt'>,
+  row: Pick<PeerTurn, 'turn' | 'status' | 'target_session_id' | 'child_busy'>,
+): boolean {
+  if (row.turn === null) return false;
+  return (
+    row.status === 'waiting_owner' ||
+    childState(deps, row.target_session_id, row.child_busy === 1).mayWait
+  );
 }
 
 /**
@@ -180,9 +200,8 @@ export class PeerTurnCaller implements RuntimeTurnCaller {
     const row = this.row();
     if (row.runtime_id !== runtimeId || row.turn !== turn)
       throw new Error('Peer ask turn binding does not match');
-    // Never write an interrupt byte to a chat that probably waits on its owner.
-    if (childState(this.deps, row.target_session_id, row.child_busy === 1).waiting)
-      throw new PeerRouteError('waiting_owner');
+    // Never write an interrupt byte to a chat that may wait on its owner.
+    if (ownerMayWait(this.deps, row)) throw new PeerRouteError('waiting_owner');
     if (!this.deps.asks.claimCancellation(this.askId))
       throw new Error('Peer ask cancellation was already attempted');
   }

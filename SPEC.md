@@ -3590,7 +3590,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # read (X30). The status: completed (with reply_bytes), failed or limited, cancelled, interrupted, or after
                 # human input owner_answered when the child probably waited on its owner during the ask, else
                 # owner_took_over. `waiting_owner` (probable) is reported while the child has an open prompt its adapter
-                # reports, or reads waiting_input after it was seen running. The deadline is one timer per open ask: it
+                # reports, or reads waiting_input after it was seen running. Anything that could write (the deadline, the
+                # off switch, a cancel and the cancel's own check before its send) takes the safe reading instead: any
+                # waiting_input or open prompt during a sent ask is a wait. The deadline is one timer per open ask: it
                 # sends one cancel, or settles in Puddle only while the child waits on its owner, writing nothing. The
                 # profile switch turned off ends each open ask of the profile the same way (cancelled, peer_control_off).
                 # A cancel by the caller: already settled, an unsent ask cancelled in Puddle (cancelled_unsent), 409

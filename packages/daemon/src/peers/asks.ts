@@ -64,7 +64,13 @@ import { ASK_FALLBACK_MAX_MS, ASK_READ_MS } from '../runtime/controller/turns/wa
 import { accountIn } from './session-peers.js';
 import { peerFirstMessage } from './first-message.js';
 import { normalisePeerPrompt } from './prompt-text.js';
-import { childState, PeerAskEnded, PeerTurnCaller, peerTargetAllowed } from './turn-caller.js';
+import {
+  childState,
+  ownerMayWait,
+  PeerAskEnded,
+  PeerTurnCaller,
+  peerTargetAllowed,
+} from './turn-caller.js';
 import { peerWaitCap } from './wait-cap.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -607,11 +613,8 @@ export class PeerAsks {
     const row = this.store.get(askId);
     if (row === null || !isOpenAsk(row.status)) return;
     const entry = this.active.get(askId);
-    const waiting =
-      row.turn !== null &&
-      (row.status === 'waiting_owner' ||
-        childState(this.deps, row.target_session_id, row.child_busy === 1).waiting);
-    if (entry) entry.preserve = waiting;
+    // The safe reading: any waiting_input or open prompt writes nothing.
+    if (entry) entry.preserve = ownerMayWait(this.deps, row);
     if (!this.settle(askId, status, { error_code: code ?? status })) return;
     entry?.controller.abort();
   }
@@ -832,11 +835,7 @@ export class PeerAsks {
       this.store.recordCancel(row.ask_id, requestId, 'already_settled');
       return { ask_id: row.ask_id, outcome: 'already_settled' };
     }
-    if (
-      current.status === 'waiting_owner' ||
-      childState(this.deps, current.target_session_id, current.child_busy === 1).waiting
-    )
-      throw new PeerRouteError('waiting_owner');
+    if (ownerMayWait(this.deps, current)) throw new PeerRouteError('waiting_owner');
     if (current.cancellation_attempted === 1) {
       this.store.recordCancel(row.ask_id, requestId, 'cancel_sent');
       return { ask_id: row.ask_id, outcome: 'cancel_sent' };

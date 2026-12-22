@@ -537,6 +537,29 @@ describe('the ask limits the owner may set', () => {
     expect(short.deadline_at).toBe(new Date(x.now() + 10 * 60_000).toISOString());
   });
 
+  it('refuses an ask over maxAsksPerDay with 429 and Retry-After, writing nothing', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxAsksPerDay: 1 } });
+    await post(x, token, kid.id, {});
+    await x.settle();
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'One.' });
+    await x.settle();
+    // An hour later the root's one ask of the day still holds the only place.
+    await x.advance(60 * 60_000);
+    const before = x.written();
+    const refused = await post(x, token, kid.id, {});
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe(String(23 * 60 * 60));
+    expect(await json(refused)).toEqual({
+      error: { code: 'budget_exhausted', message: PEER_ROUTE_ERRORS.budget_exhausted.message },
+    });
+    expect(x.written()).toEqual(before);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    x.profiles.patchSettings(x.profile.id, { peerLimits: { maxAsksPerDay: null } });
+    expect((await post(x, token, kid.id, {})).status).toBe(202);
+  });
+
   it('refuses a fifth open ask with maxOpenAsks 4 and takes it while unset', async () => {
     const { x, me, kid } = setup();
     const token = await x.tokenOf(me);
