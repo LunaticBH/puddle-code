@@ -110,6 +110,43 @@ describe('who may report', () => {
     expect((await report(x, token, 'Hello.')).status).toBe(200);
   });
 
+  it('refuses an adopted chat and a continuation with no caller, and takes one with a caller', async () => {
+    const { x, me } = setup();
+    // The adopt and move routes come later, so these rows are written by hand.
+    const row = (kind: 'adopted' | 'move', caller: string | null) => {
+      const id = x.chat();
+      x.db
+        .prepare(
+          `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id,
+          depth, kind, pattern, access, lifetime, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'read', 'caller', ?)`,
+        )
+        .run(
+          id,
+          x.profile.id,
+          caller,
+          // A continuation of the owner's own chat keeps its root, at depth 0.
+          x.root,
+          caller === null ? 0 : 2,
+          kind,
+          kind,
+          new Date(x.now()).toISOString(),
+        );
+      return id;
+    };
+    const adopted = row('adopted', me);
+    const orphan = row('move', null);
+    const moved = row('move', me);
+    const before = x.written();
+    for (const id of [adopted, orphan]) {
+      const refused = await report(x, await x.tokenOf(id), 'Hello.');
+      expect((await json(refused)).error, id).toMatchObject({ code: 'not_permitted' });
+    }
+    expect(x.written()).toEqual(before);
+    expect((await report(x, await x.tokenOf(moved), 'Hello.')).status).toBe(200);
+    expect(x.links.get(moved)?.report).toBe('Hello.');
+  });
+
   it('lets a child scope do nothing but whoami, guide and report', async () => {
     const { x, me, kid } = setup();
     x.profiles.patchSettings(x.profile.id, { peerLimits: { maxDepth: 1 } });
