@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runtimeLaunchSchema, type RuntimeLaunch } from '@puddle/shared';
+import { atomicPrivateJson } from '@puddle/shared/node';
 import type { CompilationCommandRunner } from '../../src/compilation/process.js';
 import { ProjectStore } from '../../src/db/stores/projects.js';
+import { PEER_HELPER_ASSET } from '../../src/peers/helper/assets.js';
 import { writePeerRoute } from '../../src/peers/route-file.js';
 import { RuntimeAgent } from '../../src/runtime/execution/agent.js';
 import { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
@@ -130,20 +132,10 @@ it('prepares the agent with the same variables with a route file beside the runt
 // through the launchd kind, which has no Windows path. The two checks above
 // run on every system.
 it.skipIf(process.platform === 'win32')(
-  'writes the same, fixed launch record with peer control off and while a live peer grant exists',
+  'writes the same, fixed launch record with peer control off as with it on, and the launched runtime minting its own grant leaves that record unchanged',
   async () => {
     const records: RuntimeLaunch[] = [];
-    const errors: string[] = [];
-    const refused = (error: unknown) =>
-      errors.push(String((error as { code?: string }).code ?? error));
-    const run = vi.fn<CompilationCommandRunner>(async (command) => {
-      const launch = runtimeLaunchSchema.parse(
-        JSON.parse(readFileSync(join(dirname(command.args[2]!), 'launch.json'), 'utf8')),
-      );
-      records.push(launch);
-      // Dispatch nothing: no owner starts, and the launch is refused.
-      return { exitCode: 1, stdout: '', stderr: '' };
-    });
+    let failure: unknown = undefined;
     const w = peerGrantWorld();
     worlds.push(w);
     w.controller.release();
@@ -156,52 +148,101 @@ it.skipIf(process.platform === 'win32')(
       },
       acquireRuntimeController(w.home),
     );
-    const launcher = new RuntimeLauncher(
-      {
-        ...w,
-        connections,
-        projects: new ProjectStore(w.db),
-        environment: { HOME: w.home, PATH: '/usr/bin:/bin' },
-      },
-      {
-        kind: 'launchd',
-        nodePath: process.execPath,
-        entryPath: join(bundleDir, 'puddler.mjs'),
-        releasePath: bundleDir,
-        build: 'runtime-test',
-        run,
-      },
-    );
     const provider = {
       id: 'runtime-test',
       config_dir: w.home,
       mode: 'interactive' as const,
       skip_permissions: false,
     };
-    // Further placements of the fixture's project, account and worktree.
-    const placement = () => w.sessions.create({ ...w.session, id: randomUUID() }).id;
+    /**
+     * One launch through the real launcher. Its injected dispatch reads the
+     * record the launcher wrote, runs `dispatched` while the runtime's binding
+     * is live, then closes the launcher so the unconfirmed launch ends at once
+     * instead of waiting out its deadline (as launcher.test.ts does).
+     */
+    const launchOnce = async (
+      dispatched: (runtimeId: string, launchPath: string) => Promise<void>,
+    ): Promise<void> => {
+      const run = vi.fn<CompilationCommandRunner>(async (command) => {
+        const launchPath = join(dirname(command.args[2]!), 'launch.json');
+        const launch = runtimeLaunchSchema.parse(JSON.parse(readFileSync(launchPath, 'utf8')));
+        records.push(launch);
+        try {
+          await dispatched(launch.identity.runtime_id, launchPath);
+        } catch (error) {
+          // The launcher treats a throwing dispatch as uncertain: keep the failure for the test.
+          failure ??= error;
+        }
+        void launcher.close();
+        return { exitCode: 0, stdout: '', stderr: '' };
+      });
+      const launcher = new RuntimeLauncher(
+        {
+          ...w,
+          connections,
+          projects: new ProjectStore(w.db),
+          environment: { HOME: w.home, PATH: '/usr/bin:/bin' },
+        },
+        {
+          kind: 'launchd',
+          nodePath: process.execPath,
+          entryPath: join(bundleDir, 'puddler.mjs'),
+          releasePath: bundleDir,
+          build: 'runtime-test',
+          run,
+        },
+      );
+      // A further placement of the fixture's project, account and worktree.
+      const placement = w.sessions.create({ ...w.session, id: randomUUID() }).id;
+      try {
+        await expect(
+          launcher.launch(placement, () => w.record.main, { provider }),
+        ).rejects.toMatchObject({ code: 'runtime_launch_unconfirmed' });
+        expect(run).toHaveBeenCalledOnce();
+      } finally {
+        await launcher.close();
+      }
+      if (failure !== undefined) throw failure;
+    };
     try {
       w.profiles.patchSettings(w.profile.id, { peerControl: false });
-      await launcher.launch(placement(), () => w.record.main, { provider }).catch(refused);
+      await launchOnce(async (runtimeId) => {
+        w.grants.attached(runtimeId);
+        await w.grants.settled();
+        expect(w.route(runtimeId)).toBeNull();
+      });
       expect(w.grants.size().grants).toBe(0);
       w.profiles.patchSettings(w.profile.id, { peerControl: true });
-      // A real grant is live while the second launch runs.
-      const holder = w.launch(w.root);
-      const route = await w.attach(holder);
-      expect(w.grants.lookup(route!.token)?.runtimeId).toBe(holder);
-      await launcher.launch(placement(), () => w.record.main, { provider }).catch(refused);
-      expect(w.grants.lookup(route!.token)?.runtimeId).toBe(holder);
-      expect(errors).toEqual(['runtime_launch_unconfirmed', 'runtime_launch_unconfirmed']);
+      let token: string | undefined;
+      await launchOnce(async (runtimeId, launchPath) => {
+        const before = readFileSync(launchPath);
+        // No owner starts here, so pin the peer helper the way an owner's start does
+        // (rule 5). The pinned-helper record is the owner's, never the launch record.
+        atomicPrivateJson(join(dirname(launchPath), 'assets.json'), {
+          format: 1,
+          node_path: realpathSync(process.execPath),
+          files: { [PEER_HELPER_ASSET]: 'a'.repeat(64) },
+        });
+        // The launched runtime itself attaches and mints, then rotates.
+        const route = await w.attach(runtimeId);
+        expect(route?.scope).toBe('caller');
+        expect(w.grants.lookup(route!.token)?.runtimeId).toBe(runtimeId);
+        const rotated = await w.attach(runtimeId);
+        expect(rotated!.token).not.toBe(route!.token);
+        token = rotated!.token;
+        expect(readFileSync(launchPath).equals(before)).toBe(true);
+        expect(before.toString('utf8')).not.toContain(route!.token);
+      });
+      expect(token).toBeDefined();
       expect(records).toHaveLength(2);
       expect(withoutPerLaunch(records[1]!)).toEqual(withoutPerLaunch(records[0]!));
       for (const record of records) {
         expect(Object.keys(record).sort()).toEqual(LAUNCH_KEYS);
         expect(Object.keys(record.environment ?? {}).sort()).toEqual(ENVIRONMENT_KEYS);
         expect(Object.keys(record.main.env ?? {}).sort()).toEqual(MAIN_ENV_KEYS);
-        expect(JSON.stringify(record)).not.toContain(route!.token);
+        expect(JSON.stringify(record)).not.toContain(token!);
       }
     } finally {
-      await launcher.close();
       await connections.close();
     }
   },
