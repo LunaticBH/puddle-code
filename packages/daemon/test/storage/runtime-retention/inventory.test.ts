@@ -300,3 +300,12 @@ it('accounts the history route file as metadata and only its fixed temporary nam
   for (const path of ['helpers/history-route.json.tmp', 'history-route.json.tmp2'])
     expect(runtimeStorageCategory(path, false)).not.toBe('temporary');
 });
+
+it('accounts the peer route file as metadata and only its fixed temporary name as temporary (peer agents X10)', () => {
+  expect(runtimeStorageCategory('peer-route.json', false)).toBe('metadata');
+  expect(runtimeStorageCategory('peer-route.json.tmp', false)).toBe('temporary');
+  for (const path of ['peer-route.json', 'peer-route.json.tmp', 'peer-route.json.tmp2'])
+    expect(runtimeStorageCategory(path, true)).toBe('unknown');
+  for (const path of ['helpers/peer-route.json.tmp', 'peer-route.json.tmp2'])
+    expect(runtimeStorageCategory(path, false)).not.toBe('temporary');
+});

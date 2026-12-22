@@ -29,8 +29,13 @@ export type HistoryRoute = z.infer<typeof historyRouteSchema>;
 
 /** The file's path. It validates the id as `runtimeDirectory` does and creates nothing. */
 export function historyRoutePath(home: string, runtimeId: string): string {
+  return routeFilePath(home, runtimeId, HISTORY_ROUTE_FILE);
+}
+
+/** A route file's path in the runtime folder. It validates the id and creates nothing. */
+export function routeFilePath(home: string, runtimeId: string, name: string): string {
   runtimeIdentitySchema.shape.runtime_id.parse(runtimeId);
-  return join(home, 'runtimes', runtimeId, HISTORY_ROUTE_FILE);
+  return join(home, 'runtimes', runtimeId, name);
 }
 
 export function historyRouteUrl(port: number): string {
@@ -61,12 +66,29 @@ export async function writeHistoryRoute(
   route: HistoryRoute,
   options: { current(): boolean; files?: RouteFileOps; platform?: NodeJS.Platform },
 ): Promise<'written' | 'stale' | 'failed'> {
+  if (!historyRouteSchema.safeParse(route).success) return 'failed';
+  return writeRouteFile(home, runtimeId, HISTORY_ROUTE_FILE, route, options);
+}
+
+/**
+ * The private write both route files share (history M12a, peer agents X10):
+ * `JSON.stringify(route) + '\n'` at most 4096 bytes, through `<name>.tmp` in
+ * the runtime folder and a rename, after checking the home and both folders
+ * below it are private folders and never links. It never creates a folder and
+ * never throws. The caller validates the route's shape first.
+ */
+export async function writeRouteFile(
+  home: string,
+  runtimeId: string,
+  name: string,
+  route: unknown,
+  options: { current(): boolean; files?: RouteFileOps; platform?: NodeJS.Platform },
+): Promise<'written' | 'stale' | 'failed'> {
   const files = options.files ?? defaults;
   let target: string;
   let content: string;
   try {
-    target = historyRoutePath(home, runtimeId);
-    if (!historyRouteSchema.safeParse(route).success) return 'failed';
+    target = routeFilePath(home, runtimeId, name);
     content = `${JSON.stringify(route)}\n`;
     if (Buffer.byteLength(content) > HISTORY_ROUTE_MAX_BYTES) return 'failed';
     // The home and both folders below it, each a private folder and never a
@@ -83,7 +105,7 @@ export async function writeHistoryRoute(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'failed';
   }
-  const tmp = join(dirname(target), HISTORY_ROUTE_TEMPORARY);
+  const tmp = join(dirname(target), `${name}.tmp`);
   try {
     await files.rm(tmp, { force: true });
     const handle = await files.open(tmp, 'wx', 0o600);
@@ -106,14 +128,24 @@ export async function writeHistoryRoute(
 }
 
 /** Removes the route and any temporary file beside it. It never creates a folder and never throws. */
-export async function removeHistoryRoute(
+export function removeHistoryRoute(
   home: string,
   runtimeId: string,
   files: RouteFileOps = defaults,
 ): Promise<'removed' | 'absent' | 'failed'> {
+  return removeRouteFile(home, runtimeId, HISTORY_ROUTE_FILE, files);
+}
+
+/** Removes the route file `name` and its temporary file. It never creates a folder and never throws. */
+export async function removeRouteFile(
+  home: string,
+  runtimeId: string,
+  name: string,
+  files: RouteFileOps = defaults,
+): Promise<'removed' | 'absent' | 'failed'> {
   let target: string;
   try {
-    target = historyRoutePath(home, runtimeId);
+    target = routeFilePath(home, runtimeId, name);
   } catch {
     return 'failed';
   }
@@ -125,7 +157,7 @@ export async function removeHistoryRoute(
     result = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'failed';
   }
   try {
-    await files.rm(join(dirname(target), HISTORY_ROUTE_TEMPORARY), { force: true });
+    await files.rm(join(dirname(target), `${name}.tmp`), { force: true });
   } catch {
     // The route itself decides the result; a temporary file is removed by the next write.
   }
