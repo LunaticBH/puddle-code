@@ -354,6 +354,18 @@ Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The new f
 
 Not tested: no real helper has fetched the guide inside a real agent chat, and no real model has read it (XM1). Which shell Claude Code, OpenCode and Gemini CLI use on Windows is still open (XF9), so those chats get all three forms there. No adapter lowers the wait cap yet, since XF8 is open for every CLI but Codex, so only a fake adapter has shown a lower cap. Codex declares no catalogue before X4, so per-model efforts were shown only for a fake `codex` adapter. The installed static copy (X18) is not built.
 
+### X27 review fixes, 2026-12-22
+
+A review found three gaps, all real. No wire change, no migration and no runtime capability.
+
+- The one-line cleaning of notes and labels had no test for line ends or controls. A new case gives an account the label "line, LF, break, CR" and a note with CR LF, LF, a tab, a bell and the text of a heading and an Errors entry. The note prints on one `note:` line, the label on one list line, the guide has the template's headings and no more, and the text is ASCII with LF only. With the control branch of `asciiLine` disabled by hand the case failed on the CR, and passed once the file was restored.
+- `fillPeerGuide` replaced the first match of each marker, so a note of `{{live:limits}}` took the limits block. It now cuts the template once at its marker lines and joins the parts. A static case fills each block with another block's marker and finds each at its own place. A live case with that note and a label holding `{{live:peers}}` finds both printed as plain text, no marker line left and the limits once, before Commands. Both failed before the fix.
+- The Errors list left out the codes the pinned helper prints itself. It now names `not_available` and `not_found` (exit 8), `unavailable` (exit 8) and `refused` (exit 5), and says a command that is not valid prints "usage error: message" and exits 2. A new case reads every literal code of the helper's `fail(...)` calls from `PEER_HELPER_TEXT` and finds each in the list. It failed on `not_available` before the fix. The digest pin changed once.
+
+`daemon/test/peers/guide.test.ts` now has 22 tests. Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `peers/guide`, `peers/listing`, `peers/helper-assets`, `http/agent-peer-guard`, `agent-peer-read`, `agent-peer-denials`, `agent-history-peer-token` and `http/app` pass, 8 files, 133 tests. `@puddle/shared` passes, 99 files, 824 passed and 17 skipped. Linux clone: typecheck and lint pass, the same 8 files pass with 133 tests, and `@puddle/shared` passes, 97 files with 3 skipped, 776 passed and 65 skipped.
+
+Not tested: as for X27. No real helper or model has read the new Errors entries.
+
 ### X28, 2026-12-22
 
 Built: a chat a peer started is never moved by automatic continue while open question 14 stands at its default (D16). The rule that says which usage limits count for automatic continue (`COUNTS` in `packages/daemon/src/db/stores/auto-continue.ts`) now leaves out a chat with a `peer_links` row of kind `child`, or of kind `move` with a caller. The predicate is `peerStartedSql` in `packages/daemon/src/db/stores/peer-links.ts`, which `RuntimeStore.automatedLaunch` now uses too, unchanged in effect. So the coordinator never lists such a limit, never claims it and raises no notice, its limit notification is not held, and it holds no finished huddle runtime. No wire change, no migration and no runtime change. Where this differs from the plan is in the roadmap's X28 deviation note.
