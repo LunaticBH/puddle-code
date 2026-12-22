@@ -3624,25 +3624,36 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # effort_unsupported or launch_options_unsupported as that path answers, nothing stored). Event
                 # `peer_settings` on the chat ({caller_id, apply}). The answer is {chat_id, model, effort, applied,
                 # reason}: `apply: next` stores only (next_launch, requested). `now`, the default, restarts the chat
-                # through the fingerprinted restart (§5) only while no ask is open on it and it is not running or
-                # starting, and checks again after the inspection: restarted, else next_launch with peer_busy,
-                # not_running, restart_unavailable or restart_failed. The stored pair is passed on the next launch and
-                # every resume. Stop takes the caller's own child (else the same 404 unknown_chat, 409 owner_took_over)
-                # and every `caller`-lifetime chat below it, found through root_session_id and caller_session_id. Stop
-                # all takes each of the caller's children the owner has not taken over, and the same chats below each,
-                # listing only chats that had a live runtime or an open ask. Each chat gets one exact stop through the
-                # queued runtime stop (§5), aimed at the runtime that owned it when the stop was decided, so never a
-                # replacement. An open ask on it ends once first, in Puddle only (cancelled, peer_stopped): the stop
-                # ends the turn and nothing else is written. `peer_links.stop_requested_at` and `stop_attempted` are
-                # set and event `peer_stopped` ({by, caller_id?, reason?}) is written on the chat. Once a runtime has a
-                # recorded stop no stop is sent to it again, so a lost reply is observed only. Each chat answers
-                # stopped, stop_sent (sent, exit not confirmed) or not_stopped (nothing sent): {chats: [{chat_id,
-                # outcome}]}, parents first. A repeated set or stop request id gets the first answer, another use of
-                # it 409 request_conflict. The ids are kept in memory for as long as the daemon runs (at most 4096).
-                # The caller-end rule (D17): the owner's kill (`POST /api/sessions/:id/kill`) and every archive of a
-                # chat stop each `caller`-lifetime chat below it the same way, at every depth (by lifetime, reason
-                # caller_ended). An `independent` chat and everything below it stay. Kills inside the daemon (a
-                # migration, a puddlang stop, a profile's end) do not apply it.
+                # through the fingerprinted restart (§5) only while no ask is open on it, it is not running or
+                # starting, no prompt waits on its owner and no turn of its runtime is unsettled (an ask ended in
+                # Puddle only leaves its turn running), and checks again after the inspection (peer_busy). It also
+                # restarts only when the agent's terminal is the runtime's one live terminal, since a restart does not
+                # recreate the owner's extra shells (restart_unavailable). The restart's authority is peer authority
+                # with the chat on the inspected runtime or, after the restart's own stop, on none. Answers:
+                # restarted, else next_launch with peer_busy, not_running, restart_unavailable or restart_failed. The
+                # stored pair is passed on the next launch and every resume. Stop takes the caller's own child (else
+                # the same 404 unknown_chat, 409 owner_took_over) and every `caller`-lifetime chat below it, found
+                # through root_session_id and caller_session_id, leaving out a chat the owner took over and what is
+                # below it. Stop all takes each of the caller's children the owner has not taken over, and the same
+                # chats below each, listing only chats that had a live runtime or an open ask. Each chat gets one
+                # exact stop through the queued runtime stop (§5), aimed at the runtime that owned it when the stop
+                # was decided, so never a replacement. In the runtime's queue, just before the durable stop intent,
+                # an open ask on it ends once, in Puddle only (cancelled, peer_stopped), and
+                # `peer_links.stop_requested_at` and `stop_attempted` are set: the stop ends the turn and nothing else
+                # is written. A stop refused before that (a maintenance pause, a changed runtime, lost authority)
+                # writes nothing. Event `peer_stopped` ({by, outcome, caller_id?, reason?}) is written on the chat once
+                # its stop got that far. Once a runtime has a recorded stop no stop is sent to it again, so a lost
+                # reply is observed only. Each chat answers stopped, stop_sent (sent, exit not confirmed) or
+                # not_stopped (nothing sent, also for a chat still on daemon-owned legacy terminals): {chats:
+                # [{chat_id, outcome}]}, parents first, at most 1000 listed (every chat found is still stopped). A
+                # repeated set or stop request id gets the first answer, another use of it 409 request_conflict. The
+                # ids are kept in memory for as long as the daemon runs (at most 4096). The caller-end rule (D17):
+                # the owner's kill (`POST /api/sessions/:id/kill`) and every archive of a chat stop each
+                # `caller`-lifetime chat below it the same way, at every depth (by lifetime, reason caller_ended). An
+                # `independent` chat, a chat the owner took over and everything below either stay. The kill or
+                # archive answers without waiting for these stops. They check its request's lease again at their
+                # dispatch, and shutdown waits for them. Kills inside the daemon (a migration, a puddlang stop, a
+                # profile's end) do not apply it.
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
@@ -3956,8 +3967,9 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # Local/SSH only: profile access has no rule for it, so a remote lease gets its default deny
            POST /api/sessions/:id/peers/stop   # 28.100 (peer agents X14) → {chats: [{chat_id, outcome}]}: "Stop
                 # chats this chat started". One exact stop for every chat below this one, `independent` ones
-                # included, as the caller's stop sends it (by owner), and each open ask ends once. Not gated on the
-                # peer switch. 404 when the chat is unknown. Local/SSH only, as above
+                # included, taken-over ones too, as the caller's stop sends it (by owner), and each open ask ends
+                # once. Each stop checks the request's lease again at its dispatch. Not gated on the peer switch. 404
+                # when the chat is unknown. Local/SSH only, as above
            POST /api/sessions/:id/archive | /unarchive          # reversible hide, no body (§4): archive kills a live
                 # session first, keeps the worktree/branch/conversation, and is idempotent on an archived one;
                 # unarchive → exited (resume disabled if worktree gone)

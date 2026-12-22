@@ -173,7 +173,8 @@ export function sessionRoutes(deps: {
         if (!control) throw new ApiError(404, 'not_found', 'Peer chats are not available here');
         const id = c.req.param('id');
         deps.service.get(id); // 404 guard
-        return c.json<SessionPeersStopResponse>(await control.ownerStop(id));
+        // Each stop checks the request's lease again at its dispatch.
+        return c.json<SessionPeersStopResponse>(await control.ownerStop(id, requestAuthority(c)));
       })
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),

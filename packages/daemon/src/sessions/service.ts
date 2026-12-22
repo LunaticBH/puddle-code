@@ -361,7 +361,9 @@ export class SessionService extends EventEmitter {
    * the daemon. Plain `kill` calls inside the daemon (migrations, puddlang, a
    * profile's end) do not run it.
    */
-  private peerLifetimes: { callerEnded(sessionId: string): Promise<unknown> } | null = null;
+  private peerLifetimes: {
+    callerEnded(sessionId: string, authorised: () => boolean): Promise<unknown>;
+  } | null = null;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -2259,7 +2261,7 @@ export class SessionService extends EventEmitter {
   ): Promise<Session> {
     if (options.endsCaller === true) {
       const killed = await this.kill(id, authorised);
-      await this.endCaller(id);
+      this.endCaller(id, authorised);
       return killed;
     }
     if (!authorised()) throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
@@ -2321,7 +2323,7 @@ export class SessionService extends EventEmitter {
     this.transition(id, 'archived');
     this.deps.events.record(id, 'archived', {});
     // An archived caller ends as a caller (peer agents X14, D17).
-    await this.endCaller(id);
+    this.endCaller(id, authorised);
     return this.get(id);
   }
 
@@ -3001,17 +3003,29 @@ export class SessionService extends EventEmitter {
       );
   }
 
-  setPeerLifetimes(hook: { callerEnded(sessionId: string): Promise<unknown> } | null): void {
+  setPeerLifetimes(
+    hook: { callerEnded(sessionId: string, authorised: () => boolean): Promise<unknown> } | null,
+  ): void {
     this.peerLifetimes = hook;
   }
 
-  /** Stops the chats below an ended caller. Never throws: the caller already ended. */
-  private async endCaller(id: string): Promise<void> {
+  /**
+   * Starts the stops of the chats below an ended caller, under the request's
+   * own authority. Never throws and never waits: a stop can take seconds to
+   * confirm, and the kill or archive already happened. The hook tracks its
+   * stops, so shutdown waits for them.
+   */
+  private endCaller(id: string, authorised: () => boolean): void {
+    let ending: Promise<unknown> | undefined;
     try {
-      await this.peerLifetimes?.callerEnded(id);
+      ending = this.peerLifetimes?.callerEnded(id, authorised);
     } catch (error) {
       console.warn(`peer caller-end ${id} failed: ${(error as Error).message}`);
+      return;
     }
+    void ending?.catch((error: unknown) =>
+      console.warn(`peer caller-end ${id} failed: ${(error as Error).message}`),
+    );
   }
 
   setSignalPort(port: number): void {

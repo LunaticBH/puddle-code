@@ -19,7 +19,12 @@ import { join } from 'node:path';
 import { createAdaptorServer, type ServerType } from '@hono/node-server';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { peerSetRequestSchema, sessionPeersStopResponseSchema } from '@puddle/shared';
+import {
+  PEER_STOP_LISTED,
+  peerSetRequestSchema,
+  peerStopResponseSchema,
+  sessionPeersStopResponseSchema,
+} from '@puddle/shared';
 import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
 import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
 import { ApiError } from '../../src/http/errors.js';
@@ -116,12 +121,33 @@ function settingsWorld() {
   };
   const root = chat();
   const kid = chat(root);
-  const state = { owner: 'runtime-1' as string | null, openAsk: null as string | null };
+  const state = {
+    owner: 'runtime-1' as string | null,
+    openAsk: null as string | null,
+    /** The live terminals the inspection lists: the agent's alone by default. */
+    terminals: [{ term: 'agent' }] as Array<{ term: string }> | null,
+  };
   const fingerprint = 'c'.repeat(64);
   const inspect = vi.fn(async () => ({
+    runtime: { terminals: state.terminals },
     restart: { available: true as const, fingerprint },
   }));
-  const restart = vi.fn(async () => ({}));
+  /**
+   * Keeps `SessionRuntimeService.restart`'s order: authority, the stop of the
+   * inspected runtime (whose clean exit leaves the chat with no runtime),
+   * authority again, the launch guard's authority, then the new runtime.
+   */
+  const restart = vi.fn(
+    async (_id: string, _request: { fingerprint: string }, authorised: () => boolean) => {
+      const expired = () => new ApiError(401, 'upstream_expired', 'Connection authority expired');
+      if (!authorised()) throw expired();
+      state.owner = null;
+      if (!authorised()) throw expired();
+      if (!authorised()) throw expired();
+      state.owner = 'runtime-2';
+      return {};
+    },
+  );
   const control = new PeerControl({
     sessions,
     accounts,
@@ -230,6 +256,9 @@ describe('set', () => {
     expect(t.restart).toHaveBeenCalledTimes(1);
     expect(t.restart.mock.calls[0]![0]).toBe(t.kid);
     expect(t.restart.mock.calls[0]![1]).toEqual({ fingerprint: t.fingerprint });
+    // The restart's own stop left the chat with no runtime, and its authority
+    // still held, so the chat runs again on its new runtime (review fix).
+    expect(t.state.owner).toBe('runtime-2');
     // `next` stores only, and a chat with no runtime waits for its launch.
     expect(await t.set({ effort: 'high', apply: 'next' })).toMatchObject({
       applied: 'next_launch',
@@ -251,6 +280,23 @@ describe('set', () => {
       reason: 'peer_busy',
     });
     expect(t.restart).not.toHaveBeenCalled();
+  });
+
+  it('never restarts a chat with a live shell besides the agent, or with unknown terminals', async () => {
+    const t = settingsWorld();
+    // A restart does not recreate the owner's extra shell, and nobody reviews its loss.
+    t.state.terminals = [{ term: 'agent' }, { term: 'shell-1' }];
+    expect(await t.set({ model: 'sonnet' })).toMatchObject({
+      applied: 'next_launch',
+      reason: 'restart_unavailable',
+    });
+    t.state.terminals = null;
+    expect(await t.set({ effort: 'low' })).toMatchObject({
+      applied: 'next_launch',
+      reason: 'restart_unavailable',
+    });
+    expect(t.restart).not.toHaveBeenCalled();
+    expect(t.state.owner).toBe('runtime-1');
   });
 
   it('refuses an effort outside the adapter’s list, writing nothing', async () => {
@@ -317,6 +363,36 @@ describe('the kill and archive paths', () => {
     expect(ended).toEqual([t.root, t.kid]);
   });
 
+  it('pass the request’s authority to the caller-end, and never wait for its stops', async () => {
+    const t = settingsWorld();
+    const seen: Array<() => boolean> = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let called!: () => void;
+    const reached = new Promise<void>((resolve) => (called = resolve));
+    t.f.service.setPeerLifetimes({
+      callerEnded: async (_id, authorised) => {
+        seen.push(authorised);
+        called();
+        // Each stop may take seconds to confirm: the archive must not wait.
+        await held;
+      },
+    });
+    let lease = true;
+    const archived = t.f.service.archive(t.kid, () => lease).then(() => 'archived');
+    await reached;
+    const outcome = await Promise.race([
+      archived,
+      new Promise<string>((resolve) => setImmediate(() => setImmediate(() => resolve('waiting')))),
+    ]);
+    expect(outcome).toBe('archived');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!()).toBe(true);
+    lease = false;
+    expect(seen[0]!()).toBe(false);
+    release();
+  });
+
   it('serves the owner’s stop of the chats a chat started, and 404 without peer control', async () => {
     const t = settingsWorld();
     const ownerStop = vi.fn(async () => ({
@@ -338,7 +414,8 @@ describe('the kill and archive paths', () => {
     expect(sessionPeersStopResponseSchema.parse(await served.json())).toEqual({
       chats: [{ chat_id: t.kid, outcome: 'stopped' }],
     });
-    expect(ownerStop).toHaveBeenCalledWith(t.root);
+    // The request's lease goes with it, for each stop's dispatch check.
+    expect(ownerStop).toHaveBeenCalledWith(t.root, expect.any(Function));
     const unknown = await routes(true).request(`/api/sessions/${randomUUID()}/peers/stop`, {
       method: 'POST',
     });
@@ -411,6 +488,53 @@ async function tree(port = PORT) {
   return { ...s, one, two, free, below, rootRuntime, rootToken, oneToken, asks };
 }
 
+describe('set, in the peer ask world', () => {
+  it('does not restart a child whose turn runs on after its ask ended in Puddle only', async () => {
+    const { x } = await stopWorld();
+    const me = x.chat(x.root);
+    const kid = x.child(me);
+    const token = await x.tokenOf(me);
+    const asked = await x.call('POST', `/chats/${kid.id}/asks`, token, {
+      request_id: randomUUID(),
+      prompt: 'Work on it.',
+      deadline_seconds: 120,
+    });
+    expect(asked.status).toBe(202);
+    const askId = ((await asked.json()) as { ask_id: string }).ask_id;
+    await x.settle();
+    const turn = startTurns(kid)[0]!.turn!;
+    // The child works, then stops on a dialogue for its owner, and the
+    // deadline ends the ask in Puddle only: its turn runs on.
+    x.sessions.setStatus(kid.id, 'running');
+    await x.call('GET', `/asks/${askId}`, token);
+    x.sessions.setStatus(kid.id, 'waiting_input');
+    await x.call('GET', `/asks/${askId}`, token);
+    await x.advance(120_000);
+    expect(x.row(askId)).toMatchObject({ status: 'deadline', cancellation_attempted: 0 });
+    const set = async () => {
+      const response = await x.call('PUT', `/chats/${kid.id}/settings`, token, {
+        request_id: randomUUID(),
+        model: 'sonnet',
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { applied: string; reason: string | null };
+    };
+    // No ask is open and the chat reads idle, but its turn still runs.
+    expect(await set()).toEqual(expect.objectContaining({ reason: 'peer_busy' }));
+    // A question the adapter reports for the owner is busy too.
+    kid.result(turn, { status: 'completed', reply: 'done anyway' });
+    x.pending.add(kid.id);
+    expect(await set()).toEqual(expect.objectContaining({ reason: 'peer_busy' }));
+    expect(x.service.inspections).toEqual([]);
+    expect(x.service.restarts).toEqual([]);
+    expect(kid.writes).toEqual([]);
+    // Once the turn settled and nothing waits on the owner, it restarts.
+    x.pending.delete(kid.id);
+    expect(await set()).toEqual(expect.objectContaining({ applied: 'restarted' }));
+    expect(x.service.restarts).toHaveLength(1);
+  });
+});
+
 describe('stop', () => {
   it('stops the exact runtime once, and its caller-lifetime chats below', async () => {
     const t = await tree();
@@ -449,8 +573,13 @@ describe('stop', () => {
     t.x.stopGate.hold = new Promise<void>((resolve) => (release = resolve));
     const pending = t.stop(t.rootToken, t.free.id);
     await t.x.settle();
-    // The chat moved to a new runtime while its stop waited in the queue.
+    // The chat moved to a new runtime while its stop waited in the queue: the
+    // old one ended and the replacement is the chat's runtime at dispatch.
+    // The recorder reads the target then and has no fence of its own, so only
+    // PeerControl's own check keeps the replacement running.
+    t.x.runtimes.finish(t.free.runtimeId, 'exited', () => {});
     const replacement = t.x.launch(t.free.id);
+    expect(t.x.runtimes.ownerOf(t.free.id)?.runtime_id).toBe(replacement);
     release();
     const answer = await pending;
     expect(t.x.stops.map((entry) => entry.runtimeId)).not.toContain(replacement);
@@ -459,6 +588,79 @@ describe('stop', () => {
     expect(answer.body).toMatchObject({
       chats: expect.arrayContaining([{ chat_id: t.free.id, outcome: 'stopped' }]),
     });
+    // Nothing was sent for it, so nothing was written for it either.
+    expect(t.x.links.get(t.free.id)).toMatchObject({ stop_attempted: false });
+  });
+
+  it('writes nothing for a stop refused at dispatch, and answers not_stopped', async () => {
+    const t = await tree();
+    // A maintenance pause, a changed runtime or lost authority refuses the
+    // queued stop before its durable intent and its one send.
+    t.x.stopGate.refuse = true;
+    const answer = await t.stop(t.rootToken, t.one.id);
+    expect(answer.body).toMatchObject({
+      chats: expect.arrayContaining([{ chat_id: t.one.id, outcome: 'not_stopped' }]),
+    });
+    expect(t.x.runtimes.stopRequested(t.one.runtimeId)).toBe(false);
+    expect(t.x.links.get(t.one.id)).toMatchObject({ stop_attempted: false });
+    // The caller's open ask goes on: the child's turn was never stopped.
+    expect(t.x.row(t.asks.one)).toMatchObject({ status: 'running' });
+    expect(t.settledEvents(t.asks.one)).toBe(0);
+    const stopped = t.x.db
+      .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'peer_stopped' AND session_id = ?")
+      .get(t.one.id) as { n: number };
+    expect(stopped.n).toBe(0);
+  });
+
+  it('answers not_stopped for a chat still on legacy terminals, writing nothing', async () => {
+    const t = await tree();
+    // A chat on daemon-owned legacy terminals has no runtime to stop.
+    const old = t.x.chat(t.x.root);
+    t.x.legacy.add(old);
+    const answer = await t.stop(t.rootToken, old);
+    expect(answer).toEqual({
+      status: 200,
+      body: { chats: [{ chat_id: old, outcome: 'not_stopped' }] },
+    });
+    expect(t.x.stops).toEqual([]);
+  });
+
+  it('never reaches a chat below that the owner took over, nor what is below it', async () => {
+    const t = await tree();
+    const three = t.x.child(t.two.id);
+    // The owner typed into `two` and took it over.
+    t.x.db
+      .prepare('UPDATE peer_links SET owner_took_over_at = ? WHERE session_id = ?')
+      .run(new Date(t.x.now()).toISOString(), t.two.id);
+    const answer = await t.stop(t.rootToken, t.one.id);
+    expect(answer.body).toEqual({ chats: [{ chat_id: t.one.id, outcome: 'stopped' }] });
+    expect(t.x.stops).toEqual([{ chatId: t.one.id, runtimeId: t.one.runtimeId }]);
+    // Stop all and the caller-end rule leave it too.
+    await t.stop(t.rootToken, null);
+    await t.x.control.callerEnded(t.x.root);
+    const stopped = t.x.stops.map((entry) => entry.runtimeId);
+    expect(stopped).not.toContain(t.two.runtimeId);
+    expect(stopped).not.toContain(three.runtimeId);
+    expect(t.x.runtimes.ownerOf(t.two.id)?.runtime_id).toBe(t.two.runtimeId);
+    // The owner's own stop is the owner's: it reaches the taken-over chat.
+    await t.x.control.ownerStop(t.x.root);
+    expect(t.x.stops.map((entry) => entry.runtimeId)).toContain(t.two.runtimeId);
+    expect(t.x.stops.map((entry) => entry.runtimeId)).toContain(three.runtimeId);
+  });
+
+  it('dispatches no owner stop once the owner request’s lease is gone', async () => {
+    const t = await tree();
+    let lease = true;
+    let release!: () => void;
+    t.x.stopGate.hold = new Promise<void>((resolve) => (release = resolve));
+    const pending = t.x.control.ownerStop(t.x.root, () => lease);
+    await t.x.settle();
+    lease = false;
+    release();
+    const answer = await pending;
+    expect(t.x.stops).toEqual([]);
+    expect(answer.chats.every((entry) => entry.outcome === 'not_stopped')).toBe(true);
+    for (const id of Object.values(t.asks)) expect(t.settledEvents(id)).toBe(0);
   });
 
   it('sends no second stop after a lost reply', async () => {
@@ -495,6 +697,60 @@ describe('stop', () => {
   });
 });
 
+describe('the stop answer', () => {
+  it('stops every chat found and lists at most the schema’s bound', async () => {
+    const root = randomUUID();
+    const found = Array.from({ length: PEER_STOP_LISTED + 1 }, (_, n) => ({
+      session_id: randomUUID(),
+      caller_session_id: root,
+      root_session_id: root,
+      profile_id: 'p',
+      depth: 1,
+      lifetime: 'caller',
+      owner_took_over_at: null,
+      created_at: `2026-12-22T10:00:${String(n % 60).padStart(2, '0')}.000Z`,
+    }));
+    const stopped: string[] = [];
+    const control = new PeerControl({
+      sessions: { get: () => ({ status: 'waiting_input' }) } as never,
+      accounts: {} as never,
+      profiles: {} as never,
+      links: {
+        get: () => null,
+        position: () => ({ root_session_id: root }) as never,
+        byRequest: () => null,
+        inTree: () => found as never,
+        markStop: () => {},
+        profileOf: () => 'p',
+      },
+      runtimes: {
+        get: () => null,
+        ownerOf: (id: string) => ({ runtime_id: `r-${id}` }) as never,
+        stopRequested: () => false,
+      },
+      events: { record: () => 0 },
+      asks: {
+        store: {} as never,
+        openOn: () => null,
+        endOnStop: () => false,
+        attachControl: () => {},
+      },
+      controls: {
+        stop: async (id, authorised, review) => {
+          if (!authorised()) throw new Error('refused');
+          review?.({}, 0);
+          stopped.push(id);
+        },
+      },
+      service: {} as never,
+    });
+    const answer = await control.ownerStop(root);
+    expect(stopped).toHaveLength(PEER_STOP_LISTED + 1);
+    expect(answer.chats).toHaveLength(PEER_STOP_LISTED);
+    expect(() => peerStopResponseSchema.parse(answer)).not.toThrow();
+  });
+});
+
 describe('the caller-end rule', () => {
   it('stops depth 1 and depth 2 caller-lifetime chats once, and leaves independent ones', async () => {
     const t = await tree();
@@ -514,7 +770,7 @@ describe('the caller-end rule', () => {
       .prepare("SELECT payload FROM events WHERE type = 'peer_stopped' AND session_id = ?")
       .all(t.two.id) as Array<{ payload: string }>;
     expect(stopped.map((row) => JSON.parse(row.payload))).toEqual([
-      { by: 'lifetime', reason: 'caller_ended' },
+      { by: 'lifetime', outcome: 'stopped', reason: 'caller_ended' },
     ]);
     // An archive after the kill ends it again: nothing more is sent or settled.
     await t.x.control.callerEnded(t.x.root);

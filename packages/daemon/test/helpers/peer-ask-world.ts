@@ -10,14 +10,16 @@
  * one by one, moving the clock as it goes.
  *
  * Set and stop (X14) run through the real `PeerControl`. Its queued runtime
- * stop is a recorder that keeps `RuntimeControls.stop`'s order: the caller's
- * check at dispatch, the durable stop intent, then one send. The settings
- * path and the restart are recorders too.
+ * stop is a recorder that keeps `RuntimeControls.stop`'s order: the target
+ * read at dispatch, the caller's check, its review, the check again, the
+ * durable stop intent, then one send. The settings path and the restart are
+ * recorders too.
  */
 import { Hono } from 'hono';
 import type { AgentSettings, AgentSettingsRequest } from '@puddle/shared';
 import type { RuntimeBinding } from '../../src/db/stores/runtimes.js';
 import { RuntimeObservationStore } from '../../src/db/stores/runtime-observations.js';
+import { runtimeHasUnsettledTurn } from '../../src/db/stores/runtime-results/pending.js';
 import type { ResultCapacityLimits } from '../../src/db/stores/runtime-results/limits.js';
 import { agentPeerAskRoutes } from '../../src/http/routes/agent-peer/asks.js';
 import { agentPeerChatRoutes } from '../../src/http/routes/agent-peer/chats.js';
@@ -236,17 +238,36 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     grantsChanged?.(id);
     asks.profileChanged(id);
   };
+  /** Chats still on daemon-owned legacy terminals, which no runtime stop reaches. */
+  const legacy = new Set<string>();
   /** Every stop that reached an owner: the chat and the exact runtime. */
   const stops: Array<{ chatId: string; runtimeId: string }> = [];
-  /** Held: each stop waits here before its dispatch check, as a queued stop does. */
-  const stopGate: { hold: Promise<void> | null } = { hold: null };
+  /**
+   * Held: each stop waits here before its dispatch, as a queued stop does.
+   * `refuse`: the next stop is refused at dispatch, before anything is written
+   * or sent, as a maintenance pause or a changed runtime refuses it.
+   */
+  const stopGate: { hold: Promise<void> | null; refuse: boolean } = { hold: null, refuse: false };
   const controls = {
-    stop: async (chatId: string, authorised: () => boolean) => {
+    // The target is read at dispatch and this recorder has no fence of its
+    // own: only the caller's `authorised` keeps a replacement runtime safe, so
+    // a test of that pins the caller's check and nothing else.
+    stop: async (
+      chatId: string,
+      authorised: () => boolean,
+      review?: (state: unknown, askedAtMs: number) => void,
+    ) => {
+      if (stopGate.hold) await stopGate.hold;
+      if (stopGate.refuse) {
+        stopGate.refuse = false;
+        throw ApiError.conflict('host_maintenance', 'Host maintenance is in progress');
+      }
       const owner = w.runtimes.ownerOf(chatId);
       if (!owner) throw ApiError.conflict('runtime_unavailable', 'No runtime');
-      if (stopGate.hold) await stopGate.hold;
-      const current = w.runtimes.ownerOf(chatId);
-      if (!authorised() || current?.runtime_id !== owner.runtime_id)
+      if (!authorised())
+        throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
+      review?.({}, now());
+      if (!authorised())
         throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
       w.runtimes.requestStop(owner.runtime_id, owner.active_session_id, owner.active_segment_id!);
       stops.push({ chatId, runtimeId: owner.runtime_id });
@@ -272,9 +293,14 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     },
     inspections: [] as string[],
     restarts: [] as Array<{ id: string; fingerprint: string }>,
+    /** The live terminals the next inspections list: the agent's alone by default. */
+    terminals: [{ term: 'agent' }] as Array<{ term: string }> | null,
     inspectRuntime: async (id: string) => {
       service.inspections.push(id);
-      return { restart: { available: true, fingerprint: 'f'.repeat(64) } } as never;
+      return {
+        runtime: { terminals: service.terminals },
+        restart: { available: true, fingerprint: 'f'.repeat(64) },
+      } as never;
     },
     restartRuntime: async (id: string, request: { fingerprint: string }) => {
       service.restarts.push({ id, fingerprint: request.fingerprint });
@@ -291,6 +317,9 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     asks,
     controls,
     service,
+    pendingPrompt: (sessionId) => pending.has(sessionId),
+    unsettledTurn: (runtimeId) => runtimeHasUnsettledTurn(w.db, runtimeId),
+    legacyLive: (sessionId) => legacy.has(sessionId),
     now,
   });
   const reads = {
@@ -380,6 +409,7 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     controls,
     stops,
     stopGate,
+    legacy,
     service,
     settings,
     app,

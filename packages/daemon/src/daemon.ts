@@ -24,6 +24,7 @@ import { PeerGrants } from './security/peer-grants.js';
 import { loginChangedListeners } from './peers/login-listeners.js';
 import { PeerAsks } from './peers/asks.js';
 import { PeerControl } from './peers/control.js';
+import { runtimeHasUnsettledTurn } from './db/stores/runtime-results/pending.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
@@ -639,6 +640,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       asks: peerAsks,
       controls: runtimeControls,
       service,
+      // Set's busy check: a question for the owner, or a turn still running
+      // after its ask ended in Puddle only. A stop's answer for a chat that is
+      // still on daemon-owned legacy terminals.
+      pendingPrompt: (id) => (runtimeReconciler.prompts.pending(id) ?? null) !== null,
+      unsettledTurn: (id) => runtimeHasUnsettledTurn(db, id),
+      legacyLive: (id) => ptys.liveTerms(id).length > 0,
     });
     failedStartup.push(() => void peerControl.close());
     service.setPeerLifetimes(peerControl);

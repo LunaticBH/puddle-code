@@ -149,7 +149,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
-- Let a chat change and stop the chats it started (protocol 28.100): `set` stores a model and effort and restarts the chat only while it is idle, `stop` and `stop --all` send one exact stop to each chat and never a second one, and the owner's kill or archive of a chat stops the chats it started that live only as long as it does. Local/SSH `POST /api/sessions/:id/peers/stop` stops every chat a chat started.
+- Let a chat change and stop the chats it started (protocol 28.100): `set` stores a model and effort and restarts the chat only while it is idle, nothing waits on the owner and no extra shell is open in it, `stop` and `stop --all` send one exact stop to each chat and never a second one, and the owner's kill or archive of a chat stops the chats it started that live only as long as it does, without waiting for them. No stop by a chat reaches a chat the owner took over. Local/SSH `POST /api/sessions/:id/peers/stop` stops every chat a chat started.
 - Let a chat send exact asks to the chats it started (protocol 28.99): `POST /agent-peer/chats/:id/asks`, with waits, one cancel, acknowledgement, the asks list and request observation. Each ask is sent once after the child is ready, and nothing reaches a chat that probably waits on its owner.
 - Continue an archived chat into a new chat project (protocol 28.86): build its history files, record it in the archive and start a session on the chosen account, with its progress sent as the `history-continue` event and the chat project's source read back from `GET /api/projects/:id/continued`. Local and SSH only.
 - Refuse an import while a continue of the same profile runs, and a continue while an import runs.

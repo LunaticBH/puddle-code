@@ -6,8 +6,10 @@
  * caller, so it is found beside its source.
  *
  * `caller-lifetime` leaves out an `independent` chat and everything below it:
- * what a caller's kill or archive stops. `all` is the owner's "Stop chats this
- * chat started", `independent` ones included.
+ * what a caller's kill or archive stops. It also leaves out a chat the owner
+ * took over and everything below it, since the owner drives that chat now and
+ * only the owner stops it (3.2, "The owner wins"). `all` is the owner's "Stop
+ * chats this chat started", `independent` and taken-over ones included.
  */
 import type { PeerLink, PeerLinkStore } from '../db/stores/peer-links.js';
 
@@ -44,7 +46,11 @@ export function peerSubtree(
     for (const link of below.get(parent) ?? []) {
       if (seen.has(link.session_id)) continue;
       seen.add(link.session_id);
-      if (mode === 'caller-lifetime' && link.lifetime === 'independent') continue;
+      if (
+        mode === 'caller-lifetime' &&
+        (link.lifetime === 'independent' || link.owner_took_over_at !== null)
+      )
+        continue;
       found.push(link);
       queue.push(link.session_id);
     }

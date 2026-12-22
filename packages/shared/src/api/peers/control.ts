@@ -62,9 +62,15 @@ export const peerStoppedChatSchema = z.strictObject({
   outcome: z.enum(PEER_STOP_OUTCOMES),
 });
 
+/**
+ * The most chats one stop answer lists. A stop still reaches every chat it
+ * found: the chats past this bound are stopped and not listed.
+ */
+export const PEER_STOP_LISTED = 1000;
+
 /** Every chat a stop reached, parents before their children. */
 export const peerStopResponseSchema = z.strictObject({
-  chats: z.array(peerStoppedChatSchema).max(1000),
+  chats: z.array(peerStoppedChatSchema).max(PEER_STOP_LISTED),
 });
 export type PeerStopResponse = z.infer<typeof peerStopResponseSchema>;
 

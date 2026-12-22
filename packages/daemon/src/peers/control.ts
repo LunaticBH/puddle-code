@@ -5,16 +5,21 @@
  *
  * Set stores the pair through the agent-settings path, so the next launch and
  * every later resume carry it. With `now` it then restarts the chat through
- * the fingerprinted restart, only while no ask is open and no turn runs, and
- * the busy check runs again after the inspection. A busy chat keeps the
- * stored pair for its next launch, and the answer says so.
+ * the fingerprinted restart, only while no ask is open, no turn runs and no
+ * question waits on the owner, and only when the agent's terminal is the
+ * chat's one live terminal, since a restart does not recreate extra shells.
+ * The busy check runs again after the inspection. A chat that does not
+ * qualify keeps the stored pair for its next launch, and the answer says so.
  *
  * A stop is one exact stop through the queued runtime stop. It names the
  * runtime that owned the chat when the stop was decided, so a replacement
  * runtime is never stopped. The runtime's stop intent is durable before the
  * one send. Once it exists no stop is sent again, so a lost reply is only
- * observed. An open ask on the chat ends once, in Puddle only, before the
- * stop is sent: the stop ends the turn and nothing else reaches the child.
+ * observed. In the runtime's queue, just before that intent, an open ask on
+ * the chat ends once, in Puddle only, and the link records the stop: the stop
+ * ends the turn and nothing else reaches the child. A stop refused before
+ * then writes nothing. A stop by a caller or by a caller's end never reaches
+ * a chat the owner took over, or what is below it.
  *
  * Admission runs every check that needs no write first, and a refusal writes
  * nothing. The request id of a set or a stop is kept for as long as the
@@ -25,6 +30,7 @@
 import { createHash } from 'node:crypto';
 import {
   effortsFor,
+  PEER_STOP_LISTED,
   type AgentEffort,
   type AgentModel,
   type AgentSettings,
@@ -53,6 +59,9 @@ import { peerTargetAllowed } from './turn-caller.js';
 /** The most set and stop request ids kept; the oldest finished one goes first. */
 export const PEER_CONTROL_REQUESTS = 4096;
 
+/** An agent runtime's main terminal: the one a restart recreates. */
+const AGENT_TERMINAL = 'agent';
+
 export type PeerStopBy = 'caller' | 'owner' | 'lifetime';
 
 export interface PeerControlDeps {
@@ -66,8 +75,24 @@ export interface PeerControlDeps {
   runtimes: Pick<RuntimeStore, 'get' | 'ownerOf' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
   asks: Pick<PeerAsks, 'store' | 'openOn' | 'endOnStop' | 'attachControl'>;
-  /** The queued runtime stop (`RuntimeControls.stop`). */
-  controls: { stop(sessionId: string, authorised: () => boolean): Promise<void> };
+  /**
+   * The queued runtime stop (`RuntimeControls.stop`). `review` runs in the
+   * runtime's queue after its dispatch checks, just before the durable stop
+   * intent and the one send.
+   */
+  controls: {
+    stop(
+      sessionId: string,
+      authorised: () => boolean,
+      review?: (state: unknown, askedAtMs: number) => void,
+    ): Promise<void>;
+  };
+  /** Whether the chat has an open prompt its adapter reports (3.12). */
+  pendingPrompt?: (sessionId: string) => boolean;
+  /** Whether the runtime holds a turn that has not settled (`runtime-results/pending.ts`). */
+  unsettledTurn?: (runtimeId: string) => boolean;
+  /** Whether the chat still has daemon-owned legacy terminals, which no runtime stop reaches. */
+  legacyLive?: (sessionId: string) => boolean;
   /** The agent-settings path and the fingerprinted restart (`SessionService`). */
   service: {
     agentSettings(id: string): AgentSettings;
@@ -236,10 +261,19 @@ export class PeerControl {
     return ((await answer) as { set: PeerSetResponse }).set;
   }
 
-  private busy(chatId: string): boolean {
-    if (this.deps.asks.openOn(chatId) !== null) return true;
+  /**
+   * Busy: an open ask, a running or starting chat, an open prompt for the
+   * owner, or a turn of its runtime that has not settled. The last covers an
+   * ask that ended in Puddle only (a deadline, the off switch or a stop) while
+   * its turn runs on, even when the chat reads idle (3.10, 3.12).
+   */
+  private busy(chatId: string, runtimeId: string): boolean {
+    const { asks, sessions, pendingPrompt, unsettledTurn } = this.deps;
+    if (asks.openOn(chatId) !== null) return true;
+    if (pendingPrompt?.(chatId) === true) return true;
+    if (unsettledTurn?.(runtimeId) === true) return true;
     try {
-      const status = this.deps.sessions.get(chatId).status;
+      const status = sessions.get(chatId).status;
       return status === 'running' || status === 'starting';
     } catch {
       return false;
@@ -263,12 +297,18 @@ export class PeerControl {
     const { runtimes, service } = this.deps;
     const owner = runtimes.ownerOf(chatId);
     if (owner === null) return set('next_launch', 'not_running');
-    if (this.busy(chatId)) return set('next_launch', 'peer_busy');
+    if (this.busy(chatId, owner.runtime_id)) return set('next_launch', 'peer_busy');
+    // Peer authority, and the chat's runtime is still the inspected one or,
+    // once the restart's own stop has ended it, none. The restart checks this
+    // before its stop, after it and before its launch. Its stop is bound to
+    // the inspected runtime by the fingerprint, so a stopped chat is resumed,
+    // and a runtime someone else started meanwhile is never stopped or joined.
     const authorised = () => {
       if (this.closed) return false;
       try {
         peerTargetAllowed(this.deps, caller, chatId);
-        return runtimes.ownerOf(chatId)?.runtime_id === owner.runtime_id;
+        const current = runtimes.ownerOf(chatId);
+        return current === null || current.runtime_id === owner.runtime_id;
       } catch {
         return false;
       }
@@ -281,7 +321,17 @@ export class PeerControl {
     }
     if (!inspection.restart.available) return set('next_launch', 'restart_unavailable');
     // The chat may have taken an ask or started a turn while it was inspected.
-    if (!authorised() || this.busy(chatId)) return set('next_launch', 'peer_busy');
+    if (
+      !authorised() ||
+      runtimes.ownerOf(chatId)?.runtime_id !== owner.runtime_id ||
+      this.busy(chatId, owner.runtime_id)
+    )
+      return set('next_launch', 'peer_busy');
+    // A restart does not recreate extra shells, and nobody here reviews their
+    // loss, so only a chat whose one live terminal is the agent's restarts.
+    const terminals = inspection.runtime?.terminals ?? null;
+    if (terminals === null || terminals.some((terminal) => terminal.term !== AGENT_TERMINAL))
+      return set('next_launch', 'restart_unavailable');
     try {
       await service.restartRuntime(
         chatId,
@@ -356,13 +406,17 @@ export class PeerControl {
   /**
    * The owner's "Stop chats this chat started" (3.9 item 6): every chat below
    * `sessionId`, `independent` ones included. Not gated on the peer switch:
-   * the owner can always stop.
+   * the owner can always stop. `authorised` is the owner request's lease,
+   * checked again at each stop's dispatch.
    */
-  async ownerStop(sessionId: string): Promise<PeerStopResponse> {
+  async ownerStop(
+    sessionId: string,
+    authorised: () => boolean = () => true,
+  ): Promise<PeerStopResponse> {
     if (this.closed) throw ApiError.conflict('host_maintenance', 'The daemon is stopping');
     const profileId = this.profileOf(sessionId);
     const below = peerSubtree(this.deps.links, profileId, sessionId, 'all');
-    const answer = (await this.track(this.stopMany([], below, 'owner', null))) as {
+    const answer = (await this.track(this.stopMany([], below, 'owner', null, authorised))) as {
       chats: PeerStopResponse['chats'];
     };
     return { chats: answer.chats };
@@ -370,10 +424,15 @@ export class PeerControl {
 
   /**
    * A caller was killed or archived (3.17, D17): every `caller`-lifetime chat
-   * below it gets one exact stop, at every depth. An `independent` chat and
-   * its own subtree stay. Never throws: the kill or archive already happened.
+   * below it gets one exact stop, at every depth. An `independent` chat, a
+   * chat the owner took over and what is below either stay. Never throws: the
+   * kill or archive already happened. The kill or archive does not wait for
+   * this: the stops are tracked, so shutdown waits for them instead.
    */
-  async callerEnded(sessionId: string): Promise<PeerStopResponse> {
+  async callerEnded(
+    sessionId: string,
+    authorised: () => boolean = () => true,
+  ): Promise<PeerStopResponse> {
     if (this.closed) return { chats: [] };
     let profileId: string;
     try {
@@ -382,7 +441,7 @@ export class PeerControl {
       return { chats: [] };
     }
     const below = peerSubtree(this.deps.links, profileId, sessionId, 'caller-lifetime');
-    const answer = (await this.track(this.stopMany([], below, 'lifetime', null))) as {
+    const answer = (await this.track(this.stopMany([], below, 'lifetime', null, authorised))) as {
       chats: PeerStopResponse['chats'];
     };
     return { chats: answer.chats };
@@ -396,13 +455,17 @@ export class PeerControl {
 
   /**
    * `named` chats are always listed. `found` chats are listed only when there
-   * was something to stop: a live runtime or an open ask.
+   * was something to stop: a live runtime or an open ask. Every chat gets its
+   * stop, but the answer lists at most `PEER_STOP_LISTED`, parents first.
+   * `authority` is the request's own (a lease, or none for a model's grant,
+   * whose checks run on admission), checked again at each stop's dispatch.
    */
   private async stopMany(
     named: PeerLink[],
     found: PeerLink[],
     by: PeerStopBy,
     callerId: string | null,
+    authority: () => boolean = () => true,
   ): Promise<Answer> {
     const all = [
       ...named.map((link) => ({ link, listed: true })),
@@ -410,7 +473,7 @@ export class PeerControl {
     ];
     const results = await Promise.all(
       all.map(async ({ link, listed }) => {
-        const result = await this.stopOne(link.session_id, by, callerId);
+        const result = await this.stopOne(link.session_id, by, callerId, authority);
         return listed || result.acted
           ? { chat_id: link.session_id, outcome: result.outcome }
           : null;
@@ -418,7 +481,9 @@ export class PeerControl {
     );
     return {
       kind: 'stop',
-      chats: results.filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+      chats: results
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+        .slice(0, PEER_STOP_LISTED),
     };
   }
 
@@ -426,36 +491,53 @@ export class PeerControl {
     chatId: string,
     by: PeerStopBy,
     callerId: string | null,
+    authority: () => boolean,
   ): Promise<{ outcome: PeerStopOutcome; acted: boolean }> {
-    const { runtimes, asks, links, controls } = this.deps;
+    const { runtimes, asks, links, controls, legacyLive } = this.deps;
     const owner = runtimes.ownerOf(chatId);
-    if (owner === null) return { outcome: 'stopped', acted: asks.endOnStop(chatId) };
+    if (owner === null) {
+      // Daemon-owned legacy terminals are not reached by a runtime stop, so a
+      // chat still on them is not stopped, and nothing is written for it.
+      if (legacyLive?.(chatId) === true) return { outcome: 'not_stopped', acted: true };
+      return { outcome: 'stopped', acted: authority() && asks.endOnStop(chatId) };
+    }
     const runtimeId = owner.runtime_id;
     const pending = this.stopping.get(runtimeId);
     if (pending !== undefined) return { outcome: await pending, acted: true };
     // A stop already recorded for this runtime is never sent again.
     if (runtimes.stopRequested(runtimeId))
       return { outcome: this.observed(runtimeId), acted: true };
+    const authorised = () =>
+      !this.closed &&
+      authority() &&
+      runtimes.ownerOf(chatId)?.runtime_id === runtimeId &&
+      !runtimes.stopRequested(runtimeId);
     const run = (async (): Promise<PeerStopOutcome> => {
-      asks.endOnStop(chatId);
-      links.markStop(chatId, new Date(this.now()));
-      this.event(chatId, 'peer_stopped', {
-        by,
-        ...(callerId !== null ? { caller_id: callerId } : {}),
-        ...(by === 'lifetime' ? { reason: 'caller_ended' } : {}),
-      });
+      // Ran in the runtime's queue after its dispatch checks, just before the
+      // durable stop intent and the one send. A stop refused before it (a
+      // maintenance pause, a changed runtime, lost authority) writes nothing.
+      let reviewed = false;
+      const review = () => {
+        if (!authorised()) throw ApiError.conflict('runtime_changed', 'The runtime changed');
+        reviewed = true;
+        asks.endOnStop(chatId);
+        links.markStop(chatId, new Date(this.now()));
+      };
+      let outcome: PeerStopOutcome;
       try {
-        await controls.stop(
-          chatId,
-          () =>
-            !this.closed &&
-            runtimes.ownerOf(chatId)?.runtime_id === runtimeId &&
-            !runtimes.stopRequested(runtimeId),
-        );
-        return 'stopped';
+        await controls.stop(chatId, authorised, review);
+        outcome = 'stopped';
       } catch {
-        return this.observed(runtimeId);
+        outcome = this.observed(runtimeId);
       }
+      if (reviewed)
+        this.event(chatId, 'peer_stopped', {
+          by,
+          outcome,
+          ...(callerId !== null ? { caller_id: callerId } : {}),
+          ...(by === 'lifetime' ? { reason: 'caller_ended' } : {}),
+        });
+      return outcome;
     })();
     this.stopping.set(runtimeId, run);
     try {
