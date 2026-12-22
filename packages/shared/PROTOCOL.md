@@ -87,8 +87,8 @@ Unversioned, on 28.94 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILI
 gains an optional `promptAnswerKeepsTurn`, the literal 1, written by
 `puddler --agent-capabilities` as `PROMPT_ANSWER_KEEPS_TURN`. It says this release's owner
 keeps a running exact ask open when the owner approves the open permission dialog through
-`answer-prompt`, so the turn's own reply settles the ask. A deny, and free typing in the
-agent terminal, still end the ask as human input. A release from before X29 omits the field,
+`answer-prompt`, so the turn's own reply settles the ask. A deny, free typing in the agent
+terminal and an approve while no native turn runs still end the ask as human input. A release from before X29 omits the field,
 and its owner ends the ask on every prompt answer. The daemon reads the field from the release
 a live owner's binding pinned (`runtimePromptAnswerKeepsTurn`), failing closed. The file's
 schema was already open, so an older daemon reads a newer file and ignores the field. The

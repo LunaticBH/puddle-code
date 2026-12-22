@@ -322,10 +322,12 @@ export interface AgentControl {
   input?(): void;
   /**
    * The owner approved the open permission dialog through `answer-prompt`
-   * (peer agents X29). The key answers the dialog inside the running turn, so
-   * a pending ask stays open until that turn's own end.
+   * (peer agents X29). True when a native turn is running, so the key answers
+   * the dialog inside it and a pending ask stays open until that turn's own
+   * end. False when no native turn runs: the key is then composer input and
+   * the caller treats it as `input`.
    */
-  answeredPrompt?(): void;
+  answeredPrompt?(): boolean;
 }
 
 export interface LifecycleLaunchContext {

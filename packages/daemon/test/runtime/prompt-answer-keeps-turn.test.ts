@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   RUNTIME_PROTOCOL_VERSION,
   runtimeAgentCapabilities,
+  type AgentNativeTurn,
   type RuntimeRetainedEvent,
 } from '@puddle/shared';
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
@@ -63,7 +64,13 @@ function owner() {
     events.push(retained);
   });
   const written: string[] = [];
-  const control = new InteractiveControl((data) => written.push(data), INTERRUPT);
+  const reports: AgentNativeTurn[] = [];
+  const control = new InteractiveControl(
+    (data) => written.push(data),
+    INTERRUPT,
+    false,
+    (event) => reports.push(event),
+  );
   const ref = `native-${randomUUID()}`;
   control.lifecycle(ref, false);
   // The owner's agent as the host sees it: `humanInput` reaches the control's
@@ -98,7 +105,13 @@ function owner() {
       (event): event is Extract<RuntimeRetainedEvent, { t: 'turn-finished' }> =>
         event.t === 'turn-finished',
     );
-  return { turns, control, agent, written, ask, complete, finished };
+  /** A native turn the owner started himself, as Claude's hooks report it. */
+  const ownTurn = () => {
+    const turn_id = randomUUID();
+    control.signal({ agent_session_ref: ref, turn_id, event: 'turn_start' });
+    return turn_id;
+  };
+  return { turns, control, agent, ref, written, reports, ask, ownTurn, complete, finished };
 }
 
 describe('an owner prompt answer', () => {
@@ -199,6 +212,85 @@ describe('typed agent input', () => {
     humanAgentInput(null, o.turns);
     await vi.advanceTimersByTimeAsync(0);
     expect(o.turns.state()?.status).toBe('interrupted');
+  });
+});
+
+describe('an approval outside a running native turn', () => {
+  it('counts as a draft in the composer, so no ask is admitted until a native turn boundary', async () => {
+    const o = owner();
+    expect(o.control.ready).toBe(true);
+    // No turn runs, so no dialog of a turn can take the key: it is composer input.
+    promptAnswerInput(o.agent, o.turns, 'approve', true);
+    expect(o.control.ready).toBe(false);
+    expect(() =>
+      o.turns.start(o.control, o.ref, { turn: 1, expected_ref: o.ref, prompt: 'Next' }),
+    ).toThrow('Agent is not ready for an automated turn');
+    // The owner sends his draft: Claude reports a turn of its own, and its end
+    // leaves a clean composer.
+    const turn = o.ownTurn();
+    expect(o.control.ready).toBe(false);
+    await o.complete(turn, 'answered');
+    expect(o.control.ready).toBe(true);
+  });
+
+  it('ends an ask the agent has not yet accepted, as typed input does', async () => {
+    const o = owner();
+    o.turns.start(o.control, o.ref, { turn: 1, expected_ref: o.ref, prompt: 'Run the build' });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(o.turns.state()?.status).toBe('running');
+    promptAnswerInput(o.agent, o.turns, 'approve', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.turns.result(1)).toMatchObject({
+      status: 'interrupted',
+      error: 'Human input interrupted the automated turn',
+    });
+    expect(o.control.ready).toBe(false);
+  });
+
+  it('ends the ask when the agent has no control that can keep it', async () => {
+    const o = owner();
+    await o.ask();
+    const bare = { humanInput: () => o.control.input(), control: () => null };
+    promptAnswerInput(bare, o.turns, 'approve', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.turns.result(1)).toMatchObject({
+      status: 'interrupted',
+      error: 'Human input interrupted the automated turn',
+    });
+  });
+});
+
+describe("an owner-driven native turn's observation", () => {
+  it('completes after an approval, which answers a dialog inside the turn', async () => {
+    const o = owner();
+    const turn = o.ownTurn();
+    promptAnswerInput(o.agent, o.turns, 'approve', true);
+    await o.complete(turn, 'built');
+    expect(o.reports.map(({ event, automated }) => ({ event, automated }))).toEqual([
+      { event: 'started', automated: false },
+      { event: 'completed', automated: false },
+    ]);
+    expect(o.reports[1]).toMatchObject({ nativeTurnId: turn, reply: 'built' });
+    expect(o.control.ready).toBe(true);
+  });
+
+  it.each([
+    ['a deny', (o: ReturnType<typeof owner>) => promptAnswerInput(o.agent, o.turns, 'deny', true)],
+    ['typed input', (o: ReturnType<typeof owner>) => humanAgentInput(o.agent, o.turns)],
+    [
+      'an approval on an owner without the capability',
+      (o: ReturnType<typeof owner>) => promptAnswerInput(o.agent, o.turns, 'approve', false),
+    ],
+  ])('is interrupted by %s', async (_name, answer) => {
+    const o = owner();
+    const turn = o.ownTurn();
+    answer(o);
+    await o.complete(turn, 'late');
+    expect(o.reports.map(({ event }) => event)).toEqual(['started', 'interrupted']);
+    expect(o.reports[1]).toMatchObject({
+      nativeTurnId: turn,
+      error: 'Human input interrupted the native turn',
+    });
   });
 });
 

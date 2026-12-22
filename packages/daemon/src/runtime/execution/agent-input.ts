@@ -30,8 +30,10 @@ export function humanAgentInput(agent: AgentInputTarget | null, turns: Turns): v
  * manual-mode chat finishes its tool work and the turn's own reply settles
  * the ask. A deny still ends it as human input: the agent then waits for the
  * owner's own words, and whether its turn end is then reported is not
- * confirmed. An owner without the capability reads every answer as human
- * input, as before X29.
+ * confirmed. An approval with no native turn running, or to an agent whose
+ * control cannot keep an ask, is human input too: no dialog of a turn can
+ * take the key, so it lands in the composer as a draft. An owner without the
+ * capability reads every answer as human input, as before X29.
  */
 export function promptAnswerInput(
   agent: AgentInputTarget,
@@ -39,6 +41,6 @@ export function promptAnswerInput(
   choice: 'approve' | 'deny',
   keepsTurn: boolean = PROMPT_ANSWER_KEEPS_TURN === 1,
 ): void {
-  if (keepsTurn && choice === 'approve') agent.control()?.answeredPrompt?.();
-  else humanAgentInput(agent, turns);
+  if (keepsTurn && choice === 'approve' && agent.control()?.answeredPrompt?.() === true) return;
+  humanAgentInput(agent, turns);
 }

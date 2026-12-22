@@ -62,12 +62,17 @@ export class InteractiveControl implements AgentControl {
   }
   /**
    * The owner's approval of the open permission dialog (peer agents X29, D21).
-   * Unlike `input`, it finishes no pending ask, marks no draft and does not
-   * interrupt the native turn: the key is consumed by the dialog, the turn
-   * goes on and its own completion settles the ask. The control stays busy
-   * until then because the turn is still running.
+   * Inside a running native turn it finishes no pending ask, marks no draft
+   * and does not interrupt the native turn: the key is consumed by the dialog,
+   * the turn goes on and its own completion settles the ask. The control stays
+   * busy until then because the turn is still running. With no native turn
+   * running, no dialog of a turn can take the key, so it is composer input:
+   * this returns false and the caller treats it as `input`, which keeps the
+   * draft guard until the next native turn starts.
    */
-  answeredPrompt(): void {}
+  answeredPrompt(): boolean {
+    return this.active !== null && !this.disposed;
+  }
   signal(event: AgentTurnSignal): 'working' | 'waiting_input' | undefined {
     if (event.agent_session_ref !== this.ref || this.disposed) return;
     if (event.event === 'turn_start') {
