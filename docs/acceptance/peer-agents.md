@@ -44,7 +44,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X33 Bind peer requests to the runtime's own processes | Not built | X10, X11, XF18, and the owner's answer to open question 12 |
 | X34 Claude's pasted prompt wrapper in the turn hook | Not built | X13 |
 | X35 Asks only to a child with exact control | Not built | X13 |
-| X36 Codex children askable on Windows | Not built | X35, and XF20 and XF22 from XM18 |
+| X36 Codex children askable on Windows | Not built | X35 |
 | X37 A peer child starts without the join note and with a peer title | Not built | X12, X13, X34 |
 | X38 A reason with every failed ask | Not built | X13 |
 | X39 Reasons in the helper, the guide and the Claude skill | Not built | X38, X18, X27 |
@@ -73,7 +73,7 @@ The steps are those of section 11 of the roadmap, with its own ids.
 | XM15 | Other providers | Not run |
 | XM16 | Windows shells, and a PowerShell 5.1 prompt file | Partly run (real run 1): Claude ran the long form in its Bash tool, not the launcher. The launcher, Claude's PowerShell tool, Codex as caller and a PowerShell 5.1 prompt file were not run |
 | XM17 | Scheduled chat, after X6, A12, A14 and on Windows A19 | Not run |
-| XM18 | Rerun of real run 1 after X34 to X38 | Not run |
+| XM18 | Rerun of real run 1, after X34, X35, X37 and X38, and X36 for the Codex half | Not run |
 | XM19 | A headless Codex child on Windows | Not run |
 
 Note for every Codex step: a throwaway `CODEX_HOME` must not live under the system temporary folder. There Codex 0.177.4 warns that it cannot create its helper binaries. Put it in a folder of its own elsewhere.
