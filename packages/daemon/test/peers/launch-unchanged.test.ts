@@ -178,16 +178,18 @@ it.skipIf(process.platform === 'win32')(
       mode: 'interactive' as const,
       skip_permissions: false,
     };
+    // Further placements of the fixture's project, account and worktree.
+    const placement = () => w.sessions.create({ ...w.session, id: randomUUID() }).id;
     try {
       w.profiles.patchSettings(w.profile.id, { peerControl: false });
-      await launcher.launch(w.chat(), () => w.record.main, { provider }).catch(refused);
+      await launcher.launch(placement(), () => w.record.main, { provider }).catch(refused);
       expect(w.grants.size().grants).toBe(0);
       w.profiles.patchSettings(w.profile.id, { peerControl: true });
       // A real grant is live while the second launch runs.
       const holder = w.launch(w.root);
       const route = await w.attach(holder);
       expect(w.grants.lookup(route!.token)?.runtimeId).toBe(holder);
-      await launcher.launch(w.chat(), () => w.record.main, { provider }).catch(refused);
+      await launcher.launch(placement(), () => w.record.main, { provider }).catch(refused);
       expect(w.grants.lookup(route!.token)?.runtimeId).toBe(holder);
       expect(errors).toEqual(['runtime_launch_unconfirmed', 'runtime_launch_unconfirmed']);
       expect(records).toHaveLength(2);
