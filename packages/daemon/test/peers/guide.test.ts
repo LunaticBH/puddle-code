@@ -229,7 +229,8 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      'cd50724e35466cf08359a46f78ad9932c6d11046c85d6f55009fec3210b95d7b',
+      // X15 added the reply_unavailable line.
+      'd9cf7eb0de7fac4725f48c090b3fe0600a01a98e6a14801f1848de2a27ec09d8',
     );
   });
 

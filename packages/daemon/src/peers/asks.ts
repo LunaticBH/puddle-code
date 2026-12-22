@@ -7,7 +7,8 @@
  * (the first ask, or `request_conflict`), the chat, its owner, account and
  * switch, whether it can take asks, the deadline, the owner's open and daily
  * ask limits, an open ask on the chat (`peer_busy`) and a full result store
- * (`results_full`). Then the row is written and the route answers 202.
+ * (`results_full`). Then the row is written and the route answers 202. A
+ * relay (X15, `relay.ts`) is admitted through the same checks by `admit`.
  *
  * The send runs in the background, only while the ask is open:
  *
@@ -81,7 +82,10 @@ const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
 /** How long a failed send's result may take to appear, as `askFor`'s lost reply. */
 const UNCERTAIN_DISCOVERY_MS = 15_000;
 
-/** What `PeerControl` (X14) answers for the request ids of its sets and stops. */
+/**
+ * What `PeerControl` (X14) answers for the request ids of its sets and stops,
+ * and `PeerReports` (X15) for its reports.
+ */
 export interface PeerControlRequests {
   taken(callerSessionId: string, requestId: string): boolean;
   observe(caller: PeerAskCaller, requestId: string): PeerObserveResponse | null;
@@ -121,6 +125,22 @@ export interface PeerAskDeps {
   timers?: PeerAskTimers;
 }
 
+/**
+ * One admission through the ask checks (X13), by an ask or a relay (X15).
+ * `check` runs after the request id and before the chat's checks, and writes
+ * nothing. `compose` makes the text sent: `first` puts a started child's
+ * header round a task, or answers null when this is not its first ask.
+ * `admitted` runs once the row is written, before the send begins.
+ */
+export interface PeerAdmission {
+  requestId: string;
+  digest: string;
+  deadlineSeconds: number | undefined;
+  check?: () => void;
+  compose(askId: string, first: (task: string) => string | null): string;
+  admitted?: (row: PeerTurn) => void;
+}
+
 /** One ask with work in this process: its send, its deadline and its waiters. */
 interface Active {
   controller: AbortController;
@@ -153,8 +173,8 @@ export class PeerAsks {
   private readonly active = new Map<string, Active>();
   /** Wakes the waits of one ask when its row changes. */
   private readonly changed = new Map<string, Set<() => void>>();
-  /** The request ids of sets and stops (X14), which share the caller's key space. */
-  private control: PeerControlRequests | null = null;
+  /** The request ids of sets and stops (X14) and reports (X15), in the caller's key space. */
+  private readonly attached: PeerControlRequests[] = [];
   private closed = false;
 
   constructor(private readonly deps: PeerAskDeps) {
@@ -170,26 +190,42 @@ export class PeerAsks {
 
   // ---- Admission ----
 
-  ask(caller: PeerAskCaller, chatId: string, body: PeerAskRequest): PeerAskRecord {
-    const { deps, store } = this;
+  /** The checks every admission starts with: the daemon is open and peers are on. */
+  gate(caller: PeerAskCaller): void {
     if (this.closed) throw ApiError.conflict('host_maintenance', 'The daemon is stopping');
-    if (deps.profiles.getSettings(caller.profileId).peerControl !== true)
+    if (this.deps.profiles.getSettings(caller.profileId).peerControl !== true)
       throw new PeerRouteError('peer_control_off');
+  }
+
+  ask(caller: PeerAskCaller, chatId: string, body: PeerAskRequest): PeerAskRecord {
+    this.gate(caller);
     const prompt = normalisePeerPrompt(body.prompt);
-    const digest = peerAskDigest(chatId, prompt, body.deadline_seconds ?? null);
+    return this.admit(caller, chatId, {
+      requestId: body.request_id,
+      digest: peerAskDigest(chatId, prompt, body.deadline_seconds ?? null),
+      deadlineSeconds: body.deadline_seconds,
+      // A started child's first ask carries the child header (3.13.2).
+      compose: (_askId, first) => first(prompt) ?? prompt,
+    });
+  }
+
+  /** Admits one ask after `gate`. A refusal writes nothing. */
+  admit(caller: PeerAskCaller, chatId: string, intent: PeerAdmission): PeerAskRecord {
+    const { deps, store } = this;
     // A repeated request id returns the first ask, never a second send.
-    const first = store.byRequest(caller.sessionId, body.request_id);
+    const first = store.byRequest(caller.sessionId, intent.requestId);
     if (first !== null) {
-      if (first.intent_digest !== digest || first.profile_id !== caller.profileId)
+      if (first.intent_digest !== intent.digest || first.profile_id !== caller.profileId)
         throw new PeerRouteError('request_conflict');
       return this.record(first, false);
     }
     if (
-      deps.links.byRequest(caller.sessionId, body.request_id) !== null ||
-      store.byCancelRequest(caller.sessionId, body.request_id) !== null ||
-      this.control?.taken(caller.sessionId, body.request_id) === true
+      deps.links.byRequest(caller.sessionId, intent.requestId) !== null ||
+      store.byCancelRequest(caller.sessionId, intent.requestId) !== null ||
+      this.attachedTaken(caller.sessionId, intent.requestId)
     )
       throw new PeerRouteError('request_conflict');
+    intent.check?.();
     peerTargetAllowed(deps, caller, chatId);
     const chat = deps.sessions.get(chatId);
     if (
@@ -198,7 +234,7 @@ export class PeerAsks {
       deps.adapters.get(chat.agent_type).scriptedTurns !== true
     )
       throw new PeerRouteError('peer_not_askable');
-    const deadline = this.deadline(caller.profileId, body.deadline_seconds);
+    const deadline = this.deadline(caller.profileId, intent.deadlineSeconds);
     const at = this.now();
     const position = deps.links.position(caller.sessionId) ?? {
       root_session_id: caller.sessionId,
@@ -215,25 +251,41 @@ export class PeerAsks {
         throw new PeerRouteError('budget_exhausted', secondsUntil(today.oldest, DAY_MS, at));
     }
     if (this.openOn(chatId) !== null) throw new PeerRouteError('peer_busy');
-    // A started child's first ask carries the child header (3.13.2).
-    const text = this.firstMessage(caller, chat, prompt) ?? prompt;
+    const askId = randomUUID();
+    const text = intent.compose(askId, (task) => this.firstMessage(caller, chat, task));
     if (Buffer.byteLength(text, 'utf8') > RUNTIME_LIMITS.turnPromptBytes)
       throw new PeerRouteError('prompt_too_large');
     this.resultsRoom(chatId);
     const row = store.insert({
-      ask_id: randomUUID(),
+      ask_id: askId,
       profile_id: caller.profileId,
       caller_session_id: caller.sessionId,
       root_session_id: position.root_session_id,
-      request_id: body.request_id,
-      intent_digest: digest,
+      request_id: intent.requestId,
+      intent_digest: intent.digest,
       target_session_id: chatId,
       created_at: new Date(at).toISOString(),
       deadline_at: new Date(at + deadline * 1000).toISOString(),
     });
+    intent.admitted?.(row);
     const reply = this.record(row, false);
     this.begin(row, text, deadline * 1000);
     return reply;
+  }
+
+  /**
+   * The reply of one of the caller's own asks, for a relay (X15). Another
+   * caller's ask, or none, is `unknown_ask`. An ask that did not complete,
+   * or whose result is gone, is `reply_unavailable`. Reads only.
+   */
+  completedReply(caller: PeerAskCaller, askId: string): { reply: string; chatId: string } {
+    const row = this.own(caller, askId);
+    if (row.status !== 'completed' || row.turn === null)
+      throw new PeerRouteError('reply_unavailable');
+    const result = new RuntimeObservationStore(this.deps.db).turn(row.runtime_id!, row.turn);
+    if (result?.status !== 'completed' || typeof result.reply !== 'string')
+      throw new PeerRouteError('reply_unavailable');
+    return { reply: result.reply, chatId: row.target_session_id };
   }
 
   /**
@@ -809,23 +861,32 @@ export class PeerAsks {
     const start = this.deps.links.byRequest(caller.sessionId, requestId);
     if (start !== null && start.profile_id === caller.profileId)
       return { request_id: requestId, kind: 'start', chat_id: start.session_id };
-    const control = this.control?.observe(caller, requestId) ?? null;
-    if (control !== null) return control;
+    for (const requests of this.attached) {
+      const found = requests.observe(caller, requestId);
+      if (found !== null) return found;
+    }
     throw new PeerRouteError('unknown_request');
   }
 
-  /** Whether the caller gave this request id to an ask, a cancel, a set or a stop. */
+  /** Whether the caller gave this request id to any ask, relay, cancel, set, stop or report. */
   requestTaken(callerSessionId: string, requestId: string): boolean {
     return (
       this.store.byRequest(callerSessionId, requestId) !== null ||
       this.store.byCancelRequest(callerSessionId, requestId) !== null ||
-      this.control?.taken(callerSessionId, requestId) === true
+      this.attachedTaken(callerSessionId, requestId)
     );
   }
 
-  /** Called once by `PeerControl` (X14), so its request ids conflict and observe here. */
-  attachControl(control: PeerControlRequests): void {
-    this.control = control;
+  private attachedTaken(callerSessionId: string, requestId: string): boolean {
+    return this.attached.some((requests) => requests.taken(callerSessionId, requestId));
+  }
+
+  /**
+   * Called once by `PeerControl` (X14) and once by `PeerReports` (X15), so
+   * their request ids conflict and observe here.
+   */
+  attachControl(requests: PeerControlRequests): void {
+    this.attached.push(requests);
   }
 
   /** Open asks of a caller, and the open ask on a chat, for `whoami` and `chats`. */
@@ -875,7 +936,7 @@ export class PeerAsks {
     if (
       this.store.byRequest(caller.sessionId, requestId) !== null ||
       this.deps.links.byRequest(caller.sessionId, requestId) !== null ||
-      this.control?.taken(caller.sessionId, requestId) === true
+      this.attachedTaken(caller.sessionId, requestId)
     )
       throw new PeerRouteError('request_conflict');
     const current = this.current(row);

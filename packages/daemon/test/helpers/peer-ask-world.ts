@@ -14,6 +14,9 @@
  * read at dispatch, the caller's check, its review, the check again, the
  * durable stop intent, then one send. The settings path and the restart are
  * recorders too.
+ *
+ * Relay and report (X15) run through the real `PeerRelays` and `PeerReports`,
+ * with a nonce source a test may replace.
  */
 import { Hono } from 'hono';
 import type { AgentSettings, AgentSettingsRequest } from '@puddle/shared';
@@ -25,9 +28,13 @@ import { agentPeerAskRoutes } from '../../src/http/routes/agent-peer/asks.js';
 import { agentPeerChatRoutes } from '../../src/http/routes/agent-peer/chats.js';
 import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
+import { agentPeerRelayRoutes } from '../../src/http/routes/agent-peer/relays.js';
+import { agentPeerReportRoutes } from '../../src/http/routes/agent-peer/report.js';
 import { ApiError } from '../../src/http/errors.js';
 import { PeerAsks } from '../../src/peers/asks.js';
 import { PeerControl } from '../../src/peers/control.js';
+import { PeerRelays } from '../../src/peers/relay.js';
+import { PeerReports } from '../../src/peers/report.js';
 import { RuntimeProgrammeTurns } from '../../src/runtime/controller/programme-turns.js';
 import { RuntimeConnectionLost } from '../../src/runtime/transport/client.js';
 import { peerGrantWorld } from './peer-grant-world.js';
@@ -322,6 +329,19 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     legacyLive: (sessionId) => legacy.has(sessionId),
     now,
   });
+  const relays = new PeerRelays({
+    asks,
+    sessions: w.sessions,
+    accounts: w.accounts,
+    events: w.events,
+  });
+  const reports = new PeerReports({
+    profiles: w.profiles,
+    links: w.links,
+    events: w.events,
+    asks,
+    now,
+  });
   const reads = {
     sessions: w.sessions,
     accounts: w.accounts,
@@ -342,6 +362,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
         control,
       }),
       ...agentPeerAskRoutes({ asks }),
+      ...agentPeerRelayRoutes({ relays }),
+      ...agentPeerReportRoutes({ reports }),
     ]),
   );
   const call = (method: 'GET' | 'POST' | 'PUT', path: string, token: string, body?: unknown) =>
@@ -406,6 +428,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     asks,
     makeAsks,
     control,
+    relays,
+    reports,
     controls,
     stops,
     stopGate,

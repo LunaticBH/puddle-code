@@ -41,10 +41,12 @@ import {
  * One digest per helper number. Never edit an entry a release has shipped: a
  * change to the helper bumps its number (`const HELPER` and shared
  * `PEER_HELPER_VERSION`) and adds a new entry here. Helper 1 took the X9
- * review fixes before any release pinned it.
+ * review fixes before any release pinned it. Helper 2 is X15's.
  */
 const PINNED: Record<number, string> = {
   1: 'af4fc7a30cab8716378afb0290c977b28eb54c40d9bee8d12a4244378db5a33f',
+  // X15: `report` is sent from `caller` scope too.
+  2: 'edc72c8817c538c683372bad86ca7f5471f21ec5b24e69be164d6d5c467a9953',
 };
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -76,7 +78,7 @@ interface Answer {
 }
 type Handler = (seen: Seen) => Answer | 'drop' | Promise<Answer | 'drop'>;
 
-const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1] } };
+const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2] } };
 
 interface Peer {
   base: string;
@@ -444,7 +446,7 @@ describe('the probe and the helper header', () => {
     );
     expect(outdated.calls()).toEqual([]);
     const unlisted = await peer(undefined, {
-      probe: { status: 200, body: { v: 1, helpers: [2] } },
+      probe: { status: 200, body: { v: 1, helpers: [1] } },
     });
     const second = await unlisted.run(['chats']);
     expect(second.code).toBe(8);
@@ -709,10 +711,14 @@ describe('exit codes', () => {
     expect(refused.code).toBe(5);
     expect(refused.stdout).toContain('error not_permitted:');
     expect(child.seen).toEqual([]);
-    const caller = await peer();
+  });
+
+  it('sends a report from caller scope too (helper 2): the right follows provenance', async () => {
+    const caller = await peer(() => ({ status: 200, body: { v: 1, reported: true } }));
     const report = await caller.run(['report', '--file', promptFile(caller, 'Half done.')]);
-    expect(report.code).toBe(5);
-    expect(caller.seen).toEqual([]);
+    expect(report.code).toBe(0);
+    expect(caller.calls().map((entry) => entry.path)).toEqual(['/agent-peer/report']);
+    expect(json(caller.calls()[0]!)).toMatchObject({ text: 'Half done.' });
   });
 
   it('lets a child report from a file, and only within 16 KiB', async () => {

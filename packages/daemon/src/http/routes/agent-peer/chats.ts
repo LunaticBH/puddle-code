@@ -7,6 +7,7 @@
  *
  * X14 adds `PUT /chats/:id/settings`, `POST /chats/:id/stop` and
  * `POST /chats/stop` (`peers/control.ts`), with the same addressing.
+ * X15 adds the chat's last report to its status.
  */
 import {
   peerSetRequestSchema,
@@ -108,7 +109,11 @@ export function agentPeerChatRoutes(deps: PeerChatDeps): PeerRouteSpec[] {
         } catch {
           throw new PeerRouteError('unknown_chat');
         }
-        const body: PeerChatStatusResponse = peerChatEntry(deps, session, link, caller.profileId);
+        // The last report (X15), which the helper prints fenced.
+        const body: PeerChatStatusResponse = {
+          ...peerChatEntry(deps, session, link, caller.profileId),
+          ...(link.report !== null ? { report: link.report } : {}),
+        };
         return { body };
       },
     },

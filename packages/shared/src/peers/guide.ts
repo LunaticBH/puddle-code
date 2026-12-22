@@ -277,6 +277,7 @@ const TEMPLATE_LINES = [
   '- worktree_writer_busy: another peer is already writing in this folder.',
   '- prompt_too_large, prompt_control_bytes, reply_too_large,',
   '  report_too_large: shorten the text or save it as plain text.',
+  '- reply_unavailable: that ask has no reply to relay. Wait for it first.',
   '- results_full: collect your finished answers with reply, then try again.',
   '- budget_exhausted: you reached a daily limit the owner set. Stop starting',
   '  work. Finish with what you have.',

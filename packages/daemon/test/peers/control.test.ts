@@ -164,6 +164,7 @@ function settingsWorld() {
       openOn: () => state.openAsk,
       endOnStop: () => false,
       attachControl: () => {},
+      requestTaken: () => false,
     },
     controls: { stop: vi.fn(async () => {}) },
     service: {
@@ -734,6 +735,7 @@ describe('the stop answer', () => {
         openOn: () => null,
         endOnStop: () => false,
         attachControl: () => {},
+        requestTaken: () => false,
       },
       controls: {
         stop: async (id, authorised, review) => {

@@ -74,7 +74,7 @@ export interface PeerControlDeps {
   >;
   runtimes: Pick<RuntimeStore, 'get' | 'ownerOf' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
-  asks: Pick<PeerAsks, 'store' | 'openOn' | 'endOnStop' | 'attachControl'>;
+  asks: Pick<PeerAsks, 'store' | 'openOn' | 'endOnStop' | 'attachControl' | 'requestTaken'>;
   /**
    * The queued runtime stop (`RuntimeControls.stop`). `review` runs in the
    * runtime's queue after its dispatch checks, just before the durable stop
@@ -167,8 +167,7 @@ export class PeerControl {
     if (entry === undefined) {
       const { asks, links } = this.deps;
       if (
-        asks.store.byRequest(caller.sessionId, requestId) !== null ||
-        asks.store.byCancelRequest(caller.sessionId, requestId) !== null ||
+        asks.requestTaken(caller.sessionId, requestId) ||
         links.byRequest(caller.sessionId, requestId) !== null
       )
         throw new PeerRouteError('request_conflict');

@@ -192,7 +192,7 @@ describe('the agent peer guard', () => {
     expect(probe.status).toBe(200);
     expect(probe.headers.get(PEER_REPLY_HEADER)).toBe(me.reply);
     expect(probe.headers.get('cache-control')).toBe('no-store');
-    expect(await probe.json()).toEqual({ helpers: [1] });
+    expect(await probe.json()).toEqual({ helpers: [1, 2] });
     const whoami = await call('/whoami', { token: me.token });
     expect(whoami.status).toBe(200);
     const who = peerWhoamiResponseSchema.parse(await whoami.json());
@@ -309,7 +309,8 @@ describe('the agent peer guard', () => {
   it('answers 409 helper_outdated for a helper number it does not serve, before any work', async () => {
     const { w, call, json, calls } = rig();
     const me = await caller(w);
-    for (const helper of [null, '0', '2', 'one', '1, 2', '']) {
+    // Helpers 1 and 2 are served (X15): 3 is the first unknown number.
+    for (const helper of [null, '0', '3', 'one', '1, 2', '']) {
       for (const [path, init] of [
         ['', {}],
         ['/whoami', {}],

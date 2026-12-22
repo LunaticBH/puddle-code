@@ -83,6 +83,26 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.101** (peer agents X15) adds relay and report. Additive: two rows join the
+local agent peer route table. `POST /agent-peer/relays`, caller scope, takes
+`peerRelayRequestSchema` in `api/peers/relay.ts` (`request_id`, `ask_id`, `chat_id`,
+`instruction`, optional `deadline_seconds`) and answers 202 `peerAskRecordSchema`, the new
+ask, as an ask does. `POST /agent-peer/report`, both scopes, takes `peerReportRequestSchema`
+in `api/peers/report.ts` (`request_id`, `text`) and answers `peerReportResponseSchema`
+(`chat_id`, `reported: true`, `report_bytes`, `reported_at`). Both bodies are exactly what
+helper 1 already sends. `peerChatStatusResponseSchema` moves to `api/peers/report.ts` and gains
+an optional `report`, the chat's last report. Only the helper reads it, and it prints any
+key. `peerObserveResponseSchema` gains the kind `report`. Three codes join
+`PEER_ROUTE_ERROR_CODES`: `reply_too_large` (413), `reply_unavailable` (409) and
+`report_too_large` (413). The probe now lists helpers 1 and 2 (`PEER_SERVED_HELPERS`).
+`PEER_RELAY_FEATURE` names the floor. No runtime or database version changes.
+
+Unversioned, on 28.101 (peer agents X15): `PEER_HELPER_VERSION` becomes 2, so
+`RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 2` and a new runtime pins helper 2. It
+differs from helper 1 only in sending `report` from `caller` scope, which helper 1 refuses
+before sending. A daemon serves both, so a chat that pinned helper 1 keeps working, and
+reports from caller scope after a restart.
+
 Application **28.100** (peer agents X14) adds set and stop. Additive: three rows join the
 local agent peer route table, all caller scope, with strict bodies from `api/peers/control.ts`.
 `PUT /agent-peer/chats/:id/settings` takes `peerSetRequestSchema` (`request_id`, optional

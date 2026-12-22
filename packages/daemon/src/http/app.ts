@@ -89,6 +89,8 @@ import { agentPeerRoutes, type PeerGuardDeps } from './routes/agent-peer/guard.j
 import { agentPeerChatRoutes, type PeerChatDeps } from './routes/agent-peer/chats.js';
 import { agentPeerAskRoutes, type PeerAskRouteDeps } from './routes/agent-peer/asks.js';
 import { agentPeerReadRoutes, type PeerReadDeps } from './routes/agent-peer/read.js';
+import { agentPeerRelayRoutes, type PeerRelayRouteDeps } from './routes/agent-peer/relays.js';
+import { agentPeerReportRoutes, type PeerReportRouteDeps } from './routes/agent-peer/report.js';
 import type { PeerControl } from '../peers/control.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
@@ -156,6 +158,10 @@ export interface AppDeps {
       asks?: PeerAskRouteDeps;
       /** The owner's "Stop chats this chat started" (peer agents X14). */
       owner?: Pick<PeerControl, 'ownerStop'>;
+      /** Relay (peer agents X15). */
+      relays?: PeerRelayRouteDeps;
+      /** Report (peer agents X15). */
+      reports?: PeerReportRouteDeps;
     };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
@@ -372,6 +378,8 @@ export function buildApp(deps: AppDeps): Hono {
             ...agentPeerReadRoutes(peer.reads),
             ...(peer.chats ? agentPeerChatRoutes(peer.chats) : []),
             ...(peer.asks ? agentPeerAskRoutes(peer.asks) : []),
+            ...(peer.relays ? agentPeerRelayRoutes(peer.relays) : []),
+            ...(peer.reports ? agentPeerReportRoutes(peer.reports) : []),
           ],
         ),
       );

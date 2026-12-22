@@ -24,6 +24,8 @@ import { PeerGrants } from './security/peer-grants.js';
 import { loginChangedListeners } from './peers/login-listeners.js';
 import { PeerAsks } from './peers/asks.js';
 import { PeerControl } from './peers/control.js';
+import { PeerRelays } from './peers/relay.js';
+import { PeerReports } from './peers/report.js';
 import { runtimeHasUnsettledTurn } from './db/stores/runtime-results/pending.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
@@ -648,6 +650,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       legacyLive: (id) => ptys.liveTerms(id).length > 0,
     });
     failedStartup.push(() => void peerControl.close());
+    // Relay and report (X15): a relay is an ask admitted through the same
+    // checks, and a report's request ids join the caller's key space.
+    const peerRelays = new PeerRelays({ asks: peerAsks, sessions, accounts, events });
+    const peerReports = new PeerReports({ profiles, links: peerLinks, events, asks: peerAsks });
     service.setPeerLifetimes(peerControl);
     runtimeReconciler.on('changed', (projectId: string) =>
       service.emit('sessions-changed', { projectIds: [projectId] }),
@@ -1116,6 +1122,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           asks: { asks: peerAsks },
           // The owner's "Stop chats this chat started" (X14).
           owner: peerControl,
+          // Relay and report (X15).
+          relays: { relays: peerRelays },
+          reports: { reports: peerReports },
         },
         historySkill,
         historyImports,

@@ -37,8 +37,12 @@ export const PEER_HELPER_HEADER = 'Puddle-Peer-Helper';
  */
 export const PEER_REPLY_HEADER = 'Puddle-Peer-Reply';
 
-/** The helper numbers this daemon serves. Others get 409 `helper_outdated`. */
-export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([PEER_HELPER_VERSION]);
+/**
+ * The helper numbers this daemon serves. Others get 409 `helper_outdated`.
+ * Helper 1 stays served (X15): a chat keeps the helper it pinned until it
+ * restarts, and helper 2 differs only in sending `report` from `caller` scope.
+ */
+export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, PEER_HELPER_VERSION]);
 
 export const PEER_ROUTE_LIMITS = {
   /** Bytes of a POST or PUT body. */
@@ -101,6 +105,10 @@ export const PEER_ROUTE_ERROR_CODES = [
   'results_full',
   'waiting_owner',
   'uncertain',
+  // Relay and report (28.101, X15).
+  'reply_too_large',
+  'reply_unavailable',
+  'report_too_large',
 ] as const;
 export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
 
@@ -209,6 +217,15 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
       409,
       'Puddle does not know whether the cancel arrived. Run wait to see the ask.',
     ),
+    reply_too_large: entry(
+      413,
+      'The reply and the instruction are over 56 KiB together. Shorten the instruction, or ask the peer for a shorter answer.',
+    ),
+    reply_unavailable: entry(
+      409,
+      'That ask has no reply to pass on. Wait for it to complete, then relay it.',
+    ),
+    report_too_large: entry(413, 'The report is over 16 KiB. Shorten it.'),
   });
 
 export const peerRouteErrorSchema = z.strictObject({

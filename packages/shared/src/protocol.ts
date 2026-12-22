@@ -509,7 +509,10 @@
 // 28.100: `PUT /agent-peer/chats/:id/settings`, `POST /agent-peer/chats/:id/stop` and
 // `/chats/stop`, local/SSH `POST /api/sessions/:id/peers/stop` and the `set` and `stop`
 // observations (peer agents X14, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 100 } as const;
+// 28.101: `POST /agent-peer/relays` and `/report`, the `report` observation, an optional
+// `report` on `GET /agent-peer/chats/:id`, the refusals `reply_too_large`, `reply_unavailable`
+// and `report_too_large`, and peer helper 2 served beside helper 1 (peer agents X15, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 101 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

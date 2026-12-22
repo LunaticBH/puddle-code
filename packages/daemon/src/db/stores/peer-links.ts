@@ -266,6 +266,19 @@ export class PeerLinkStore {
   }
 
   /**
+   * Keeps a chat's last report for its caller (peer agents X15), replacing the
+   * one before. The position columns are not touched. Returns whether a row
+   * was there to take it.
+   */
+  setReport(sessionId: string, report: string, at: Date): boolean {
+    return (
+      this.db
+        .prepare('UPDATE peer_links SET report = ?, report_at = ? WHERE session_id = ?')
+        .run(report, at.toISOString(), sessionId).changes === 1
+    );
+  }
+
+  /**
    * Writes one row. Call it inside the session insert transaction for a child
    * or a move, and in the adopt route's transaction for an adopted chat. Throws,
    * writing nothing, when the chat, its caller or its source is unknown or in

@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 
-const HELPER = 1;
+const HELPER = 2;
 const HELPER_HEADER = 'Puddle-Peer-Helper';
 const REPLY_HEADER = 'puddle-peer-reply'; // lower-cased as node:http gives it
 const ROUTE_FILE = 'peer-route.json';
@@ -108,7 +108,6 @@ const LINES = {
   maintenance: 'Puddle is paused for maintenance. Try again later. Nothing was done.',
   not_permitted_child:
     'This chat was started by another chat. It may only run whoami, guide and report.',
-  not_permitted_caller: 'Only a chat that another chat started can send a report.',
 };
 
 const USAGE = `Usage: puddle-peer <command> [options]
@@ -1464,14 +1463,13 @@ async function run(argv) {
   const prepared = await prepare(parsed);
   if (prepared.exit !== undefined) return prepared.exit;
   // The scope is checked here too, so a refused verb sends nothing at all.
-  // The daemon checks it again.
+  // The daemon checks it again. A report goes in either scope (helper 2): the
+  // daemon checks that a peer started this chat.
   const scope = readRoute();
   if (scope.state === 'ok') {
     const childVerb = ['whoami', 'guide', 'report'].includes(parsed.verb);
     if (scope.scope === 'child' && !childVerb)
       return fail('not_permitted', LINES.not_permitted_child, EXIT.refused);
-    if (scope.scope === 'caller' && parsed.verb === 'report')
-      return fail('not_permitted', LINES.not_permitted_caller, EXIT.refused);
   }
   const admitted = await admit();
   if (admitted.exit !== undefined) return admitted.exit;

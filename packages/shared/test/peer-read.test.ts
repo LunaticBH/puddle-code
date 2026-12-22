@@ -31,7 +31,7 @@ describe('agent peer read shapes (28.96)', () => {
   it('is a feature this build serves, and serves the helper it pins', () => {
     expect(PEER_ROUTES_FEATURE).toEqual({ major: 28, minor: 96 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ROUTES_FEATURE)).toBe(true);
-    expect(PEER_SERVED_HELPERS).toEqual([PEER_HELPER_VERSION]);
+    expect(PEER_SERVED_HELPERS).toContain(PEER_HELPER_VERSION);
     expect(Object.isFrozen(PEER_SERVED_HELPERS)).toBe(true);
   });
 

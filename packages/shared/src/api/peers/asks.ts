@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isoTimestamp } from '../common.js';
 import { peerSetResponseSchema, peerStoppedChatSchema } from './control.js';
+import { peerReportResponseSchema } from './report.js';
 import { peerRequestIdSchema } from './start.js';
 
 /**
@@ -171,6 +172,12 @@ export const peerObserveResponseSchema = z.discriminatedUnion('kind', [
     request_id: peerRequestIdSchema,
     kind: z.literal('stop'),
     chats: z.array(peerStoppedChatSchema).max(1000),
+  }),
+  // 28.101 (X15): a report, for as long as the daemon runs.
+  z.strictObject({
+    request_id: peerRequestIdSchema,
+    kind: z.literal('report'),
+    report: peerReportResponseSchema,
   }),
 ]);
 export type PeerObserveResponse = z.infer<typeof peerObserveResponseSchema>;

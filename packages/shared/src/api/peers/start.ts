@@ -60,10 +60,6 @@ export const peerStartResponseSchema = z.strictObject({
 });
 export type PeerStartResponse = z.infer<typeof peerStartResponseSchema>;
 
-/** `GET /agent-peer/chats/:id`: one of the caller's children, as `chats` lists it. */
-export const peerChatStatusResponseSchema = peerChatSchema;
-export type PeerChatStatusResponse = z.infer<typeof peerChatStatusResponseSchema>;
-
 /**
  * `GET /api/sessions/:id/peers`, local and SSH only: the chats this chat
  * started, continued or adopted, live ones and those archived in the last
