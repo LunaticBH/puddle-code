@@ -50,6 +50,8 @@ export interface Child {
    * work would leave it. Without it, nothing reached the owner.
    */
   failNextSend: { error: Error; admitted: boolean } | null;
+  /** The next cancel-turn loses its reply after the owner acted on it. */
+  loseNextCancel: boolean;
   binding(): RuntimeBinding;
   /** Commits a turn result, as the reconciler does. */
   result(turn: number, value: { status: string; reply?: string; error?: string }): void;
@@ -101,6 +103,7 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       connected: true,
       loseNextSend: false,
       failNextSend: null,
+      loseNextCancel: false,
       binding: () => w.runtimes.get(runtimeId)!,
       result: (turn, value) =>
         observations.saveTurn(entry.binding(), {
@@ -152,6 +155,10 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       if (message.t === 'cancel-turn') {
         entry.writes.push('\u001b');
         entry.result(message.turn!, { status: 'cancelled', error: 'Automated turn cancelled' });
+        if (entry.loseNextCancel) {
+          entry.loseNextCancel = false;
+          return Promise.reject(new RuntimeConnectionLost());
+        }
       }
       return Promise.resolve({ t: 'ok' });
     },

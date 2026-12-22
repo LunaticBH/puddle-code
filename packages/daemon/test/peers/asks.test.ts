@@ -513,6 +513,92 @@ describe('waiting and ending', () => {
   });
 });
 
+describe('cancelling', () => {
+  const cancel = (x: PeerAskWorld, token: string, askId: string, requestId: string) =>
+    x.call('POST', `/asks/${askId}/cancel`, token, { request_id: requestId });
+  const observe = async (x: PeerAskWorld, token: string, requestId: string) => {
+    const response = await x.call('GET', `/requests/${requestId}`, token);
+    return { status: response.status, body: await json(response) };
+  };
+
+  it('records every cancel id of an ask, so each observes what it did', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    expect(await json(await cancel(x, token, askId, 'first-cancel'))).toMatchObject({
+      outcome: 'cancel_sent',
+    });
+    await x.settle();
+    expect(await json(await cancel(x, token, askId, 'second-cancel'))).toMatchObject({
+      outcome: 'already_settled',
+    });
+    expect(await observe(x, token, 'first-cancel')).toEqual({
+      status: 200,
+      body: { request_id: 'first-cancel', kind: 'cancel', ask_id: askId, outcome: 'cancel_sent' },
+    });
+    expect(await observe(x, token, 'second-cancel')).toEqual({
+      status: 200,
+      body: {
+        request_id: 'second-cancel',
+        kind: 'cancel',
+        ask_id: askId,
+        outcome: 'already_settled',
+      },
+    });
+    expect(kid.requests.filter((request) => request.t === 'cancel-turn')).toHaveLength(1);
+    // A cancel id is not an ask's: reusing it for an ask is a conflict.
+    const reused = await post(x, token, kid.id, { request_id: 'second-cancel' });
+    expect(errorOf(await json(reused))).toBe('request_conflict');
+  });
+
+  it('answers uncertain when the cancel reply is lost and never sends it again', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    kid.loseNextCancel = true;
+    const lost = await cancel(x, token, askId, 'lost-cancel');
+    expect(lost.status).toBe(409);
+    expect(errorOf(await json(lost))).toBe('uncertain');
+    const cancels = () => kid.requests.filter((request) => request.t === 'cancel-turn');
+    expect(cancels()).toHaveLength(1);
+    expect(x.row(askId)).toMatchObject({ cancellation_attempted: 1 });
+    // Observing the lost id shows the cancel was attempted.
+    expect((await observe(x, token, 'lost-cancel')).body).toMatchObject({
+      kind: 'cancel',
+      outcome: 'cancel_sent',
+    });
+    // The same id again, or a new one, sends nothing more.
+    expect(await json(await cancel(x, token, askId, 'lost-cancel'))).toMatchObject({
+      outcome: 'cancel_sent',
+    });
+    await cancel(x, token, askId, 'another-cancel');
+    expect(cancels()).toHaveLength(1);
+  });
+
+  it('cancels an unsent ask in Puddle only, and it is never sent', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.ready = false;
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    expect(await json(await cancel(x, token, askId, 'early-cancel'))).toMatchObject({
+      outcome: 'cancelled_unsent',
+    });
+    expect(x.row(askId)).toMatchObject({ status: 'cancelled', turn: null });
+    kid.ready = true;
+    await x.drive(() => false, 20);
+    expect(starts(x, kid.id)).toHaveLength(0);
+    expect(kid.writes).toEqual([]);
+    expect((await observe(x, token, 'early-cancel')).body).toMatchObject({
+      kind: 'cancel',
+      ask_id: askId,
+      outcome: 'cancelled_unsent',
+    });
+  });
+});
+
 describe('the ask limits the owner may set', () => {
   it('takes any deadline while unset and caps it while set', async () => {
     const { x, me, kid } = setup();

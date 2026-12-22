@@ -1,7 +1,8 @@
 /**
  * The `peer_turns` rows (migration 064, peer agents X13): one per exact ask,
  * ids and codes only. A settled row never changes status again: every status
- * write is conditional on the row still being open.
+ * write is conditional on the row still being open. Each cancel request of an
+ * ask is a `peer_cancel_requests` row (migration 065).
  */
 import { PEER_OPEN_ASK_STATUSES, type PeerAskStatus, type PeerCancelOutcome } from '@puddle/shared';
 import type { Db } from '../db.js';
@@ -24,11 +25,14 @@ export interface PeerTurn {
   child_busy: 0 | 1;
   owner_waited: 0 | 1;
   cancellation_attempted: 0 | 1;
-  cancel_request_id: string | null;
-  cancel_outcome: PeerCancelOutcome | null;
   error_code: string | null;
   reply_bytes: number | null;
   settled_at: string | null;
+}
+
+export interface PeerCancelRequest {
+  ask_id: string;
+  outcome: PeerCancelOutcome;
 }
 
 export type NewPeerTurn = Pick<
@@ -97,11 +101,15 @@ export class PeerTurnStore {
     );
   }
 
-  byCancelRequest(callerSessionId: string, requestId: string): PeerTurn | null {
+  /** A cancel request of the caller: the ask it named and what it was answered. */
+  byCancelRequest(callerSessionId: string, requestId: string): PeerCancelRequest | null {
     return (
       (this.db
-        .prepare('SELECT * FROM peer_turns WHERE caller_session_id = ? AND cancel_request_id = ?')
-        .get(callerSessionId, requestId) as PeerTurn | undefined) ?? null
+        .prepare(
+          `SELECT ask_id, outcome FROM peer_cancel_requests
+          WHERE caller_session_id = ? AND request_id = ?`,
+        )
+        .get(callerSessionId, requestId) as PeerCancelRequest | undefined) ?? null
     );
   }
 
@@ -223,15 +231,20 @@ export class PeerTurnStore {
     );
   }
 
-  /** Records the caller's cancel request and its outcome, once per ask. */
-  recordCancel(askId: string, requestId: string, outcome: PeerCancelOutcome): boolean {
+  /** Records one of the caller's cancel requests and its outcome. False when the id was taken. */
+  recordCancel(
+    callerSessionId: string,
+    askId: string,
+    requestId: string,
+    outcome: PeerCancelOutcome,
+  ): boolean {
     return (
       this.db
         .prepare(
-          `UPDATE peer_turns SET cancel_request_id = ?, cancel_outcome = ?
-          WHERE ask_id = ? AND cancel_request_id IS NULL`,
+          `INSERT OR IGNORE INTO peer_cancel_requests (caller_session_id, request_id, ask_id, outcome)
+          VALUES (?, ?, ?, ?)`,
         )
-        .run(requestId, outcome, askId).changes === 1
+        .run(callerSessionId, requestId, askId, outcome).changes === 1
     );
   }
 

@@ -762,12 +762,12 @@ export class PeerAsks {
     if (ask !== null && ask.profile_id === caller.profileId)
       return { request_id: requestId, kind: 'ask', ask: this.record(this.current(ask), false) };
     const cancel = this.store.byCancelRequest(caller.sessionId, requestId);
-    if (cancel !== null && cancel.profile_id === caller.profileId && cancel.cancel_outcome !== null)
+    if (cancel !== null && this.store.get(cancel.ask_id)?.profile_id === caller.profileId)
       return {
         request_id: requestId,
         kind: 'cancel',
         ask_id: cancel.ask_id,
-        outcome: cancel.cancel_outcome,
+        outcome: cancel.outcome,
       };
     const start = this.deps.links.byRequest(caller.sessionId, requestId);
     if (start !== null && start.profile_id === caller.profileId)
@@ -812,9 +812,8 @@ export class PeerAsks {
     const row = this.own(caller, askId);
     const repeated = this.store.byCancelRequest(caller.sessionId, requestId);
     if (repeated !== null) {
-      if (repeated.ask_id !== row.ask_id || repeated.cancel_outcome === null)
-        throw new PeerRouteError('request_conflict');
-      return { ask_id: row.ask_id, outcome: repeated.cancel_outcome };
+      if (repeated.ask_id !== row.ask_id) throw new PeerRouteError('request_conflict');
+      return { ask_id: row.ask_id, outcome: repeated.outcome };
     }
     if (
       this.store.byRequest(caller.sessionId, requestId) !== null ||
@@ -823,25 +822,25 @@ export class PeerAsks {
       throw new PeerRouteError('request_conflict');
     const current = this.current(row);
     if (!isOpenAsk(current.status)) {
-      this.store.recordCancel(row.ask_id, requestId, 'already_settled');
+      this.store.recordCancel(caller.sessionId, row.ask_id, requestId, 'already_settled');
       return { ask_id: row.ask_id, outcome: 'already_settled' };
     }
     if (current.turn === null) {
       if (this.settle(row.ask_id, 'cancelled', { error_code: 'cancelled' })) {
         this.active.get(row.ask_id)?.controller.abort();
-        this.store.recordCancel(row.ask_id, requestId, 'cancelled_unsent');
+        this.store.recordCancel(caller.sessionId, row.ask_id, requestId, 'cancelled_unsent');
         return { ask_id: row.ask_id, outcome: 'cancelled_unsent' };
       }
-      this.store.recordCancel(row.ask_id, requestId, 'already_settled');
+      this.store.recordCancel(caller.sessionId, row.ask_id, requestId, 'already_settled');
       return { ask_id: row.ask_id, outcome: 'already_settled' };
     }
     if (ownerMayWait(this.deps, current)) throw new PeerRouteError('waiting_owner');
     if (current.cancellation_attempted === 1) {
-      this.store.recordCancel(row.ask_id, requestId, 'cancel_sent');
+      this.store.recordCancel(caller.sessionId, row.ask_id, requestId, 'cancel_sent');
       return { ask_id: row.ask_id, outcome: 'cancel_sent' };
     }
     const turnCaller = this.caller(row.ask_id);
-    this.store.recordCancel(row.ask_id, requestId, 'cancel_sent');
+    this.store.recordCancel(caller.sessionId, row.ask_id, requestId, 'cancel_sent');
     try {
       await this.deps.turns.cancelFor(
         current.target_session_id,
