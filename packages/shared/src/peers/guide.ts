@@ -241,11 +241,18 @@ const TEMPLATE_LINES = [
   '',
   '## Errors',
   '',
-  'A refused command prints "error CODE: message".',
+  'A refused command prints "error CODE: message". A command that is not',
+  'valid prints "usage error: message" and exits 2. Check its options.',
   '',
   '- peer_control_off: the owner has turned peers off. Do not retry.',
   '- not_set_up, helper_outdated (exit 8): peers do not work in this chat.',
   '  Tell the owner.',
+  '- not_available, not_found (exit 8): this Puddle does not have that',
+  '  command yet. Tell the owner.',
+  '- unavailable (exit 8): Puddle could not be reached from this chat, or did',
+  '  not answer as expected. Tell the owner.',
+  '- refused (exit 5): Puddle refused the command and gave no code. Check its',
+  '  options, then tell the owner.',
   '- not_permitted: this chat may not run that command. A chat another chat',
   '  started may run only whoami, guide and report, and only such a chat may',
   '  report.',
@@ -286,8 +293,8 @@ const TEMPLATE_LINES = [
   '  id, or observe the old one.',
   '- invalid_request, request_too_large: the command was not valid or too',
   '  large. Check its options.',
-  '- forbidden_host, forbidden_origin, not_found: the command did not reach',
-  '  Puddle as expected. Tell the owner.',
+  '- forbidden_host, forbidden_origin: the command did not reach Puddle as',
+  '  expected. Tell the owner.',
   '- host_maintenance: Puddle is paused for maintenance. Try again later.',
   '- internal: something went wrong in Puddle. Run chats or observe to see',
   '  what happened before you try again.',
@@ -300,13 +307,21 @@ const TEMPLATE_LINES = [
  */
 export const PEER_GUIDE_TEMPLATE = `${TEMPLATE_LINES.join('\n')}\n`;
 
+/**
+ * The template cut once at its marker lines: static text at even indexes and a
+ * block name at each odd one. Filling joins the parts, so a block's value is
+ * never searched again and a marker inside a live value stays plain text.
+ */
+const TEMPLATE_PARTS: readonly string[] = PEER_GUIDE_TEMPLATE.split(
+  new RegExp(`\\{\\{live:(${PEER_GUIDE_BLOCKS.join('|')})\\}\\}`),
+);
+
 /** The guide with every live block replaced. Each block must be given. */
 export function fillPeerGuide(blocks: Readonly<Record<PeerGuideBlock, string>>): string {
-  let text = PEER_GUIDE_TEMPLATE;
-  for (const block of PEER_GUIDE_BLOCKS) {
-    const value = blocks[block];
-    if (typeof value !== 'string') throw new Error(`The guide's ${block} block is missing.`);
-    text = text.replace(peerGuideMarker(block), () => value);
-  }
-  return text;
+  for (const block of PEER_GUIDE_BLOCKS)
+    if (typeof blocks[block] !== 'string')
+      throw new Error(`The guide's ${block} block is missing.`);
+  return TEMPLATE_PARTS.map((part, index) =>
+    index % 2 === 0 ? part : blocks[part as PeerGuideBlock],
+  ).join('');
 }
