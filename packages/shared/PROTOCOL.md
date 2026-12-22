@@ -83,6 +83,22 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Unversioned, on 28.94 and runtime 1.3 (peer agents X3): `RUNTIME_AGENT_CAPABILITIES.json`
+gains an optional `launchOptionAgents`, at most 64 adapter ids of 1 to 64 characters,
+written by `puddler --agent-capabilities` as the adapters of that build that declare a
+`launchOptions` catalogue (today `claude-code` and `antigravity`). It names the agents whose
+model and effort the release's owner passes on. A daemon stores or launches a choice only for
+an agent the selected release names, and refuses any other with the existing 409
+`launch_options_unsupported` on create, agent-settings, resume, restart and migrate, where
+`agent-settings` also reads `choose: "runtime_outdated"`. A release without the field but
+with `launchOptions: 1` counts as `claude-code` and `antigravity`
+(`LEGACY_LAUNCH_OPTION_AGENTS`), the agents with a catalogue when that flag shipped, so an
+older owner never drops a choice for an adapter that gains a catalogue later. A malformed
+list makes the whole file unreadable, which refuses every choice. The file's schema was
+already open, so an older daemon reads a newer file and ignores the list. No request, reply
+or error shape changes, so no application version changes, and no runtime protocol bump,
+following the K23 entry.
+
 Application **28.94** (peer agents X2) adds the per-adapter effort check. Additive: each model
 entry of `agentLaunchOptionsSchema` (`GET /api/agents` and the agent settings reply) gains an
 optional `efforts`, the levels the agent takes with that model, for an agent whose levels

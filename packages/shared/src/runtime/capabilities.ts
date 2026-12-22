@@ -21,8 +21,9 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * (chat mode C28). `RUNTIME_CAPABILITIES.json` keeps its closed schema, because an
  * older daemon that selects a newer runtime release must still read it. This
  * schema is open: a later field never makes the file unreadable here. A daemon
- * stores a session's model and effort only when the selected release declares
- * `launchOptions: 1`, since an older owner drops them without an error.
+ * stores a session's model and effort only when the selected release honours
+ * them for that agent (`launchOptions: 1`, and `launchOptionAgents` below),
+ * since an older owner drops them without an error.
  * `freshRefs: 1` (K22): the owner launches an interactive agent with its
  * `initial_ref` as the native id even when it is not the placement id, so a
  * placement whose chat cannot resume may start a new conversation. An older
@@ -39,6 +40,12 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * that this release's owner pins into every agent runtime. A running owner keeps
  * the helper it pinned, so a daemon meets older helpers. Absent on releases from
  * before X9, which pin none.
+ * `launchOptionAgents` (peer agents X3): the adapter ids whose model and effort
+ * this release's owner passes to the agent, the adapters with a catalogue in
+ * that build. A daemon stores a choice only for an agent the selected release
+ * names. A release without the field but with `launchOptions: 1` counts as
+ * `LEGACY_LAUNCH_OPTION_AGENTS`, the agents with a catalogue when that flag
+ * shipped, so an older owner never drops a choice for a later catalogue.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -52,6 +59,7 @@ export const runtimeAgentCapabilitiesSchema = z.object({
   accountEnv: z.literal(1).optional(),
   providers: z.array(z.string().min(1).max(64)).max(64).optional(),
   peerHelper: z.number().int().min(1).max(999_999).optional(),
+  launchOptionAgents: z.array(z.string().min(1).max(64)).max(64).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
 
@@ -61,9 +69,33 @@ export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSc
  * sends. Every change to the helper's verbs, options or request shapes bumps it.
  */
 export const PEER_HELPER_VERSION = 1;
+
+/** The agents a release with `launchOptions: 1` and no `launchOptionAgents` honours (X3). */
+export const LEGACY_LAUNCH_OPTION_AGENTS: readonly string[] = ['claude-code', 'antigravity'];
+
+/**
+ * Whether a release's agent metadata says its owner passes `agent` a model and
+ * effort (peer agents X3): its `launchOptionAgents` names the agent, or, on a
+ * release from before that list, `launchOptions: 1` and a legacy agent.
+ */
+export function releaseHonoursLaunchOptions(
+  capabilities: RuntimeAgentCapabilities,
+  agent: string,
+): boolean {
+  if (capabilities.launchOptionAgents !== undefined)
+    return capabilities.launchOptionAgents.includes(agent);
+  return capabilities.launchOptions === 1 && LEGACY_LAUNCH_OPTION_AGENTS.includes(agent);
+}
+
+/**
+ * This build's agent metadata. `providers` lists every adapter its owner
+ * registers (K23) and `launchOptionAgents` those with a catalogue (X3). The
+ * daemon reads both from its adapters, which this package cannot see.
+ */
 export function runtimeAgentCapabilities(
   version: string,
   providers?: readonly string[],
+  launchOptionAgents?: readonly string[],
 ): RuntimeAgentCapabilities {
   return runtimeAgentCapabilitiesSchema.parse({
     format: 1,
@@ -74,6 +106,7 @@ export function runtimeAgentCapabilities(
     accountEnv: 1,
     ...(providers === undefined ? {} : { providers: [...providers] }),
     peerHelper: PEER_HELPER_VERSION,
+    ...(launchOptionAgents === undefined ? {} : { launchOptionAgents: [...launchOptionAgents] }),
   });
 }
 

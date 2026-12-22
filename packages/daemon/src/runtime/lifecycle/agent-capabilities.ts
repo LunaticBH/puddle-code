@@ -1,5 +1,9 @@
 import { join } from 'node:path';
-import { runtimeAgentCapabilitiesSchema, type RuntimeAgentCapabilities } from '@puddle/shared';
+import {
+  releaseHonoursLaunchOptions,
+  runtimeAgentCapabilitiesSchema,
+  type RuntimeAgentCapabilities,
+} from '@puddle/shared';
 import { readReleaseText } from '../../host/releases/files.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 
@@ -37,13 +41,18 @@ function selected(home: string): SelectedRelease | null {
 }
 
 /**
- * Whether the selected runtime release passes a session's model and effort to
- * the agent (chat mode C28). Fails closed: no selector, no file, unreadable or
- * mismatched metadata all read as unsupported, and nothing is stored.
+ * Whether the selected runtime release passes a model and effort to `agent`
+ * (chat mode C28, per agent since peer agents X3): its `launchOptionAgents`
+ * names the agent, or a release from before that list declares
+ * `launchOptions: 1` and the agent is Claude Code or Antigravity. Fails
+ * closed: no selector, no file, unreadable or mismatched metadata all read as
+ * unsupported, and nothing is stored.
  */
-export function selectedReleaseLaunchOptions(home: string): boolean {
+export function selectedReleaseLaunchOptions(home: string, agent: string): boolean {
   const release = selected(home);
-  return release !== null && releaseAgentCapabilities(release)?.launchOptions === 1;
+  if (release === null) return false;
+  const capabilities = releaseAgentCapabilities(release);
+  return capabilities !== null && releaseHonoursLaunchOptions(capabilities, agent);
 }
 
 /**

@@ -44,14 +44,15 @@ export function checkEffort(
  * Checks a requested choice before anything is created. An agent without a
  * catalogue cannot take one (400). An effort outside the agent's own list for
  * the model is refused (400 `effort_unsupported`, `checkEffort`). A selected
- * runtime release that does not declare `launchOptions: 1` would drop it
- * without an error, so it is refused and nothing is stored (409). `supported`
- * is asked only when there is a choice the agent takes.
+ * runtime release that does not name this agent (peer agents X3) would drop
+ * it without an error, so it is refused and nothing is stored (409).
+ * `supported` is asked, with the adapter's id, only when there is a choice the
+ * agent takes.
  */
 export function checkLaunchOptions(
   adapter: AgentAdapter,
   input: Pick<CreateSessionRequest, 'model' | 'effort'>,
-  supported: () => boolean,
+  supported: (agent: string) => boolean,
 ): LaunchChoice {
   const choice = { model: input.model ?? null, effort: input.effort ?? null };
   if (choice.model === null && choice.effort === null) return choice;
@@ -61,7 +62,7 @@ export function checkLaunchOptions(
       `${adapter.displayName} cannot be launched with a model or effort`,
     );
   checkEffort(adapter.displayName, adapter.launchOptions, choice);
-  if (!supported())
+  if (!supported(adapter.id))
     throw ApiError.conflict(
       'launch_options_unsupported',
       'Update the runtime to choose a model or effort',

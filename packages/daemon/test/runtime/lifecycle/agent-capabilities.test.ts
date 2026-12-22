@@ -45,11 +45,11 @@ const file = (release: string, value: unknown) =>
 
 it('reads launchOptions from the selected release', () => {
   const home = installed((release) => file(release, runtimeAgentCapabilities('1.2.3')));
-  expect(selectedReleaseLaunchOptions(home)).toBe(true);
+  expect(selectedReleaseLaunchOptions(home, 'claude-code')).toBe(true);
 });
 
 it('refuses an older release without the file, or with the huddle file only', () => {
-  expect(selectedReleaseLaunchOptions(installed())).toBe(false);
+  expect(selectedReleaseLaunchOptions(installed(), 'claude-code')).toBe(false);
   expect(
     selectedReleaseLaunchOptions(
       installed((release) =>
@@ -58,6 +58,7 @@ it('refuses an older release without the file, or with the huddle file only', ()
           JSON.stringify(runtimeReleaseCapabilities('1.2.3')),
         ),
       ),
+      'claude-code',
     ),
   ).toBe(false);
 });
@@ -73,7 +74,10 @@ it('fails closed on metadata that does not match or cannot be read', () => {
     'x'.repeat(64 * 1024),
   ])
     expect(
-      selectedReleaseLaunchOptions(installed((release) => file(release, value))),
+      selectedReleaseLaunchOptions(
+        installed((release) => file(release, value)),
+        'claude-code',
+      ),
       JSON.stringify(value).slice(0, 40),
     ).toBe(false);
 });
@@ -81,13 +85,18 @@ it('fails closed on metadata that does not match or cannot be read', () => {
 it('fails closed without a selected release', () => {
   const home = mkdtempSync(join(tmpdir(), 'puddle-agent-capabilities-none-'));
   homes.push(home);
-  expect(selectedReleaseLaunchOptions(home)).toBe(false);
+  expect(selectedReleaseLaunchOptions(home, 'claude-code')).toBe(false);
 });
 
 it('keeps later fields readable by this daemon', () => {
   const later = { ...runtimeAgentCapabilities('1.2.3'), somethingLater: 1 };
   expect(runtimeAgentCapabilitiesSchema.safeParse(later).success).toBe(true);
-  expect(selectedReleaseLaunchOptions(installed((release) => file(release, later)))).toBe(true);
+  expect(
+    selectedReleaseLaunchOptions(
+      installed((release) => file(release, later)),
+      'claude-code',
+    ),
+  ).toBe(true);
 });
 
 // K22: a placement whose chat cannot resume starts a new conversation with a
@@ -98,7 +107,12 @@ it('reads freshRefs from the selected release, and refuses one without it', () =
   expect(selectedReleaseFreshRefs(installed((release) => file(release, current)))).toBe(true);
   const { freshRefs: _omitted, ...older } = current;
   expect(selectedReleaseFreshRefs(installed((release) => file(release, older)))).toBe(false);
-  expect(selectedReleaseLaunchOptions(installed((release) => file(release, older)))).toBe(true);
+  expect(
+    selectedReleaseLaunchOptions(
+      installed((release) => file(release, older)),
+      'claude-code',
+    ),
+  ).toBe(true);
   expect(selectedReleaseFreshRefs(installed())).toBe(false);
   expect(
     selectedReleaseFreshRefs(installed((release) => file(release, { ...current, freshRefs: 2 }))),

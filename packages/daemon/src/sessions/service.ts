@@ -734,11 +734,14 @@ export class SessionService extends EventEmitter {
     return session;
   }
 
-  /** Whether the selected runtime release passes a stored model and effort to the agent. */
-  private launchOptionsSupported(): boolean {
+  /**
+   * Whether the selected runtime release passes a stored model and effort to
+   * `agent` (peer agents X3: the release names that agent).
+   */
+  private launchOptionsSupported(agent: string): boolean {
     // The legacy backend builds the arguments in this daemon.
     return this.launchBackend.kind === 'independent'
-      ? this.launchBackend.launcher.launchOptionsSupported()
+      ? this.launchBackend.launcher.launchOptionsSupported(agent)
       : true;
   }
 
@@ -751,8 +754,8 @@ export class SessionService extends EventEmitter {
   /** The stored model and effort, and whether a choice can be stored (28.54). */
   agentSettings(id: string): AgentSettings {
     const session = this.get(id);
-    return agentSettingsOf(session, this.settingsAdapter(session), () =>
-      this.launchOptionsSupported(),
+    return agentSettingsOf(session, this.settingsAdapter(session), (agent) =>
+      this.launchOptionsSupported(agent),
     );
   }
 
@@ -764,7 +767,7 @@ export class SessionService extends EventEmitter {
   updateAgentSettings(id: string, request: AgentSettingsRequest): AgentSettings {
     const session = this.get(id);
     const adapter = this.settingsAdapter(session);
-    checkAgentSettings(session, adapter, request, () => this.launchOptionsSupported());
+    checkAgentSettings(session, adapter, request, (agent) => this.launchOptionsSupported(agent));
     this.deps.sessions.setLaunchOptions(id, request);
     this.emit('sessions-changed', { projectIds: [session.project_id] });
     return this.agentSettings(id);
@@ -2364,7 +2367,7 @@ export class SessionService extends EventEmitter {
       const launchChoice = checkLaunchOptions(
         adapter,
         { model: input.model, effort: input.effort },
-        () => this.launchOptionsSupported(),
+        (agent) => this.launchOptionsSupported(agent),
       );
       this.assertAccountEnv(adapter);
       this.assertRuntimeProvider(adapter);
@@ -2506,8 +2509,9 @@ export class SessionService extends EventEmitter {
 
   /**
    * A stored model or effort goes with every launch, so the selected runtime
-   * release must still declare `launchOptions: 1`: one rolled back to an older
-   * release would drop the choice without an error. Refused with 409, never
+   * release must still honour it for this agent (`launchOptions: 1`, and per
+   * agent since peer agents X3): one rolled back to an older release would
+   * drop the choice without an error. Refused with 409, never
    * dropped (SPEC §5, "Model and effort").
    */
   private assertStoredLaunchOptions(sessionId: string, adapter: AgentAdapter): void {
@@ -2516,7 +2520,7 @@ export class SessionService extends EventEmitter {
     if (!adapter.launchOptions || (!row.agent_model && !row.agent_effort)) return;
     if (
       this.launchBackend.kind === 'independent' &&
-      !this.launchBackend.launcher.launchOptionsSupported()
+      !this.launchBackend.launcher.launchOptionsSupported(adapter.id)
     )
       throw ApiError.conflict(
         'launch_options_unsupported',

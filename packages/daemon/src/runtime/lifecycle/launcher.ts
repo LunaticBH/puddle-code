@@ -201,11 +201,13 @@ export class RuntimeLauncher {
   }
 
   /**
-   * Whether the next launch passes a stored model and effort (chat mode C28).
-   * Fixture configurations run this build's own owner, which does.
+   * Whether the next launch passes a stored model and effort to `agent` (chat
+   * mode C28, per agent since peer agents X3). Fixture configurations run this
+   * build's own owner, which does for every adapter with a catalogue.
    */
-  launchOptionsSupported(): boolean {
-    if ('installed' in this.configuration) return selectedReleaseLaunchOptions(this.deps.home);
+  launchOptionsSupported(agent: string): boolean {
+    if ('installed' in this.configuration)
+      return selectedReleaseLaunchOptions(this.deps.home, agent);
     return true;
   }
 
