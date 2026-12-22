@@ -105,6 +105,13 @@ export function peerTargetAllowed(
 }
 
 export class PeerTurnCaller implements RuntimeTurnCaller {
+  /**
+   * True once `askFor` released the reservation: it does so only when the
+   * prompt was never sent, or the owner refused it before admitting any work.
+   * This is the only proof that a reserved ask was not sent.
+   */
+  released = false;
+
   constructor(
     private readonly deps: PeerTurnCallerDeps,
     readonly askId: string,
@@ -186,6 +193,8 @@ export class PeerTurnCaller implements RuntimeTurnCaller {
     expectedRef: string | null,
     turn: number,
   ): void {
+    // Set first: a lost storage write keeps the charge, not the proof.
+    this.released = true;
     this.deps.db.transaction(() => {
       const row = this.row();
       if (

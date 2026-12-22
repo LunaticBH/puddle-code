@@ -3582,7 +3582,11 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # most 100 ms, only while the ask is awaiting_ready, for at most 3 minutes, else child_not_ready with
                 # nothing sent. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
                 # takeover, account and chat checks and whose reserve writes the turn on the row inside the turn admission
-                # transaction before the one send. A lost send is observed, never resent. The settle event wakes the
+                # transaction before the one send. A lost send is observed, never resent. Any other failed send settles
+                # not_sent only when askFor released the reservation, which it does only when nothing was sent or the
+                # owner refused before admitting work (busy, fenced, stale_placement, invalid_request). Otherwise the ask
+                # stays open and reads its retained result, unknown (runtime_outcome_unknown) when none appears within 15 s,
+                # and its deadline still sends one cancel. The settle event wakes the
                 # read (X30). The status: completed (with reply_bytes), failed or limited, cancelled, interrupted, or after
                 # human input owner_answered when the child probably waited on its owner during the ask, else
                 # owner_took_over. `waiting_owner` (probable) is reported while the child has an open prompt its adapter

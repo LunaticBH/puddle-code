@@ -20,6 +20,7 @@ import { PEER_HELPER_ASSET, PEER_HELPER_TEXT } from '../../src/peers/helper/asse
 import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
 import { PuddlangStore } from '../../src/puddlang/store.js';
 import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
+import { RuntimeRequestRejected } from '../../src/runtime/transport/client.js';
 import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
 
 const PORT = 40_531;
@@ -108,6 +109,83 @@ describe('sending an ask', () => {
     await x.settle();
     expect(x.row(record.ask_id as string)).toMatchObject({ status: 'completed' });
     expect(starts(x, kid.id)).toHaveLength(1);
+  });
+
+  it('keeps an ask open when a failed send may have been admitted, and shows its reply', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // A generic failure can follow accepted work: the owner committed the turn.
+    kid.failNextSend = {
+      error: new RuntimeRequestRejected('failed', 'synthetic failure', 'start-turn'),
+      admitted: true,
+    };
+    const record = await json(await post(x, token, kid.id, {}));
+    const askId = record.ask_id as string;
+    await x.settle();
+    expect(starts(x, kid.id)).toHaveLength(1);
+    // Not a not-sent claim: the prompt may have reached the child.
+    expect(x.row(askId)).toMatchObject({ status: 'running', error_code: null });
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'Done after all.' });
+    await x.settle();
+    expect(await json(await x.call('GET', `/asks/${askId}`, token))).toMatchObject({
+      status: 'completed',
+      reply: 'Done after all.',
+    });
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(kid.writes).toEqual([]);
+  });
+
+  it('ends an ask whose failed send may have been admitted at its deadline with one cancel', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.failNextSend = {
+      error: new RuntimeRequestRejected('duplicate_request', 'synthetic duplicate', 'start-turn'),
+      admitted: true,
+    };
+    const record = await json(await post(x, token, kid.id, { deadline_seconds: 60 }));
+    await x.settle();
+    await x.advance(60_000);
+    const cancels = kid.requests.filter((request) => request.t === 'cancel-turn');
+    expect(cancels).toHaveLength(1);
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'deadline',
+      cancellation_attempted: 1,
+    });
+    expect(starts(x, kid.id)).toHaveLength(1);
+  });
+
+  it('settles not_sent only when the owner refused the send before admitting it', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.failNextSend = {
+      error: new RuntimeRequestRejected('busy', 'synthetic busy', 'start-turn'),
+      admitted: false,
+    };
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'not_sent',
+      error_code: 'not_sent',
+    });
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.openSleeps()).toEqual([]);
+  });
+
+  it('settles unknown when a failed send leaves no result within the discovery window', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    kid.failNextSend = { error: new Error('synthetic transport failure'), admitted: false };
+    const record = await json(await post(x, token, kid.id, {}));
+    const askId = record.ask_id as string;
+    await x.settle();
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+    await x.drive(() => x.row(askId)!.status !== 'running');
+    expect(x.row(askId)).toMatchObject({
+      status: 'unknown',
+      error_code: 'runtime_outcome_unknown',
+    });
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.openSleeps()).toEqual([]);
   });
 
   it('returns the first ask for a repeated request id and refuses another body', async () => {

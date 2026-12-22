@@ -71,6 +71,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HUMAN_INPUT = 'Human input interrupted the automated turn';
 /** `askFor`'s refusal when the runtime changed between its inspection and the send. */
 const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
+/** How long a failed send's result may take to appear, as `askFor`'s lost reply. */
+const UNCERTAIN_DISCOVERY_MS = 15_000;
 
 export interface PeerAskCaller {
   readonly profileId: string;
@@ -422,21 +424,97 @@ export class PeerAsks {
       this.settle(row.ask_id, 'not_sent', { error_code: 'not_sent' });
       return 'done';
     }
-    this.settleFromResult(current, dispatched, failure);
+    if (!dispatched) {
+      // Not sent only on proof: the reservation was released because the
+      // prompt never left, or the owner refused it before admitting work.
+      if (caller.released) {
+        const code = failure instanceof PeerRouteError ? failure.code : 'not_sent';
+        this.settle(row.ask_id, 'not_sent', { error_code: code });
+        return 'done';
+      }
+      // Any other failure can follow accepted work: observe, never resend.
+      await this.observeUncertain(current, entry, caller);
+      return 'done';
+    }
+    this.settleFromResult(current, failure);
     return 'done';
   }
 
-  /** The status the retained result shows, once the send has ended. */
-  private settleFromResult(row: PeerTurn, dispatched: boolean, failure: unknown): void {
+  /**
+   * A send that failed after it may have reached the owner. The ask stays open
+   * and reads the retained result, waking on its settle event or a fallback
+   * read from 100 ms doubling to 2 s, until it settles, the runtime ends, or
+   * no result appears within the discovery window (`unknown`). The deadline
+   * and the off switch still end it with one cancel, or in Puddle only.
+   */
+  private async observeUncertain(
+    row: PeerTurn,
+    entry: Active,
+    caller: PeerTurnCaller,
+  ): Promise<void> {
+    const signal = entry.controller.signal;
+    const runtimeId = row.runtime_id!;
+    const turn = row.turn!;
+    const discoveryBy = this.now() + UNCERTAIN_DISCOVERY_MS;
+    let fallback = ASK_READ_MS;
+    while (!signal.aborted) {
+      const current = this.store.get(row.ask_id);
+      if (current === null || !isOpenAsk(current.status)) return;
+      let result: RuntimeTurnResult | null;
+      try {
+        result = caller.read(runtimeId, turn);
+      } catch {
+        result = null;
+      }
+      if (result !== null && result.status !== 'running') {
+        this.settleResult(current, result);
+        return;
+      }
+      if (result === null && this.now() >= discoveryBy) {
+        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_outcome_unknown' });
+        return;
+      }
+      if (!['prepared', 'running'].includes(this.deps.runtimes.get(runtimeId)?.state ?? '')) {
+        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });
+        return;
+      }
+      const done = new AbortController();
+      const both = AbortSignal.any([signal, done.signal]);
+      const sleeping = this.sleep(fallback, both);
+      try {
+        await Promise.race([sleeping, this.settles.next(runtimeId, turn, both)]);
+      } catch {
+        // An aborted sleep: the loop ends below.
+      } finally {
+        done.abort();
+        sleeping.catch(() => {});
+      }
+      fallback = Math.min(fallback * 2, ASK_FALLBACK_MAX_MS);
+    }
+    // Ended by the deadline or the off switch, which settled the row. Unless it
+    // settled in Puddle only, one exact cancel, consumed before its one send.
+    if (entry.preserve || this.closed) return;
+    try {
+      await this.deps.turns.cancelFor(
+        row.target_session_id,
+        caller,
+        { session_id: row.target_session_id, segment_id: row.segment_id! },
+        turn,
+        () => true,
+      );
+    } catch {
+      // A refused, stale or lost cancel is never sent again.
+    }
+  }
+
+  /** The status the retained result shows, once a dispatched send has ended. */
+  private settleFromResult(row: PeerTurn, failure: unknown): void {
     const result: RuntimeTurnResult | null = new RuntimeObservationStore(this.deps.db).turn(
       row.runtime_id!,
       row.turn!,
     );
     if (result === null || result.status === 'running') {
-      if (!dispatched) {
-        const code = failure instanceof PeerRouteError ? failure.code : 'not_sent';
-        this.settle(row.ask_id, 'not_sent', { error_code: code });
-      } else if (failure instanceof ApiError && failure.code === 'runtime_outcome_unknown')
+      if (failure instanceof ApiError && failure.code === 'runtime_outcome_unknown')
         this.settle(row.ask_id, 'unknown', { error_code: 'runtime_outcome_unknown' });
       else if (!this.active.get(row.ask_id)?.controller.signal.aborted)
         this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });

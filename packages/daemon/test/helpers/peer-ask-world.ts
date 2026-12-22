@@ -44,6 +44,12 @@ export interface Child {
   onSend?: (turn: number) => void;
   /** The next start-turn loses its reply after the owner accepted it. */
   loseNextSend: boolean;
+  /**
+   * The next start-turn is answered with this error. With `admitted`, the owner
+   * committed the turn as running first, as a generic failure after accepted
+   * work would leave it. Without it, nothing reached the owner.
+   */
+  failNextSend: { error: Error; admitted: boolean } | null;
   binding(): RuntimeBinding;
   /** Commits a turn result, as the reconciler does. */
   result(turn: number, value: { status: string; reply?: string; error?: string }): void;
@@ -94,6 +100,7 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       ready: true,
       connected: true,
       loseNextSend: false,
+      failNextSend: null,
       binding: () => w.runtimes.get(runtimeId)!,
       result: (turn, value) =>
         observations.saveTurn(entry.binding(), {
@@ -132,7 +139,11 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
         });
       if (message.t === 'start-turn') {
         entry.onSend?.(message.turn!);
+        const failure = entry.failNextSend;
+        entry.failNextSend = null;
+        if (failure && !failure.admitted) return Promise.reject(failure.error);
         entry.result(message.turn!, { status: 'running' });
+        if (failure) return Promise.reject(failure.error);
         if (entry.loseNextSend) {
           entry.loseNextSend = false;
           return Promise.reject(new RuntimeConnectionLost());
