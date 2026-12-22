@@ -124,6 +124,58 @@ export class PeerLinkStore {
     return this.countSince(rootSessionId, now, "('child', 'move')");
   }
 
+  /**
+   * The oldest start or continuation of the tree of `rootSessionId` in the 24
+   * hours before `now`, or null: when the daily window frees its first place.
+   */
+  oldestStartInLastDay(rootSessionId: string, now: Date): string | null {
+    const since = new Date(now.getTime() - DAY_MS).toISOString();
+    const row = this.db
+      .prepare(
+        `SELECT MIN(created_at) AS oldest FROM peer_links
+        WHERE root_session_id = ? AND created_at > ? AND kind IN ('child', 'move')`,
+      )
+      .get(rootSessionId, since) as { oldest: string | null };
+    return row.oldest;
+  }
+
+  /**
+   * The children `callerSessionId` started after `since`, and the oldest of
+   * them: what `maxStartsPer10Min` counts (peer agents X12). Read from the
+   * stored rows, so it needs no timer and survives a restart.
+   */
+  startsByCallerSince(
+    callerSessionId: string,
+    since: Date,
+  ): { count: number; oldest: string | null } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM peer_links
+        WHERE caller_session_id = ? AND kind = 'child' AND created_at > ?`,
+      )
+      .get(callerSessionId, since.toISOString()) as { n: number; oldest: string | null };
+    return { count: row.n, oldest: row.oldest };
+  }
+
+  /**
+   * Live chats of `profileId` with write access in the folder of `sessionId`,
+   * any row kind: at most one is allowed (roadmap 3.17, `worktree_writer_busy`).
+   * The folder is the canonical worktree path, so a link to a folder counts as
+   * the folder. Another profile's chats are never counted (3.3, profile scope).
+   */
+  liveWritersBeside(sessionId: string, profileId: string): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM peer_links l JOIN sessions s ON s.id = l.session_id
+          WHERE l.access = 'write' AND l.profile_id = ? AND s.status IN ${LIVE}
+            AND s.canonical_worktree_path =
+              (SELECT canonical_worktree_path FROM sessions WHERE id = ?)`,
+        )
+        .get(profileId, sessionId) as { n: number }
+    ).n;
+  }
+
   /** Continuations in the tree of `rootSessionId` in the 24 hours before `now`. */
   movesInLastDay(rootSessionId: string, now: Date): number {
     return this.countSince(rootSessionId, now, "('move')");

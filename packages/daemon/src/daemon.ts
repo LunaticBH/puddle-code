@@ -22,6 +22,7 @@ import { AdapterRegistry } from './agents/registry.js';
 import { HistoryGrants } from './security/history-grants.js';
 import { PeerGrants } from './security/peer-grants.js';
 import { loginChangedListeners } from './peers/login-listeners.js';
+import { PeerStarts } from './peers/start.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
@@ -1046,6 +1047,22 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           grants: peerGrants,
           runtimes,
           reads: { sessions, accounts, profiles, links: peerLinks, adapters },
+          // Start and status (X12): managed creation through the session service.
+          chats: {
+            sessions,
+            accounts,
+            links: peerLinks,
+            starts: new PeerStarts({
+              sessions,
+              accounts,
+              profiles,
+              links: peerLinks,
+              events,
+              adapters,
+              paths,
+              service,
+            }),
+          },
         },
         historySkill,
         historyImports,

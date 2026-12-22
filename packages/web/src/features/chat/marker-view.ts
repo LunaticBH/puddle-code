@@ -48,6 +48,13 @@ export function eventText(event: TranscriptEvent): string {
     }
     case 'resumed':
       return 'Resumed';
+    // Peer starts (28.98, X12), sent only to a page that asks with `peers=1`.
+    case 'peer_started': {
+      const on = [event.provider, event.account].filter((part) => part !== null).join(', ');
+      return `Started ${event.title ?? 'a chat'}${on === '' ? '' : ` on ${on}`}`;
+    }
+    case 'peer_started_by':
+      return `Started by ${event.caller_title ?? 'another chat'}`;
   }
 }
 
@@ -60,6 +67,9 @@ function eventGlyph(event: TranscriptEvent): MarkerGlyph {
       return 'account';
     case 'resumed':
       return 'resumed';
+    case 'peer_started':
+    case 'peer_started_by':
+      return 'fork';
   }
 }
 

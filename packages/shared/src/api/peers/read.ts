@@ -70,6 +70,24 @@ export const PEER_ROUTE_ERROR_CODES = [
   'peer_control_off',
   'unknown_chat',
   'internal',
+  // Start (28.98, X12).
+  'request_conflict',
+  'account_unavailable',
+  'account_logged_out',
+  'account_peer_off',
+  'account_limited',
+  'effort_unsupported',
+  'launch_options_unsupported',
+  'model_refused',
+  'folder_trust_required',
+  'peer_not_askable',
+  'depth_exceeded',
+  'children_exceeded',
+  'profile_peers_exceeded',
+  'worktree_writer_busy',
+  'budget_exhausted',
+  'start_rate_exceeded',
+  'start_failed',
 ] as const;
 export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
 
@@ -110,6 +128,47 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
     peer_control_off: entry(409, 'The owner has turned peers off. Do not retry.'),
     unknown_chat: entry(404, 'No such chat.'),
     internal: entry(500, 'Something went wrong. Try again.'),
+    request_conflict: entry(
+      409,
+      'That request id was used for another request. Use a new id, or observe the old one.',
+    ),
+    account_unavailable: entry(409, 'No such account. Run list to see the accounts you may start.'),
+    account_logged_out: entry(409, 'That account is signed out. Pick another account.'),
+    account_peer_off: entry(409, 'The owner does not let peers start chats on that account.'),
+    account_limited: entry(409, 'That account is at its usage limit. Pick another account.'),
+    effort_unsupported: entry(
+      400,
+      'That account cannot take that effort. Run list and pick a listed one.',
+    ),
+    launch_options_unsupported: entry(
+      400,
+      'That account cannot take a model or effort here. Leave them out or pick another account.',
+    ),
+    model_refused: entry(409, 'The agent refused that model. Run list and pick a listed one.'),
+    folder_trust_required: entry(
+      409,
+      'Open a chat on that account in this folder once and answer its trust question.',
+    ),
+    peer_not_askable: entry(409, "That account's chats cannot take asks. Pick another account."),
+    depth_exceeded: entry(409, 'You reached the depth the owner set. Do the work yourself.'),
+    children_exceeded: entry(
+      409,
+      'You reached the number of peers the owner set. Stop or reuse one.',
+    ),
+    profile_peers_exceeded: entry(
+      409,
+      'The owner set a limit on live peer chats and it is reached. Stop or reuse one.',
+    ),
+    worktree_writer_busy: entry(409, 'Another peer is already writing in this folder.'),
+    budget_exhausted: entry(
+      429,
+      'You reached a daily limit the owner set. Stop starting work and finish with what you have.',
+    ),
+    start_rate_exceeded: entry(
+      429,
+      'You reached a start rate the owner set. Wait the seconds given.',
+    ),
+    start_failed: entry(409, 'The peer did not start. Tell the owner.'),
   });
 
 export const peerRouteErrorSchema = z.strictObject({

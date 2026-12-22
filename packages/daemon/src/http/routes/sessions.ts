@@ -19,12 +19,14 @@ import {
   type PromptAnswerResponse,
   type Session,
   type SessionEnvResponse,
+  type SessionPeersResponse,
   type SessionPortsResponse,
   type TranscriptPageQuery,
   type TranscriptPageResponse,
 } from '@puddle/shared';
 import type { PortScanner } from '../../ports/scanner.js';
 import type { SessionService } from '../../sessions/service.js';
+import { ownerSessionPeers } from '../../peers/session-peers.js';
 import {
   TranscriptServiceError,
   type TranscriptService,
@@ -77,6 +79,8 @@ export function sessionRoutes(deps: {
   service: SessionService;
   scanner: PortScanner;
   transcripts: Pick<TranscriptService, 'page'>;
+  /** The chats a chat started (28.98, peer agents X12). Absent: the route answers 404. */
+  peers?: Parameters<typeof ownerSessionPeers>[0] & { now?: () => number };
 }): Hono {
   return (
     new Hono()
@@ -146,6 +150,16 @@ export function sessionRoutes(deps: {
       .put('/:id/peer-control', async (c) => {
         const body = await parseBody(c, sessionPeerControlRequestSchema);
         return c.json<Session>(deps.service.setPeerControl(c.req.param('id'), body.peer_control));
+      })
+      // The chats this chat started (SPEC §6, 28.98, peer agents X12), read
+      // only when the owner opens the list. Local/SSH only: neither the
+      // connector nor profile access admits it.
+      .get('/:id/peers', (c) => {
+        const peers = deps.peers;
+        if (!peers) throw new ApiError(404, 'not_found', 'Peer chats are not available here');
+        return c.json<SessionPeersResponse>(
+          ownerSessionPeers(peers, c.req.param('id'), (peers.now ?? Date.now)()),
+        );
       })
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),

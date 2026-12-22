@@ -17,7 +17,7 @@ import type { AgentAdapter, ContinueSeed } from '../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { AccountPreLaunch } from '../../src/sessions/pre-launch.js';
-import { openDatabase } from '../../src/db/db.js';
+import { openDatabase, type Db } from '../../src/db/db.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { EventStore } from '../../src/db/stores/events.js';
 import { ProfileStore } from '../../src/db/stores/profiles.js';
@@ -444,7 +444,14 @@ export function fixture(
 }
 
 /** The database each fixture opened, for `disposeFixture`. */
-const openFixtures = new WeakMap<Fixture, { close(): unknown }>();
+const openFixtures = new WeakMap<Fixture, Db>();
+
+/** The fixture's own database, for stores the fixture does not make (peer links). */
+export function fixtureDatabase(f: Fixture): Db {
+  const db = openFixtures.get(f);
+  if (!db) throw new Error('Fixture database is closed');
+  return db;
+}
 
 /**
  * Ends a fixture that started no PTY: shuts the session service down, closes

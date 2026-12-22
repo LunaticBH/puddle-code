@@ -86,6 +86,7 @@ import { historyLinkRoutes } from './routes/history/links.js';
 import { historySkillRoutes } from './routes/history/skill.js';
 import { agentHistoryRoutes } from './routes/agent-history.js';
 import { agentPeerRoutes, type PeerGuardDeps } from './routes/agent-peer/guard.js';
+import { agentPeerChatRoutes, type PeerChatDeps } from './routes/agent-peer/chats.js';
 import { agentPeerReadRoutes, type PeerReadDeps } from './routes/agent-peer/read.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
@@ -147,6 +148,8 @@ export interface AppDeps {
       grants: PeerGuardDeps['grants'];
       runtimes: PeerGuardDeps['runtimes'];
       reads: PeerReadDeps;
+      /** Start and status (peer agents X12). Absent: only the read verbs answer. */
+      chats?: PeerChatDeps;
     };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
@@ -260,7 +263,23 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));
-    app.route('/api/sessions', sessionRoutes(api));
+    app.route(
+      '/api/sessions',
+      sessionRoutes({
+        ...api,
+        // The owner's list of the chats a chat started (X12): it shares the peer stores.
+        ...(api.agentPeer?.chats
+          ? {
+              peers: {
+                sessions: api.sessions,
+                accounts: api.accounts,
+                projects: api.projects,
+                links: api.agentPeer.reads.links,
+              },
+            }
+          : {}),
+      }),
+    );
     // The chat's limit banner (28.71): other accounts' capacity for the session's model.
     // A stale usage reading refreshes in the background, announced as for the usage route.
     app.route(
@@ -339,7 +358,10 @@ export function buildApp(deps: AppDeps): Hono {
             runtimes: peer.runtimes,
             ...(deps.admission ? { admission: deps.admission } : {}),
           },
-          agentPeerReadRoutes(peer.reads),
+          [
+            ...agentPeerReadRoutes(peer.reads),
+            ...(peer.chats ? agentPeerChatRoutes(peer.chats) : []),
+          ],
         ),
       );
     }

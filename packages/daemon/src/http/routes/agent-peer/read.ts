@@ -10,7 +10,6 @@ import {
   PEER_SERVED_HELPERS,
   peerListQuerySchema,
   type Account,
-  type PeerChat,
   type PeerChatsResponse,
   type PeerGuideResponse,
   type PeerProbeResponse,
@@ -24,6 +23,7 @@ import type { SessionStore } from '../../../db/stores/sessions.js';
 import { peerGuide } from '../../../peers/guide.js';
 import { peerLimitStates } from '../../../peers/limit-states.js';
 import { listPeers, type PeerListingDeps } from '../../../peers/listing.js';
+import { accountIn as accountOf, sessionPeers } from '../../../peers/session-peers.js';
 import { PeerRouteError, type PeerCaller, type PeerRouteSpec } from './guard.js';
 
 export interface PeerReadDeps {
@@ -52,16 +52,10 @@ function own(deps: PeerReadDeps, caller: PeerCaller): Session {
 
 /** An account of `profileId` by id, or null when it is gone or in another profile. */
 function accountIn(deps: PeerReadDeps, id: number | null, profileId: string): Account | null {
-  if (id === null) return null;
-  try {
-    const account = deps.accounts.get(id);
-    return account.profile_id === profileId ? account : null;
-  } catch {
-    return null;
-  }
+  return accountOf(deps.accounts, id, profileId);
 }
 
-function peerControlOn(deps: PeerReadDeps, profileId: string): void {
+export function peerControlOn(deps: Pick<PeerReadDeps, 'profiles'>, profileId: string): void {
   if (deps.profiles.getSettings(profileId).peerControl !== true)
     throw new PeerRouteError('peer_control_off');
 }
@@ -150,42 +144,13 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
       path: '/chats',
       scopes: ['caller'],
       kind: 'read',
-      handle: ({ caller }) => {
-        const since = new Date(now() - PEER_ROUTE_LIMITS.recentMs);
-        const { rows, more } = deps.links.children(
-          caller.sessionId,
-          caller.profileId,
-          since,
-          PEER_ROUTE_LIMITS.chats,
-        );
-        const chats: PeerChat[] = [];
-        for (const link of rows) {
-          let session: Session;
-          try {
-            session = deps.sessions.get(link.session_id);
-          } catch {
-            continue;
-          }
-          const account = accountIn(deps, session.account_id, caller.profileId);
-          chats.push({
-            chat_id: session.id,
-            title: session.title ?? session.agent_title ?? null,
-            account: account?.label ?? null,
-            account_id: account?.id ?? null,
-            provider: session.agent_type ?? null,
-            model: session.agent_model ?? null,
-            effort: session.agent_effort ?? null,
-            status: session.status,
-            access: link.access,
-            lifetime: link.lifetime,
-            open_ask: null,
-            last_report_at: link.report_at,
-            owner_took_over: link.owner_took_over_at !== null,
-          });
-        }
-        const body: PeerChatsResponse = { chats, more };
-        return { body };
-      },
+      handle: ({ caller }) => ({
+        body: sessionPeers(deps, {
+          sessionId: caller.sessionId,
+          profileId: caller.profileId,
+          since: new Date(now() - PEER_ROUTE_LIMITS.recentMs),
+        }) satisfies PeerChatsResponse,
+      }),
     },
   ];
 }

@@ -1613,7 +1613,7 @@ CREATE TABLE runtime_launch_origins (    -- a launch or resume asked through a r
 
 `runtime_launch_origins` holds one row for each runtime whose launch or resume was asked through a remote lease. The create and Resume routes name the origin from the lease, and the session service and launcher carry it to `RuntimeStore.prepare`, which writes the row in the same transaction as the binding. A local create or Resume writes no row. A launch nobody asked for, such as auto-resume, a migration or a restart, keeps the origin of the newest earlier runtime of the same placement. So a remotely launched chat gets a `caller` peer grant again only after a local create or Resume (roadmap 3.3 rule 9). The row is never in the launch record, the launch fingerprint or the binding row.
 
-`peer_links` holds the provenance of chats another chat started (peer agents, X8). A chat with no row is its own root at depth 0. A child takes its caller's depth plus one and its caller's root. A continuation (`move`) takes its source's caller, depth and root, so a move never makes a new root. A move row keeps no request id, because its inherited caller did not send the move: the requester and request id of a move live in `peer_moves` (X16), so a move's id never meets a start of that caller or a sibling's move. Child and move rows are written only through the peer session creation caller (`peers/creation-caller.ts`), inside the session insert transaction, so a child never exists without it and a refused row leaves no session. Adopted rows (X31) are written by the adopt route for a chat that already exists. A trigger refuses any update of a row's session, profile, root, depth, kind or time. Its one foreign key is its own session, so it goes only with that session row (account or profile removal of archived chats). No run, spawn or runtime table refers to it, so nothing a run does removes it. The daily start and move counts of a tree are `COUNT(*)` reads on `(root_session_id, created_at)` over the 24 hours before the request, so they survive a restart. Indexes: `caller_session_id`, `(root_session_id, created_at)` and `profile_id`. Nothing writes a row yet: the start and move routes that will are later packages.
+`peer_links` holds the provenance of chats another chat started (peer agents, X8). A chat with no row is its own root at depth 0. A child takes its caller's depth plus one and its caller's root. A continuation (`move`) takes its source's caller, depth and root, so a move never makes a new root. A move row keeps no request id, because its inherited caller did not send the move: the requester and request id of a move live in `peer_moves` (X16), so a move's id never meets a start of that caller or a sibling's move. Child and move rows are written only through the peer session creation caller (`peers/creation-caller.ts`), inside the session insert transaction, so a child never exists without it and a refused row leaves no session. Adopted rows (X31) are written by the adopt route for a chat that already exists. A trigger refuses any update of a row's session, profile, root, depth, kind or time. Its one foreign key is its own session, so it goes only with that session row (account or profile removal of archived chats). No run, spawn or runtime table refers to it, so nothing a run does removes it. The daily start and move counts of a tree are `COUNT(*)` reads on `(root_session_id, created_at)` over the 24 hours before the request, so they survive a restart. Indexes: `caller_session_id`, `(root_session_id, created_at)` and `profile_id`. Start (`POST /agent-peer/chats`, peer agents X12, §6) writes child rows. The move route that writes move rows is a later package. A session carries its row as the optional `peer` object (28.98): `caller_session_id` (null for the owner's own chat handed over), `root_session_id`, `depth`, `pattern`, `access` (a request, not enforced), `lifetime` and `owner_took_over`, absent for a chat with no row.
 
 SQLite is the source of truth; a live PTY is an ephemeral attachment to an internal stable runtime, and a session row is an immutable Puddle placement. Native identity, parentage, cwd, title, timestamps, and existence come from `agent_conversations`; the public `Session.agent_session_ref`, `agent_title`, parent id, and missing flag are produced by joining its placement to that row. The same conversation may have placements in several projects, but only once per project and canonical worktree. Catalogue-created duplicates never acquire branch ownership; an exact live switch transfers it. Migration 021 deduplicates native refs within the owning profile while preserving every Puddle UUID, placement title/status/environment, log/event reference, and saved-layout reference; exact legacy placement duplicates remain aliases of the canonical row.
 
@@ -3466,6 +3466,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
            GET  /agent-peer/chats                           # the caller's children, newest first, at most 100
+           POST /agent-peer/chats {request_id, account, model?, effort?, effort_optional?, mode?, title?,
+                access?, lifetime?, pattern?}                # 28.98 (X12): start a child → 201 the chat
+           GET  /agent-peer/chats/:id                       # 28.98 (X12): one of the caller's children, as chats lists it
                 # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
                 # One guard runs a route table (`http/routes/agent-peer/guard.ts`), in order: 1. Host is
                 # loopback with the daemon's port, else 403 forbidden_host. 2. No Origin header at all,
@@ -3514,7 +3517,43 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # declares). Every live value is cleaned to one line of ASCII, so the guide is ASCII with
                 # LF only. The static text names every helper verb and option, every ask status and exit
                 # code and every route error code. Shapes, bounds and codes are in
-                # `api/peers/read.ts`. A request whose client left is written no body and no reply key
+                # `api/peers/read.ts`. A request whose client left is written no body and no reply key.
+                # Start (28.98, peer agents X12, `peers/start.ts`, shapes in `api/peers/start.ts`), a caller
+                # grant only. The body is strict and holds no permission field, so `skip_permissions` is 400
+                # invalid_request. Checks before any write, in order: the profile switch (409
+                # peer_control_off); a repeated request id returns the first chat when its body digest (sha256
+                # of the body without the id) matches, else 409 request_conflict, and a second request with
+                # the same id while the first runs waits for it; the account, by id then by a label one
+                # account holds, among the caller's profile's accounts only, so another profile's account
+                # by id or label gets the same 409 account_unavailable as a missing one; 409 account_peer_off
+                # unless its peer_access is full or start_only; 409 account_logged_out; 409 account_limited
+                # by the `peers` limit rule; 409 peer_not_askable without exact turns; the mode (headless
+                # needs the adapter's headless launch, else 400 launch_options_unsupported); model and
+                # effort as create checks them (400 effort_unsupported, 400 launch_options_unsupported),
+                # `effort_optional` dropping the effort only when the provider lists none for that model;
+                # folder trust, read only, the target account's own answer for the caller's folder (409
+                # folder_trust_required); then each limit the owner set, and only when set: maxDepth (the
+                # caller's depth at or over it, 409 depth_exceeded), maxChildren (live children, 409
+                # children_exceeded), maxLive (live peer chats of the profile, 409 profile_peers_exceeded),
+                # maxStartsPerDay (the root's starts and moves in 24 h, 429 budget_exhausted with
+                # Retry-After until the oldest leaves the window) and maxStartsPer10Min (the caller's
+                # starts in ten minutes, read from the stored rows, 429 start_rate_exceeded with
+                # Retry-After); and access write while a live write chat of the profile is in the same
+                # canonical folder, 409 worktree_writer_busy. Access is "read (requested)" or "write": a
+                # request the child is told, never enforced. The child is made by managed creation
+                # (`SessionService.create` with the peer creation caller): the caller's project and
+                # worktree, no branch or worktree of its own, no prompt, `unattended`, its title, and skip
+                # only when the target account may skip (`skipRefusal`) and `neverSkip` is off, never from
+                # the caller. The limits are counted again inside the session insert transaction before its
+                # row, so two starts at once cannot both pass one. A creation error maps to its code, else
+                # 409 start_failed, unless the chat exists, which is then the answer. The pattern is consult
+                # (lifetime one_shot) when `pattern: consult` is sent, else review for read and delegate
+                # for write. Events `peer_started` on the caller ({chat_id, account_id, pattern, access,
+                # lifetime, depth}) and `peer_started_by` on the child ({caller_id}), ids only. The child
+                # header the first ask carries (roadmap 3.13.2) is built by `peers/first-message.ts`, and
+                # sent with the first ask (X13). A chat's status answers only the caller's own children:
+                # any other chat, a sibling's child, a grandchild, the owner's own, another project's or
+                # profile's, or an unknown id, gets the same 404 unknown_chat
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
@@ -3820,6 +3859,10 @@ Sessions   GET  /api/sessions?project=…&status=…
            PUT  /api/sessions/:id/peer-control {peer_control: boolean|null}   # 28.95 (peer agents X7) → Session
                 # the chat's own peer switch, null to follow the profile's peerControl (§11). Stored only, never
                 # touches the agent. 400 peer_control_agent_only for a terminal or huddle. Local/SSH only
+           GET  /api/sessions/:id/peers      # 28.98 (peer agents X12) → {chats, more}: the chats this chat
+                # started, continued or adopted in its profile, live or archived within 24 h, newest first, at
+                # most 100, each as the caller's `chats` lists it. Read only when the owner opens the list.
+                # Local/SSH only: profile access has no rule for it, so a remote lease gets its default deny
            POST /api/sessions/:id/archive | /unarchive          # reversible hide, no body (§4): archive kills a live
                 # session first, keeps the worktree/branch/conversation, and is idempotent on an archived one;
                 # unarchive → exited (resume disabled if worktree gone)
@@ -3861,10 +3904,12 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # are linked by `handed_off_to` / `handed_off_from` events. A Windows daemon composes the
                 # briefing to fit its first-prompt budget (§5), so 400 prompt_too_long only follows a
                 # concurrency note too long to leave room for it.
-           GET  /api/sessions/:id/transcript?agent=&before=|after=&limit=   # one chat transcript page (§5, 28.45):
+           GET  /api/sessions/:id/transcript?agent=&before=|after=&limit=&peers=1   # one chat transcript page (§5, 28.45):
                 # transcriptPageSchema, newest page without a cursor, limit 1 to 200 (default 50), reply at most
                 # 256 KiB. agent (28.49, 1 to 64 lowercase hex) pages that subagent's own conversation, with no
-                # events or conflict copies. Any other or repeated query key is 400 transcript_invalid_request. 404 transcript_unsupported
+                # events or conflict copies. peers=1 (28.98) adds the markers peer_started (the child's title,
+                # provider and account label, read when the page is built) and peer_started_by (the caller's
+                # title), never an id. Any other or repeated query key is 400 transcript_invalid_request. 404 transcript_unsupported
                 # | transcript_unavailable, 409 transcript_cursor_stale (reload the newest page), 400
                 # transcript_cursor_invalid, 503 transcript_busy. Local/SSH only
            GET  /api/sessions/:id/env        # captured env (§4): names + byte sizes + optional values (16.2)

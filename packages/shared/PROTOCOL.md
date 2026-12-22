@@ -83,6 +83,40 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.98** (peer agents X12) adds start. Additive: two rows join the local
+agent peer route table, `POST /agent-peer/chats` (a strict `peerStartRequestSchema` with
+no permission field, answering 201 `peerStartResponseSchema`) and `GET
+/agent-peer/chats/:id` (one `peerChatSchema` entry). `PEER_ROUTE_ERROR_CODES` gains the
+start refusals below. The error body is unchanged, and `budget_exhausted` and
+`start_rate_exceeded` send `Retry-After`. `Session` gains an optional `peer` object
+(`sessionPeerSchema`), absent for a chat no peer started, continued or adopted. The
+local/SSH route `GET /api/sessions/:id/peers` answers `sessionPeersResponseSchema`.
+`transcriptEventSchema` gains the markers `peer_started` and `peer_started_by`, sent only
+to a page query with the new key `peers=1`, so a client parses them only after it asked.
+A daemon before 28.98 refuses that key as any unknown key. Feature constant
+`PEER_START_FEATURE` (28.98) is in `api/peers/start.ts`. No runtime or database version
+changes.
+
+| Status | Code                         | When                                                                       |
+| ------ | ---------------------------- | -------------------------------------------------------------------------- |
+| 409    | `request_conflict`           | the caller used that request id for another body                           |
+| 409    | `account_unavailable`        | no such account in the caller's profile, by id or by label                 |
+| 409    | `account_logged_out`         | the account is signed out                                                  |
+| 409    | `account_peer_off`           | the account's `peer_access` is not `full` or `start_only`                  |
+| 409    | `account_limited`            | a live chat of the account shows its limit, or its usage reads 95 per cent |
+| 400    | `effort_unsupported`         | the agent does not take that effort with that model                        |
+| 400    | `launch_options_unsupported` | the agent takes no model or effort, or not that mode                       |
+| 409    | `model_refused`              | the agent refused the model (reserved for the adapters that recognise it)  |
+| 409    | `folder_trust_required`      | the account has not trusted the caller's folder                            |
+| 409    | `peer_not_askable`           | the account's chats cannot take exact asks                                 |
+| 409    | `depth_exceeded`             | the owner set `maxDepth` and the caller is at it                           |
+| 409    | `children_exceeded`          | the owner set `maxChildren` and the caller has that many live children     |
+| 409    | `profile_peers_exceeded`     | the owner set `maxLive` and the profile has that many live peer chats      |
+| 409    | `worktree_writer_busy`       | a write start while a live write chat is in the same folder                |
+| 429    | `budget_exhausted`           | the owner set `maxStartsPerDay` and the root reached it                    |
+| 429    | `start_rate_exceeded`        | the owner set `maxStartsPer10Min` and the caller reached it                |
+| 409    | `start_failed`               | creation failed and no chat exists                                         |
+
 Application **28.97** (peer agents X6) adds a model and effort on puddlang and huddle
 spawns. Additive: the huddle parameter editor enum gains `model` and `effort`,
 `puddlangSpawnSchema` gains optional `model` (`agentModelSchema`) and `effort`

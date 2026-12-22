@@ -83,6 +83,23 @@ export const sessionKindSchema = z.enum(['agent', 'terminal', 'huddle']);
 export type SessionKind = z.infer<typeof sessionKindSchema>;
 export const agentModeSchema = z.enum(['interactive', 'headless']);
 
+/**
+ * A chat's peer provenance (28.98, roadmap peer agents X12 and 3.15): its
+ * caller (null for the owner's own chat handed over), the root of its tree,
+ * its depth, how it was started, the access it was asked to keep (a request,
+ * not enforced) and its lifetime.
+ */
+export const sessionPeerSchema = z.object({
+  caller_session_id: sessionId.nullable(),
+  root_session_id: sessionId,
+  depth: z.number().int().nonnegative(),
+  pattern: z.enum(['consult', 'delegate', 'review', 'move', 'adopted']),
+  access: z.enum(['read', 'write']),
+  lifetime: z.enum(['caller', 'independent', 'one_shot']),
+  owner_took_over: z.boolean(),
+});
+export type SessionPeer = z.infer<typeof sessionPeerSchema>;
+
 export const sessionSchema = z.object({
   id: sessionId,
   project_id: projectId,
@@ -155,6 +172,12 @@ export const sessionSchema = z.object({
    * and makes it refuse asks from its caller. Older daemons omit it.
    */
   peer_control: z.boolean().nullable().optional(),
+  /**
+   * Who started or continued this chat (28.98, roadmap peer agents X12), from
+   * its `peer_links` row. Absent or null for a chat no peer started, continued
+   * or adopted. Older daemons omit it.
+   */
+  peer: sessionPeerSchema.nullable().optional(),
   created_at: isoTimestamp,
   updated_at: isoTimestamp,
   last_activity_at: isoTimestamp.nullable(),

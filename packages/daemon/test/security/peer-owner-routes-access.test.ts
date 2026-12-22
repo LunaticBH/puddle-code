@@ -18,7 +18,8 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * access refuses with its default deny. X7 adds the per-chat switch
  * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
- * Later packages add their own routes here (X12, X14, X17, X31).
+ * X12 adds `GET /api/sessions/:id/peers`. Later packages add their own
+ * routes here (X14, X17, X31).
  */
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -83,6 +84,10 @@ function fixture() {
     reached.push('peer-control');
     return c.json({});
   });
+  app.get('/api/sessions/:id/peers', (c) => {
+    reached.push('peers');
+    return c.json({ chats: [], more: false });
+  });
   app.patch('/api/accounts/:id', (c) => {
     reached.push('account');
     return c.json({});
@@ -91,11 +96,14 @@ function fixture() {
     reached.push('settings');
     return c.json({});
   });
-  const request = (method: string, path: string, token: string, body: unknown) =>
+  const request = (method: string, path: string, token: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   return { profile, second, account, session, authority, request, reached };
 }
@@ -144,4 +152,20 @@ it('denies the account peer fields and the profile peer settings to a remote lea
   expect((await f.request('PATCH', account, local, { peer_access: 'off' })).status).toBe(200);
   expect((await f.request('PATCH', settings, local, { peerControl: true })).status).toBe(200);
   expect(f.reached).toEqual(['account', 'settings']);
+});
+
+it('denies the list of the chats a chat started to a remote lease (X12)', async () => {
+  const f = fixture();
+  const path = `/api/sessions/${f.session.id}/peers`;
+  // A remote lease of the chat's own profile, another profile's, and an unknown chat.
+  const remote = f.authority.create(f.profile.id).token;
+  const other = f.authority.create(f.second.id).token;
+  expect((await f.request('GET', path, remote)).status).toBe(403);
+  expect((await f.request('GET', path, other)).status).toBe(403);
+  expect((await f.request('GET', `/api/sessions/${randomUUID()}/peers`, remote)).status).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches it.
+  const local = f.authority.create().token;
+  expect((await f.request('GET', path, local)).status).toBe(200);
+  expect(f.reached).toEqual(['peers']);
 });

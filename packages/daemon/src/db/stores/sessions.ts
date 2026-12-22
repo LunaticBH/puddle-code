@@ -7,6 +7,7 @@ import {
   type AgentModel,
   type RuntimeLimitSource,
   type Session,
+  type SessionPeer,
   type SessionStatus,
 } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
@@ -58,6 +59,14 @@ interface Row {
   joined_parent_conversation_id: number | null;
   joined_conversation_missing: number | null;
   joined_limit_reached_at: string | null;
+  /** The chat's `peer_links` row (peer agents X12): every field null when it has none. */
+  joined_peer_root: string | null;
+  joined_peer_caller: string | null;
+  joined_peer_depth: number | null;
+  joined_peer_pattern: SessionPeer['pattern'] | null;
+  joined_peer_access: SessionPeer['access'] | null;
+  joined_peer_lifetime: SessionPeer['lifetime'] | null;
+  joined_peer_took_over: string | null;
 }
 
 export interface NewSessionRow {
@@ -108,6 +117,13 @@ function toSession(r: Row): Session {
     joined_parent_conversation_id,
     joined_conversation_missing,
     joined_limit_reached_at,
+    joined_peer_root,
+    joined_peer_caller,
+    joined_peer_depth,
+    joined_peer_pattern,
+    joined_peer_access,
+    joined_peer_lifetime,
+    joined_peer_took_over,
     huddle_id,
     agent_mode,
     agent_model,
@@ -124,6 +140,20 @@ function toSession(r: Row): Session {
     ...(effort ? { agent_effort: effort } : {}),
     // Absent while it follows the profile (peer agents X7).
     ...(peer_control === null ? {} : { peer_control: peer_control === 1 }),
+    // Absent for a chat no peer started, continued or adopted (peer agents X12).
+    ...(joined_peer_root === null
+      ? {}
+      : {
+          peer: {
+            caller_session_id: joined_peer_caller,
+            root_session_id: joined_peer_root,
+            depth: joined_peer_depth ?? 0,
+            pattern: joined_peer_pattern ?? 'adopted',
+            access: joined_peer_access ?? 'read',
+            lifetime: joined_peer_lifetime ?? 'caller',
+            owner_took_over: joined_peer_took_over !== null,
+          },
+        }),
     ...(huddle_id === null ? {} : { huddle_id }),
     ...(r.kind === 'huddle' ? {} : { agent_mode }),
     agent_session_ref: joined_agent_session_ref,
@@ -165,10 +195,18 @@ const SESSION_SELECT = `
     c.native_title AS joined_agent_title,
     c.parent_conversation_id AS joined_parent_conversation_id,
     c.missing AS joined_conversation_missing,
-    ${LIMIT_REACHED_AT} AS joined_limit_reached_at
+    ${LIMIT_REACHED_AT} AS joined_limit_reached_at,
+    pl.root_session_id AS joined_peer_root,
+    pl.caller_session_id AS joined_peer_caller,
+    pl.depth AS joined_peer_depth,
+    pl.pattern AS joined_peer_pattern,
+    pl.access AS joined_peer_access,
+    pl.lifetime AS joined_peer_lifetime,
+    pl.owner_took_over_at AS joined_peer_took_over
   FROM sessions s
   LEFT JOIN sessions canonical ON canonical.id = s.placement_alias_of
   LEFT JOIN agent_conversations c ON c.id = COALESCE(s.conversation_id, canonical.conversation_id)
+  LEFT JOIN peer_links pl ON pl.session_id = s.id
 `;
 
 const ACTIVE = `('starting', 'running', 'waiting_input', 'exited', 'interrupted')`;

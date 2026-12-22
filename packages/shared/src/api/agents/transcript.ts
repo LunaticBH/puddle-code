@@ -451,6 +451,26 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
   }),
+  /**
+   * In a caller, a child it started (28.98, peer agents X12): the child's title,
+   * provider and account label, read when the page is built. Sent only to a
+   * page query with `peers=1`, so an older client never meets it.
+   */
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.literal('peer_started'),
+    title: nullableText(P.eventLabelChars),
+    provider: nullableText(P.eventLabelChars),
+    account: nullableText(P.eventLabelChars),
+  }),
+  /** In a child, the caller that started it (28.98), by title only. Behind `peers=1`. */
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.literal('peer_started_by'),
+    caller_title: nullableText(P.eventLabelChars),
+  }),
 ]);
 export type TranscriptEvent = z.infer<typeof transcriptEventSchema>;
 
@@ -504,6 +524,11 @@ export const transcriptPageQueryBaseSchema = z.strictObject({
     .transform(Number)
     .pipe(z.number().max(P.entries))
     .optional(),
+  /**
+   * `1` adds the peer markers (28.98, peer agents X12). A daemon before 28.98
+   * refuses the key, as any unknown key, so a client asks only from 28.98.
+   */
+  peers: z.literal('1').optional(),
 });
 
 /** The page query's one rule across keys. Shared with the conversation page (28.80). */
@@ -517,11 +542,11 @@ export const transcriptPageQuerySchema = transcriptPageQueryBaseSchema.refine(..
 export type TranscriptPageQuery = z.infer<typeof transcriptPageQuerySchema>;
 
 /**
- * The conversation page's query (28.80): the page query without `agent`, so a
- * request carrying the subagent field is refused, as any unknown key is.
+ * The conversation page's query (28.80): the page query without `agent` and
+ * `peers`, so a request carrying either is refused, as any unknown key is.
  * `.omit()` is taken before the refinement: zod refuses it on a refined object.
  */
 export const historyConversationPageQuerySchema = transcriptPageQueryBaseSchema
-  .omit({ agent: true })
+  .omit({ agent: true, peers: true })
   .refine(...oneCursor);
 export type HistoryConversationPageQuery = z.infer<typeof historyConversationPageQuerySchema>;

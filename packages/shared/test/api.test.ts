@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.97 for model and effort on spawns', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 97 });
+  it('declares protocol 28.98 for peer starts', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 98 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

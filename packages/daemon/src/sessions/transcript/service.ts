@@ -76,6 +76,12 @@ const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter(
   (type) => type !== 'migration_withdrawn' && type !== 'switch_failed',
 );
 
+/**
+ * The peer start events a page shows as markers (28.98, peer agents X12), only
+ * to a query with `peers=1`, so an older client never meets their kinds.
+ */
+const PEER_MARKER_TYPES = Object.freeze(['peer_started', 'peer_started_by'] as const);
+
 /** A continue message's SHA-256 digest, as the `migrated` and `resumed` events record it. */
 const DIGEST = /^[0-9a-f]{64}$/;
 
@@ -167,12 +173,16 @@ export interface TranscriptPageQuery {
   before?: string;
   after?: string;
   limit?: number;
+  /** `1` adds the peer start markers (28.98, peer agents X12). */
+  peers?: '1';
 }
 
 export type TranscriptSession = Pick<
   Session,
   'id' | 'kind' | 'agent_type' | 'agent_mode' | 'account_id' | 'agent_session_ref'
->;
+> &
+  /** Read only for the peer markers' titles (X12). */
+  Partial<Pick<Session, 'title' | 'agent_title'>>;
 
 export interface TranscriptServiceDeps {
   /** The session, or a throw for an unknown id. */
@@ -357,7 +367,8 @@ export class TranscriptService {
       try {
         page = await this.readFile(hooks, target, ref, agent, query);
         // Placement events and conflict copies belong to the session's own conversation.
-        events = agent === null ? this.events(session.id, page, newest(query)) : [];
+        events =
+          agent === null ? this.events(session.id, page, newest(query), query.peers === '1') : [];
       } catch (error) {
         if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
           continue;
@@ -466,7 +477,7 @@ export class TranscriptService {
     if (!page || page.agent_session_ref !== ref) return null;
     let events: TranscriptEvent[];
     try {
-      events = this.events(session.id, page, false);
+      events = this.events(session.id, page, false, query.peers === '1');
     } catch (error) {
       throw mapError(error);
     }
@@ -569,7 +580,12 @@ export class TranscriptService {
    * all, as on the old placement of a `/clear`. The browser drops events
    * from before its window and duplicates by `id`.
    */
-  private events(sessionId: string, page: TranscriptPage, newest: boolean): TranscriptEvent[] {
+  private events(
+    sessionId: string,
+    page: TranscriptPage,
+    newest: boolean,
+    peers = false,
+  ): TranscriptEvent[] {
     const reachesEnd = !newest && page.tail !== null;
     let since: string | undefined;
     if (page.older !== null && !reachesEnd) {
@@ -580,12 +596,16 @@ export class TranscriptService {
       since = new Date(Math.min(...times)).toISOString();
     }
     // A withdrawn marker and its withdrawal take no place on the page (K3).
-    const rows = this.deps.events.listTypes(sessionId, MARKER_TYPES, {
-      since,
-      limit: TRANSCRIPT_SERVICE_LIMITS.events,
-      newest: newest || page.tail !== null,
-      withdrawn: { type: 'migrated', by: 'migration_withdrawn', field: 'migrated' },
-    });
+    const rows = this.deps.events.listTypes(
+      sessionId,
+      peers ? [...MARKER_TYPES, ...PEER_MARKER_TYPES] : MARKER_TYPES,
+      {
+        since,
+        limit: TRANSCRIPT_SERVICE_LIMITS.events,
+        newest: newest || page.tail !== null,
+        withdrawn: { type: 'migrated', by: 'migration_withdrawn', field: 'migrated' },
+      },
+    );
     const labels = new Map<number, string | null>();
     const label = (value: unknown): string | null => {
       if (typeof value !== 'number' || !Number.isSafeInteger(value)) return null;
@@ -603,7 +623,35 @@ export class TranscriptService {
     const failed = markers.length
       ? (this.deps.events.namedBy?.(sessionId, 'switch_failed', 'migrated', markers) ?? new Set())
       : new Set<number>();
-    return rows.map((row) => toEvent(row, label, failed.has(row.id)));
+    const chat = (value: unknown) => this.peerChat(value);
+    return rows.map((row) => toEvent(row, label, failed.has(row.id), chat));
+  }
+
+  /**
+   * A chat a peer marker names, read when the page is built: its title,
+   * provider and account label, cut to the marker's label length. Null fields
+   * for a chat since removed. Never its id.
+   */
+  private peerChat(value: unknown): {
+    title: string | null;
+    provider: string | null;
+    account: string | null;
+  } {
+    const none = { title: null, provider: null, account: null };
+    if (typeof value !== 'string') return none;
+    let chat: TranscriptSession;
+    try {
+      chat = this.deps.sessions.get(value);
+    } catch {
+      return none;
+    }
+    const cut = (text: string | null | undefined) =>
+      text ? text.slice(0, TRANSCRIPT_SERVICE_LIMITS.labelChars) : null;
+    return {
+      title: cut(chat.title ?? chat.agent_title),
+      provider: cut(chat.agent_type),
+      account: chat.account_id === null ? null : cut(this.account(chat.account_id)?.label ?? null),
+    };
   }
 }
 
@@ -611,6 +659,15 @@ function toEvent(
   row: EventRow,
   label: (value: unknown) => string | null,
   failed = false,
+  chat: (value: unknown) => {
+    title: string | null;
+    provider: string | null;
+    account: string | null;
+  } = () => ({
+    title: null,
+    provider: null,
+    account: null,
+  }),
 ): TranscriptEvent {
   const fields: object = row.payload && typeof row.payload === 'object' ? row.payload : {};
   const payload = fields as Record<string, unknown>;
@@ -640,6 +697,15 @@ function toEvent(
         DIGEST.test(payload.prompt_sha256)
           ? { continue_sha256: payload.prompt_sha256 }
           : {}),
+      };
+    case 'peer_started':
+      return { id: row.id, at, marker: 'peer_started', ...chat(payload.chat_id) };
+    case 'peer_started_by':
+      return {
+        id: row.id,
+        at,
+        marker: 'peer_started_by',
+        caller_title: chat(payload.caller_id).title,
       };
     default:
       return {

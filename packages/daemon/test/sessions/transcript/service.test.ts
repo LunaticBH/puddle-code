@@ -333,6 +333,44 @@ describe('TranscriptService', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('shows peer start markers only to a query that asks with peers=1 (X12)', async () => {
+    await writeTranscript(3);
+    sessions.set(
+      CODEX_SESSION,
+      session(CODEX_SESSION, { agent_type: 'codex', account_id: 2, title: 'Review "it"' }),
+    );
+    sessions.set(SESSION, session(SESSION, { title: 'Main chat' }));
+    recordAt(
+      SESSION,
+      'peer_started',
+      { chat_id: CODEX_SESSION, account_id: 2, pattern: 'review', access: 'read', depth: 1 },
+      '2026-12-06T10:00:02.500Z',
+    );
+    recordAt(SESSION, 'peer_started_by', { caller_id: CODEX_SESSION }, '2026-12-06T10:00:03.000Z');
+    recordAt(SESSION, 'peer_started', { chat_id: 'gone' }, '2026-12-06T10:00:03.500Z');
+    const service = new TranscriptService(deps());
+    expect((await service.page(SESSION, {})).events).toEqual([]);
+    const page = await service.page(SESSION, { peers: '1' });
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      {
+        at: '2026-12-06T10:00:02.500Z',
+        marker: 'peer_started',
+        title: 'Review "it"',
+        provider: 'codex',
+        account: 'home',
+      },
+      { at: '2026-12-06T10:00:03.000Z', marker: 'peer_started_by', caller_title: 'Review "it"' },
+      {
+        at: '2026-12-06T10:00:03.500Z',
+        marker: 'peer_started',
+        title: null,
+        provider: null,
+        account: null,
+      },
+    ]);
+    expect(JSON.stringify(page.events)).not.toContain(CODEX_SESSION);
+  });
+
   it('gives an account switch the digest of its continue message and drops a withdrawn one (K3)', async () => {
     await writeTranscript(3);
     const digest = 'a'.repeat(64);
