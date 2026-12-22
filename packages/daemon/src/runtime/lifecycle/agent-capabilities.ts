@@ -50,7 +50,15 @@ function selected(home: string): SelectedRelease | null {
  */
 export function selectedReleaseLaunchOptions(home: string, agent: string): boolean {
   const release = selected(home);
-  if (release === null) return false;
+  return release !== null && releaseLaunchOptions(release, agent);
+}
+
+/**
+ * Whether `release` passes a model and effort to `agent`, by the same rule as
+ * `selectedReleaseLaunchOptions` (X3 review: the launcher checks the release it
+ * pins). Fails closed like the above.
+ */
+export function releaseLaunchOptions(release: SelectedRelease, agent: string): boolean {
   const capabilities = releaseAgentCapabilities(release);
   return capabilities !== null && releaseHonoursLaunchOptions(capabilities, agent);
 }

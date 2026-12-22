@@ -36,6 +36,7 @@ import {
   releaseAccountEnv,
   releaseListsProvider,
   releaseFreshRefs,
+  releaseLaunchOptions,
   selectedReleaseAccountEnv,
   selectedReleaseListsProvider,
   selectedReleaseFreshRefs,
@@ -115,6 +116,9 @@ const accountEnvUnsupported = () =>
     'account_env_unsupported',
     "Update the runtime to launch this agent with its account's own environment",
   );
+
+const launchOptionsUnsupported = () =>
+  ApiError.conflict('launch_options_unsupported', 'Update the runtime to choose a model or effort');
 
 const providerUnlisted = () =>
   ApiError.conflict('agent_runtime_unsupported', 'Update the runtime to launch this agent');
@@ -516,6 +520,15 @@ export class RuntimeLauncher {
       !releaseListsProvider(selected, listedProvider)
     )
       throw providerUnlisted();
+    // X3 review: a stored model or effort goes to this release's owner, which
+    // would drop one for an agent it does not name without an error.
+    if (
+      provider !== undefined &&
+      (provider.model !== undefined || provider.effort !== undefined) &&
+      'installed' in this.configuration &&
+      !releaseLaunchOptions(selected, provider.id)
+    )
+      throw launchOptionsUnsupported();
     beforeLaunch?.(selected);
     creation?.check();
     const identity = {

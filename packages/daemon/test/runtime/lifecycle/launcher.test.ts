@@ -2,9 +2,13 @@ import { providerResumeGuard } from '../../../src/sessions/runtime/provider.js';
 import { runtimeTestAdapter } from '../../helpers/runtime-test-adapter.js';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import { runtimeLaunchSchema } from '@puddle/shared';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  runtimeAgentCapabilities,
+  runtimeLaunchSchema,
+} from '@puddle/shared';
 import { HostUpdatePause } from '../../../src/updates/maintenance/pause.js';
 import { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import Database from 'better-sqlite3';
@@ -300,6 +304,76 @@ it('refuses a provider the pinned release does not list before recording intent'
     expect(run).not.toHaveBeenCalled();
     expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
     expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
+// X3 review: a stored model or effort goes to the owner of the release pinned
+// here, not the one the session service checked. If the selector moves in
+// between to a release that does not name the agent, its owner would drop the
+// choice without an error, so the launch is refused before intent.
+it('refuses a model or effort the pinned release does not honour for the agent before recording intent', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run, true);
+  const protocol = `${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor}`;
+  const release = (agents: string[]) => {
+    const made = runtimeRelease(f.home, '1.2.3', protocol);
+    writeFileSync(
+      join(made.release, 'RUNTIME_AGENT_CAPABILITIES.json'),
+      JSON.stringify({ ...runtimeAgentCapabilities('1.2.3'), launchOptionAgents: agents }),
+    );
+    return made;
+  };
+  const provider = (id: string, choice: { model?: string; effort?: string }) => ({
+    id,
+    config_dir: f.home,
+    mode: 'interactive' as const,
+    skip_permissions: false,
+    ...choice,
+  });
+  release(['claude-code', 'codex']).select();
+  // The session service's check passes against the release selected then.
+  expect(f.launcher.launchOptionsSupported('codex')).toBe(true);
+  // The selector then moves to a release whose owner passes no Codex choice.
+  release(['claude-code']).select();
+  const before = readdirSync(join(f.home, 'runtimes')).sort();
+  // A launch the check lets through stops at the caller's guard, never dispatching.
+  const guard = vi.fn(() => {
+    throw new Error('Not refused');
+  });
+  const intent = vi.fn();
+  try {
+    for (const choice of [{ model: 'gpt-6-astra' }, { effort: 'high' }])
+      await expect(
+        f.launcher.launch(f.session.id, () => f.launch.main, {
+          provider: provider('codex', choice),
+          beforeLaunch: guard,
+          beforeIntent: intent,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'launch_options_unsupported' });
+    expect(guard).not.toHaveBeenCalled();
+    expect(intent).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+    expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
+    // The pinned release still passes a Claude Code choice, and a Codex launch
+    // without one, on to the caller's own guard.
+    const stop = vi.fn(() => {
+      throw new Error('Guard reached');
+    });
+    for (const launched of [
+      provider('claude-code', { model: 'opus', effort: 'high' }),
+      provider('codex', {}),
+    ])
+      await expect(
+        f.launcher.launch(f.session.id, () => f.launch.main, {
+          provider: launched,
+          beforeLaunch: stop,
+        }),
+      ).rejects.toThrow('Guard reached');
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }
