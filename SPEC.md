@@ -3495,9 +3495,10 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # filtered by the grant's profile. `whoami` names each limit as `{limit}`, null when unset,
                 # and adds `left` only for a set limit it counts: `maxDepth` (the limit less the chat's
                 # depth), `maxChildren` and `maxLive` (live peer chats, starting, running or waiting for
-                # input, of this caller and of the profile) and `maxStartsPerDay` and `maxMovesPerDay`
-                # (the root's last 24 hours). It never sends `left: null`, which the helper would print as
-                # "none". It reports `open_asks` 0 until asks exist (X13). `peers` lists the
+                # input, of this caller and of the profile), `maxStartsPerDay` and `maxMovesPerDay`
+                # (the root's last 24 hours) and `maxStartsPer10Min` (the chat's own starts in the last ten
+                # minutes, from the stored rows, as a start counts them, 28.98). It never sends
+                # `left: null`, which the helper would print as "none". It reports `open_asks` 0 until asks exist (X13). `peers` lists the
                 # profile's accounts with `logged_in`, `startable` and its reason, `askable`, modes, the
                 # adapter's models (or `any` when it lists none) and efforts, the limit state (a live chat's limit mark, else the fullest
                 # cached usage window, 95 per cent or more limited, read without starting a probe), the
@@ -3520,40 +3521,43 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # `api/peers/read.ts`. A request whose client left is written no body and no reply key.
                 # Start (28.98, peer agents X12, `peers/start.ts`, shapes in `api/peers/start.ts`), a caller
                 # grant only. The body is strict and holds no permission field, so `skip_permissions` is 400
-                # invalid_request. Checks before any write, in order: the profile switch (409
-                # peer_control_off); a repeated request id returns the first chat when its body digest (sha256
-                # of the body without the id) matches, else 409 request_conflict, and a second request with
-                # the same id while the first runs waits for it; the account, by id then by a label one
-                # account holds, among the caller's profile's accounts only, so another profile's account
-                # by id or label gets the same 409 account_unavailable as a missing one; 409 account_peer_off
-                # unless its peer_access is full or start_only; 409 account_logged_out; 409 account_limited
-                # by the `peers` limit rule; 409 peer_not_askable without exact turns; the mode (headless
-                # needs the adapter's headless launch, else 400 launch_options_unsupported); model and
-                # effort as create checks them (400 effort_unsupported, 400 launch_options_unsupported),
-                # `effort_optional` dropping the effort only when the provider lists none for that model;
-                # folder trust, read only, the target account's own answer for the caller's folder (409
-                # folder_trust_required); then each limit the owner set, and only when set: maxDepth (the
-                # caller's depth at or over it, 409 depth_exceeded), maxChildren (live children, 409
-                # children_exceeded), maxLive (live peer chats of the profile, 409 profile_peers_exceeded),
-                # maxStartsPerDay (the root's starts and moves in 24 h, 429 budget_exhausted with
-                # Retry-After until the oldest leaves the window) and maxStartsPer10Min (the caller's
-                # starts in ten minutes, read from the stored rows, 429 start_rate_exceeded with
-                # Retry-After); and access write while a live write chat of the profile is in the same
-                # canonical folder, 409 worktree_writer_busy. Access is "read (requested)" or "write": a
-                # request the child is told, never enforced. The child is made by managed creation
-                # (`SessionService.create` with the peer creation caller): the caller's project and
-                # worktree, no branch or worktree of its own, no prompt, `unattended`, its title, and skip
-                # only when the target account may skip (`skipRefusal`) and `neverSkip` is off, never from
-                # the caller. The limits are counted again inside the session insert transaction before its
-                # row, so two starts at once cannot both pass one. A creation error maps to its code, else
-                # 409 start_failed, unless the chat exists, which is then the answer. The pattern is consult
-                # (lifetime one_shot) when `pattern: consult` is sent, else review for read and delegate
-                # for write. Events `peer_started` on the caller ({chat_id, account_id, pattern, access,
-                # lifetime, depth}) and `peer_started_by` on the child ({caller_id}), ids only. The child
-                # header the first ask carries (roadmap 3.13.2) is built by `peers/first-message.ts`, and
-                # sent with the first ask (X13). A chat's status answers only the caller's own children:
-                # any other chat, a sibling's child, a grandchild, the owner's own, another project's or
-                # profile's, or an unknown id, gets the same 404 unknown_chat
+                # invalid_request. The checks run before any write, in this order. The profile switch, else
+                # 409 peer_control_off. A repeated request id returns the first chat when its body digest
+                # (sha256 of the body without the id) matches, else 409 request_conflict. A second request
+                # with the same id while the first runs waits for it. The account, by id then by a label one
+                # account holds, among the caller's profile's accounts only. So another profile's account by
+                # id or label gets the same 409 account_unavailable as a missing one. 409 account_peer_off
+                # unless its peer_access is full or start_only. 409 account_logged_out. 409 account_limited by
+                # the `peers` limit rule. 409 peer_not_askable without exact turns. The mode: headless needs
+                # the adapter's headless launch, else 400 launch_options_unsupported. Model and effort as
+                # create checks them (400 effort_unsupported, 400 launch_options_unsupported), with
+                # `effort_optional` dropping the effort only when the provider lists none for that model. A
+                # selected runtime release that does not name the agent, which create refuses with 409, also
+                # answers 400 launch_options_unsupported here, since each peer code has one status. Folder
+                # trust, read only: the target account's own answer for the caller's folder, else 409
+                # folder_trust_required. Then each limit the owner set, and only when set. maxDepth: the
+                # caller's depth at or over it, 409 depth_exceeded. maxChildren: live children, 409
+                # children_exceeded. maxLive: live peer chats of the profile, 409 profile_peers_exceeded.
+                # maxStartsPerDay: the root's starts and moves in 24 h, 429 budget_exhausted with Retry-After
+                # until the oldest leaves the window. maxStartsPer10Min: the caller's starts in ten minutes,
+                # read from the stored rows, 429 start_rate_exceeded with Retry-After. Last, access write
+                # while a live write chat of the profile is in the same canonical folder, 409
+                # worktree_writer_busy. The error body never carries the retry time. Access is "read
+                # (requested)" or "write": a request the child is told, never enforced. The child is made by
+                # managed creation (`SessionService.create` with the peer creation caller): the caller's
+                # project and worktree, no branch or worktree of its own, no prompt, `unattended`, its title,
+                # and skip only when the target account may skip (`skipRefusal`) and `neverSkip` is off,
+                # never from the caller. The limits are counted again inside the session insert transaction
+                # before its row, so two starts at once cannot both pass one. They are not counted again
+                # once the row is written, so the new chat never refuses its own launch. A creation error
+                # maps to its code, else 409 start_failed, unless the chat exists, which is then the answer.
+                # The pattern is consult (lifetime one_shot) when `pattern: consult` is sent, else review for
+                # read and delegate for write. Events `peer_started` on the caller ({chat_id, account_id,
+                # pattern, access, lifetime, depth}) and `peer_started_by` on the child ({caller_id}), ids
+                # only. The child header the first ask carries (roadmap 3.13.2) is built by
+                # `peers/first-message.ts`, and sent with the first ask (X13). A chat's status answers only
+                # the caller's own children. Any other chat, a sibling's child, a grandchild, the owner's
+                # own, another project's or profile's, or an unknown id, gets the same 404 unknown_chat
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import {
+  PEER_ROUTE_ERRORS,
   peerStartRequestSchema,
   sessionPeersResponseSchema,
   type PeerStartRequest,
@@ -46,6 +47,8 @@ interface SetupOptions {
    * refusal in `bindErrors`.
    */
   binds?: boolean;
+  /** False: the selected runtime release does not name the agent. */
+  releaseNamesAgent?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -87,7 +90,10 @@ function setup(options: SetupOptions = {}) {
   });
   const f = fixture({
     adapter,
-    runtimeLauncher: { launch, launchOptionsSupported: () => true } as unknown as RuntimeLauncher,
+    runtimeLauncher: {
+      launch,
+      launchOptionsSupported: () => options.releaseNamesAgent !== false,
+    } as unknown as RuntimeLauncher,
   });
   fixtures.push(f);
   const db = fixtureDatabase(f);
@@ -400,6 +406,16 @@ describe('the child', () => {
     const dropped = await bare.start({ effort: 'high', effort_optional: true });
     expect(dropped.effort).toBeNull();
     expect(bare.create.mock.calls.at(-1)![0]).not.toHaveProperty('effort');
+  });
+
+  it('answers a release that does not name the agent with the one status of its code', async () => {
+    const t = setup({ releaseNamesAgent: false });
+    const error = await t.refusal({ model: 'sonnet' });
+    expect(error?.code).toBe('launch_options_unsupported');
+    // Create answers 409 for this case. A peer code has one status, so it is 400 here.
+    expect(PEER_ROUTE_ERRORS[error!.code].status).toBe(400);
+    expect(t.count('peer_links')).toBe(0);
+    expect(t.launch).not.toHaveBeenCalled();
   });
 });
 

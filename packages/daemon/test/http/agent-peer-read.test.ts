@@ -98,6 +98,23 @@ describe('whoami', () => {
     expect(who.limits.maxOpenAsks).toEqual({ limit: null });
   });
 
+  it("counts what is left of the ten-minute start window from the caller's stored starts", async () => {
+    const now = Date.parse('2026-12-22T12:00:00.000Z');
+    const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000);
+    const { w, get, tokenOf } = rig({ now: () => now });
+    w.profiles.patchSettings(w.profile.id, { peerLimits: { maxStartsPer10Min: 3 } });
+    const kid = w.chat(w.root, minutesAgo(60));
+    // Two starts in the window, one before it, and one by another caller.
+    w.chat(kid, minutesAgo(2));
+    w.chat(kid, minutesAgo(5));
+    w.chat(kid, minutesAgo(12));
+    w.chat(w.root, minutesAgo(1));
+    const who = peerWhoamiResponseSchema.parse(
+      await (await get('/whoami', await tokenOf(kid))).json(),
+    );
+    expect(who.limits.maxStartsPer10Min).toEqual({ limit: 3, left: 1 });
+  });
+
   it('never sends more left than the limit, or less than none', async () => {
     const { w, get, tokenOf } = rig();
     w.profiles.patchSettings(w.profile.id, { peerLimits: { maxDepth: 1, maxChildren: 1 } });

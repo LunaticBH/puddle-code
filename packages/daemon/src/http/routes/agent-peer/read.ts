@@ -37,6 +37,7 @@ export interface PeerReadDeps {
     | 'movesInLastDay'
     | 'liveChildren'
     | 'liveInProfile'
+    | 'startsByCallerSince'
     | 'children'
   >;
   adapters: PeerListingDeps['adapters'];
@@ -82,9 +83,8 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
           root_session_id: session.id,
           depth: 0,
         };
-        // A limit with no count here (the ask limits before X13, the ten-minute
-        // start window before X12, and the deadline maximum, which is not a
-        // count) sends no `left` at all.
+        // A limit with no count here (the ask limits before X13, and the
+        // deadline maximum, which is not a count) sends no `left` at all.
         const limits = peerLimitStates(deps, {
           profileId: caller.profileId,
           sessionId: session.id,
