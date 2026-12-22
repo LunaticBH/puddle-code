@@ -88,6 +88,11 @@ export const codex: AgentAdapter = {
   // and fresh chats in the main terminal until a Node viewer exists.
   detachedForks: process.platform !== 'win32',
   scriptedTurns: true,
+  // Peer agents XF9, observed on codex-cli 0.177.4 on Windows: Codex names its
+  // shell `powershell` and runs each command as `powershell.exe -Command` under
+  // Windows PowerShell 5.1, which has no `&&`. So the live peer guide gives a
+  // Codex chat on Windows only the PowerShell form, one call with no `&&`.
+  windowsCommandShell: 'powershell',
   prepareHeadlessLaunch: prepareCodexHeadless,
   id: 'codex',
   displayName: 'Codex',

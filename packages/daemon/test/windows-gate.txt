@@ -320,6 +320,7 @@ packages/daemon/test/notebooks/notebook-kernels.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
+packages/daemon/test/peers/guide.test.ts
 packages/daemon/test/peers/helper-assets.test.ts
 packages/daemon/test/peers/launch-origin.test.ts
 packages/daemon/test/peers/launch-unchanged.test.ts

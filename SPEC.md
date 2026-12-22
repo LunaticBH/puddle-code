@@ -2941,6 +2941,8 @@ export interface AgentAdapter {
   binary: string; // executable name to resolve on PATH
   matchesProcess?(command: string): boolean; // advisory foreground-agent icon detection
   scriptedTurns?: boolean; // adapter support; runtime/version checked separately
+  windowsCommandShell?: 'posix' | 'powershell' | 'cmd'; // the shell it runs commands in on Windows (peer guide, X27), Codex: powershell
+  peerWaitCapSeconds?: number; // the longest peer wait, 1 to 50, absent 50 (roadmap 3.6, XF8)
   capabilities: {
     resume: boolean; // can restore a conversation
     presetSessionId: boolean; // id can be chosen at launch
@@ -3461,6 +3463,7 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # the work settled is written no body and no reply key
 Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1]}
            GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
+           GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
            GET  /agent-peer/chats                           # the caller's children, newest first, at most 100
                 # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
@@ -3498,7 +3501,19 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # owner's note or the no-note sentence, and `same_account_as_you`. It hides accounts that
                 # cannot start unless `all=1`, counting them in `hidden`, and answers 409 peer_control_off
                 # when the profile's switch is off. `chats` lists rows whose caller is the calling
-                # placement, live or archived within 24 hours, with `more`. Shapes, bounds and codes are in
+                # placement, live or archived within 24 hours, with `more`. `guide` (peer agents X27, a
+                # caller or child grant, a cheap read) answers the static guide of `@puddle/shared`
+                # (`peers/guide.ts`, its digest pinned by a test) with its three live blocks filled on each
+                # read by `daemon/src/peers/guide.ts`, nothing stored: the command form (POSIX on a POSIX
+                # host, on Windows the form of the adapter's `windowsCommandShell`, PowerShell for Codex,
+                # else the POSIX, PowerShell and cmd forms), the `peers` list of the caller's profile at
+                # most 40 lines with each note or the no-note sentence and each model's efforts (a child
+                # grant gets a line saying it may not start peers, and the profile switch off a line
+                # saying peers are off), and each limit as `whoami` counts it or "no limit", then the
+                # wait cap of the caller's provider (50 s, or a lower `peerWaitCapSeconds` an adapter
+                # declares). Every live value is cleaned to one line of ASCII, so the guide is ASCII with
+                # LF only. The static text names every helper verb and option, every ask status and exit
+                # code and every route error code. Shapes, bounds and codes are in
                 # `api/peers/read.ts`. A request whose client left is written no body and no reply key
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk

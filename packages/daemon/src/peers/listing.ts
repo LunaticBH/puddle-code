@@ -30,7 +30,12 @@ export type PeerListAdapter = Pick<AgentAdapter, 'id' | 'displayName'> &
   Partial<
     Pick<
       AgentAdapter,
-      'scriptedTurns' | 'prepareHeadlessLaunch' | 'launchOptions' | 'readSubscriptionUsage'
+      | 'scriptedTurns'
+      | 'prepareHeadlessLaunch'
+      | 'launchOptions'
+      | 'readSubscriptionUsage'
+      | 'windowsCommandShell'
+      | 'peerWaitCapSeconds'
     >
   >;
 

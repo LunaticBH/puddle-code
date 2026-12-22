@@ -21,6 +21,7 @@ export * from './api/history/resolve.js';
 export * from './api/history/search.js';
 export * from './api/history/agent.js';
 export * from './api/peers/read.js';
+export * from './peers/guide.js';
 export * from './api/history/skill.js';
 export * from './api/history/continue.js';
 export * from './api/agents/accounts.js';

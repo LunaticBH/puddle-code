@@ -1,7 +1,7 @@
 import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
 import type { AgentEffort, AgentLaunchOptions, AgentModel } from '@puddle/shared';
-import type { ArtifactChatMode } from '@puddle/shared';
+import type { ArtifactChatMode, PeerShell } from '@puddle/shared';
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
@@ -761,6 +761,19 @@ export interface AgentAdapter {
    * been read (roadmap D11, open question 4). The owner may change it per account.
    */
   peerAccessDefault?: 'off';
+  /**
+   * The shell this agent runs commands in on Windows, when it is known (peer
+   * agents X27). The live guide prints only that command form there. Absent:
+   * the guide prints the POSIX, PowerShell and cmd forms. POSIX hosts always
+   * get the POSIX form.
+   */
+  windowsCommandShell?: PeerShell;
+  /**
+   * The longest peer wait for this agent's chats, in seconds, from 1 to 50
+   * (roadmap 3.6, XF8). Absent: 50. Set only below a confirmed shell tool time
+   * limit less 10 seconds.
+   */
+  peerWaitCapSeconds?: number;
   id: string;
   displayName: string;
   /** Executable name resolved on PATH. */

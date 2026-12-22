@@ -19,10 +19,10 @@ import { deferred, peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-g
 
 /**
  * The guard of the agent peer routes (peer agents X11, roadmap 3.11 and the
- * request flood guard of 3.6). The real grant store and the real read rows
- * answer here. The rows for verbs later packages build (guide, report, start,
- * a long-poll, a chat status) are fakes that record their calls, so the guard's
- * rules for them are pinned now.
+ * request flood guard of 3.6). The real grant store and the real read rows,
+ * the guide included (X27), answer here. The rows for verbs later packages
+ * build (report, start, a long-poll, a chat status) are fakes that record their
+ * calls, so the guard's rules for them are pinned now.
  */
 
 const PORT = 40_511;
@@ -46,13 +46,6 @@ function rig(options: { flood?: PeerFloodGuard; maintenance?: boolean } = {}) {
   const gates = { start: deferred(), wait: deferred(), status: deferred() };
   const hooks: { during?: () => void } = {};
   const fakes: PeerRouteSpec[] = [
-    {
-      method: 'GET',
-      path: '/guide',
-      scopes: ['caller', 'child'],
-      kind: 'read',
-      handle: () => (count('guide'), { body: { guide: 'text' } }),
-    },
     {
       method: 'POST',
       path: '/chats/:id/report',
@@ -361,7 +354,8 @@ describe('the agent peer guard', () => {
       expect(response.headers.get(PEER_REPLY_HEADER)).toBe(kid.reply);
       expect((await response.json()).error.code).toBe('not_permitted');
     }
-    expect(calls).toEqual({ guide: 1, report: 1 });
+    // The guide is the real row (X27), so only the fake report counted a call.
+    expect(calls).toEqual({ report: 1 });
   });
 
   it('answers 503 host_maintenance while maintenance holds admission', async () => {
