@@ -18,6 +18,12 @@ import { prepareCodexLaunch } from './launch.js';
 import { codexPromptsRestoreRefusal } from './permissions.js';
 import { CODEX_LOGIN_FOLDER, codexLoginHint } from './login.js';
 import { lastJsonlOutput } from '../notification-output.js';
+import {
+  CODEX_LAUNCH_OPTIONS,
+  CODEX_SPEND_CAP,
+  codexLaunchOptionArgs,
+  codexLaunchRefusal,
+} from './launch-options.js';
 
 const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
 
@@ -52,6 +58,9 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  *   the account's resolved approval and sandbox on every resume (read
  *   2026-12-13). headless.ts is unchanged. A skip-off resume of a conversation
  *   that ran without prompts is refused from 0.154 by the same daemon check.
+ * - Model and effort (peer agents X4, codex-cli 0.177.4): `-m <model>` and
+ *   `-c model_reasoning_effort=<level>`, `-c` labelled deprecated there, on
+ *   launch, resume, `exec` and `exec resume` (launch-options.ts).
  * - `codex resume [SESSION_ID] [PROMPT]` — both positional; also `--last`,
  *   `--all`. Flags are emitted before the positionals.
  * - Login runs the bare TUI (see loginArgs); `codex login status` **exits 1
@@ -126,9 +135,15 @@ export const codex: AgentAdapter = {
   // K25: Codex 0.154+ resumes with the permissions the conversation saved (permissions.ts).
   promptsRestoreRefusal: (account) => codexPromptsRestoreRefusal(account),
 
+  // Peer agents X4: the stored model and effort, on every launch and every
+  // resume, because a Codex chat does not keep them (launch-options.ts).
+  launchOptions: CODEX_LAUNCH_OPTIONS,
+  launchRefusal: codexLaunchRefusal,
+
   launchArgs(opts) {
     return [
       ...(opts.skipPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+      ...codexLaunchOptionArgs(opts),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];
   },
@@ -138,6 +153,7 @@ export const codex: AgentAdapter = {
     return [
       'resume',
       ...(opts.skipPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+      ...codexLaunchOptionArgs(opts),
       ref,
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];
@@ -436,7 +452,8 @@ export const codex: AgentAdapter = {
     },
     waitingInput: [/›[^›\r\n]{0,1000}\s·\s/],
     busy: [/to interrupt/i],
-    limitReached: [/you've (hit|reached) your usage limit/i],
+    // The workspace spend cap is a limit too (peer agents X4, 0.177.4).
+    limitReached: [/you've (hit|reached) your usage limit/i, CODEX_SPEND_CAP],
   },
 };
 

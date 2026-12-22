@@ -55,6 +55,7 @@ packages/daemon/test/agents/codex-control.test.ts
 packages/daemon/test/agents/codex-notifications.test.ts
 packages/daemon/test/agents/codex-windows-stop.test.ts
 packages/daemon/test/agents/codex.test.ts
+packages/daemon/test/agents/codex/launch-options.test.ts
 packages/daemon/test/agents/codex/launch.test.ts
 packages/daemon/test/agents/codex/lifecycle/buffers.test.ts
 packages/daemon/test/agents/codex/lifecycle/control-budget.test.ts

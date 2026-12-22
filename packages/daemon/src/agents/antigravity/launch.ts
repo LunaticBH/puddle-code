@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { AGENT_EFFORTS, type AgentLaunchOptions } from '@puddle/shared';
+import type { AgentLaunchOptions } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { getEnv } from '@puddle/shared/node/platform';
 import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
@@ -37,7 +37,9 @@ export function antigravityChoiceArgs(
 
 export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
   models: [],
-  efforts: [...AGENT_EFFORTS],
+  // The levels Puddle stored when agy 1.5.30 was checked. Codex's `ultra` and
+  // `persistent` (28.103) were never tried with agy, so they are not offered.
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 /**

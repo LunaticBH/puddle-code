@@ -2,6 +2,7 @@ import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
+import { codexLaunchOptionArgs } from './launch-options.js';
 
 /** `exec`/`exec resume --json` flags checked against codex-cli 0.159.0. */
 export function codexDriver(context: LifecycleLaunchContext): HeadlessDriver {
@@ -14,6 +15,8 @@ export function codexDriver(context: LifecycleLaunchContext): HeadlessDriver {
         ...(ref ? ['resume'] : []),
         '--json',
         ...(context.opts.skipPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+        // Every turn, `exec resume` included, which does not keep them (X4, 0.177.4).
+        ...codexLaunchOptionArgs(context.opts),
         ...(ref ? [ref] : []),
         '-',
       ],

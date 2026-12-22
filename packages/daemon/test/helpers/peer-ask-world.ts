@@ -98,6 +98,8 @@ export function peerAskWorld(
     limits?: ResultCapacityLimits;
     /** The fake adapter's own texts and their reasons (X38), as Codex declares them. */
     turnFailureReasons?: AgentAdapter['turnFailureReasons'];
+    /** The fake adapter's recognised level and model refusals (X4), as Codex declares them. */
+    launchRefusal?: AgentAdapter['launchRefusal'];
   } = {},
 ) {
   const w = peerGrantWorld(port);
@@ -243,6 +245,7 @@ export function peerAskWorld(
     displayName: 'Runtime test',
     scriptedTurns: true,
     ...(options.turnFailureReasons ? { turnFailureReasons: options.turnFailureReasons } : {}),
+    ...(options.launchRefusal ? { launchRefusal: options.launchRefusal } : {}),
   };
   const pending = new Set<string>();
   /** A new ask service over the same database, as a restarted daemon builds it. */

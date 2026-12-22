@@ -544,6 +544,45 @@ describe('a reason with every failed ask (X38)', () => {
     expect(settledEvents(x)[0]).toMatchObject({ status: 'failed', reason: 'input_interrupted' });
   });
 
+  it("settles Codex's recorded level and model refusals with their own codes (X4)", async () => {
+    const { x, me, kid } = setup({
+      turnFailureReasons: codex.turnFailureReasons,
+      launchRefusal: codex.launchRefusal,
+    });
+    const token = await x.tokenOf(me);
+    // As the bridged control ends a failed turn (codex/control.ts), 0.177.4 texts.
+    const level = await ended(x, token, kid, {
+      status: 'failed',
+      error:
+        "Agent turn failed: This reasoning level isn't available for the selected model in your workspace.",
+    });
+    const model = await ended(x, token, kid, {
+      status: 'failed',
+      error:
+        "Agent turn failed: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
+    });
+    expect(x.row(level)).toMatchObject({
+      status: 'failed',
+      error_code: 'effort_unsupported',
+      reason: 'agent_failed',
+    });
+    expect(x.row(model)).toMatchObject({
+      status: 'failed',
+      error_code: 'model_refused',
+      reason: 'agent_failed',
+    });
+    const read = peerAskRecordSchema.parse(
+      await json(await x.call('GET', `/asks/${model}`, token)),
+    );
+    expect(read).toMatchObject({ status: 'failed', error: 'model_refused' });
+    // The code only: no provider text reaches the record or the event.
+    expect(JSON.stringify(read)).not.toContain('ChatGPT');
+    expect(JSON.stringify(settledEvents(x))).not.toContain('reasoning level');
+    // Any other failure keeps turn_failed.
+    const other = await ended(x, token, kid, { status: 'failed', error: 'Agent turn failed: x' });
+    expect(x.row(other)).toMatchObject({ error_code: 'turn_failed' });
+  });
+
   it('reads a Codex text as other for a child whose adapter does not declare it', async () => {
     const { x, me, kid } = setup();
     const token = await x.tokenOf(me);

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGENT_EFFORTS, type Account } from '@puddle/shared';
+import type { Account } from '@puddle/shared';
 import { getEnv } from '@puddle/shared/node/platform';
 import type { LaunchOpts, LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { antigravityHome } from '../../../src/agents/antigravity/account-env.js';
@@ -102,8 +102,12 @@ describe('Antigravity launch arguments (K23)', () => {
     ]);
   });
 
-  it('offers every effort Puddle stores, names no models, and mints its own ids', () => {
-    expect(antigravity.launchOptions).toEqual({ models: [], efforts: [...AGENT_EFFORTS] });
+  it('offers the five efforts it was checked with, names no models, and mints its own ids', () => {
+    // Not Codex's `ultra` and `persistent` (28.103), which agy was never checked with.
+    expect(antigravity.launchOptions).toEqual({
+      models: [],
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    });
     expect(antigravity.capabilities).toEqual({
       resume: true,
       presetSessionId: false,

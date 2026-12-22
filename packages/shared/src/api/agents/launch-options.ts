@@ -18,10 +18,23 @@ export type AgentModel = z.infer<typeof agentModelSchema>;
 
 /**
  * The effort levels an agent can be launched with: the ones `claude --help`
- * lists for `--effort` (Claude Code 2.1.303). A level that only a typed
- * `/effort` offers is not a launch argument and is not here.
+ * lists for `--effort` (Claude Code 2.1.303), then `ultra` and `persistent`
+ * (28.103, peer agents X4), which `codex debug models` lists for some Codex
+ * models on codex-cli 0.177.4 and a test workspace accepted. A level that only
+ * a typed `/effort` offers is not a launch argument and is not here. Each
+ * adapter's catalogue names the levels it takes, so no agent takes every one.
  */
-export const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const AGENT_EFFORTS = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'persistent',
+] as const;
+/** The application minor `ultra` and `persistent` arrived in (peer agents X4). */
+export const CODEX_EFFORTS_FEATURE = { major: 28, minor: 103 } as const;
 export const agentEffortSchema = z.enum(AGENT_EFFORTS);
 export type AgentEffort = z.infer<typeof agentEffortSchema>;
 

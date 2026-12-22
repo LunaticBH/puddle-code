@@ -169,7 +169,7 @@ describe('agent peer ask shapes (28.99)', () => {
 describe('a reason with every failed ask (28.102, peer agents X38)', () => {
   it('arrives in application 28.102', () => {
     expect(PEER_ASK_REASONS_FEATURE).toEqual({ major: 28, minor: 102 });
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 102 });
+    // The exact current number is pinned once, in api.test.ts.
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASK_REASONS_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 101 }, PEER_ASK_REASONS_FEATURE)).toBe(
       false,

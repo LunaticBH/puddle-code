@@ -121,7 +121,10 @@ export interface PeerAskDeps {
     has(id: string): boolean;
     get(
       id: string,
-    ): Pick<AgentAdapter, 'scriptedTurns' | 'peerWaitCapSeconds' | 'turnFailureReasons'>;
+    ): Pick<
+      AgentAdapter,
+      'scriptedTurns' | 'peerWaitCapSeconds' | 'turnFailureReasons' | 'launchRefusal'
+    >;
   };
   turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'agentStatus' | 'askFor' | 'cancelFor'>;
   /** Whether a chat has an open prompt its adapter reports (3.12). */
@@ -640,7 +643,7 @@ export class PeerAsks {
           limited = false;
         }
         this.settle(row.ask_id, limited ? 'limited' : 'failed', {
-          error_code: limited ? 'limited' : 'turn_failed',
+          error_code: limited ? 'limited' : (this.refusalOf(row, result.error) ?? 'turn_failed'),
           reason: limited ? null : this.reasonOf(row, result.error),
         });
         return;
@@ -670,16 +673,28 @@ export class PeerAsks {
 
   /** The reason code for a retained end text, with the child's adapter literals (X38). */
   private reasonOf(row: PeerTurn, error: string | undefined): PeerAskReason {
-    let reasons: AgentAdapter['turnFailureReasons'];
+    return peerFailureReason(error, this.childAdapter(row)?.turnFailureReasons);
+  }
+
+  /**
+   * The choice the child's provider refused, when its adapter recognises the
+   * end text (X4, roadmap 3.10 step 5): `effort_unsupported` or
+   * `model_refused`. The code only, never the text.
+   */
+  private refusalOf(row: PeerTurn, error: string | undefined) {
+    if (error === undefined) return null;
+    return this.childAdapter(row)?.launchRefusal?.(error) ?? null;
+  }
+
+  /** The child's adapter, or null when the chat or its agent is gone. */
+  private childAdapter(row: PeerTurn) {
     try {
       const type = this.deps.sessions.get(row.target_session_id).agent_type;
-      if (type && this.deps.adapters.has(type)) {
-        reasons = this.deps.adapters.get(type).turnFailureReasons;
-      }
+      if (type && this.deps.adapters.has(type)) return this.deps.adapters.get(type);
     } catch {
       // A chat that is gone still gets the shared reasons.
     }
-    return peerFailureReason(error, reasons);
+    return null;
   }
 
   /**

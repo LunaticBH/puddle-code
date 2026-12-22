@@ -1,4 +1,4 @@
-import { AGENT_EFFORTS, type AgentLaunchOptions } from '@puddle/shared';
+import type { AgentLaunchOptions } from '@puddle/shared';
 import type { LaunchOpts } from '../adapter.js';
 
 /**
@@ -39,5 +39,7 @@ export const CLAUDE_LAUNCH_OPTIONS: AgentLaunchOptions = Object.freeze({
     { value: 'sonnet', label: 'Sonnet' },
     { value: 'haiku', label: 'Haiku' },
   ],
-  efforts: [...AGENT_EFFORTS],
+  // The help's five levels, not the shared list, which also holds Codex's
+  // `ultra` and `persistent` (28.103) that `--effort` does not list.
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 });

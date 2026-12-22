@@ -514,7 +514,10 @@
 // and `report_too_large`, and peer helper 2 served beside helper 1 (peer agents X15, 2026-12-22).
 // 28.102: an optional nullable `reason` on a peer ask record, from the closed `PEER_ASK_REASONS`,
 // and the code in the `peer_ask_settled` event (peer agents X38, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 102 } as const;
+// 28.103: the efforts `ultra` and `persistent`, a Codex catalogue on `GET /api/agents`, and
+// `effort_unsupported` and `model_refused` as the error of a failed peer ask (peer agents X4,
+// 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 103 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

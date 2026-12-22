@@ -117,6 +117,9 @@ export interface AccountStateCarry {
  */
 export type FolderTrustRead = 'accepted' | 'not_accepted' | 'unreadable';
 
+/** A launch choice a provider refused after launch (peer agents X4), as a peer code. */
+export type AgentLaunchRefusal = 'effort_unsupported' | 'model_refused';
+
 /** What one folder trust carry did. Only `carried` wrote anything. */
 export type FolderTrustCarry =
   'carried' | 'already' | 'source_not_accepted' | 'source_unreadable' | 'target_unreadable';
@@ -813,6 +816,13 @@ export interface AgentAdapter {
    * A text the provider sends is never listed: it reads as `other`.
    */
   turnFailureReasons?: Readonly<Record<string, PeerAskReason>>;
+  /**
+   * Which launch choice a failed turn's end text refused (peer agents X4,
+   * roadmap 3.10 step 5): the provider's own refusal of the chosen effort or
+   * model, recognised by this adapter, or null. A failed peer ask reports the
+   * code in place of `turn_failed`, never the text. Absent: never recognised.
+   */
+  launchRefusal?(error: string): AgentLaunchRefusal | null;
   id: string;
   displayName: string;
   /** Executable name resolved on PATH. */

@@ -78,6 +78,8 @@ describe('labels', () => {
     expect(effortLabel(null)).toBe('Default');
     expect(effortLabel('xhigh')).toBe('Extra high');
     expect(effortLabel('max')).toBe('Max');
+    expect(effortLabel('ultra')).toBe('Ultra');
+    expect(effortLabel('persistent')).toBe('Persistent');
   });
 });
 

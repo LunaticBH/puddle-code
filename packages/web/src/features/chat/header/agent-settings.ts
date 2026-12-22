@@ -73,6 +73,9 @@ const EFFORT_LABELS: Record<AgentEffort, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
+  // Codex levels (28.103). The picker offers only the levels a catalogue lists.
+  ultra: 'Ultra',
+  persistent: 'Persistent',
 };
 
 export function modelLabel(model: AgentModel | null, catalogue?: AgentLaunchOptions): string {

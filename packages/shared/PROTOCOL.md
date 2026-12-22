@@ -83,6 +83,24 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.103** (peer agents X4) adds Codex model and effort. Additive: `AGENT_EFFORTS`
+in `api/agents/launch-options.ts` gains `ultra` and `persistent` after the earlier five, so
+`agentEffortSchema` takes them wherever an effort travels: `POST /api/sessions`, `GET` and
+`PUT /api/sessions/:id/agent-settings`, `Session.agent_effort`, a catalogue's `efforts`,
+puddlang and huddle spawn options, the peer start, set and read shapes and the runtime provider
+launch. `GET /api/agents` now carries a Codex `launch_options` with per-model `efforts`. Only
+Codex lists the two levels: Claude Code and Antigravity keep their five, so the per-adapter check
+of 28.94 refuses them there and no stored value of another agent changes. A failed peer ask's
+`error`, a code that was `turn_failed` or `limited`, may now also be `effort_unsupported` or
+`model_refused`, two codes already in `PEER_ROUTE_ERRORS`, when the Codex adapter recognises the
+provider's refusal. The text never crosses the wire. Who parses the new levels with a strict
+enum: a client older than 28.103 that reads a Codex session or its agent settings holding `ultra`
+or `persistent` fails that one read, and only a Codex chat can hold them. A runtime owner from a
+release that does not list `codex` in `launchOptionAgents` never receives a Codex choice, because
+X3's check refuses it before intent, and Claude Code and Antigravity never send either level.
+`CODEX_EFFORTS_FEATURE` names the floor. No migration and no runtime protocol change: the
+`agent_effort` column is free text, and an older daemon reads an unknown stored level as none.
+
 Application **28.102** (peer agents X38) adds the reason of a failed peer ask. Additive:
 `peerAskRecordSchema` in `api/peers/asks.ts` gains an optional nullable `reason`, one code of
 the closed `PEER_ASK_REASONS` (`peerAskReasonSchema`): `prompt_replaced`, `input_interrupted`,
