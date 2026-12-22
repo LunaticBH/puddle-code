@@ -262,7 +262,7 @@ describe('settle event for exact asks (X30)', () => {
     expect(ask).toMatchObject({ done: true, value: 'kept' });
   });
 
-  it('fires after the outermost transaction commits, not inside it', async () => {
+  it('wakes once for a result written inside a nested transaction', async () => {
     const h = harness();
     const ask = track(
       h.turns.askFor(
@@ -277,14 +277,49 @@ describe('settle event for exact asks (X30)', () => {
       ),
     );
     await settle();
-    let readInside = -1;
+    // saveTurn opens its own transaction, which nests as a savepoint here.
     h.f.db.transaction(() => {
       h.complete('outer');
-      readInside = h.reads();
     })();
-    expect(readInside).toBe(h.reads());
     await tick();
     expect(ask).toMatchObject({ done: true, value: 'outer' });
+    expect(h.settles.waiting()).toBe(0);
+  });
+
+  it('does not wake inside a manual BEGIN held across an await', async () => {
+    const h = harness();
+    const ask = track(
+      h.turns.askFor(
+        'session',
+        h.caller,
+        'hello',
+        new AbortController().signal,
+        undefined,
+        undefined,
+        undefined,
+        h.settles,
+      ),
+    );
+    await settle();
+    const readsBefore = h.reads();
+    h.f.db.exec('BEGIN');
+    h.complete('held');
+    // The settle event fires while the transaction is still open. It must not
+    // read the uncommitted row on the same connection and wake the ask.
+    await settle();
+    expect(h.f.db.inTransaction).toBe(true);
+    expect(ask.done).toBe(false);
+    expect(h.reads()).toBe(readsBefore);
+    expect(h.clock.open().map((sleep) => sleep.ms)).toEqual([100]);
+    h.f.db.exec('COMMIT');
+    await settle();
+    // The event was spent while the transaction was open: the pending
+    // fallback is the only way out.
+    expect(ask.done).toBe(false);
+    h.clock.open()[0]!.end();
+    await settle();
+    expect(ask).toMatchObject({ done: true, value: 'held' });
+    expect(h.settles.waiting()).toBe(0);
   });
 
   it('leaves no listener and no fallback after an abort', async () => {
