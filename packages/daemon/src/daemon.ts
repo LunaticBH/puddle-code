@@ -344,13 +344,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
     failedStartup.push(() => historyGrants.close());
     // Peer grants (peer agents X10): minted only here too, after the daemon listens.
+    const peerLinks = new PeerLinkStore(db);
     const peerGrants = new PeerGrants({
       home: paths.home,
       runtimes,
       sessions,
       accounts,
       profiles,
-      links: new PeerLinkStore(db),
+      links: peerLinks,
     });
     failedStartup.push(() => peerGrants.close());
     // Each change that can narrow a grant revokes synchronously, then checks again.
@@ -1040,6 +1041,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       api: {
         historyGrants,
         peerGrants,
+        // The agent peer routes (X11) look tokens up in the same store.
+        agentPeer: {
+          grants: peerGrants,
+          runtimes,
+          reads: { sessions, accounts, profiles, links: peerLinks, adapters },
+        },
         historySkill,
         historyImports,
         historyArchive,

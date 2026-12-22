@@ -156,7 +156,7 @@ Service login uses Google and/or GitHub OAuth only; at least one complete provid
 
 **Peer grants (peer agents X10).** A peer grant lets one agent runtime reach other chats of its own profile through the peer helper (§2 Persistent runtimes). It is a fifth audience beside connection tokens, browser credentials, agent signal nonces and history grants, and accepts none of them. The store is `security/peer-grants.ts`, with the token shapes in `security/peer-token.ts`: a token `pp_` and 64 hex characters and a reply key `ppr_` and 64 hex characters. The daemon keeps only the token's SHA-256 digest, with the reply key, in memory, bound to one profile, one runtime and one scope. Nothing goes in SQLite, logs, events, launch records, environments, arguments or URLs. The reconciler tells the history store and then the peer store of each attach and retirement, and one that throws never skips the other. A grant is minted only after the daemon listens, and only when every rule of roadmap 3.3 holds. The binding's role is session, its launch record parses, matches the binding and names a provider. The profile's `peerControl` is on and the profile is not being deleted. The chat's own `peer_control` is not false, read on the placement the runtime now serves. The chat is not taken over (`peer_links.owner_took_over_at`). The launch is not a programme, huddle spawn or huddle lifecycle launch: the `peer` kind of `automatedLaunch` is not excluded. The pinned helper record lists `puddle-peer.mjs`. The scope is then `caller` unless one of three things withholds it: the account may not call (`peer_access` other than `full` or `call_only`, a logged-out account or one of another profile), the profile set `peerLimits.maxDepth` and the chat's depth is not below it, or the runtime's latest launch or resume came through a remote lease. A chat a peer started then holds `child`, and any other chat holds no grant. Unlike the history grant, every attach and every change that can narrow a grant revokes the old token synchronously and only then queues a fresh check, so a token is dead before its new file is written. Those changes are the profile switch, a set or cleared `maxDepth`, the chat's switch, an account's `peer_access` or login, the profile's deletion and the daemon's close. A token works until one of them, its runtime's retirement or the daemon stopping, with no timer and no fixed number of holders. A reply key never opens anything. The route file writes join the history route writes in the last stage of the maintenance pause, for host updates and release collection alike.
 
-**The same-user ceiling.** A chat runs as the owner's OS user, and no peer grant changes that. Two ways around a grant are known, and neither is defended. A chat that opens the host control endpoint (`security/control.ts`) is issued host-wide authority, whatever its grant allows. A chat that reads another runtime's `runtimes/<id>/peer-route.json` holds that runtime's grant, scope and depth, and the history route files can be read the same way. The tree, depth, takeover and per-chat switch therefore hold only for chats that use the helper as given. Binding a request to the runtime's own processes is roadmap X33, built only if the owner asks for it.
+**The same-user ceiling.** A chat runs as the owner's OS user, and no peer grant changes that. Two ways around a grant are known, and neither is defended. A chat that opens the host control endpoint (`security/control.ts`) is issued host-wide authority, whatever its grant allows. A chat that reads another runtime's `runtimes/<id>/peer-route.json` holds that runtime's grant, scope and depth, and the history route files can be read the same way. The tree, depth, takeover and per-chat switch therefore hold only for chats that use the helper as given. Binding a request to the runtime's own processes is roadmap X33, built only if the owner asks for it. The peer routes (X11) state both forms in their own terms: the guard checks a token, never which process sent it, so a chat holding another runtime's token reaches what that token allows, and a chat that opens host control needs no token at all.
 
 ### Why no tmux
 
@@ -231,8 +231,10 @@ a single-step verb prints the daemon's body as it came, or `{ error, observed }`
 `cancel`, `settled`, `ask`, `wait`, `stop`, `observed`, `error`). Replies and reports are printed between two fence lines that carry
 one fresh 16-hex nonce, and a body line that starts with `---` gets one leading space. The
 exit codes are 0 done, 2 usage, 3 still running, 4 waiting on the owner (probable), 5
-refused, 6 the peer failed, 7 uncertain and 8 not set up, outdated or unreachable. No
-daemon serves `/agent-peer` or writes `peer-route.json` yet, so today every verb exits 8.
+refused, 6 the peer failed, 7 uncertain and 8 not set up, outdated or unreachable. The
+daemon writes `peer-route.json` (X10) and serves the probe, `whoami`, `list` and `chats`
+(X11, §6 "Peers"). The guide and every verb that changes something have no route yet, so
+they exit 8.
 
 Managed runtime memory has one durable host ceiling, initialised to a quarter of
 physical memory (or a lower reported process constraint), capped at 8 GiB. Its
@@ -3421,6 +3423,40 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
                 # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
                 # the work settled is written no body and no reply key
+Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1]}
+           GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
+           GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
+           GET  /agent-peer/chats                           # the caller's children, newest first, at most 100
+                # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
+                # One guard runs a route table (`http/routes/agent-peer/guard.ts`), in order: 1. Host is
+                # loopback with the daemon's port, else 403 forbidden_host. 2. No Origin header at all,
+                # else 403 forbidden_origin. 3. A known method and path, else 404 not_found. 4. `Authorization:
+                # Bearer <token>` only, any refusal the same fixed 401 not_set_up. 5. `Puddle-Peer-Helper`
+                # names a served helper number, else 409 helper_outdated before any work. 6. A child grant
+                # reaches only the probe, whoami, guide and report, else 403 not_permitted. 7. A repeated or
+                # unknown query key, a POST or PUT that is not `application/json` or that a strict schema
+                # refuses, is 400 invalid_request, and a body over 96 KiB is 413 request_too_large. 8.
+                # Maintenance admission, else 503 host_maintenance. 9. The flood guard (`peers/limits.ts`):
+                # per caller placement, cheap requests only (the probe, whoami, guide, peers, chats, a chat's
+                # status, the asks list, reply, observe and a wait that returns at once), at most 600 a
+                # minute, else 429 rate_limited with Retry-After 1 to 60, and at most 32 at once, the rest
+                # waiting for a slot. Starts, asks, set, move, relay, stop, cancel, ack, report and an open
+                # wait are never counted. A second wait on one ask returns the current status at once. 10.
+                # The work, with the request's signal. 11. The grant still current: a read whose grant
+                # changed gets the fixed 401 and its reply is dropped, a mutating request gets 409
+                # grant_changed carrying only its request id. Every reply after an accepted token, success or
+                # error, carries `Puddle-Peer-Reply: <reply key>`, and none before it does. Every reply is
+                # JSON with `cache-control: no-store`, errors as `{error: {code, message}}`. Every lookup is
+                # filtered by the grant's profile. `whoami` counts what is left of `maxStartsPerDay` and
+                # `maxMovesPerDay` and reports `open_asks` 0 until asks exist (X13). `peers` lists the
+                # profile's accounts with `logged_in`, `startable` and its reason, `askable`, modes, the
+                # adapter's models and efforts, the limit state (a live chat's limit mark, else the fullest
+                # cached usage window, 95 per cent or more limited, read without starting a probe), the
+                # owner's note or the no-note sentence, and `same_account_as_you`. It hides accounts that
+                # cannot start unless `all=1`, counting them in `hidden`, and answers 409 peer_control_off
+                # when the profile's switch is off. `chats` lists rows whose caller is the calling
+                # placement, live or archived within 24 hours, with `more`. Shapes, bounds and codes are in
+                # `api/peers/read.ts`. A request whose client left is written no body and no reply key
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
@@ -4056,6 +4092,8 @@ Shared schemas in `api/connection-auth.ts` define host control (`open`, explicit
 The daemon WebSocket first receives `{t:'auth', token, resource}` and acknowledges `{t:'authenticated'}`. Browser WebSockets send their frontend credential without a resource id; the bridge supplies a fresh resource and current connection token upstream. HTTP uses the connection bearer and `X-Puddle-Resource` for renewable streams. Neither browser credentials nor data tokens admit host-control requests.
 
 History grant tokens (memory and history M12a, application 28.83) are a separate audience. They open only `/agent-history/search` and `/agent-history/context`, read from `Authorization` alone, and never a lease, a WebSocket or an `/api` route. Connection tokens, remote lease tokens, browser credentials and agent signal nonces are refused there with the same fixed 401 as an unknown token, and the routes are outside `/api`, so `bearerAuth` and the profile access check never run for them.
+
+Peer grant tokens (peer agents X10 and X11, application 28.96) are a fifth audience. They open only `/agent-peer` and the paths under it, read from `Authorization` alone. Connection tokens, remote lease tokens, browser credentials, agent signal nonces and history grant tokens are refused there with the same fixed 401 as an unknown token, and a peer token gets the history routes' fixed 401. Under `/api` a peer token is an unknown bearer: the prompt answer and agent settings routes give it the ordinary 401, and `/agent-signal` refuses it as any unknown nonce. The connector forwards no `/agent-peer` path. The same-user ceiling (§2 Local security) applies in both forms: a chat that reads another runtime's route file acts with that runtime's grant, and a chat that opens host control is not limited by any grant.
 
 ### Host Shut down (protocol 28.57)
 

@@ -494,7 +494,10 @@
 // 28.95: the owner settings of peer agents: profile settings `peerControl` and `peerLimits`,
 // account `peer_access` and `peer_note`, session `peer_control` and local/SSH
 // `PUT /api/sessions/:id/peer-control` (peer agents X7, 2026-12-21).
-export const PROTOCOL_VERSION = { major: 28, minor: 95 } as const;
+// 28.96: the local agent peer routes outside `/api`: the probe `GET /agent-peer`,
+// `GET /agent-peer/whoami`, `/peers` and `/chats`, the `guide` shape, the `Puddle-Peer-Helper`
+// and `Puddle-Peer-Reply` headers and the route error codes (peer agents X11, 2026-12-21).
+export const PROTOCOL_VERSION = { major: 28, minor: 96 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

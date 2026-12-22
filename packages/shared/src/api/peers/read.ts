@@ -1,0 +1,252 @@
+import { z } from 'zod';
+import {
+  agentEffortSchema,
+  agentLaunchOptionsSchema,
+  agentModelSchema,
+} from '../agents/launch-options.js';
+import { sessionStatusSchema } from '../agents/sessions.js';
+import { isoTimestamp, rowId } from '../common.js';
+import { PEER_LIMIT_KEYS, type PeerLimitKey } from '../profiles.js';
+import { PEER_HELPER_VERSION } from '../../runtime/capabilities.js';
+
+/**
+ * The agent peer routes (application 28.96, peer agents X11, SPEC §6 "Agent
+ * peer routes"): local routes outside `/api`, read with a peer grant's token
+ * (X10) and nothing else, called by the pinned peer helper
+ * (`daemon/src/peers/helper/puddle-peer.mjs`). This module holds what every
+ * route shares (the two headers, the helper numbers this daemon serves and
+ * the error codes) and the shapes of the read verbs: the probe, `whoami`,
+ * `guide`, `peers` (the helper's `list`) and `chats`. Later packages add the
+ * shapes of the verbs that change something.
+ *
+ * Every reply is strict, so a test pins exactly what a model is shown. The
+ * helper prints the fields it gets and ignores those it does not know, so a
+ * later minor may add fields.
+ */
+
+/** The application minor the peer routes arrived in. */
+export const PEER_ROUTES_FEATURE = { major: 28, minor: 96 } as const;
+
+/** Sent by the helper on every request, with its own number. */
+export const PEER_HELPER_HEADER = 'Puddle-Peer-Helper';
+
+/**
+ * Set to the grant's reply key on every reply sent after the token was
+ * accepted, success or error, and on no other reply, so the helper knows the
+ * reply came from the daemon that wrote its route file.
+ */
+export const PEER_REPLY_HEADER = 'Puddle-Peer-Reply';
+
+/** The helper numbers this daemon serves. Others get 409 `helper_outdated`. */
+export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([PEER_HELPER_VERSION]);
+
+export const PEER_ROUTE_LIMITS = {
+  /** Bytes of a POST or PUT body. */
+  bodyBytes: 98_304,
+  /** Children in one `chats` reply, newest first. */
+  chats: 100,
+  /** Accounts in one `peers` reply: more than a profile holds in practice. */
+  accounts: 200,
+  /** An archived child stays in `chats` this long after its last change. */
+  recentMs: 24 * 60 * 60 * 1000,
+} as const;
+
+/** The sentence `peers` and the guide show for an account with no note (roadmap 3.9). */
+export const PEER_NO_NOTE =
+  'The owner has not said what this account is for. For a second opinion prefer another provider.';
+
+export const PEER_ROUTE_ERROR_CODES = [
+  'not_set_up',
+  'forbidden_host',
+  'forbidden_origin',
+  'not_found',
+  'helper_outdated',
+  'not_permitted',
+  'invalid_request',
+  'request_too_large',
+  'host_maintenance',
+  'rate_limited',
+  'grant_changed',
+  'peer_control_off',
+  'unknown_chat',
+  'internal',
+] as const;
+export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
+
+type PeerRouteErrorEntry = Readonly<{
+  status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500 | 503;
+  message: string;
+}>;
+
+const entry = (status: PeerRouteErrorEntry['status'], message: string) =>
+  Object.freeze({ status, message });
+
+/** Each code's status and copy. The routes answer from this record alone. */
+export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErrorEntry>> =
+  Object.freeze({
+    not_set_up: entry(
+      401,
+      'Peers are not set up in this chat. They work only in chats Puddle starts, while the owner has them on.',
+    ),
+    forbidden_host: entry(403, 'requests must address localhost'),
+    forbidden_origin: entry(403, 'Browser requests are not accepted here.'),
+    not_found: entry(404, 'No such route.'),
+    helper_outdated: entry(
+      409,
+      'This chat started before Puddle was updated. Ask the owner to restart it.',
+    ),
+    not_permitted: entry(
+      403,
+      'This chat was started by another chat. It may only run whoami, guide and report.',
+    ),
+    invalid_request: entry(400, 'The request is not valid.'),
+    request_too_large: entry(413, 'The request is too large.'),
+    host_maintenance: entry(503, 'Puddle is pausing requests for maintenance. Try again shortly.'),
+    rate_limited: entry(429, 'Too many requests at once. Wait the seconds given, then try again.'),
+    grant_changed: entry(
+      409,
+      'The grant changed while the request ran. Observe the request id. Do not send it again.',
+    ),
+    peer_control_off: entry(409, 'The owner has turned peers off. Do not retry.'),
+    unknown_chat: entry(404, 'No such chat.'),
+    internal: entry(500, 'Something went wrong. Try again.'),
+  });
+
+export const peerRouteErrorSchema = z.strictObject({
+  error: z.strictObject({
+    code: z.string().regex(/^[a-z_]{1,64}$/),
+    message: z.string().max(500),
+  }),
+  /** Only on 409 `grant_changed`: the id of the request whose work ran. */
+  request_id: z.string().optional(),
+});
+export type PeerRouteError = z.infer<typeof peerRouteErrorSchema>;
+
+/** `GET /agent-peer`: the probe. It costs no work and names the helper numbers served. */
+export const peerProbeResponseSchema = z.strictObject({
+  helpers: z.array(z.number().int().positive()).min(1),
+});
+export type PeerProbeResponse = z.infer<typeof peerProbeResponseSchema>;
+
+/** One limit the owner may set (3.6): null when unset, which means no limit. */
+export const peerLimitStateSchema = z.strictObject({
+  limit: z.number().int().positive().nullable(),
+  /** What is left of a set daily or live limit now, or null when not counted. */
+  left: z.number().int().nonnegative().nullable(),
+});
+export type PeerLimitState = z.infer<typeof peerLimitStateSchema>;
+
+const limitsShape = Object.fromEntries(
+  PEER_LIMIT_KEYS.map((key) => [key, peerLimitStateSchema]),
+) as { [K in PeerLimitKey]: typeof peerLimitStateSchema };
+
+export const peerScopeSchema = z.enum(['caller', 'child']);
+
+/** `GET /agent-peer/whoami`: the calling chat, its scope and the owner's limits. */
+export const peerWhoamiResponseSchema = z.strictObject({
+  chat_id: z.uuid(),
+  title: z.string().nullable(),
+  account: z.string().nullable(),
+  account_id: rowId.nullable(),
+  provider: z.string().nullable(),
+  model: agentModelSchema.nullable(),
+  effort: agentEffortSchema.nullable(),
+  depth: z.number().int().nonnegative(),
+  scope: peerScopeSchema,
+  limits: z.strictObject(limitsShape),
+  /** Asks this chat has open. Asks arrive with X13, so 0 until then. */
+  open_asks: z.number().int().nonnegative(),
+});
+export type PeerWhoamiResponse = z.infer<typeof peerWhoamiResponseSchema>;
+
+/** `GET /agent-peer/guide`: the guide with its live part filled (X27). */
+export const peerGuideResponseSchema = z.strictObject({ guide: z.string() });
+export type PeerGuideResponse = z.infer<typeof peerGuideResponseSchema>;
+
+/** `GET /agent-peer/peers?provider=&all=1`. */
+export const peerListQuerySchema = z.strictObject({
+  provider: z
+    .string()
+    .regex(/^[a-z0-9-]{1,64}$/)
+    .optional(),
+  all: z.literal('1').optional(),
+});
+export type PeerListQuery = z.infer<typeof peerListQuerySchema>;
+
+/** Why an account cannot be started now. */
+export const PEER_START_REASONS = [
+  'account_peer_off',
+  'account_logged_out',
+  'account_limited',
+  'agent_unavailable',
+] as const;
+
+/**
+ * What Puddle knows of an account's usage limit, from existing reads only:
+ * `limited` when a live chat of the account shows its limit (`chat`) or its
+ * fullest cached usage window reads 95 per cent or more (`usage`), `clear`
+ * when that window reads less, `unknown` when there is no reading.
+ */
+export const peerLimitReadingSchema = z.strictObject({
+  state: z.enum(['limited', 'clear', 'unknown']),
+  source: z.enum(['chat', 'usage']).nullable(),
+  used_percentage: z.number().min(0).nullable(),
+  /** When the usage reading was taken, or null. */
+  read_at: isoTimestamp.nullable(),
+});
+export type PeerLimitReading = z.infer<typeof peerLimitReadingSchema>;
+
+export const peerAccountSchema = z.strictObject({
+  id: rowId,
+  account: z.string(),
+  provider: z.string(),
+  provider_name: z.string(),
+  logged_in: z.boolean(),
+  startable: z.boolean(),
+  reason: z.enum(PEER_START_REASONS).nullable(),
+  /** Its chats can take exact asks. */
+  askable: z.boolean(),
+  modes: z.array(z.enum(['interactive', 'headless'])).min(1),
+  /** The adapter's catalogue, or null when any model name goes and none is listed. */
+  models: agentLaunchOptionsSchema.shape.models.nullable(),
+  efforts: z.array(agentEffortSchema),
+  limit: peerLimitReadingSchema,
+  /** The owner's note, or `PEER_NO_NOTE` when he wrote none. */
+  note: z.string(),
+  note_set: z.boolean(),
+  same_account_as_you: z.boolean(),
+});
+export type PeerAccount = z.infer<typeof peerAccountSchema>;
+
+export const peerListResponseSchema = z.strictObject({
+  accounts: z.array(peerAccountSchema).max(PEER_ROUTE_LIMITS.accounts),
+  /** Accounts left out because they cannot be started now. `all=1` shows them. */
+  hidden: z.number().int().nonnegative(),
+});
+export type PeerListResponse = z.infer<typeof peerListResponseSchema>;
+
+export const peerChatSchema = z.strictObject({
+  chat_id: z.uuid(),
+  title: z.string().nullable(),
+  account: z.string().nullable(),
+  account_id: rowId.nullable(),
+  provider: z.string().nullable(),
+  model: agentModelSchema.nullable(),
+  effort: agentEffortSchema.nullable(),
+  status: sessionStatusSchema,
+  access: z.enum(['read', 'write']),
+  lifetime: z.enum(['caller', 'independent', 'one_shot']),
+  /** The open ask on this chat. Asks arrive with X13, so null until then. */
+  open_ask: z.string().nullable(),
+  last_report_at: isoTimestamp.nullable(),
+  owner_took_over: z.boolean(),
+});
+export type PeerChat = z.infer<typeof peerChatSchema>;
+
+/** `GET /agent-peer/chats`: the caller's live children and those archived in the last day. */
+export const peerChatsResponseSchema = z.strictObject({
+  chats: z.array(peerChatSchema).max(PEER_ROUTE_LIMITS.chats),
+  /** More children exist than the reply holds. */
+  more: z.boolean(),
+});
+export type PeerChatsResponse = z.infer<typeof peerChatsResponseSchema>;

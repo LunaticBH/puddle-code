@@ -113,6 +113,33 @@ export class PeerLinkStore {
   }
 
   /**
+   * The chats `callerSessionId` started, continued or adopted in `profileId`,
+   * newest first: those not archived, and archived ones changed after `since`.
+   * At most `limit`, with `more` when another one exists (peer agents X11).
+   */
+  children(
+    callerSessionId: string,
+    profileId: string,
+    since: Date,
+    limit: number,
+  ): { rows: PeerLink[]; more: boolean } {
+    const rows = this.db
+      .prepare(
+        `SELECT l.* FROM peer_links l JOIN sessions s ON s.id = l.session_id
+        WHERE l.caller_session_id = ? AND l.profile_id = ?
+          AND (s.status != 'archived' OR s.updated_at > ?)
+        ORDER BY l.created_at DESC, l.session_id DESC LIMIT ?`,
+      )
+      .all(callerSessionId, profileId, since.toISOString(), limit + 1) as Row[];
+    return {
+      rows: rows
+        .slice(0, limit)
+        .map((row) => ({ ...row, stop_attempted: row.stop_attempted === 1 })),
+      more: rows.length > limit,
+    };
+  }
+
+  /**
    * Writes one row. Call it inside the session insert transaction for a child
    * or a move, and in the adopt route's transaction for an adopted chat. Throws,
    * writing nothing, when the chat, its caller or its source is unknown or in

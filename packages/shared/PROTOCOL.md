@@ -83,6 +83,25 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.96** (peer agents X11) adds the agent peer routes and their read shapes,
+in `api/peers/read.ts`. Additive: no existing shape changes. The routes are outside `/api`,
+for the pinned peer helper alone (`PEER_ROUTES_FEATURE`). The helper sends
+`Puddle-Peer-Helper: <number>` and every reply after an accepted peer token carries
+`Puddle-Peer-Reply: <reply key>`. `PEER_SERVED_HELPERS` lists the helper numbers served,
+today `[1]`, and any other number gets 409 `helper_outdated`. An error body is
+`peerRouteErrorSchema`, `{ error: { code, message } }`, with `request_id` added only to 409
+`grant_changed`. The codes and statuses are `PEER_ROUTE_ERRORS`: `not_set_up` 401,
+`forbidden_host` and `forbidden_origin` 403, `not_found` 404, `helper_outdated` 409,
+`not_permitted` 403, `invalid_request` 400, `request_too_large` 413, `host_maintenance` 503,
+`rate_limited` 429 with `Retry-After`, `grant_changed` 409, `peer_control_off` 409,
+`unknown_chat` 404 and `internal` 500. The reply shapes are the probe
+(`peerProbeResponseSchema`, `{ helpers }`), `whoami` (`peerWhoamiResponseSchema`, with every
+limit named as `{ limit, left }`), the guide (`peerGuideResponseSchema`, served from X27),
+`peers` with its strict query (`peerListQuerySchema`, `provider` and `all=1`) and reply
+(`peerListResponseSchema`), and `chats` (`peerChatsResponseSchema`). Every reply is strict.
+The helper ignores fields it does not know, so a later minor may add some. No runtime or
+database version changes.
+
 Application **28.95** (peer agents X7) adds the owner's peer settings. Additive throughout.
 `profileSettingsSchema` gains `peerControl`, a boolean that defaults to false, and
 `peerLimits`, an object of nine optional whole-number limits of at least 1 (`maxDepth`,

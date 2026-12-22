@@ -85,6 +85,8 @@ import { historySearchRoutes } from './routes/history/search.js';
 import { historyLinkRoutes } from './routes/history/links.js';
 import { historySkillRoutes } from './routes/history/skill.js';
 import { agentHistoryRoutes } from './routes/agent-history.js';
+import { agentPeerRoutes, type PeerGuardDeps } from './routes/agent-peer/guard.js';
+import { agentPeerReadRoutes, type PeerReadDeps } from './routes/agent-peer/read.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -140,6 +142,12 @@ export interface AppDeps {
     historyGrants?: HistoryGrants;
     /** Peer grants (peer agents X10): profile deletion ends a profile's peer tokens. */
     peerGrants?: Pick<PeerGrants, 'endProfile'>;
+    /** The agent peer routes (peer agents X11): the grant lookup and the stores the verbs read. */
+    agentPeer?: {
+      grants: PeerGuardDeps['grants'];
+      runtimes: PeerGuardDeps['runtimes'];
+      reads: PeerReadDeps;
+    };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
      * settings PATCH and profile deletion bring them up to date or settle them.
@@ -315,6 +323,26 @@ export function buildApp(deps: AppDeps): Hono {
           historySearch: api.historySearch,
         }),
       );
+
+    // Agent peer routes (peer agents X11, SPEC §6): outside /api like
+    // /agent-history. The caller is the pinned peer helper holding a peer
+    // grant's token. The guard runs its own Host, Origin, token, helper, scope,
+    // body and flood checks and answers every reply itself; no frontend or
+    // connector forwards them.
+    if (api.agentPeer) {
+      const peer = api.agentPeer;
+      app.route(
+        '/agent-peer',
+        agentPeerRoutes(
+          {
+            grants: peer.grants,
+            runtimes: peer.runtimes,
+            ...(deps.admission ? { admission: deps.admission } : {}),
+          },
+          agentPeerReadRoutes(peer.reads),
+        ),
+      );
+    }
 
     // Tier-2 reverse proxy (SPEC §2/§9). Host/Origin guard, then the /proxy auth
     // (bearer/cookie/one-shot query param), then the router — all BEFORE the
