@@ -48,6 +48,12 @@ export interface AccountSkill {
   enabled(profiles: Pick<ProfileStore, 'getSettings'>, account: Account): boolean;
   /** The adapter's hook for this account, or null for nothing to do. Throws to refuse. */
   hook(adapter: AgentAdapter, account: Account): SkillHook | null;
+  /**
+   * Settled states that leave the skill uninstalled while it is on, logged as
+   * `account N: <label> not installed: <state>` once per change of state, for
+   * a skill with no report of its own. Absent: only a failure is logged.
+   */
+  readonly reportSettled?: readonly HistorySkillState[];
 }
 
 /** The past-chat search skill (M13), on the profile's `historySkill`. */
@@ -67,10 +73,19 @@ export const HISTORY_ACCOUNT_SKILL: AccountSkill = Object.freeze({
  * The peer skill (peer agents X18), through `peerGuidanceTarget`: on when the
  * profile's `peerControl` is on and the account may call (`full` or
  * `call_only`). Only a `skill` target is installed, and only one whose root
- * lies inside the account's config folder.
+ * lies inside the account's config folder. Any other target, or none, installs
+ * nothing and logs nothing. It has no report, so a settled state that keeps it
+ * out while it is on is logged once (X18 review): an older shared-config link
+ * at `puddle-peers` (`link_refused`) among them.
  */
 export const PEER_ACCOUNT_SKILL: AccountSkill = Object.freeze({
   label: 'peer skill',
+  reportSettled: Object.freeze([
+    'link_refused',
+    'blocked',
+    'owner_skill',
+    'ledger_unreadable',
+  ] as const),
   offered: (adapter: AgentAdapter) => adapter.peerGuidanceTarget !== undefined,
   enabled: (profiles: Pick<ProfileStore, 'getSettings'>, account: Account) => {
     if (account.peer_access !== 'full' && account.peer_access !== 'call_only') return false;
@@ -129,6 +144,8 @@ type HistoryAdapter = AgentAdapter & Required<Pick<AgentAdapter, 'reconcileHisto
 export class AccountSkillInstaller {
   private readonly ending = new Map<string, number>();
   private readonly runs = new Map<string, Set<Promise<unknown>>>();
+  /** `<account id>:<label>` to the settled state logged last, for `reportSettled`. */
+  private readonly reported = new Map<string, { profileId: string; mark: string }>();
   private readonly log: (line: string) => void;
 
   constructor(private readonly deps: AccountSkillInstallerDeps) {
@@ -217,6 +234,8 @@ export class AccountSkillInstaller {
     return () => {
       if (released) return;
       released = true;
+      for (const [key, entry] of this.reported)
+        if (entry.profileId === profileId) this.reported.delete(key);
       const left = (this.ending.get(profileId) ?? 1) - 1;
       if (left <= 0) this.ending.delete(profileId);
       else this.ending.set(profileId, left);
@@ -309,8 +328,9 @@ export class AccountSkillInstaller {
     const failed = (detail: string) =>
       this.log(`account ${account.id}: ${skill.label} not updated: ${detail}`);
     let outcome: HistorySkillOutcome;
+    let enabled: boolean;
     try {
-      const enabled = skill.enabled(this.deps.profiles, account);
+      enabled = skill.enabled(this.deps.profiles, account);
       const hook = skill.hook(adapter, account);
       if (hook === null) return;
       outcome = await hook(enabled, { inspect: false, sharedDir: null, beforeLaunch });
@@ -318,9 +338,29 @@ export class AccountSkillInstaller {
       failed(messageOf(error));
       return;
     }
-    // Only a failure is logged, so a copy the owner keeps edited writes no
-    // line at every launch.
+    // Only a failure is logged at every run, so a copy the owner keeps edited
+    // writes no line at every launch.
     if (outcome.state === 'failed') failed(outcome.logDetail ?? 'unknown error');
+    this.reportSettled(account, skill, enabled, outcome.state);
+  }
+
+  /** One line per change into a `reportSettled` state while the skill is on. */
+  private reportSettled(
+    account: Account,
+    skill: AccountSkill,
+    enabled: boolean,
+    state: HistorySkillState,
+  ): void {
+    if (!skill.reportSettled) return;
+    const key = `${account.id}:${skill.label}`;
+    if (!enabled || !skill.reportSettled.includes(state)) {
+      this.reported.delete(key);
+      return;
+    }
+    const mark = `${account.created_at}:${state}`;
+    if (this.reported.get(key)?.mark === mark) return;
+    this.reported.set(key, { profileId: account.profile_id, mark });
+    this.log(`account ${account.id}: ${skill.label} not installed: ${state}`);
   }
 
   private async inspectOne(

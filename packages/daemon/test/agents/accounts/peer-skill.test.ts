@@ -59,6 +59,7 @@ import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.j
 import { ConversationCatalogue } from '../../../src/sessions/conversation-catalogue.js';
 import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
 import { treeSnapshot } from '../../helpers/history-skill-io.js';
+import { linkDirectory } from '../../helpers/links.js';
 import {
   PEER_SKILL_MODULE,
   PEER_SKILL_SOURCE_DIR,
@@ -562,6 +563,85 @@ describe('the core installer', () => {
     expect(lines).toEqual([
       expect.stringMatching(new RegExp(`^account ${account.id}: peer skill not updated: `)),
     ]);
+  });
+
+  it('installs nothing and logs nothing for an instructions, argv or null target (X18 review)', async () => {
+    profiles.patchSettings(profileId, { peerControl: true });
+    const targets = [
+      { kind: 'instructions', file: join(root, 'AGENTS.md') } as const,
+      { kind: 'argv' } as const,
+      null,
+    ];
+    for (const [index, target] of targets.entries()) {
+      const other: AgentAdapter = {
+        ...fakeAdapter(),
+        id: `other-${index}`,
+        peerGuidanceTarget: () => target,
+      };
+      const own = new AccountSkillInstaller({
+        accounts,
+        adapters: new AdapterRegistry([other]),
+        profiles,
+        paths,
+        sharedConfig: { isEnabled: () => false },
+        mutex: new KeyedMutex(),
+        log: (line) => lines.push(line),
+        skills: [PEER_ACCOUNT_SKILL],
+      });
+      const dir = paths.accountConfigDir(profileId, other.id, 'one');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const account = accounts.create({
+        profile_id: profileId,
+        agent_type: other.id,
+        label: 'one',
+        config_dir: dir,
+        skip_permissions_default: false,
+      });
+      await own.account(account);
+      expect(readdirSync(dir), String(target?.kind)).toEqual([]);
+    }
+    expect(lines).toEqual([]);
+  });
+
+  it('logs a settled peer skill that cannot be installed once per state change (X18 review)', async () => {
+    profiles.patchSettings(profileId, { peerControl: true });
+    const work = claude('work');
+    // An older build's shared-config link at the reserved name.
+    const elsewhere = join(root, 'shared-puddle-peers');
+    mkdirSync(elsewhere, { recursive: true });
+    mkdirSync(join(work.config_dir, 'skills'), { recursive: true });
+    linkDirectory(elsewhere, peerCopy(work));
+    await installer.account(work);
+    await installer.account(work, { beforeLaunch: true });
+    expect(lines).toEqual([`account ${work.id}: peer skill not installed: link_refused`]);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    // The owner removes the link: the skill installs and nothing more is logged.
+    rmSync(peerCopy(work), { force: true });
+    await installer.account(work);
+    expect(existsSync(join(peerCopy(work), 'SKILL.md'))).toBe(true);
+    expect(lines).toHaveLength(1);
+    // The same state again after a change is logged again.
+    rmSync(peerCopy(work), { recursive: true, force: true });
+    rmSync(join(work.config_dir, 'puddle-skills.json'), { force: true });
+    linkDirectory(elsewhere, peerCopy(work));
+    await installer.account(work);
+    expect(lines).toEqual([
+      `account ${work.id}: peer skill not installed: link_refused`,
+      `account ${work.id}: peer skill not installed: link_refused`,
+    ]);
+  });
+
+  it('logs nothing for a settled peer skill while peerControl is off (X18 review)', async () => {
+    const work = claude('work');
+    mkdirSync(join(peerCopy(work)), { recursive: true });
+    writeFileSync(join(peerCopy(work), 'SKILL.md'), 'mine\n');
+    await installer.account(work);
+    expect(lines).toEqual([]);
+    profiles.patchSettings(profileId, { peerControl: true });
+    await installer.profileChanged(profileId);
+    await installer.profileChanged(profileId);
+    expect(lines).toEqual([`account ${work.id}: peer skill not installed: owner_skill`]);
+    expect(readFileSync(join(peerCopy(work), 'SKILL.md'), 'utf8')).toBe('mine\n');
   });
 
   it('shares one ledger and one lock with the history skill', async () => {
