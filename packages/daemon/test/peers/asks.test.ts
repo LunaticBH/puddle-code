@@ -561,26 +561,54 @@ describe('a reason with every failed ask (X38)', () => {
       error:
         "Agent turn failed: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
     });
+    // The code says what to do, so neither carries a reason (X4 review): the
+    // helper prints no agent_failed line that would advise trying again.
     expect(x.row(level)).toMatchObject({
       status: 'failed',
       error_code: 'effort_unsupported',
-      reason: 'agent_failed',
+      reason: null,
     });
     expect(x.row(model)).toMatchObject({
       status: 'failed',
       error_code: 'model_refused',
-      reason: 'agent_failed',
+      reason: null,
     });
     const read = peerAskRecordSchema.parse(
       await json(await x.call('GET', `/asks/${model}`, token)),
     );
     expect(read).toMatchObject({ status: 'failed', error: 'model_refused' });
+    expect(read).not.toHaveProperty('reason');
+    expect(settledEvents(x)).toEqual([
+      { ask_id: level, chat_id: kid.id, status: 'failed' },
+      { ask_id: model, chat_id: kid.id, status: 'failed' },
+    ]);
     // The code only: no provider text reaches the record or the event.
     expect(JSON.stringify(read)).not.toContain('ChatGPT');
     expect(JSON.stringify(settledEvents(x))).not.toContain('reasoning level');
-    // Any other failure keeps turn_failed.
+    // Any other failure keeps turn_failed and its reason.
     const other = await ended(x, token, kid, { status: 'failed', error: 'Agent turn failed: x' });
-    expect(x.row(other)).toMatchObject({ error_code: 'turn_failed' });
+    expect(x.row(other)).toMatchObject({ error_code: 'turn_failed', reason: 'agent_failed' });
+  });
+
+  it('settles a refusal the app-server sent as a turn/start error the same way (X4 review)', async () => {
+    const { x, me, kid } = setup({
+      turnFailureReasons: codex.turnFailureReasons,
+      launchRefusal: codex.launchRefusal,
+    });
+    const token = await x.tokenOf(me);
+    // codex/control.ts finishes a rejected turn/start with the provider's own
+    // message, with no `Agent turn ` head, so the X38 reason alone reads other.
+    const level = await ended(x, token, kid, {
+      status: 'failed',
+      error: "This reasoning level isn't available for the selected model in your workspace.",
+    });
+    const model = await ended(x, token, kid, {
+      status: 'failed',
+      error: "The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.",
+    });
+    expect(x.row(level)).toMatchObject({ error_code: 'effort_unsupported', reason: null });
+    expect(x.row(model)).toMatchObject({ error_code: 'model_refused', reason: null });
+    expect(JSON.stringify(settledEvents(x))).not.toContain('reason');
   });
 
   it('reads a Codex text as other for a child whose adapter does not declare it', async () => {

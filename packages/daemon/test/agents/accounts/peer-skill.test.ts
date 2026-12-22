@@ -72,9 +72,9 @@ const repo = fileURLToPath(new URL('../../../../../', import.meta.url));
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 /** Pinned on purpose: any edit to a file fails here until the pin is moved. */
-const SKILL_MD_SHA256 = 'bd2b8645b5b676a6af9901ca6ca3b0f6b40e14759b60a6bb4ab4c1d10a51a772';
+const SKILL_MD_SHA256 = 'c177eb4ed30b4d90e5ec4202518b26e36f4d404d05182bfbd6065d213551344b';
 const LAUNCHER_SHA256 = '0581880d2c776bbfd3664f2627dcaf7116098756f2dd5eda3b0fd8b624eede67';
-const SET_DIGEST = '7a3a7bc733c2abd088f00b169f7fa23ed9679ca75fbb1e8926e96a4b448528df';
+const SET_DIGEST = '78ed89d055d16fb89a6b69a6fcc606e5fdcabcecb6c74dae23b3c47c09690f6f';
 
 /** The read verbs of roadmap 3.13, the only ones Claude may run without asking. */
 const READ_VERBS = [

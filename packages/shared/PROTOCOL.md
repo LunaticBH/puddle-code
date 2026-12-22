@@ -93,9 +93,16 @@ Codex lists the two levels: Claude Code and Antigravity keep their five, so the 
 of 28.94 refuses them there and no stored value of another agent changes. A failed peer ask's
 `error`, a code that was `turn_failed` or `limited`, may now also be `effort_unsupported` or
 `model_refused`, two codes already in `PEER_ROUTE_ERRORS`, when the Codex adapter recognises the
-provider's refusal. The text never crosses the wire. Who parses the new levels with a strict
-enum: a client older than 28.103 that reads a Codex session or its agent settings holding `ultra`
-or `persistent` fails that one read, and only a Codex chat can hold them. A runtime owner from a
+provider's refusal. Such an ask carries no `reason`, as a `limited` one carries none, since the
+code says what to do. The text never crosses the wire. Who parses the new levels with a strict
+enum: a frontend older than 28.103 parses `GET` and `PUT /api/sessions/:id/agent-settings` with
+its own `agentSettingsSchema`, so that read fails for every Codex chat, whatever it holds. The
+Codex catalogue it now receives lists `ultra` and `persistent`, and `gpt-6.3-astra` lists seven
+levels, more than the older five-item limit. Before 28.103 the same read answered
+`agent_unsupported` without a catalogue, so such a frontend showed no Codex picker either way,
+and the failed read has no error view. A client older than 28.103 that reads a Codex session
+holding `ultra` or `persistent` fails that read too, and only a Codex chat can hold them. The
+web reads `GET /api/agents` without a schema, so that read is unaffected. A runtime owner from a
 release that does not list `codex` in `launchOptionAgents` never receives a Codex choice, because
 X3's check refuses it before intent, and Claude Code and Antigravity never send either level.
 `CODEX_EFFORTS_FEATURE` names the floor. No migration and no runtime protocol change: the

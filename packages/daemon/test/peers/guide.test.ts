@@ -230,8 +230,8 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X39 added the section "When an ask fails" (wording settled in its review).
-      'd014b471ad70e9ab04a06a6f5e8a8314bd6f5f55ed79fb48ccc45efb93098674',
+      // X4's review named the refused-choice codes in "When an ask fails".
+      '41281b54207bbfc2bc0c4ce182a54aa84da1b83557a4b74aff8186ba804f9973',
     );
   });
 
@@ -314,6 +314,14 @@ describe('the static guide', () => {
     expect(PEER_GUIDE_TEMPLATE.indexOf('\n## When an ask fails\n')).toBeLessThan(
       PEER_GUIDE_TEMPLATE.indexOf('\n## Errors\n'),
     );
+  });
+
+  it('says a refused effort or model is not asked again with the same choice (X4 review)', () => {
+    const failing = section(PEER_GUIDE_TEMPLATE, 'When an ask fails');
+    for (const code of ['effort_unsupported', 'model_refused'])
+      expect(mentions(failing, code), code).toBe(true);
+    expect(failing).toMatch(/do\s+not\s+ask\s+again\s+with\s+the\s+same\s+choice/);
+    expect(failing).toMatch(/run\s+list\s+and\s+pick\s+a\s+listed\s+model\s+or\s+effort/);
   });
 
   it('fills every block, and refuses a missing or unknown one', () => {

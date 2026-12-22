@@ -642,9 +642,14 @@ export class PeerAsks {
         } catch {
           limited = false;
         }
+        // A refused choice names what to do in its code, like limited, so it
+        // carries no reason (X4 review): agent_failed's advice to try again
+        // would repeat the refused choice, and a refusal the app-server sent
+        // without the shared turn head would read other.
+        const refusal = limited ? null : this.refusalOf(row, result.error);
         this.settle(row.ask_id, limited ? 'limited' : 'failed', {
-          error_code: limited ? 'limited' : (this.refusalOf(row, result.error) ?? 'turn_failed'),
-          reason: limited ? null : this.reasonOf(row, result.error),
+          error_code: limited ? 'limited' : (refusal ?? 'turn_failed'),
+          reason: limited || refusal !== null ? null : this.reasonOf(row, result.error),
         });
         return;
       }
