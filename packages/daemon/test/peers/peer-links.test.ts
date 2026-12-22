@@ -341,6 +341,33 @@ it('counts starts and moves of the last 24 hours only, keyed on the root', () =>
   expect(plan.map((p) => p.detail).join(' ')).toContain('peer_links_root');
 });
 
+it('counts live children per caller and live peer chats per profile, in that profile only', () => {
+  const f = fixture();
+  const root = f.chat();
+  const a = f.child(root);
+  const b = f.child(root);
+  const ended = f.child(root);
+  f.sessions.setStatus(ended, 'exited');
+  f.child(a);
+  f.move(b);
+  // A row of another profile naming this caller, which the store's own insert refuses.
+  const stray = f.chat(f.other);
+  f.db
+    .prepare(
+      `INSERT INTO peer_links (session_id, profile_id, caller_session_id, root_session_id,
+      depth, kind, pattern, access, lifetime, created_at)
+      VALUES (?, ?, ?, ?, 1, 'child', 'delegate', 'read', 'caller', ?)`,
+    )
+    .run(stray, f.other.profile.id, root, root, T0.toISOString());
+  // a, b and b's continuation (which keeps b's caller), not the ended one.
+  expect(f.links.liveChildren(root, f.main.profile.id)).toBe(3);
+  expect(f.links.liveChildren(a, f.main.profile.id)).toBe(1);
+  expect(f.links.liveChildren(root, f.other.profile.id)).toBe(1);
+  // a, b, a's child and b's continuation.
+  expect(f.links.liveInProfile(f.main.profile.id)).toBe(4);
+  expect(f.links.liveInProfile(f.other.profile.id)).toBe(1);
+});
+
 it('has no foreign key or cascade from any run, spawn or runtime table', () => {
   const f = fixture();
   expect(

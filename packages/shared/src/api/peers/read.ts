@@ -131,8 +131,12 @@ export type PeerProbeResponse = z.infer<typeof peerProbeResponseSchema>;
 /** One limit the owner may set (3.6): null when unset, which means no limit. */
 export const peerLimitStateSchema = z.strictObject({
   limit: z.number().int().positive().nullable(),
-  /** What is left of a set daily or live limit now, or null when not counted. */
-  left: z.number().int().nonnegative().nullable(),
+  /**
+   * What is left of a set limit now. Absent when the limit is unset or not
+   * counted yet, never null: the helper prints null as "none", which a model
+   * would read as nothing left.
+   */
+  left: z.number().int().nonnegative().optional(),
 });
 export type PeerLimitState = z.infer<typeof peerLimitStateSchema>;
 
@@ -207,8 +211,11 @@ export const peerAccountSchema = z.strictObject({
   /** Its chats can take exact asks. */
   askable: z.boolean(),
   modes: z.array(z.enum(['interactive', 'headless'])).min(1),
-  /** The adapter's catalogue, or null when any model name goes and none is listed. */
-  models: agentLaunchOptionsSchema.shape.models.nullable(),
+  /**
+   * The adapter's catalogue, or `any` when it lists none and any model name
+   * goes. Never null, which the helper would print as "none".
+   */
+  models: z.union([agentLaunchOptionsSchema.shape.models, z.literal('any')]),
   efforts: z.array(agentEffortSchema),
   limit: peerLimitReadingSchema,
   /** The owner's note, or `PEER_NO_NOTE` when he wrote none. */

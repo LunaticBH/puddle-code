@@ -71,6 +71,9 @@ export type NewPeerLink =
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The session states a live peer chat is in, as SQL. */
+const LIVE = "('starting', 'running', 'waiting_input')";
+
 type Row = Omit<PeerLink, 'stop_attempted'> & { stop_attempted: number };
 
 export class PeerLinkStore {
@@ -110,6 +113,34 @@ export class PeerLinkStore {
   /** Continuations in the tree of `rootSessionId` in the 24 hours before `now`. */
   movesInLastDay(rootSessionId: string, now: Date): number {
     return this.countSince(rootSessionId, now, "('move')");
+  }
+
+  /**
+   * The live chats `callerSessionId` started, continued or adopted in
+   * `profileId`: what `maxChildren` counts (roadmap 3.6). Live is starting,
+   * running or waiting for input.
+   */
+  liveChildren(callerSessionId: string, profileId: string): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM peer_links l JOIN sessions s ON s.id = l.session_id
+          WHERE l.caller_session_id = ? AND l.profile_id = ? AND s.status IN ${LIVE}`,
+        )
+        .get(callerSessionId, profileId) as { n: number }
+    ).n;
+  }
+
+  /** The live peer chats of `profileId`, any row kind: what `maxLive` counts (roadmap 3.6). */
+  liveInProfile(profileId: string): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM peer_links l JOIN sessions s ON s.id = l.session_id
+          WHERE l.profile_id = ? AND s.status IN ${LIVE}`,
+        )
+        .get(profileId) as { n: number }
+    ).n;
   }
 
   /**

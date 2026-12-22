@@ -3447,10 +3447,14 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # grant_changed carrying only its request id. Every reply after an accepted token, success or
                 # error, carries `Puddle-Peer-Reply: <reply key>`, and none before it does. Every reply is
                 # JSON with `cache-control: no-store`, errors as `{error: {code, message}}`. Every lookup is
-                # filtered by the grant's profile. `whoami` counts what is left of `maxStartsPerDay` and
-                # `maxMovesPerDay` and reports `open_asks` 0 until asks exist (X13). `peers` lists the
+                # filtered by the grant's profile. `whoami` names each limit as `{limit}`, null when unset,
+                # and adds `left` only for a set limit it counts: `maxDepth` (the limit less the chat's
+                # depth), `maxChildren` and `maxLive` (live peer chats, starting, running or waiting for
+                # input, of this caller and of the profile) and `maxStartsPerDay` and `maxMovesPerDay`
+                # (the root's last 24 hours). It never sends `left: null`, which the helper would print as
+                # "none". It reports `open_asks` 0 until asks exist (X13). `peers` lists the
                 # profile's accounts with `logged_in`, `startable` and its reason, `askable`, modes, the
-                # adapter's models and efforts, the limit state (a live chat's limit mark, else the fullest
+                # adapter's models (or `any` when it lists none) and efforts, the limit state (a live chat's limit mark, else the fullest
                 # cached usage window, 95 per cent or more limited, read without starting a probe), the
                 # owner's note or the no-note sentence, and `same_account_as_you`. It hides accounts that
                 # cannot start unless `all=1`, counting them in `hidden`, and answers 409 peer_control_off

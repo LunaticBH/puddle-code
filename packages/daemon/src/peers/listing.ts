@@ -122,7 +122,7 @@ function describe(
       scripted && adapter?.prepareHeadlessLaunch ? ['interactive', 'headless'] : ['interactive'],
     models: adapter?.launchOptions
       ? adapter.launchOptions.models.map((model) => ({ ...model }))
-      : null,
+      : 'any',
     efforts: adapter?.launchOptions ? [...adapter.launchOptions.efforts] : [],
     limit,
     note: note === null || note.length === 0 ? PEER_NO_NOTE : note,

@@ -96,9 +96,12 @@ today `[1]`, and any other number gets 409 `helper_outdated`. An error body is
 `rate_limited` 429 with `Retry-After`, `grant_changed` 409, `peer_control_off` 409,
 `unknown_chat` 404 and `internal` 500. The reply shapes are the probe
 (`peerProbeResponseSchema`, `{ helpers }`), `whoami` (`peerWhoamiResponseSchema`, with every
-limit named as `{ limit, left }`), the guide (`peerGuideResponseSchema`, served from X27),
-`peers` with its strict query (`peerListQuerySchema`, `provider` and `all=1`) and reply
-(`peerListResponseSchema`), and `chats` (`peerChatsResponseSchema`). Every reply is strict.
+limit named as `{ limit, left? }`, `left` present only for a set limit that is counted), the
+guide (`peerGuideResponseSchema`, served from X27), `peers` with its strict query
+(`peerListQuerySchema`, `provider` and `all=1`) and reply (`peerListResponseSchema`, whose
+`models` is the adapter's catalogue or the string `any`), and `chats`
+(`peerChatsResponseSchema`). No value is null where null would not mean none, because the
+helper prints null as "none". This was settled before 28.96 shipped. Every reply is strict.
 The helper ignores fields it does not know, so a later minor may add some. No runtime or
 database version changes.
 

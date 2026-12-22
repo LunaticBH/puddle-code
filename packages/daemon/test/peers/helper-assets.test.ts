@@ -25,7 +25,11 @@ import {
   PEER_HELPER_SHA256,
   PEER_HELPER_TEXT,
 } from '../../src/peers/helper/assets.js';
+import { Hono } from 'hono';
+import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
+import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
 import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
+import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world.js';
 import { runtimeAgentAssets } from '../../src/runtime/execution/agent.js';
 import {
   PEER_HELPER_MODULE,
@@ -1093,5 +1097,77 @@ describe('composites send each step once with its own id', () => {
         },
       ],
     ]);
+  });
+});
+
+describe('what the helper prints of the daemon read verbs', () => {
+  /** The body the real read route answers for `path`, as the daemon sends it. */
+  async function daemonBody(w: PeerGrantWorld, token: string, path: string): Promise<unknown> {
+    const app = new Hono();
+    app.route(
+      '/agent-peer',
+      agentPeerRoutes(
+        { grants: w.grants, runtimes: w.runtimes },
+        agentPeerReadRoutes({
+          sessions: w.sessions,
+          accounts: w.accounts,
+          profiles: w.profiles,
+          links: w.links,
+          // The fixture agent, installed but with no model catalogue.
+          adapters: {
+            has: (id) => id === 'runtime-test',
+            get: () => ({ id: 'runtime-test', displayName: 'Runtime test' }),
+          },
+        }),
+      ),
+    );
+    const response = await app.request(`/agent-peer${path}`, {
+      headers: {
+        host: '127.0.0.1:40513',
+        authorization: `Bearer ${token}`,
+        'puddle-peer-helper': String(PEER_HELPER_VERSION),
+      },
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  it('never prints "none" for a limit left uncounted or for a catalogue of any name', async () => {
+    const w = peerGrantWorld(40_513);
+    cleanups.push(() => w.dispose());
+    w.profiles.patchSettings(w.profile.id, {
+      peerLimits: { maxDepth: 4, maxChildren: 3, maxAsksPerDay: 10 },
+    });
+    const kid = w.chat(w.root);
+    const route = await w.attach(w.launch(kid));
+    const whoami = await daemonBody(w, route!.token, '/whoami');
+    const peers = await daemonBody(w, route!.token, '/peers?all=1');
+    const p = await peer((seen) => ({
+      status: 200,
+      body: seen.path.startsWith('/agent-peer/peers') ? peers : whoami,
+    }));
+
+    const who = await p.run(['whoami']);
+    expect(who.code).toBe(0);
+    const lines = who.stdout.split(/\r?\n/);
+    const block = (name: string) => {
+      const at = lines.indexOf(`  ${name}:`);
+      expect(at, name).toBeGreaterThanOrEqual(0);
+      const rest = lines.slice(at + 1);
+      const end = rest.findIndex((line) => !line.startsWith('    '));
+      return rest.slice(0, end < 0 ? rest.length : end).map((line) => line.trim());
+    };
+    // Depth 1 of 4, and no child yet of 3.
+    expect(block('maxDepth')).toEqual(['limit: 4', 'left: 3']);
+    expect(block('maxChildren')).toEqual(['limit: 3', 'left: 3']);
+    // Asks are not counted yet: the limit shows and nothing is said of what is left.
+    expect(block('maxAsksPerDay')).toEqual(['limit: 10']);
+    expect(block('maxOpenAsks')).toEqual(['limit: none']);
+    expect(who.stdout).not.toContain('left: none');
+
+    const list = await p.run(['list', '--all']);
+    expect(list.code).toBe(0);
+    expect(list.stdout.split(/\r?\n/)).toContain('  models: any');
+    expect(list.stdout).not.toContain('models: none');
   });
 });

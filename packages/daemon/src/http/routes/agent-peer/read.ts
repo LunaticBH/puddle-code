@@ -29,7 +29,15 @@ export interface PeerReadDeps {
   sessions: Pick<SessionStore, 'get' | 'listByStatus'>;
   accounts: Pick<AccountStore, 'get' | 'list'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
-  links: Pick<PeerLinkStore, 'position' | 'startsInLastDay' | 'movesInLastDay' | 'children'>;
+  links: Pick<
+    PeerLinkStore,
+    | 'position'
+    | 'startsInLastDay'
+    | 'movesInLastDay'
+    | 'liveChildren'
+    | 'liveInProfile'
+    | 'children'
+  >;
   adapters: PeerListingDeps['adapters'];
   now?: () => number;
 }
@@ -79,7 +87,13 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
         };
         const settings = deps.profiles.getSettings(caller.profileId).peerLimits;
         const at = new Date(now());
+        // What each counted limit has used. A limit with no count here (the ask
+        // limits before X13, the ten-minute start window before X12, and the
+        // deadline maximum, which is not a count) sends no `left` at all.
         const used: Partial<Record<(typeof PEER_LIMIT_KEYS)[number], () => number>> = {
+          maxDepth: () => position.depth,
+          maxChildren: () => deps.links.liveChildren(session.id, caller.profileId),
+          maxLive: () => deps.links.liveInProfile(caller.profileId),
           maxStartsPerDay: () => deps.links.startsInLastDay(position.root_session_id, at),
           maxMovesPerDay: () => deps.links.movesInLastDay(position.root_session_id, at),
         };
@@ -89,7 +103,7 @@ export function agentPeerReadRoutes(deps: PeerReadDeps): PeerRouteSpec[] {
             const count = used[key];
             return [
               key,
-              { limit, left: limit === null || !count ? null : Math.max(0, limit - count()) },
+              limit === null || !count ? { limit } : { limit, left: Math.max(0, limit - count()) },
             ];
           }),
         ) as PeerWhoamiResponse['limits'];

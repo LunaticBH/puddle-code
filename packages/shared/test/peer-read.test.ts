@@ -25,7 +25,7 @@ import {
  * name cannot reach a model.
  */
 const chat = '00000000-0000-4000-8000-000000000001';
-const limits = Object.fromEntries(PEER_LIMIT_KEYS.map((key) => [key, { limit: null, left: null }]));
+const limits = Object.fromEntries(PEER_LIMIT_KEYS.map((key) => [key, { limit: null }]));
 
 describe('agent peer read shapes (28.96)', () => {
   it('is a feature this build serves, and serves the helper it pins', () => {
@@ -59,7 +59,7 @@ describe('agent peer read shapes (28.96)', () => {
     expect(peerGuideResponseSchema.parse({ guide: 'text' })).toEqual({ guide: 'text' });
   });
 
-  it('reads whoami with every limit named, unset as null', () => {
+  it('reads whoami with every limit named, unset as null and left only where counted', () => {
     const whoami = {
       chat_id: chat,
       title: 'Plan',
@@ -79,7 +79,16 @@ describe('agent peer read shapes (28.96)', () => {
     expect(() =>
       peerWhoamiResponseSchema.parse({
         ...whoami,
-        limits: { ...limits, maxDepth: { limit: 0, left: null } },
+        limits: { ...limits, maxDepth: { limit: 0 } },
+      }),
+    ).toThrow();
+    const counted = { ...limits, maxDepth: { limit: 4, left: 3 }, maxAsksPerDay: { limit: 10 } };
+    expect(peerWhoamiResponseSchema.parse({ ...whoami, limits: counted }).limits).toEqual(counted);
+    // A null `left` would print as "none" to the model, so it cannot be sent.
+    expect(() =>
+      peerWhoamiResponseSchema.parse({
+        ...whoami,
+        limits: { ...limits, maxDepth: { limit: 4, left: null } },
       }),
     ).toThrow();
     expect(() => peerWhoamiResponseSchema.parse({ ...whoami, scope: 'owner' })).toThrow();
@@ -103,7 +112,7 @@ describe('agent peer read shapes (28.96)', () => {
       reason: null,
       askable: true,
       modes: ['interactive', 'headless'],
-      models: null,
+      models: 'any',
       efforts: [],
       limit: { state: 'unknown', source: null, used_percentage: null, read_at: null },
       note: PEER_NO_NOTE,
@@ -116,6 +125,10 @@ describe('agent peer read shapes (28.96)', () => {
     });
     expect(() =>
       peerListResponseSchema.parse({ accounts: [{ ...account, config_dir: '/x' }], hidden: 0 }),
+    ).toThrow();
+    // Null would print as "models: none", the opposite of any name.
+    expect(() =>
+      peerListResponseSchema.parse({ accounts: [{ ...account, models: null }], hidden: 0 }),
     ).toThrow();
     expect(PEER_NO_NOTE).toMatch(/^[\x20-\x7e]+$/);
   });

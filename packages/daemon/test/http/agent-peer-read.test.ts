@@ -52,13 +52,22 @@ function rig(override: Partial<PeerReadDeps> = {}) {
 }
 
 describe('whoami', () => {
-  it('names the chat, its account, depth and the limits with what is left of the daily ones', async () => {
+  it('names the chat, its account, depth and the limits with what is left where it is counted', async () => {
     const { w, get, tokenOf } = rig();
     w.profiles.patchSettings(w.profile.id, {
-      peerLimits: { maxStartsPerDay: 5, maxDepth: 4 },
+      peerLimits: {
+        maxStartsPerDay: 5,
+        maxDepth: 4,
+        maxChildren: 3,
+        maxLive: 10,
+        maxAsksPerDay: 7,
+      },
     });
     const kid = w.chat(w.root);
     w.chat(w.root);
+    const ended = w.chat(w.root);
+    w.sessions.setStatus(ended, 'exited');
+    w.chat(kid);
     const token = await tokenOf(kid);
     const who = peerWhoamiResponseSchema.parse(await (await get('/whoami', token)).json());
     expect(who).toMatchObject({
@@ -69,9 +78,33 @@ describe('whoami', () => {
       depth: 1,
       scope: 'caller',
     });
-    expect(who.limits.maxStartsPerDay).toEqual({ limit: 5, left: 3 });
-    expect(who.limits.maxDepth).toEqual({ limit: 4, left: null });
-    expect(who.limits.maxChildren).toEqual({ limit: null, left: null });
+    // Four starts in the root's tree, one of them ended.
+    expect(who.limits.maxStartsPerDay).toEqual({ limit: 5, left: 1 });
+    // Depth 1 of 4.
+    expect(who.limits.maxDepth).toEqual({ limit: 4, left: 3 });
+    // One live child of this chat.
+    expect(who.limits.maxChildren).toEqual({ limit: 3, left: 2 });
+    // Three live peer chats in the profile: the ended one does not count.
+    expect(who.limits.maxLive).toEqual({ limit: 10, left: 7 });
+    // Asks are not counted before they exist, so no `left` is sent at all.
+    expect(who.limits.maxAsksPerDay).toEqual({ limit: 7 });
+    // An unset limit sends no `left` either.
+    expect(who.limits.maxOpenAsks).toEqual({ limit: null });
+  });
+
+  it('never sends more left than the limit, or less than none', async () => {
+    const { w, get, tokenOf } = rig();
+    w.profiles.patchSettings(w.profile.id, { peerLimits: { maxDepth: 1, maxChildren: 1 } });
+    const kid = w.chat(w.root);
+    const grandchild = w.chat(kid);
+    w.chat(grandchild);
+    w.chat(grandchild);
+    const who = peerWhoamiResponseSchema.parse(
+      await (await get('/whoami', await tokenOf(grandchild))).json(),
+    );
+    expect(who.depth).toBe(2);
+    expect(who.limits.maxDepth).toEqual({ limit: 1, left: 0 });
+    expect(who.limits.maxChildren).toEqual({ limit: 1, left: 0 });
   });
 });
 

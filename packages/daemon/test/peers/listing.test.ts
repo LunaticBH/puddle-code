@@ -168,7 +168,8 @@ describe('the peer list', () => {
       provider_name: 'Beta',
       askable: false,
       modes: ['interactive'],
-      models: null,
+      // No catalogue: any model name goes, said as such and never as null.
+      models: 'any',
       efforts: [],
       note: PEER_NO_NOTE,
       note_set: false,
