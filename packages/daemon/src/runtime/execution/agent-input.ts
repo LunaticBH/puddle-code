@@ -1,5 +1,6 @@
 import { PROMPT_ANSWER_KEEPS_TURN } from '@puddle/shared';
 import type { AgentControl } from '../../agents/adapter.js';
+import { TURN_ERRORS } from '../../agents/turn-errors.js';
 import type { RuntimeTurns } from './turns.js';
 
 /** The owner's agent as input sees it (`RuntimeAgent`). */
@@ -10,8 +11,6 @@ export interface AgentInputTarget {
 
 type Turns = Pick<RuntimeTurns, 'interrupt'>;
 
-const HUMAN_INPUT = 'Human input interrupted the automated turn';
-
 /**
  * Free human input to the agent terminal ends an automated turn, a huddle's
  * included: the human takes over the chat, and his keys may be a draft in the
@@ -19,7 +18,7 @@ const HUMAN_INPUT = 'Human input interrupted the automated turn';
  */
 export function humanAgentInput(agent: AgentInputTarget | null, turns: Turns): void {
   agent?.humanInput();
-  turns.interrupt(HUMAN_INPUT);
+  turns.interrupt(TURN_ERRORS.humanInput);
 }
 
 /**

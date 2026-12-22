@@ -45,6 +45,7 @@ import {
   type Session,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
+import { TURN_ERRORS } from '../agents/turn-errors.js';
 import type { Db } from '../db/db.js';
 import type { AccountStore } from '../db/stores/accounts.js';
 import type { EventStore } from '../db/stores/events.js';
@@ -78,7 +79,6 @@ import {
 import { peerWaitCap } from './wait-cap.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const HUMAN_INPUT = 'Human input interrupted the automated turn';
 /** `askFor`'s refusal when the runtime changed between its inspection and the send. */
 const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
 /** How long a failed send's result may take to appear, as `askFor`'s lost reply. */
@@ -640,7 +640,7 @@ export class PeerAsks {
         this.settle(row.ask_id, 'cancelled', { error_code: 'cancelled' });
         return;
       case 'interrupted': {
-        if (result.error === HUMAN_INPUT) {
+        if (result.error === TURN_ERRORS.humanInput) {
           // An answer to a question the child waited on is not a takeover (D21).
           const waited =
             row.owner_waited === 1 ||

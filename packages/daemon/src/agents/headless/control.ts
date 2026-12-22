@@ -18,6 +18,7 @@ import {
   WINDOWS_HEADLESS_TOKEN,
 } from './terminal-source.js';
 import { HeadlessTurnObservation } from './native-turn.js';
+import { AGENT_EXITED_PREFIX, TURN_ERRORS } from '../turn-errors.js';
 
 const LIMIT = 256 * 1024;
 const plain = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''); // eslint-disable-line no-control-regex -- Transcript output cannot carry terminal commands.
@@ -174,7 +175,7 @@ export class HeadlessControl implements AgentControl {
     schema?: JsonRecord,
     context?: AgentTurnContext,
   ): Promise<string> {
-    if (!this.ready) throw new Error('Agent is busy or not ready');
+    if (!this.ready) throw new Error(TURN_ERRORS.notReady);
     signal.throwIfAborted();
     const id = randomUUID();
     const initial = this.initialPrompt;
@@ -202,7 +203,7 @@ export class HeadlessControl implements AgentControl {
       this.context.bufferAllowance,
     );
     return new Promise<string>((resolve, reject) => {
-      const abort = () => this.cancel('Headless turn cancelled');
+      const abort = () => this.cancel(TURN_ERRORS.headlessCancelled);
       const stop = () => {
         this.send({ type: 'cancel', id });
         this.requestStop(id);
@@ -228,10 +229,9 @@ export class HeadlessControl implements AgentControl {
         const value = decode(record(JSON.parse(raw)));
         if (value.error) throw new Error(value.error);
         if (value.ref) {
-          if (value.ref.length > 200)
-            throw new Error('Native conversation identity exceeds 200 characters');
+          if (value.ref.length > 200) throw new Error(TURN_ERRORS.identityTooLong);
           if (this.ref && this.ref !== value.ref)
-            throw new Error('Agent changed its native conversation unexpectedly');
+            throw new Error(TURN_ERRORS.conversationChangedUnexpectedly);
           const first = !seenRef;
           seenRef = true;
           observation.identify(value.ref);
@@ -251,7 +251,7 @@ export class HeadlessControl implements AgentControl {
           }
         }
         if (value.reply !== undefined) reply = value.reply;
-        if (Buffer.byteLength(reply) > LIMIT) throw new Error('Agent reply exceeds 256 KiB');
+        if (Buffer.byteLength(reply) > LIMIT) throw new Error(TURN_ERRORS.replyTooLarge);
         if (value.text) this.display(value.text);
         if (value.complete !== undefined) complete = value.complete;
       };
@@ -267,8 +267,7 @@ export class HeadlessControl implements AgentControl {
           try {
             if (event['type'] === 'stdout' && typeof event['data'] === 'string') {
               lines += utf8.write(Buffer.from(event['data'], 'base64'));
-              if (Buffer.byteLength(lines) > 4 * LIMIT)
-                throw new Error('Agent event exceeds 1 MiB');
+              if (Buffer.byteLength(lines) > 4 * LIMIT) throw new Error(TURN_ERRORS.eventTooLarge);
               for (;;) {
                 const end = lines.indexOf('\n');
                 if (end < 0) break;
@@ -285,9 +284,7 @@ export class HeadlessControl implements AgentControl {
               lines += utf8.end();
               if (!failure && lines.trim()) line(lines);
               if (!failure && (event['code'] !== 0 || !complete || !seenRef))
-                failure = new Error(
-                  `Agent exited without a successful result${stderr ? `: ${plain(stderr)}` : ''}`,
-                );
+                failure = new Error(`${AGENT_EXITED_PREFIX}${stderr ? `: ${plain(stderr)}` : ''}`);
               void binding.then(
                 () => finish(failure),
                 (error: unknown) => finish(new Error(String(error))),
@@ -305,7 +302,7 @@ export class HeadlessControl implements AgentControl {
       this.display(`\n> ${prompt}\n\n`);
       const sent = this.send({ type: 'run', id, ...run, stdin: command.stdin });
       if (sent) this.initialPrompt = undefined;
-      else finish(new Error('Agent command send capacity exhausted; no turn was dispatched'));
+      else finish(new Error(TURN_ERRORS.sendCapacity));
     });
   }
 
@@ -420,7 +417,7 @@ export class HeadlessControl implements AgentControl {
    */
   async close(): Promise<void> {
     if (this.platform === 'win32' && !this.closed) {
-      if (this.pending) this.cancel('Agent terminal closed');
+      if (this.pending) this.cancel(TURN_ERRORS.terminalClosed);
       else if (this.cli) this.requestStop(this.cli.id);
       if (this.pending && this.stopWanted === this.pending.id && !this.cli && !this.closed)
         await this.untilSpawned();
@@ -436,7 +433,7 @@ export class HeadlessControl implements AgentControl {
       this.requestStop(this.cli.id);
     }
     this.closed = true;
-    this.pending?.finish(new Error('Agent terminal closed'), true);
+    this.pending?.finish(new Error(TURN_ERRORS.terminalClosed), true);
     this.socket?.destroy();
     this.socket = null;
     this.wakeSpawnedWaiters();

@@ -3,6 +3,8 @@ import { auxiliaryCodexThread } from './lifecycle/thread-kind.js';
 import type { AgentTurnContext } from '@puddle/shared';
 import type { AgentControl, LifecycleLaunchContext } from '../adapter.js';
 import { CodexTurnObservations } from './turns/observations.js';
+import { AGENT_TURN_PREFIX, TURN_ERRORS } from '../turn-errors.js';
+import { CODEX_TURN_ERRORS } from './turn-errors.js';
 import { RuntimeBufferBudget, type RuntimeByteAllowance } from '../../runtime/resources/budget.js';
 import { runtimeJsonBytes, runtimeJsonRetainedBytes } from '../../runtime/transport/encoding.js';
 
@@ -121,7 +123,7 @@ export class CodexControl implements AgentControl {
   bind(thread: string): void {
     if (this.thread !== thread) {
       this.observations?.bind(thread);
-      this.pending?.finish(new Error('The agent changed its native conversation'));
+      this.pending?.finish(new Error(CODEX_TURN_ERRORS.conversationChanged));
       this.thread = thread;
       this.busy = false;
     }
@@ -163,7 +165,7 @@ export class CodexControl implements AgentControl {
   }
 
   disconnect(): void {
-    this.pending?.finish(new Error('The agent control connection closed'));
+    this.pending?.finish(new Error(CODEX_TURN_ERRORS.controlClosed));
     this.observations?.disconnect();
     this.send = null;
     this.thread = null;
@@ -188,7 +190,7 @@ export class CodexControl implements AgentControl {
     if (turn || navigation) {
       if (ref === this.thread || ref === undefined)
         this.observations?.interrupt('Human or native input interrupted the turn');
-      this.pending?.finish(new Error('Human or native input interrupted the automated turn'));
+      this.pending?.finish(new Error(CODEX_TURN_ERRORS.inputInterrupted));
       if (method === 'turn/start' && ref === this.thread) this.busy = true;
     }
   }
@@ -200,16 +202,16 @@ export class CodexControl implements AgentControl {
     context?: AgentTurnContext,
   ): Promise<string> {
     if (!this.ready || !this.thread || !this.send)
-      return Promise.reject(new Error('Agent is busy or not ready'));
+      return Promise.reject(new Error(TURN_ERRORS.notReady));
     signal.throwIfAborted();
     const id = `puddlang:${randomUUID()}`;
     const thread = this.thread;
     const turnRelease = this.turns.reserve(8 * 1024 * 1024);
-    if (!turnRelease) return Promise.reject(new Error('Agent turn buffer capacity exhausted'));
+    if (!turnRelease) return Promise.reject(new Error(CODEX_TURN_ERRORS.turnBufferCapacity));
     let requestRelease = this.requests.reserve(2 * thread.length + 512);
     if (!requestRelease) {
       turnRelease();
-      return Promise.reject(new Error('Agent unanswered request capacity exhausted'));
+      return Promise.reject(new Error(CODEX_TURN_ERRORS.requestCapacity));
     }
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -228,7 +230,7 @@ export class CodexControl implements AgentControl {
         } catch {
           // A failed send is uncertain; never retry it from the abort listener.
         } finally {
-          finish(new Error('Automated turn cancelled'));
+          finish(new Error(TURN_ERRORS.cancelled));
         }
       };
       const finish = (error?: Error, reply?: string) => {
@@ -297,7 +299,7 @@ export class CodexControl implements AgentControl {
         if (message['error'] || !validTurnId(turn['id'])) {
           this.busy = false;
           pending.finish(
-            new Error(diagnostic(record(message['error'])['message'], 'Agent rejected the turn')),
+            new Error(diagnostic(record(message['error'])['message'], CODEX_TURN_ERRORS.rejected)),
           );
         } else {
           pending.turn = turn['id'];
@@ -335,11 +337,11 @@ export class CodexControl implements AgentControl {
       try {
         pending.earlyBytes += runtimeJsonBytes(message);
       } catch {
-        pending.finish(new Error('Agent reply exceeded the bounded event buffer'));
+        pending.finish(new Error(CODEX_TURN_ERRORS.eventBuffer));
         return false;
       }
       if (pending.early.length >= 256 || pending.earlyBytes > 1024 * 1024)
-        pending.finish(new Error('Agent reply exceeded the bounded event buffer'));
+        pending.finish(new Error(CODEX_TURN_ERRORS.eventBuffer));
       else {
         let release: (() => void) | null;
         try {
@@ -347,7 +349,7 @@ export class CodexControl implements AgentControl {
         } catch {
           release = null;
         }
-        if (!release) pending.finish(new Error('Agent reply metadata capacity exhausted'));
+        if (!release) pending.finish(new Error(CODEX_TURN_ERRORS.metadataCapacity));
         else pending.early.push({ value: message, release });
       }
     } else this.observe(message);
@@ -373,7 +375,7 @@ export class CodexControl implements AgentControl {
     };
     if (message['method'] === 'item/completed') take(params['item']);
     if (Buffer.byteLength(p.reply) > 256 * 1024) {
-      p.finish(new Error('Agent reply exceeds 256 KiB'));
+      p.finish(new Error(TURN_ERRORS.replyTooLarge));
       return;
     }
     if (message['method'] !== 'turn/completed') return;
@@ -382,11 +384,11 @@ export class CodexControl implements AgentControl {
     if (turn['status'] !== 'completed')
       p.finish(
         new Error(
-          `Agent turn ${diagnostic(turn['status'], 'failed')}: ${diagnostic(record(turn['error'])['message'], '')}`,
+          `${AGENT_TURN_PREFIX}${diagnostic(turn['status'], 'failed')}: ${diagnostic(record(turn['error'])['message'], '')}`,
         ),
       );
     else if (!p.reply || Buffer.byteLength(p.reply) > 256 * 1024)
-      p.finish(new Error('The completed turn has no bounded final reply'));
+      p.finish(new Error(CODEX_TURN_ERRORS.noFinalReply));
     else p.finish(undefined, p.reply);
   }
 }

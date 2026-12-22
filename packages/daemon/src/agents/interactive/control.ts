@@ -6,6 +6,7 @@ import type { AgentControl, LifecycleLaunchContext, LifecycleLaunchResource } fr
 import { schemaPrompt } from '../headless/codec.js';
 import type { RuntimeByteAllowance } from '../../runtime/resources/budget.js';
 import { RetiredInteractiveTurns } from './retired-turns.js';
+import { TURN_ERRORS } from '../turn-errors.js';
 
 /** Match a submitted prompt to native hooks, never terminal activity/quietness. */
 export class InteractiveControl implements AgentControl {
@@ -47,8 +48,8 @@ export class InteractiveControl implements AgentControl {
   lifecycle(ref: string | undefined, ended: boolean): void {
     if (ended && ref !== undefined && ref !== this.ref) return;
     if (ended || ref !== this.ref) {
-      this.interruptObservation('Agent changed its native conversation');
-      this.pending?.finish(new Error('Agent changed its native conversation'));
+      this.interruptObservation(TURN_ERRORS.conversationChanged);
+      this.pending?.finish(new Error(TURN_ERRORS.conversationChanged));
       this.active = null;
       this.busy = ended || this.awaitingInitialTurn;
       this.dirty = false;
@@ -58,7 +59,7 @@ export class InteractiveControl implements AgentControl {
   input(): void {
     this.interruptObservation('Human input interrupted the native turn');
     this.dirty = true;
-    this.pending?.finish(new Error('Human input interrupted the automated turn'));
+    this.pending?.finish(new Error(TURN_ERRORS.humanInput));
   }
   /**
    * The owner's approval of the open permission dialog (peer agents X29, D21).
@@ -84,7 +85,7 @@ export class InteractiveControl implements AgentControl {
       this.active = event.turn_id;
       if (this.pending) {
         if (event.turn_id !== this.pending.id || event.prompt_hash !== this.pending.hash)
-          this.pending.finish(new Error('Another prompt replaced the automated turn'));
+          this.pending.finish(new Error(TURN_ERRORS.promptReplaced));
         else this.pending.accepted = true;
       }
       const accepted = this.pending?.id === event.turn_id && this.pending.accepted;
@@ -111,7 +112,7 @@ export class InteractiveControl implements AgentControl {
       this.reportNativeTurn?.({
         ...this.observation,
         ...(event.event === 'turn_failed' || event.reply === undefined
-          ? { event: 'failed', error: event.error || 'Native completion did not include a reply' }
+          ? { event: 'failed', error: event.error || TURN_ERRORS.noReply }
           : { event: 'completed', reply: event.reply }),
       });
       this.observation = null;
@@ -120,9 +121,8 @@ export class InteractiveControl implements AgentControl {
     this.active = null;
     if (this.pending?.id !== event.turn_id || !this.pending.accepted) return 'waiting_input';
     if (event.event === 'turn_failed')
-      this.pending.finish(new Error(event.error ?? 'Agent turn failed'));
-    else if (event.reply === undefined)
-      this.pending.finish(new Error('Native completion did not include a reply'));
+      this.pending.finish(new Error(event.error ?? TURN_ERRORS.turnFailed));
+    else if (event.reply === undefined) this.pending.finish(new Error(TURN_ERRORS.noReply));
     else this.pending.finish(undefined, event.reply);
     return 'waiting_input';
   }
@@ -137,16 +137,13 @@ export class InteractiveControl implements AgentControl {
     schema?: Record<string, unknown>,
     context?: AgentTurnContext,
   ): Promise<string> {
-    if (!this.ready)
-      return Promise.reject(new Error('Agent is busy, has a draft, or is not ready'));
+    if (!this.ready) return Promise.reject(new Error(TURN_ERRORS.interactiveNotReady));
     signal.throwIfAborted();
     // Bracketed paste must not carry an escape that could close the frame or
     // execute a command in the native composer.
     // eslint-disable-next-line no-control-regex -- Reject terminal control bytes.
     if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(prompt))
-      return Promise.reject(
-        new Error('Interactive prompts cannot contain terminal control characters'),
-      );
+      return Promise.reject(new Error(TURN_ERRORS.controlCharacters));
     const id = randomUUID();
     const ref = this.ref!;
     const text = `${schemaPrompt(prompt, schema)}\n\n[puddle-turn:${id}]`;
@@ -164,10 +161,10 @@ export class InteractiveControl implements AgentControl {
         else resolve(reply ?? '');
       };
       const abort = () => {
-        this.interruptObservation('Automated turn cancelled');
+        this.interruptObservation(TURN_ERRORS.cancelled);
         this.busy = true;
         this.write(this.interrupt);
-        finish(new Error('Automated turn cancelled'));
+        finish(new Error(TURN_ERRORS.cancelled));
       };
       const submit = setTimeout(() => {
         if (this.pending?.id === id) this.write('\r');
@@ -175,7 +172,7 @@ export class InteractiveControl implements AgentControl {
       const admission = setTimeout(() => {
         if (this.pending?.id === id && !this.pending.accepted) {
           this.busy = true;
-          finish(new Error('Native agent did not acknowledge the prompt; inspect its terminal'));
+          finish(new Error(TURN_ERRORS.notAcknowledged));
         }
       }, 15_000);
       this.pending = {
@@ -195,9 +192,9 @@ export class InteractiveControl implements AgentControl {
     });
   }
   dispose(): void {
-    this.interruptObservation('Agent terminal closed');
+    this.interruptObservation(TURN_ERRORS.terminalClosed);
     this.disposed = true;
-    this.pending?.finish(new Error('Agent terminal closed'));
+    this.pending?.finish(new Error(TURN_ERRORS.terminalClosed));
     this.retired.close();
   }
 }

@@ -45,6 +45,7 @@ import { RuntimeAgent } from './execution/agent.js';
 import { humanAgentInput, promptAnswerInput } from './execution/agent-input.js';
 import { AdapterRegistry } from '../agents/registry.js';
 import { defaultAdapters } from '../agents/defaults.js';
+import { TURN_ERRORS } from '../agents/turn-errors.js';
 import { RuntimeObservations } from './state/observations.js';
 import { RuntimeSegments } from './state/segments.js';
 import { TerminalTheme } from '../pty/terminal-theme.js';
@@ -1212,7 +1213,7 @@ export class RuntimeHost {
 
   private closeAgent(): Promise<void> {
     if (!this.closingAgent) {
-      this.turns.interrupt('Agent runtime exited before its turn completed');
+      this.turns.interrupt(TURN_ERRORS.runtimeExited);
       this.closingAgent = (
         this.agent?.close(this.expectedExit ? 'stop' : 'detach') ?? Promise.resolve()
       )

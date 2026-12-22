@@ -8,6 +8,7 @@ import {
   type RuntimeLifecycle,
 } from '@puddle/shared';
 import type { AgentControl } from '../../agents/adapter.js';
+import { TURN_ERRORS } from '../../agents/turn-errors.js';
 import type { RuntimeJournal, RuntimeJournalReservation } from '../state/journal.js';
 
 type TurnEvent =
@@ -83,7 +84,7 @@ export class RuntimeTurns {
     void result.then(
       (reply) => {
         if (typeof reply !== 'string' || Buffer.byteLength(reply) > RUNTIME_LIMITS.turnReplyBytes) {
-          this.finish(request.turn, 'failed', undefined, 'Provider result exceeds its byte limit');
+          this.finish(request.turn, 'failed', undefined, TURN_ERRORS.resultTooLarge);
         } else this.finish(request.turn, 'completed', reply);
       },
       (error: unknown) =>
@@ -91,7 +92,7 @@ export class RuntimeTurns {
           request.turn,
           'failed',
           undefined,
-          (error instanceof Error ? error.message : 'Provider turn failed').slice(0, 4096),
+          (error instanceof Error ? error.message : TURN_ERRORS.providerFailed).slice(0, 4096),
         ),
     );
     return { ...this.current };
@@ -110,7 +111,7 @@ export class RuntimeTurns {
     this.result(turn); // A stale cancellation must not reach a replacement turn.
     if (!this.active) return;
     const abort = this.active.abort;
-    this.finish(turn, 'cancelled', undefined, 'Automated turn cancelled');
+    this.finish(turn, 'cancelled', undefined, TURN_ERRORS.cancelled);
     abort.abort();
   }
 
@@ -124,11 +125,11 @@ export class RuntimeTurns {
   lifecycle(event: RuntimeLifecycle): void {
     if (!this.active) return;
     if (event.event === 'session_end') {
-      this.interrupt('Agent ended its native conversation');
+      this.interrupt(TURN_ERRORS.conversationEnded);
     } else if (event.agent_session_ref !== undefined) {
       if (this.active.boundRef === null) this.active.boundRef = event.agent_session_ref;
       else if (event.agent_session_ref !== this.active.boundRef)
-        this.interrupt('Agent changed its native conversation');
+        this.interrupt(TURN_ERRORS.conversationChanged);
     }
   }
 
