@@ -700,7 +700,7 @@ Two shapes match the ask's id but not its hash, so the ask still fails and is ne
 
 Failing first. The interactive-agents tests were written before the source and the run's shape and both nested cases failed (random id and raw hash where the ask's id and Puddle's hash were expected). With `control.ts` put back to HEAD, the `InteractiveControl` case of `pasted-prompt.test.ts` failed with "Another prompt replaced the automated turn", the real run 1 error, the splice check failed, and the native-turns test read origin `external` for both records.
 
-Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The three test files and every gated daemon test file that imports a changed module or the pinned assets, 18 files, pass: 276 passed and 2 skipped.
+Runs on 2026-12-22. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The three test files and every gated daemon test file that imports a changed module or the pinned assets, 18 files, pass: 276 passed and 2 skipped. Linux (Ubuntu 24.04 under WSL): `pnpm typecheck` and `pnpm lint` pass. The same 18 files and four more that import the Claude turn hooks but are in no Windows gate (`shared-settings`, `claude-prompt-hook`, `prompt-signal` and runtime retention `inventory`) pass: 20 files passed and the two Windows-only owner files skipped, 321 tests passed and 30 skipped.
 
 Not tested: no real Claude Code has run the helper (XM18). Whether the hook's `prompt` carries the transcript's wrapper byte for byte, and its grammar on other sizes, versions and Linux, are open (XF19): the shape here is the one read from real run 1's transcript. The chat view still shows the wrapper and the marker.
 
