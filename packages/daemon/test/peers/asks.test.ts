@@ -594,11 +594,16 @@ describe('a reason with every failed ask (X38)', () => {
       status: 'cancelled',
       error: TURN_ERRORS.cancelled,
     });
-    for (const id of [done, cancelled]) {
+    // A record with no reason leaves the key out, as the event does, so an
+    // older helper that prints every key adds no `reason: none` line to it.
+    for (const id of [human, done, cancelled]) {
       expect(x.row(id)).toMatchObject({ reason: null });
-      const read = peerAskRecordSchema.parse(await json(await x.call('GET', `/asks/${id}`, token)));
-      expect(read.reason).toBeNull();
+      const body = await json(await x.call('GET', `/asks/${id}`, token));
+      expect(body).not.toHaveProperty('reason');
+      expect(peerAskRecordSchema.parse(body).reason).toBeUndefined();
     }
+    const failed = await json(await x.call('GET', `/asks/${provider}`, token));
+    expect(failed).toMatchObject({ reason: 'other' });
     for (const event of settledEvents(x).slice(1)) expect(event).not.toHaveProperty('reason');
   });
 

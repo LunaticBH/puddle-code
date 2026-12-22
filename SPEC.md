@@ -3524,7 +3524,7 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            POST /agent-peer/chats/:id/asks {request_id, prompt, deadline_seconds?}  # 28.99 (X13): one exact ask → 202 the ask
            GET  /agent-peer/asks?open=1                     # 28.99 (X13): the caller's asks, newest first, at most 50
            GET  /agent-peer/asks/:id?wait=N                 # 28.99 (X13): one ask, with the reply when completed; wait is a long poll
-                                                            # 28.102 (X38): an ask record carries `reason`
+                                                            # 28.102 (X38): a failed or interrupted ask's record carries `reason`
            POST /agent-peer/asks/:id/cancel {request_id}    # 28.99 (X13): at most one cancel → {ask_id, outcome}
            POST /agent-peer/asks/:id/ack {}                 # 28.99 (X13): a printed reply is consumed → {ask_id, acknowledged}
            GET  /agent-peer/requests/:id                    # 28.99 (X13): what a request id did: a start, an ask or a cancel
@@ -3677,7 +3677,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # own end texts, by exact equality with the shared texts of `agents/turn-errors.ts`, then with the child's
                 # adapter's `turnFailureReasons` (Codex declares its own), then the heads `Agent turn ` and `Agent exited
                 # without a successful result` (agent_failed). Anything else is other, and no text is carried. Every
-                # other status, limited, owner_took_over and owner_answered included, has a null reason. The reason is
+                # other status, limited, owner_took_over and owner_answered included, has none, and its record and
+                # event leave `reason` out. The reason is
                 # stored on the row, so it outlives the reclaim of the runtime result. `waiting_owner` (probable) is reported while the child has an open prompt its adapter
                 # reports, or reads waiting_input after it was seen running. Anything that could write (the deadline, the
                 # off switch, a cancel and the cancel's own check before its send) takes the safe reading instead: any

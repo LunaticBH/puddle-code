@@ -796,7 +796,9 @@ export class PeerAsks {
       settled_at: row.settled_at,
       error: row.error_code,
       reply_bytes: row.reply_bytes,
-      reason: row.reason,
+      // Only when there is one, as in `peer_ask_settled`: helpers 1 and 2
+      // print every key, so a null one would add `reason: none` to each ask.
+      ...(row.reason !== null ? { reason: row.reason } : {}),
       ...(reply !== undefined ? { reply } : {}),
     };
   }

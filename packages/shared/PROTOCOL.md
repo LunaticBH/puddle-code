@@ -88,11 +88,12 @@ Application **28.102** (peer agents X38) adds the reason of a failed peer ask. A
 the closed `PEER_ASK_REASONS` (`peerAskReasonSchema`): `prompt_replaced`, `input_interrupted`,
 `not_acknowledged`, `agent_ended`, `conversation_changed`, `control_lost`, `no_reply`,
 `reply_too_large`, `capacity`, `not_ready`, `agent_failed`, `cancelled` and `other`. A daemon
-of 28.102 sends it on every record, null unless the ask is `failed`, or `interrupted` by
-something other than human input. The `peer_ask_settled` event gains the same code as `reason`
-when there is one. Only the daemon builds these records, the peer helper prints any key it
-does not know, and the web reads neither, so an older reader is unaffected. A reader of 28.102
-treats an absent `reason` as unknown. `PEER_ASK_REASONS_FEATURE` names the floor. The database
+of 28.102 sends it only when there is one: on a `failed` ask, and on one `interrupted` by
+something other than human input. Every other record leaves it out. The `peer_ask_settled`
+event gains the same code as `reason` when there is one. Only the daemon builds these records
+and the web reads neither. Helpers 1 and 2 print any scalar key they do not know, so they add
+one `reason: <code>` line to a failed or interrupted ask and nothing to any other. A reader of
+28.102 treats an absent `reason` on a failed or interrupted ask as unknown. `PEER_ASK_REASONS_FEATURE` names the floor. The database
 gains migration 066 (`peer_turns.reason`). No runtime protocol change: the reason is read from
 end texts older pinned owners already send, which never change.
 
