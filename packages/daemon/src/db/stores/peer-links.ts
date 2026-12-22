@@ -69,6 +69,20 @@ export type NewPeerLink =
   | (Common & { kind: 'adopted'; caller_session_id: string; request_id: string | null })
   | (Common & { kind: 'move'; source_session_id: string });
 
+/**
+ * SQL that holds when the chat `sessionColumn` names was started by a peer:
+ * a child, or a continuation of a chat that has a caller. The owner's own
+ * root chat handed over (a move row with no caller) and a chat the owner
+ * started that a caller adopted are not. `RuntimeStore.automatedLaunch`
+ * (roadmap 3.18, open question 9) and automatic continue (X28, open
+ * question 14) read the same rule. `sessionColumn` is a column or `?`, never
+ * outside input. One primary key lookup.
+ */
+export function peerStartedSql(sessionColumn: string): string {
+  return `EXISTS (SELECT 1 FROM peer_links WHERE session_id = ${sessionColumn}
+    AND (kind = 'child' OR (kind = 'move' AND caller_session_id IS NOT NULL)))`;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The session states a live peer chat is in, as SQL. */

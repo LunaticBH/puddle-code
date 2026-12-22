@@ -16,6 +16,7 @@ import {
 } from '@puddle/shared';
 import { digest } from '@puddle/shared/node';
 import type { Db } from '../db.js';
+import { peerStartedSql } from './peer-links.js';
 import { ProgrammeSpawnStore } from './programme-spawns.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 
@@ -215,12 +216,7 @@ export class RuntimeStore {
       ],
       ['SELECT 1 FROM puddlang_runtime_spawns WHERE session_id = ?', launchSessionId, 'programme'],
       ['SELECT 1 FROM huddle_runtime_spawns WHERE session_id = ?', launchSessionId, 'huddle_spawn'],
-      [
-        `SELECT 1 FROM peer_links WHERE session_id = ?
-        AND (kind = 'child' OR (kind = 'move' AND caller_session_id IS NOT NULL))`,
-        launchSessionId,
-        'peer',
-      ],
+      [`SELECT 1 WHERE ${peerStartedSql('?')}`, launchSessionId, 'peer'],
     ] as const;
     for (const [sql, value, kind] of reads) if (this.db.prepare(sql).get(value)) return kind;
     return null;

@@ -48,6 +48,10 @@ import type {
  * `autoContinue` on, moves a limited session to the account `selectContinueTarget`
  * picks, with the profile's continue message.
  *
+ * A chat a peer started is never moved while open question 14 of the peer
+ * agents plan stands at its default (D16, X28): the store's eligibility rule
+ * reads `peer_links` and never lists its limits, so its caller decides.
+ *
  * It never acts on a plain screen match, waits until the limited turn has ended
  * (`waiting_input` or `exited`), and never stops anything the migration
  * preflight lists: any background command, whatever its age, or a process table

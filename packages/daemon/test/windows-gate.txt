@@ -504,6 +504,7 @@ packages/daemon/test/sessions/login-guard-refusal.test.ts
 packages/daemon/test/sessions/migration/activity.test.ts
 packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
+packages/daemon/test/sessions/migration/auto-continue-peers.test.ts
 packages/daemon/test/sessions/migration/auto-continue-redecision.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts

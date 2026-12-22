@@ -1,6 +1,7 @@
 import type { RuntimeLimitSource } from '@puddle/shared';
 import type { Db } from '../db.js';
 import { spawnStopRequested } from './limit-stops.js';
+import { peerStartedSql } from './peer-links.js';
 import { RedecisionStore, type NewRedecision } from './auto-continue-redecisions.js';
 
 export type AutoContinueOutcome =
@@ -59,7 +60,11 @@ interface Row {
  * row open, so the binding decides, never `cleared_at` alone. A plain screen
  * match never drives a switch, so those rows are not listed at all. A huddle
  * spawn's cleanup stop counts from its own request, which comes before the
- * runtime's stop request (A8).
+ * runtime's stop request (A8). A chat a peer started never counts while open
+ * question 14 of the peer agents plan stands at its default (D16, X28): an
+ * automatic move would interrupt its caller's ask with a message the caller
+ * did not write, so the caller decides. Its limit is never decided, its
+ * notification is not held and it holds no finished huddle runtime.
  */
 const COUNTS = `
   FROM runtime_limits l
@@ -72,7 +77,8 @@ const COUNTS = `
     AND rb.account_id = s.account_id
     AND rb.state IN ('prepared', 'running', 'exited')
     AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
-    AND NOT ${spawnStopRequested('rb.runtime_id')}`;
+    AND NOT ${spawnStopRequested('rb.runtime_id')}
+    AND NOT ${peerStartedSql('s.id')}`;
 /** The limits that count and are still undecided. */
 const ELIGIBLE = `${COUNTS}
     AND NOT EXISTS (SELECT 1 FROM auto_continue_attempts a
