@@ -521,6 +521,10 @@ editor. Each spawn checks them again before any chat exists. The spawned chat st
 them, so resuming it later uses the same model and effort. A spawned chat never gets a
 peer grant, whatever it chose. Graphs with these editors need runtime `spawnOptions: 2`.
 An owner with `spawnOptions: 1` still runs graphs that only skip permission questions.
+The check reads the editors a node's component declares, not the values it sets. An
+older owner cannot read either editor, so a graph with the Spawn agent template needs
+`spawnOptions: 2` even when Model and Effort are unset. A graph that holds a copy of the
+template from before 28.97 has neither editor and keeps running on an older runtime.
 
 Custom downstream scripts in the same execution can call
 `puddlang.attach(inputs.agent.runtime_id)` with an explicit matching worktree

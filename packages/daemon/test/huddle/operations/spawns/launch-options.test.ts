@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   HUDDLE_RUNTIME_CAPABILITIES,
   huddleComponentSchema,
   runtimeReleaseCapabilities,
+  spawnAgentComponent,
   type CreateSessionRequest,
   type HuddleOwnerState,
   type HuddleRevisionActivation,
@@ -27,7 +28,11 @@ import {
   huddleSpawnCreateInput,
 } from '../../../../src/huddle/operations/spawns/service.js';
 import { HuddleSpawnStore } from '../../../../src/huddle/operations/spawns/store.js';
-import type { HuddleLaunchOptions } from '../../../../src/runtime/huddle/lifecycle/launch.js';
+import { resolveHuddleRuntimeRelease } from '../../../../src/runtime/huddle/control/release.js';
+import {
+  launchHuddleOwner,
+  type HuddleLaunchOptions,
+} from '../../../../src/runtime/huddle/lifecycle/launch.js';
 import { huddleBoundSpawn } from '../../../../src/runtime/huddle/operations/spawns/bindings.js';
 import { HuddleRevisionStore } from '../../../../src/runtime/huddle/state/revisions.js';
 import type { HuddleOwnerClient } from '../../../../src/runtime/huddle/transport/client.js';
@@ -91,6 +96,12 @@ interface Choice {
   /** Add a true `permissions` parameter and no model or effort. */
   skipOnly?: boolean;
   ownerCapabilities?: Partial<HuddleRuntimeCapabilities>;
+  /**
+   * Start through the real `launchHuddleOwner`, with the installed release's
+   * huddle `spawnOptions` set to this value (absent when undefined). The launch
+   * stops with "launch reached" at its last step before durable intent.
+   */
+  selected?: { spawnOptions?: number };
 }
 
 type Parameters = Record<string, unknown>;
@@ -113,10 +124,15 @@ function bind(
 async function startApplyFixture(choice: Choice = {}) {
   const f = await huddleExecutionFixture();
   closers.push(() => f.close());
-  writeFileSync(
-    join(f.installed.release, 'RUNTIME_CAPABILITIES.json'),
-    JSON.stringify(runtimeReleaseCapabilities('1.2.3')),
-  );
+  const release = runtimeReleaseCapabilities('1.2.3');
+  if (choice.selected) {
+    const huddle = { ...release.roles.huddle! };
+    delete huddle.spawnOptions;
+    if (choice.selected.spawnOptions !== undefined)
+      huddle.spawnOptions = choice.selected.spawnOptions;
+    release.roles.huddle = huddle;
+  }
+  writeFileSync(join(f.installed.release, 'RUNTIME_CAPABILITIES.json'), JSON.stringify(release));
   const folder = realpathSync(f.home);
   const accounts = new AccountStore(f.db);
   const adapters = new AdapterRegistry([choosingAdapter(choice.catalogue ?? true)]);
@@ -131,9 +147,30 @@ async function startApplyFixture(choice: Choice = {}) {
     skip_permissions_default: true,
   });
   accounts.setLoggedIn(made.id, true);
-  const launchHuddle = vi.fn(async (_id: string, options: HuddleLaunchOptions) => {
-    options.beforeIntent?.();
-    throw new Error('launch reached');
+  const beforeIntent = vi.fn();
+  const launchHuddle = vi.fn(async (id: string, options: HuddleLaunchOptions) => {
+    if (!choice.selected) {
+      options.beforeIntent?.();
+      throw new Error('launch reached');
+    }
+    // The real launch, as RuntimeLauncher.launchHuddle composes it, minus its
+    // Windows refusal and service lifetime probe: the selected release is
+    // read from the installed RUNTIME_CAPABILITIES.json.
+    await launchHuddleOwner(
+      { ...f, projects: f.projects, environment: {} },
+      id,
+      resolveHuddleRuntimeRelease(f.home),
+      { kind: 'launchd', bootId: null },
+      {
+        ...options,
+        beforeIntent: () => {
+          beforeIntent();
+          options.beforeIntent?.();
+          throw new Error('launch reached');
+        },
+      },
+      () => false,
+    );
   });
   const checkHuddleAvailable = vi.fn(async () => {});
   const launchOptionsSupported = vi.fn((_agent: string) => choice.supported ?? true);
@@ -222,6 +259,8 @@ async function startApplyFixture(choice: Choice = {}) {
     launchHuddle,
     ownerApply,
     launchOptionsSupported,
+    beforeIntent,
+    publish,
   };
 }
 
@@ -346,6 +385,57 @@ describe('Start and Apply', () => {
         spawnOptions: 1,
       }),
     ).not.toThrow();
+  });
+
+  for (const spawnOptions of [1, undefined])
+    it(`Start through the real launch refuses a selected release with spawnOptions ${spawnOptions ?? 'none'}, before any intent`, async () => {
+      const t = await startApplyFixture({ model: 'sonnet', selected: { spawnOptions } });
+      const runtimes = join(t.f.home, 'runtimes');
+      const before = existsSync(runtimes) ? readdirSync(runtimes).sort() : [];
+      const error = await t.refusal(t.start);
+      expect(error).toMatchObject({
+        status: 409,
+        code: 'huddle_execution_unsupported',
+        message: 'This runtime does not support a model or effort on huddle spawns',
+      });
+      expect(t.launchHuddle).toHaveBeenCalledTimes(1);
+      expect(t.beforeIntent).not.toHaveBeenCalled();
+      expect(t.publish).not.toHaveBeenCalled();
+      expect(existsSync(runtimes) ? readdirSync(runtimes).sort() : []).toEqual(before);
+    });
+
+  it('Start through the real launch goes on with spawnOptions 1 for a graph that only skips', async () => {
+    const t = await startApplyFixture({ skipOnly: true, selected: { spawnOptions: 1 } });
+    expect((await t.refusal(t.start))?.message).toBe('launch reached');
+    expect(t.beforeIntent).toHaveBeenCalledTimes(1);
+  });
+
+  // Review of X6, 2026-12-22: the gate reads the editors a component declares,
+  // not the values a node sets. An owner below spawnOptions 2 runs a release
+  // whose huddleParameterSchema has no `model` or `effort` editor, so it cannot
+  // even restore a revision whose component declares one. The Spawn agent
+  // template declares both, so it needs spawnOptions 2 even when both are unset.
+  it('the Spawn agent template needs spawnOptions 2 even with model and effort unset', () => {
+    const graph = spawnGraphSnapshot('c'.repeat(32), {
+      projectId: 'abcdef1234',
+      worktree: realpathSync(process.cwd()),
+      accountId: 1,
+      agent: runtimeTestAdapter.id,
+    });
+    const snapshot = {
+      ...graph.snapshot,
+      components: { ...graph.snapshot.components, worker: spawnAgentComponent },
+    };
+    expect(
+      graph.snapshot.definition.nodes.find((node) => node.id === 'worker')!.parameters,
+    ).not.toHaveProperty('model');
+    const older = { ...HUDDLE_RUNTIME_CAPABILITIES };
+    delete older.spawnOptions;
+    for (const capabilities of [older, { ...HUDDLE_RUNTIME_CAPABILITIES, spawnOptions: 1 }])
+      expect(() => requireHuddleHostFeatures(snapshot, capabilities)).toThrow(
+        'This runtime does not support a model or effort on huddle spawns',
+      );
+    expect(() => requireHuddleHostFeatures(snapshot, HUDDLE_RUNTIME_CAPABILITIES)).not.toThrow();
   });
 });
 

@@ -2057,8 +2057,11 @@ reading the release again. An unset parameter changes nothing. A graph with eith
 needs runtime `spawnOptions: 2` (with `spawns: 1`) at launch, Apply and owner admission,
 and Apply to an owner with `spawnOptions: 1` or none refuses with
 `huddle_execution_unsupported`. An owner with `spawnOptions: 1` still runs a graph that
-only skips. A script passes `model` and `effort` on `puddlang.spawn`. The owner admits
-each only when it equals a binding of that editor in the node, and sends it in the private
+only skips. The gate reads the editors a component declares, not the values a node sets:
+an owner below `spawnOptions: 2` cannot parse either editor, so the Spawn agent template
+needs it even with both unset. A script passes `model` and `effort` on `puddlang.spawn`.
+The owner admits each only when it equals a binding of that editor in the node, and sends
+it in the private
 spawn request. Both fields are absent otherwise, so other spawns keep their intent and
 receipt. The host's spawn authority accepts them only from an owner that advertises
 `spawnOptions: 2` and for a retained node that declares that editor. The host passes them
