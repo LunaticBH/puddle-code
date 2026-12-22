@@ -324,6 +324,7 @@ packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
 packages/daemon/test/peers/addressing.test.ts
 packages/daemon/test/peers/asks.test.ts
+packages/daemon/test/peers/control.test.ts
 packages/daemon/test/peers/first-message.test.ts
 packages/daemon/test/peers/guide.test.ts
 packages/daemon/test/peers/helper-assets.test.ts

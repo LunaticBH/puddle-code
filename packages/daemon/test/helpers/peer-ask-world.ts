@@ -8,8 +8,14 @@
  * Nothing here waits on the real clock: the ask service and the wait route
  * take `now`, `sleep` and timers from the test, and `drive` ends the sleeps
  * one by one, moving the clock as it goes.
+ *
+ * Set and stop (X14) run through the real `PeerControl`. Its queued runtime
+ * stop is a recorder that keeps `RuntimeControls.stop`'s order: the caller's
+ * check at dispatch, the durable stop intent, then one send. The settings
+ * path and the restart are recorders too.
  */
 import { Hono } from 'hono';
+import type { AgentSettings, AgentSettingsRequest } from '@puddle/shared';
 import type { RuntimeBinding } from '../../src/db/stores/runtimes.js';
 import { RuntimeObservationStore } from '../../src/db/stores/runtime-observations.js';
 import type { ResultCapacityLimits } from '../../src/db/stores/runtime-results/limits.js';
@@ -17,7 +23,9 @@ import { agentPeerAskRoutes } from '../../src/http/routes/agent-peer/asks.js';
 import { agentPeerChatRoutes } from '../../src/http/routes/agent-peer/chats.js';
 import { agentPeerRoutes } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerReadRoutes } from '../../src/http/routes/agent-peer/read.js';
+import { ApiError } from '../../src/http/errors.js';
 import { PeerAsks } from '../../src/peers/asks.js';
+import { PeerControl } from '../../src/peers/control.js';
 import { RuntimeProgrammeTurns } from '../../src/runtime/controller/programme-turns.js';
 import { RuntimeConnectionLost } from '../../src/runtime/transport/client.js';
 import { peerGrantWorld } from './peer-grant-world.js';
@@ -52,6 +60,10 @@ export interface Child {
   failNextSend: { error: Error; admitted: boolean } | null;
   /** The next cancel-turn loses its reply after the owner acted on it. */
   loseNextCancel: boolean;
+  /** False: a cancel-turn reaches the PTY but the turn goes on (X14's steer). */
+  cancelSettles: boolean;
+  /** The next stop is recorded and sent, then its reply is lost and the runtime runs on. */
+  loseNextStop: boolean;
   binding(): RuntimeBinding;
   /** Commits a turn result, as the reconciler does. */
   result(turn: number, value: { status: string; reply?: string; error?: string }): void;
@@ -88,8 +100,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
   const children = new Map<string, Child>();
   const byRuntime = new Map<string, Child>();
   /** A new child of `caller` with a running runtime and a fake connection. */
-  const child = (caller: string): Child => {
-    const id = w.chat(caller);
+  const child = (caller: string, lifetime?: 'caller' | 'independent' | 'one_shot'): Child => {
+    const id = w.chat(caller, undefined, lifetime);
     const runtimeId = w.launch(id);
     w.db
       .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
@@ -104,6 +116,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       loseNextSend: false,
       failNextSend: null,
       loseNextCancel: false,
+      cancelSettles: true,
+      loseNextStop: false,
       binding: () => w.runtimes.get(runtimeId)!,
       result: (turn, value) =>
         observations.saveTurn(entry.binding(), {
@@ -154,7 +168,8 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       }
       if (message.t === 'cancel-turn') {
         entry.writes.push('\u001b');
-        entry.result(message.turn!, { status: 'cancelled', error: 'Automated turn cancelled' });
+        if (entry.cancelSettles)
+          entry.result(message.turn!, { status: 'cancelled', error: 'Automated turn cancelled' });
         if (entry.loseNextCancel) {
           entry.loseNextCancel = false;
           return Promise.reject(new RuntimeConnectionLost());
@@ -221,6 +236,63 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     grantsChanged?.(id);
     asks.profileChanged(id);
   };
+  /** Every stop that reached an owner: the chat and the exact runtime. */
+  const stops: Array<{ chatId: string; runtimeId: string }> = [];
+  /** Held: each stop waits here before its dispatch check, as a queued stop does. */
+  const stopGate: { hold: Promise<void> | null } = { hold: null };
+  const controls = {
+    stop: async (chatId: string, authorised: () => boolean) => {
+      const owner = w.runtimes.ownerOf(chatId);
+      if (!owner) throw ApiError.conflict('runtime_unavailable', 'No runtime');
+      if (stopGate.hold) await stopGate.hold;
+      const current = w.runtimes.ownerOf(chatId);
+      if (!authorised() || current?.runtime_id !== owner.runtime_id)
+        throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
+      w.runtimes.requestStop(owner.runtime_id, owner.active_session_id, owner.active_segment_id!);
+      stops.push({ chatId, runtimeId: owner.runtime_id });
+      const entry = byRuntime.get(owner.runtime_id);
+      if (entry?.loseNextStop) {
+        entry.loseNextStop = false;
+        throw ApiError.conflict('runtime_stop_unconfirmed', 'Not confirmed');
+      }
+      w.runtimes.finish(owner.runtime_id, 'exited', () => {});
+      w.sessions.setStatus(chatId, 'exited');
+    },
+  };
+  /** The stored pair of each chat, as the agent-settings path keeps it. */
+  const settings = new Map<string, AgentSettings>();
+  const service = {
+    agentSettings: (id: string): AgentSettings =>
+      settings.get(id) ?? { model: null, effort: null, choose: 'available' },
+    updateAgentSettings: (id: string, request: AgentSettingsRequest): AgentSettings => {
+      if (request.effort === 'max')
+        throw ApiError.badRequest('effort_unsupported', 'Not an effort of this agent');
+      settings.set(id, { model: request.model, effort: request.effort, choose: 'available' });
+      return settings.get(id)!;
+    },
+    inspections: [] as string[],
+    restarts: [] as Array<{ id: string; fingerprint: string }>,
+    inspectRuntime: async (id: string) => {
+      service.inspections.push(id);
+      return { restart: { available: true, fingerprint: 'f'.repeat(64) } } as never;
+    },
+    restartRuntime: async (id: string, request: { fingerprint: string }) => {
+      service.restarts.push({ id, fingerprint: request.fingerprint });
+      return {};
+    },
+  };
+  const control = new PeerControl({
+    sessions: w.sessions,
+    accounts: w.accounts,
+    profiles: w.profiles,
+    links: w.links,
+    runtimes: w.runtimes,
+    events: w.events,
+    asks,
+    controls,
+    service,
+    now,
+  });
   const reads = {
     sessions: w.sessions,
     accounts: w.accounts,
@@ -238,11 +310,12 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
       ...agentPeerChatRoutes({
         ...reads,
         starts: { start: () => Promise.reject(new Error('no')) },
+        control,
       }),
       ...agentPeerAskRoutes({ asks }),
     ]),
   );
-  const call = (method: 'GET' | 'POST', path: string, token: string, body?: unknown) =>
+  const call = (method: 'GET' | 'POST' | 'PUT', path: string, token: string, body?: unknown) =>
     app.request(`/agent-peer${path}`, {
       method,
       headers: {
@@ -290,6 +363,12 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     links: count('peer_links'),
     turns: count('runtime_turns'),
     asks: count('peer_turns'),
+    stopRequests: count('runtime_stop_requests'),
+    stopMarks: (
+      w.db.prepare('SELECT COUNT(*) AS n FROM peer_links WHERE stop_attempted = 1').get() as {
+        n: number;
+      }
+    ).n,
   });
   return {
     ...w,
@@ -297,6 +376,12 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     turns,
     asks,
     makeAsks,
+    control,
+    controls,
+    stops,
+    stopGate,
+    service,
+    settings,
     app,
     call,
     tokenOf,
@@ -314,6 +399,7 @@ export function peerAskWorld(port: number, options: { limits?: ResultCapacityLim
     row,
     written,
     async close() {
+      await control.close();
       await asks.close();
       await w.dispose();
     },

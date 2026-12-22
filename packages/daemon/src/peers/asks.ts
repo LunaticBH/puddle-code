@@ -81,6 +81,12 @@ const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
 /** How long a failed send's result may take to appear, as `askFor`'s lost reply. */
 const UNCERTAIN_DISCOVERY_MS = 15_000;
 
+/** What `PeerControl` (X14) answers for the request ids of its sets and stops. */
+export interface PeerControlRequests {
+  taken(callerSessionId: string, requestId: string): boolean;
+  observe(caller: PeerAskCaller, requestId: string): PeerObserveResponse | null;
+}
+
 export interface PeerAskCaller {
   readonly profileId: string;
   readonly sessionId: string;
@@ -147,6 +153,8 @@ export class PeerAsks {
   private readonly active = new Map<string, Active>();
   /** Wakes the waits of one ask when its row changes. */
   private readonly changed = new Map<string, Set<() => void>>();
+  /** The request ids of sets and stops (X14), which share the caller's key space. */
+  private control: PeerControlRequests | null = null;
   private closed = false;
 
   constructor(private readonly deps: PeerAskDeps) {
@@ -178,7 +186,8 @@ export class PeerAsks {
     }
     if (
       deps.links.byRequest(caller.sessionId, body.request_id) !== null ||
-      store.byCancelRequest(caller.sessionId, body.request_id) !== null
+      store.byCancelRequest(caller.sessionId, body.request_id) !== null ||
+      this.control?.taken(caller.sessionId, body.request_id) === true
     )
       throw new PeerRouteError('request_conflict');
     peerTargetAllowed(deps, caller, chatId);
@@ -800,15 +809,23 @@ export class PeerAsks {
     const start = this.deps.links.byRequest(caller.sessionId, requestId);
     if (start !== null && start.profile_id === caller.profileId)
       return { request_id: requestId, kind: 'start', chat_id: start.session_id };
+    const control = this.control?.observe(caller, requestId) ?? null;
+    if (control !== null) return control;
     throw new PeerRouteError('unknown_request');
   }
 
-  /** Whether the caller gave this request id to an ask or a cancel, for a start. */
+  /** Whether the caller gave this request id to an ask, a cancel, a set or a stop. */
   requestTaken(callerSessionId: string, requestId: string): boolean {
     return (
       this.store.byRequest(callerSessionId, requestId) !== null ||
-      this.store.byCancelRequest(callerSessionId, requestId) !== null
+      this.store.byCancelRequest(callerSessionId, requestId) !== null ||
+      this.control?.taken(callerSessionId, requestId) === true
     );
+  }
+
+  /** Called once by `PeerControl` (X14), so its request ids conflict and observe here. */
+  attachControl(control: PeerControlRequests): void {
+    this.control = control;
   }
 
   /** Open asks of a caller, and the open ask on a chat, for `whoami` and `chats`. */
@@ -857,7 +874,8 @@ export class PeerAsks {
     }
     if (
       this.store.byRequest(caller.sessionId, requestId) !== null ||
-      this.deps.links.byRequest(caller.sessionId, requestId) !== null
+      this.deps.links.byRequest(caller.sessionId, requestId) !== null ||
+      this.control?.taken(caller.sessionId, requestId) === true
     )
       throw new PeerRouteError('request_conflict');
     const current = this.current(row);
@@ -894,6 +912,21 @@ export class PeerAsks {
       throw new PeerRouteError('uncertain');
     }
     return { ask_id: row.ask_id, outcome: 'cancel_sent' };
+  }
+
+  /**
+   * A stop of the chat is about to be sent (X14): its open ask ends once, in
+   * Puddle only, since the stop itself ends the turn and nothing else may be
+   * written to the child. Returns whether an ask ended.
+   */
+  endOnStop(chatId: string): boolean {
+    const row = this.store.openOn(chatId);
+    if (row === null || !isOpenAsk(row.status)) return false;
+    const entry = this.active.get(row.ask_id);
+    if (entry) entry.preserve = true;
+    if (!this.settle(row.ask_id, 'cancelled', { error_code: 'peer_stopped' })) return false;
+    entry?.controller.abort();
+    return true;
   }
 
   /**

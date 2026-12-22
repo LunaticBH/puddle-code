@@ -18,8 +18,8 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * access refuses with its default deny. X7 adds the per-chat switch
  * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
- * X12 adds `GET /api/sessions/:id/peers`. Later packages add their own
- * routes here (X14, X17, X31).
+ * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`.
+ * Later packages add their own routes here (X17, X31).
  */
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -87,6 +87,10 @@ function fixture() {
   app.get('/api/sessions/:id/peers', (c) => {
     reached.push('peers');
     return c.json({ chats: [], more: false });
+  });
+  app.post('/api/sessions/:id/peers/stop', (c) => {
+    reached.push('peers-stop');
+    return c.json({ chats: [] });
   });
   app.patch('/api/accounts/:id', (c) => {
     reached.push('account');
@@ -168,4 +172,22 @@ it('denies the list of the chats a chat started to a remote lease (X12)', async 
   const local = f.authority.create().token;
   expect((await f.request('GET', path, local)).status).toBe(200);
   expect(f.reached).toEqual(['peers']);
+});
+
+it('denies the owner’s stop of the chats a chat started to a remote lease (X14)', async () => {
+  const f = fixture();
+  const path = `/api/sessions/${f.session.id}/peers/stop`;
+  // A remote lease of the chat's own profile, another profile's, and an unknown chat.
+  const remote = f.authority.create(f.profile.id).token;
+  const other = f.authority.create(f.second.id).token;
+  expect((await f.request('POST', path, remote)).status).toBe(403);
+  expect((await f.request('POST', path, other)).status).toBe(403);
+  expect((await f.request('POST', `/api/sessions/${randomUUID()}/peers/stop`, remote)).status).toBe(
+    403,
+  );
+  expect(f.reached).toEqual([]);
+  // A local lease reaches it.
+  const local = f.authority.create().token;
+  expect((await f.request('POST', path, local)).status).toBe(200);
+  expect(f.reached).toEqual(['peers-stop']);
 });

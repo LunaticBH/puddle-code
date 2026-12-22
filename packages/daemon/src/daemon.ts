@@ -23,6 +23,7 @@ import { HistoryGrants } from './security/history-grants.js';
 import { PeerGrants } from './security/peer-grants.js';
 import { loginChangedListeners } from './peers/login-listeners.js';
 import { PeerAsks } from './peers/asks.js';
+import { PeerControl } from './peers/control.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
@@ -626,6 +627,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });
+    // Set, stop and the caller-end rule (X14): exact stops through the queued
+    // runtime stop, and the session service's kill and archive end callers.
+    const peerControl = new PeerControl({
+      sessions,
+      accounts,
+      profiles,
+      links: peerLinks,
+      runtimes,
+      events,
+      asks: peerAsks,
+      controls: runtimeControls,
+      service,
+    });
+    failedStartup.push(() => void peerControl.close());
+    service.setPeerLifetimes(peerControl);
     runtimeReconciler.on('changed', (projectId: string) =>
       service.emit('sessions-changed', { projectIds: [projectId] }),
     );
@@ -1075,6 +1091,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             accounts,
             links: peerLinks,
             asks: peerAsks,
+            // Set, stop and stop all (X14).
+            control: peerControl,
             starts: new PeerStarts({
               sessions,
               accounts,
@@ -1089,6 +1107,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           },
           // Asks, waits and acknowledgement (X13).
           asks: { asks: peerAsks },
+          // The owner's "Stop chats this chat started" (X14).
+          owner: peerControl,
         },
         historySkill,
         historyImports,
@@ -1578,6 +1598,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const peersClosed = peerGrants.close().catch(() => undefined);
         // Open asks stop being driven without a cancel: their rows stay (X26).
         const asksClosed = peerAsks.close().catch(() => undefined);
+        // Sets and stops in flight finish, and no new one is admitted (X14).
+        const controlClosed = peerControl.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1632,6 +1654,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await grantsClosed;
           await peersClosed;
           await asksClosed;
+          await controlClosed;
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.

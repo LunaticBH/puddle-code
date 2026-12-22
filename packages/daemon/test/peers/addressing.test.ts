@@ -27,6 +27,7 @@ import { peerGrantWorld, type PeerGrantWorld } from '../helpers/peer-grant-world
  * chat exists. Start answers another profile's account as a missing one. No
  * refusal writes a session event, a session row or a turn row. Asks (X13)
  * answer the same way: another caller's ask id or request id is a missing one.
+ * Set, steer and stop (X14) too: nothing is stored, stopped or sent.
  */
 const PORT = 40_517;
 const ASK_PORT = 40_519;
@@ -410,6 +411,111 @@ describe('addressing asks (X13)', () => {
     };
     expect(listed.asks.map((entry) => entry.chat_id)).toEqual([mine.id]);
     expect(x.written()).toEqual(before);
+    expect(nephew.requests.filter((request) => request.t === 'cancel-turn')).toEqual([]);
+  });
+});
+
+describe('addressing set, steer and stop (X14)', () => {
+  it('answers set and stop outside the caller’s own children with the same 404, writing and stopping nothing', async () => {
+    const x = peerAskWorld(ASK_PORT);
+    askWorld = x;
+    // root -> me -> mine -> grandchild, root -> sibling -> nephew, and a chat in
+    // another project and in another profile, as above.
+    const me = x.chat(x.root);
+    const mine = x.child(me);
+    const grandchild = x.child(mine.id);
+    const sibling = x.chat(x.root);
+    const nephew = x.child(sibling);
+    const ownersOwn = x.child(x.chat());
+    const elsewhere = otherProject(x);
+    const foreign = foreignProfile(x).id;
+    const token = await x.tokenOf(me);
+    const siblingToken = await x.tokenOf(sibling);
+    // The sibling's own stop of its child, with a request id the caller reuses.
+    const theirs = await x.call('POST', `/chats/${nephew.id}/stop`, siblingToken, {
+      request_id: 'their-stop',
+    });
+    expect(theirs.status).toBe(200);
+    const theirAsk = await x.call('POST', `/chats/${mine.id}/asks`, token, {
+      request_id: 'mine-ask',
+      prompt: 'Mine.',
+    });
+    expect(theirAsk.status).toBe(202);
+    await x.settle();
+    const stopsBefore = x.stops.length;
+    const before = x.written();
+    const read = async (response: Response) => ({
+      status: response.status,
+      text: await response.text(),
+      reply: response.headers.get(PEER_REPLY_HEADER),
+    });
+    const targets = [
+      nephew.id,
+      grandchild.id,
+      ownersOwn.id,
+      x.root,
+      sibling,
+      elsewhere,
+      foreign,
+      randomUUID(),
+    ];
+    const answers: Array<Awaited<ReturnType<typeof read>>> = [];
+    for (const id of targets) {
+      answers.push(
+        await read(
+          await x.call('PUT', `/chats/${id}/settings`, token, {
+            request_id: 'their-stop',
+            model: 'sonnet',
+            apply: 'now',
+          }),
+        ),
+      );
+      answers.push(
+        await read(await x.call('POST', `/chats/${id}/stop`, token, { request_id: 'their-stop' })),
+      );
+      // Steer's new ask after its interrupt: the helper finds no open ask of
+      // its own on the chat, and the ask is refused the same way.
+      answers.push(
+        await read(
+          await x.call('POST', `/chats/${id}/asks`, token, {
+            request_id: 'their-stop-ask',
+            prompt: 'Steer.',
+          }),
+        ),
+      );
+    }
+    expect(x.written()).toEqual(before);
+    expect(x.stops).toHaveLength(stopsBefore);
+    expect(x.settings.size).toBe(0);
+    expect(answers).toHaveLength(targets.length * 3);
+    expect(answers[0]!.status).toBe(404);
+    expect(JSON.parse(answers[0]!.text)).toEqual({
+      error: { code: 'unknown_chat', message: PEER_ROUTE_ERRORS.unknown_chat.message },
+    });
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+    const open = (await (await x.call('GET', '/asks?open=1', token)).json()) as {
+      asks: Array<{ chat_id: string }>;
+    };
+    expect(open.asks.map((entry) => entry.chat_id)).toEqual([mine.id]);
+    // The sibling's stop request id observes as a missing one.
+    const observed = await read(await x.call('GET', '/requests/their-stop', token));
+    expect(observed.status).toBe(404);
+    expect(JSON.parse(observed.text)).toEqual({
+      error: { code: 'unknown_request', message: PEER_ROUTE_ERRORS.unknown_request.message },
+    });
+    // Stop all reaches only the caller's own children.
+    const all = await x.call('POST', '/chats/stop', token, { request_id: 'stop-mine' });
+    expect(all.status).toBe(200);
+    const stopped = ((await all.json()) as { chats: Array<{ chat_id: string }> }).chats;
+    expect(stopped.map((entry) => entry.chat_id).sort()).toEqual([mine.id, grandchild.id].sort());
+    expect(
+      x.stops
+        .slice(stopsBefore)
+        .map((entry) => entry.chatId)
+        .sort(),
+    ).toEqual([mine.id, grandchild.id].sort());
+    expect(x.runtimes.ownerOf(ownersOwn.id)?.runtime_id).toBe(ownersOwn.runtimeId);
+    expect(x.runtimes.ownerOf(sibling)).not.toBeNull();
     expect(nephew.requests.filter((request) => request.t === 'cancel-turn')).toEqual([]);
   });
 });

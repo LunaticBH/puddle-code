@@ -237,6 +237,35 @@ export class PeerLinkStore {
   }
 
   /**
+   * Every row of the tree of `rootSessionId` in `profileId`, oldest first, at
+   * most `limit` (peer agents X14). `peers/subtree.ts` walks it from a chat
+   * down through `caller_session_id`.
+   */
+  inTree(rootSessionId: string, profileId: string, limit: number): PeerLink[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM peer_links WHERE root_session_id = ? AND profile_id = ?
+        ORDER BY depth, created_at, session_id LIMIT ?`,
+      )
+      .all(rootSessionId, profileId, limit) as Row[];
+    return rows.map((row) => ({ ...row, stop_attempted: row.stop_attempted === 1 }));
+  }
+
+  /**
+   * Records a peer stop of `sessionId` before it is sent (peer agents X14):
+   * the first request time stays, and the attempt is marked. The position
+   * columns are not touched. No row (a root): nothing to record.
+   */
+  markStop(sessionId: string, at: Date): void {
+    this.db
+      .prepare(
+        `UPDATE peer_links SET stop_requested_at = COALESCE(stop_requested_at, ?),
+        stop_attempted = 1 WHERE session_id = ?`,
+      )
+      .run(at.toISOString(), sessionId);
+  }
+
+  /**
    * Writes one row. Call it inside the session insert transaction for a child
    * or a move, and in the adopt route's transaction for an adopted chat. Throws,
    * writing nothing, when the chat, its caller or its source is unknown or in
@@ -314,7 +343,8 @@ export class PeerLinkStore {
     ).n;
   }
 
-  private profileOf(sessionId: string): string | null {
+  /** The profile of a chat, through its project, or null for an unknown chat. */
+  profileOf(sessionId: string): string | null {
     const row = this.db
       .prepare(
         'SELECT p.profile_id FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?',

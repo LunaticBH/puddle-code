@@ -23,6 +23,7 @@ export * from './api/history/agent.js';
 export * from './api/peers/read.js';
 export * from './api/peers/start.js';
 export * from './api/peers/asks.js';
+export * from './api/peers/control.js';
 export * from './peers/guide.js';
 export * from './api/history/skill.js';
 export * from './api/history/continue.js';

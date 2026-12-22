@@ -105,8 +105,13 @@ export function peerGrantWorld(port = 40_500) {
   /**
    * A new agent chat in the fixture's project, started by `caller` when given.
    * `at` stamps its `peer_links` row, which no update may change afterwards.
+   * `lifetime` is the child's (X14), `caller` unless given.
    */
-  const chat = (caller?: string, at?: Date): string => {
+  const chat = (
+    caller?: string,
+    at?: Date,
+    lifetime: 'caller' | 'independent' | 'one_shot' = 'caller',
+  ): string => {
     const id = randomUUID();
     const requestId = randomUUID();
     const creation = caller
@@ -118,7 +123,7 @@ export function peerGrantWorld(port = 40_500) {
             callerSessionId: caller,
             pattern: 'delegate',
             access: 'write',
-            lifetime: 'caller',
+            lifetime,
             requestId,
             intentDigest: digest(requestId),
           },

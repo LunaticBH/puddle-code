@@ -20,12 +20,14 @@ import {
   type Session,
   type SessionEnvResponse,
   type SessionPeersResponse,
+  type SessionPeersStopResponse,
   type SessionPortsResponse,
   type TranscriptPageQuery,
   type TranscriptPageResponse,
 } from '@puddle/shared';
 import type { PortScanner } from '../../ports/scanner.js';
 import type { SessionService } from '../../sessions/service.js';
+import type { PeerControl } from '../../peers/control.js';
 import { ownerSessionPeers } from '../../peers/session-peers.js';
 import {
   TranscriptServiceError,
@@ -81,6 +83,8 @@ export function sessionRoutes(deps: {
   transcripts: Pick<TranscriptService, 'page'>;
   /** The chats a chat started (28.98, peer agents X12). Absent: the route answers 404. */
   peers?: Parameters<typeof ownerSessionPeers>[0] & { now?: () => number };
+  /** Stop chats this chat started (28.100, peer agents X14). Absent: the route answers 404. */
+  peerControl?: Pick<PeerControl, 'ownerStop'>;
 }): Hono {
   return (
     new Hono()
@@ -161,6 +165,16 @@ export function sessionRoutes(deps: {
           ownerSessionPeers(peers, c.req.param('id'), (peers.now ?? Date.now)()),
         );
       })
+      // "Stop chats this chat started" (SPEC §6, 28.100, peer agents X14): one
+      // exact stop per live chat below this one, `independent` ones included.
+      // Local/SSH only, as above.
+      .post('/:id/peers/stop', async (c) => {
+        const control = deps.peerControl;
+        if (!control) throw new ApiError(404, 'not_found', 'Peer chats are not available here');
+        const id = c.req.param('id');
+        deps.service.get(id); // 404 guard
+        return c.json<SessionPeersStopResponse>(await control.ownerStop(id));
+      })
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),
       )
@@ -205,7 +219,10 @@ export function sessionRoutes(deps: {
         return c.json(await deps.service.handoff(c.req.param('id'), body.account_id));
       })
       .post('/:id/kill', async (c) =>
-        c.json(await deps.service.kill(c.req.param('id'), requestAuthority(c))),
+        // The owner's kill ends the chat as a caller too (peer agents X14, D17).
+        c.json(
+          await deps.service.kill(c.req.param('id'), requestAuthority(c), { endsCaller: true }),
+        ),
       )
       // Archive is now a reversible hide with no options (SPEC §4) — the worktree
       // and conversation are kept, so there is nothing to confirm or force.

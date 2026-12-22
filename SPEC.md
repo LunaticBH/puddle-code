@@ -1596,8 +1596,8 @@ CREATE TABLE peer_links (                -- who started or continued a chat (mig
   request_id TEXT,                       -- unique per caller with caller_session_id, null on a move
   intent_digest TEXT,                    -- 64 hex, the request body's digest
   created_at TEXT NOT NULL,
-  stop_requested_at TEXT,                -- columns later packages fill: stop, takeover, report
-  stop_attempted INTEGER NOT NULL DEFAULT 0,
+  stop_requested_at TEXT,                -- X14: the first peer stop's time. Takeover and report come later
+  stop_attempted INTEGER NOT NULL DEFAULT 0,  -- X14: 1 once a peer stop was decided, before its send
   owner_took_over_at TEXT,
   report TEXT,
   report_at TEXT,
@@ -3479,6 +3479,10 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            POST /agent-peer/asks/:id/cancel {request_id}    # 28.99 (X13): at most one cancel → {ask_id, outcome}
            POST /agent-peer/asks/:id/ack {}                 # 28.99 (X13): a printed reply is consumed → {ask_id, acknowledged}
            GET  /agent-peer/requests/:id                    # 28.99 (X13): what a request id did: a start, an ask or a cancel
+                                                            # 28.100 (X14): or a set or a stop, while the daemon runs
+           PUT  /agent-peer/chats/:id/settings {request_id, model?, effort?, effort_optional?, apply?}  # 28.100 (X14): store the pair
+           POST /agent-peer/chats/:id/stop {request_id}     # 28.100 (X14): stop one child and its caller-lifetime chats below
+           POST /agent-peer/chats/stop {request_id}         # 28.100 (X14): stop all of the caller's children
                 # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
                 # One guard runs a route table (`http/routes/agent-peer/guard.ts`), in order: 1. Host is
                 # loopback with the daemon's port, else 403 forbidden_host. 2. No Origin header at all,
@@ -3612,6 +3616,33 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # settles it from what is known, writing nothing to the child: never sent is not_sent, a retained result
                 # settles it, a runtime gone with no result is unknown (runtime_ended), and a passed deadline is deadline
                 # in Puddle only. So a restart never leaves a child peer_busy.
+                # Set and stop (28.100, peer agents X14, `peers/control.ts`, `peers/subtree.ts`, shapes in
+                # `api/peers/control.ts`), a caller grant only, every check before any write. Set checks the profile
+                # switch, the request id, then the chat as an ask does (unknown_chat, owner_took_over, account_peer_off,
+                # peer_off). A model or effort left out keeps the stored one, effort_optional drops an effort the
+                # provider takes none of, and the pair is stored through the agent-settings path (400
+                # effort_unsupported or launch_options_unsupported as that path answers, nothing stored). Event
+                # `peer_settings` on the chat ({caller_id, apply}). The answer is {chat_id, model, effort, applied,
+                # reason}: `apply: next` stores only (next_launch, requested). `now`, the default, restarts the chat
+                # through the fingerprinted restart (§5) only while no ask is open on it and it is not running or
+                # starting, and checks again after the inspection: restarted, else next_launch with peer_busy,
+                # not_running, restart_unavailable or restart_failed. The stored pair is passed on the next launch and
+                # every resume. Stop takes the caller's own child (else the same 404 unknown_chat, 409 owner_took_over)
+                # and every `caller`-lifetime chat below it, found through root_session_id and caller_session_id. Stop
+                # all takes each of the caller's children the owner has not taken over, and the same chats below each,
+                # listing only chats that had a live runtime or an open ask. Each chat gets one exact stop through the
+                # queued runtime stop (§5), aimed at the runtime that owned it when the stop was decided, so never a
+                # replacement. An open ask on it ends once first, in Puddle only (cancelled, peer_stopped): the stop
+                # ends the turn and nothing else is written. `peer_links.stop_requested_at` and `stop_attempted` are
+                # set and event `peer_stopped` ({by, caller_id?, reason?}) is written on the chat. Once a runtime has a
+                # recorded stop no stop is sent to it again, so a lost reply is observed only. Each chat answers
+                # stopped, stop_sent (sent, exit not confirmed) or not_stopped (nothing sent): {chats: [{chat_id,
+                # outcome}]}, parents first. A repeated set or stop request id gets the first answer, another use of
+                # it 409 request_conflict. The ids are kept in memory for as long as the daemon runs (at most 4096).
+                # The caller-end rule (D17): the owner's kill (`POST /api/sessions/:id/kill`) and every archive of a
+                # chat stop each `caller`-lifetime chat below it the same way, at every depth (by lifetime, reason
+                # caller_ended). An `independent` chat and everything below it stay. Kills inside the daemon (a
+                # migration, a puddlang stop, a profile's end) do not apply it.
 Profiles   GET  /api/profiles                POST /api/profiles {name, branch_prefix?}   # ids are 10-hex handles, like projects
            PATCH /api/profiles/:id {name?, branch_prefix?}   # rename (display label, UNIQUE → 409) and/or set branch prefix; dirs are id-keyed so a rename touches nothing on disk
            DELETE /api/profiles/:id                  # 409 while sessions are non-archived or puddlang runs are active; cascades rows + removes its dir
@@ -3901,6 +3932,8 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # agent_session_ref/agent_title remain public join fields, not placement columns
            PATCH /api/sessions/:id {title?}   # rename (does not rename the git branch)
            POST /api/sessions/:id/resume | /kill                # lifecycle
+                # 28.100 (peer agents X14): kill, like archive, then stops the `caller`-lifetime chats this chat
+                # started, at every depth (the caller-end rule, D17, Agent peer routes above)
            POST /api/sessions/:id/prompt/answer {prompt_id, choice: approve|deny}   # 28.51 → {sent: true}
                 # once the owner typed the dialog's digit after its screen check (§5 Answer with a screen check).
                 # 409 prompt_changed | prompt_not_on_screen | prompt_unchecked | prompt_unsupported typed nothing.
@@ -3921,6 +3954,10 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # started, continued or adopted in its profile, live or archived within 24 h, newest first, at
                 # most 100, each as the caller's `chats` lists it. Read only when the owner opens the list.
                 # Local/SSH only: profile access has no rule for it, so a remote lease gets its default deny
+           POST /api/sessions/:id/peers/stop   # 28.100 (peer agents X14) → {chats: [{chat_id, outcome}]}: "Stop
+                # chats this chat started". One exact stop for every chat below this one, `independent` ones
+                # included, as the caller's stop sends it (by owner), and each open ask ends once. Not gated on the
+                # peer switch. 404 when the chat is unknown. Local/SSH only, as above
            POST /api/sessions/:id/archive | /unarchive          # reversible hide, no body (§4): archive kills a live
                 # session first, keeps the worktree/branch/conversation, and is idempotent on an archived one;
                 # unarchive → exited (resume disabled if worktree gone)

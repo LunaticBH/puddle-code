@@ -506,7 +506,10 @@
 // 28.99: asks, `POST /agent-peer/chats/:id/asks`, `GET /agent-peer/asks` and `/asks/:id` with
 // `?wait=N`, `POST /agent-peer/asks/:id/cancel` and `/ack`, `GET /agent-peer/requests/:id`,
 // every ask status and the ask refusal codes (peer agents X13, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 99 } as const;
+// 28.100: `PUT /agent-peer/chats/:id/settings`, `POST /agent-peer/chats/:id/stop` and
+// `/chats/stop`, local/SSH `POST /api/sessions/:id/peers/stop` and the `set` and `stop`
+// observations (peer agents X14, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 100 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

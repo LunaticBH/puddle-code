@@ -83,6 +83,21 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.100** (peer agents X14) adds set and stop. Additive: three rows join the
+local agent peer route table, all caller scope, with strict bodies from `api/peers/control.ts`.
+`PUT /agent-peer/chats/:id/settings` takes `peerSetRequestSchema` (`request_id`, optional
+`model`, `effort` and `effort_optional`, `apply` of `now` or `next`, default `now`) and
+answers `peerSetResponseSchema` (`chat_id`, the stored `model` and `effort`, `applied` of
+`restarted` or `next_launch`, and a nullable `reason` from `PEER_SET_DEFERRALS`).
+`POST /agent-peer/chats/:id/stop` and `POST /agent-peer/chats/stop` take
+`peerStopRequestSchema` (`{request_id}`) and answer `peerStopResponseSchema`, `{chats}` of
+`{chat_id, outcome}` with `outcome` from `PEER_STOP_OUTCOMES` (`stopped`, `stop_sent`,
+`not_stopped`). `peerObserveResponseSchema` gains the kinds `set` and `stop`. The local/SSH
+owner route `POST /api/sessions/:id/peers/stop` takes no body and answers
+`sessionPeersStopResponseSchema`, the same shape. No new error code: every refusal is one
+`PEER_ROUTE_ERRORS` already names. Helper 1 already sends these bodies. `PEER_CONTROL_FEATURE`
+names the floor. No runtime or database version changes.
+
 Application **28.99** (peer agents X13) adds exact asks. Additive: six rows join the local
 agent peer route table, all caller scope. `POST /agent-peer/chats/:id/asks` takes the strict
 `peerAskRequestSchema` (`request_id`, `prompt`, optional `deadline_seconds` of 60 or more)

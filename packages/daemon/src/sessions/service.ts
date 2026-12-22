@@ -355,6 +355,13 @@ export class SessionService extends EventEmitter {
    * `resumeSpawn` takes the entry. Memory only.
    */
   private readonly promptsRestorable = new Set<string>();
+  /**
+   * The caller-end rule of peer agents (X14, D17): the owner's kill and every
+   * archive stop the `caller`-lifetime chats below the session. Set once by
+   * the daemon. Plain `kill` calls inside the daemon (migrations, puddlang, a
+   * profile's end) do not run it.
+   */
+  private peerLifetimes: { callerEnded(sessionId: string): Promise<unknown> } | null = null;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -2244,7 +2251,17 @@ export class SessionService extends EventEmitter {
   }
 
   /** SIGTERM the session's PTYs and wait for the agent to exit. */
-  async kill(id: string, authorised: () => boolean = () => true): Promise<Session> {
+  async kill(
+    id: string,
+    authorised: () => boolean = () => true,
+    /** `endsCaller`: the owner's kill, which also stops the chats below (X14, D17). */
+    options: { endsCaller?: boolean } = {},
+  ): Promise<Session> {
+    if (options.endsCaller === true) {
+      const killed = await this.kill(id, authorised);
+      await this.endCaller(id);
+      return killed;
+    }
     if (!authorised()) throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
     if (this.deps.sessions.get(id).kind === 'huddle') {
       if (this.deps.runtimes?.ownerOf(id)) {
@@ -2303,6 +2320,8 @@ export class SessionService extends EventEmitter {
     this.identity.forget(id);
     this.transition(id, 'archived');
     this.deps.events.record(id, 'archived', {});
+    // An archived caller ends as a caller (peer agents X14, D17).
+    await this.endCaller(id);
     return this.get(id);
   }
 
@@ -2980,6 +2999,19 @@ export class SessionService extends EventEmitter {
         'conversation_changed',
         'The native conversation changed before resume',
       );
+  }
+
+  setPeerLifetimes(hook: { callerEnded(sessionId: string): Promise<unknown> } | null): void {
+    this.peerLifetimes = hook;
+  }
+
+  /** Stops the chats below an ended caller. Never throws: the caller already ended. */
+  private async endCaller(id: string): Promise<void> {
+    try {
+      await this.peerLifetimes?.callerEnded(id);
+    } catch (error) {
+      console.warn(`peer caller-end ${id} failed: ${(error as Error).message}`);
+    }
   }
 
   setSignalPort(port: number): void {
