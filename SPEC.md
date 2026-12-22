@@ -3435,8 +3435,10 @@ the helper it pinned at launch, so a runtime started before this fix keeps faili
 wrapped asks until it is restarted. A Codex launch with a positional prompt starts a
 turn of its own, and its control is not ready until it sees that turn end (peer agents
 X36): the first `turn/completed` for the bound thread, whether or not its start was
-seen, or 60 seconds after the bind when none is seen, so the chat never stays
-unaskable. A terminal request never ends that wait. Codex 0.177.4 on Windows took an
+seen, or once the bound thread has been quiet for 60 seconds after the bind. Every
+notification for the bound thread postpones that deadline, and the wait ends 170
+seconds after the first bind however active the thread stays, so the chat never stays
+unaskable. Both values are provisional until XF20. A terminal request never ends that wait. Codex 0.177.4 on Windows took an
 exact ask while its launch turn was working in real run 1. The order of the launch
 turn's events and the bind is not yet confirmed (XF20). An owner started before this
 fix keeps the earlier readiness until it is restarted. Human input/native switches reject pending hook-driven asks
@@ -3638,7 +3640,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # its status is starting, is waited for like agent_not_live and runtime_busy. Ready means exact control
                 # and an idle provider control: the hook-based controls stay not ready during a launch turn and any
                 # running turn. The Codex control (X36) is not ready while a launch prompt's turn is outstanding: until
-                # the first turn/completed it sees for the bound thread, or 60 s after the bind when it sees none. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
+                # the first turn/completed it sees for the bound thread, or once that thread has been quiet for 60 s
+                # after the bind, and never past 170 s from the first bind. The send runs `askFor` with the peer turn caller, whose check repeats the switch, link,
                 # takeover, account and chat checks and whose reserve writes the turn on the row inside the turn admission
                 # transaction before the one send. A lost send is observed, never resent. Any other failed send settles
                 # not_sent only when askFor released the reservation, which it does only when nothing was sent or the

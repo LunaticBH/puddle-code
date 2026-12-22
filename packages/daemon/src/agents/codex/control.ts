@@ -16,12 +16,21 @@ const record = (v: unknown): RecordValue =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as RecordValue) : {};
 
 /**
- * How long after the bind a launch prompt's turn may stay unseen before the
- * control turns ready anyway (peer agents X36). Real run 1's launch turn took
- * a few seconds. The exact order of its events is open (XF20), and peer asks
- * wait 3 minutes for readiness, so the deadline sits well inside that wait.
+ * How long a launch prompt's turn may stay quiet on the bound thread before the
+ * control turns ready anyway (peer agents X36). Every notification for the
+ * bound thread postpones it, so a long launch turn that is still working keeps
+ * the control not ready. Real run 1's launch turn took a few seconds. The exact
+ * order of its events is open (XF20), so this value is provisional.
  */
 export const CODEX_LAUNCH_TURN_DEADLINE_MS = 60_000;
+
+/**
+ * The absolute bound on the launch wait, counted from the first bind (X36
+ * review). However active the thread stays, the chat never stays unaskable
+ * past it. Peer asks wait 3 minutes for readiness, so it sits just inside that
+ * wait. Provisional until XF20 is answered.
+ */
+export const CODEX_LAUNCH_TURN_CAP_MS = 170_000;
 
 /** The launch this control serves. */
 export interface CodexLaunchTurn {
@@ -31,6 +40,8 @@ export interface CodexLaunchTurn {
   ready?(): void;
   /** Tests only. */
   deadlineMs?: number;
+  /** Tests only. */
+  capMs?: number;
 }
 
 /**
@@ -42,7 +53,8 @@ export interface CodexLaunchTurn {
  * likely came before the bind, which waits for the queued `session_start`
  * delivery, so the busy tracking below never saw them. With a launch prompt the
  * control is therefore not ready until the first `turn/completed` it sees for
- * the bound thread, or until a fixed deadline after the bind. A terminal
+ * the bound thread, or until the thread has been quiet for a deadline after the
+ * bind, and never longer than an absolute cap from the first bind. A terminal
  * request never ends that wait: before the bind `client()` ignores turns of
  * any thread. The real order is still open (XF20).
  */
@@ -52,6 +64,10 @@ export class CodexControl implements AgentControl {
   private busy = false;
   private launchPending: boolean;
   private launchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The absolute end of the launch wait, fixed at the first bind. */
+  private launchCapAt: number | null = null;
+  /** The last notification seen for the bound thread during the launch wait. */
+  private launchActiveAt = 0;
   private readonly abandoned = new Map<string, { thread: string; release(): void }>();
   private readonly turns: RuntimeBufferBudget;
   private readonly requests: RuntimeBufferBudget;
@@ -111,12 +127,31 @@ export class CodexControl implements AgentControl {
     }
     // One bounded wait per bind: the launch turn never keeps a chat unaskable.
     if (this.launchPending && !this.launchTimer) {
-      this.launchTimer = setTimeout(
-        () => this.launchSettled(),
-        this.launch.deadlineMs ?? CODEX_LAUNCH_TURN_DEADLINE_MS,
-      );
-      this.launchTimer.unref?.();
+      const now = Date.now();
+      this.launchCapAt ??= now + (this.launch.capMs ?? CODEX_LAUNCH_TURN_CAP_MS);
+      this.launchActiveAt = now;
+      this.armLaunchTimer(now);
     }
+  }
+
+  /**
+   * One timer at a time, re-armed only when it fires: activity just moves
+   * `launchActiveAt`, so a busy launch turn costs no timer churn per event.
+   */
+  private armLaunchTimer(now: number): void {
+    const due = Math.min(
+      this.launchActiveAt + (this.launch.deadlineMs ?? CODEX_LAUNCH_TURN_DEADLINE_MS),
+      this.launchCapAt ?? now,
+    );
+    if (due <= now) {
+      this.launchSettled();
+      return;
+    }
+    this.launchTimer = setTimeout(() => {
+      this.launchTimer = null;
+      if (this.launchPending) this.armLaunchTimer(Date.now());
+    }, due - now);
+    this.launchTimer.unref?.();
   }
 
   private launchSettled(): void {
@@ -283,6 +318,9 @@ export class CodexControl implements AgentControl {
     }
     const params = record(message['params']);
     if (params['threadId'] !== this.thread) return false;
+    // No ask can be outstanding during the launch wait, so any notification for
+    // the bound thread is the launch turn (or a human one) still working.
+    if (this.launchPending) this.launchActiveAt = Date.now();
     if (message['method'] === 'turn/started') this.busy = true;
     if (message['method'] === 'turn/completed') {
       this.busy = false;

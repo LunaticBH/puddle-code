@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CODEX_LAUNCH_TURN_DEADLINE_MS, CodexControl } from '../../src/agents/codex/control.js';
+import {
+  CODEX_LAUNCH_TURN_CAP_MS,
+  CODEX_LAUNCH_TURN_DEADLINE_MS,
+  CodexControl,
+} from '../../src/agents/codex/control.js';
 
 function fixture() {
   const control = new CodexControl();
@@ -193,6 +197,69 @@ describe('Codex exact scripted turns', () => {
       f.control.server(completed('launch'));
       expect(f.ready).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
+      f.control.disconnect();
+    });
+
+    it('postpones the deadline while the bound thread is still active (X36 review)', () => {
+      vi.useFakeTimers();
+      const f = launched(true);
+      f.control.bind('thread');
+      vi.advanceTimersByTime(CODEX_LAUNCH_TURN_DEADLINE_MS - 1_000);
+      // The launch turn is still producing items on the bound thread.
+      f.control.server(item('launch', 'still working'));
+      vi.advanceTimersByTime(1_000);
+      expect(f.control.ready).toBe(false);
+      // Activity on another thread says nothing about the launch turn.
+      f.control.server({
+        method: 'item/completed',
+        params: { threadId: 'side', turnId: 'other', item: { type: 'agentMessage', text: 'x' } },
+      });
+      vi.advanceTimersByTime(CODEX_LAUNCH_TURN_DEADLINE_MS - 2_000);
+      expect(f.control.ready).toBe(false);
+      vi.advanceTimersByTime(1_000);
+      expect(f.control.ready).toBe(true);
+      expect(f.ready).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      f.control.disconnect();
+    });
+
+    it('still turns ready at the absolute cap however active the thread stays', () => {
+      vi.useFakeTimers();
+      const f = launched(true);
+      f.control.bind('thread');
+      let elapsed = 0;
+      while (elapsed + 30_000 < CODEX_LAUNCH_TURN_CAP_MS) {
+        vi.advanceTimersByTime(30_000);
+        elapsed += 30_000;
+        f.control.server(item('launch', 'still working'));
+        expect(f.control.ready).toBe(false);
+      }
+      vi.advanceTimersByTime(CODEX_LAUNCH_TURN_CAP_MS - elapsed - 1);
+      expect(f.control.ready).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(f.control.ready).toBe(true);
+      expect(f.ready).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      f.control.disconnect();
+    });
+
+    it('keeps the cap from the first bind across a reconnect', () => {
+      vi.useFakeTimers();
+      const f = launched(true);
+      f.control.bind('thread');
+      // Keep the thread active up to 10 s before the cap, then reconnect.
+      for (let elapsed = 0; elapsed < CODEX_LAUNCH_TURN_CAP_MS - 10_000; elapsed += 10_000) {
+        vi.advanceTimersByTime(10_000);
+        f.control.server(item('launch', 'still working'));
+      }
+      expect(f.control.ready).toBe(false);
+      f.control.disconnect();
+      f.control.connect(() => {});
+      f.control.bind('thread');
+      vi.advanceTimersByTime(9_999);
+      expect(f.control.ready).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(f.control.ready).toBe(true);
       f.control.disconnect();
     });
 
