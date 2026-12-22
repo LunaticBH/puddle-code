@@ -244,6 +244,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
+- Let an exact ask wake when its result is stored instead of reading it every 100 ms, with a fallback read that grows from 100 ms to 2 s, so an open ask costs about one read every 2 s. Puddlang and huddle asks keep the 100 ms read, and nothing uses the wake yet: peer asks will (peer agents X30).
 - Keep the huddle dispatcher's work flat as run history grows (protocol 28.92, runtime capability `quietPaging: 1`): it asks a capable owner only for unsettled operations, and an ordinary chat event in the project no longer wakes an owner with nothing open and nothing new.
 - Say in a refused launch's 409 `account_logged_out` whether the sign-in check did not answer or the account is logged out, as `details.login`.
 - Ask Claude in new chat projects to re-read `artifacts/INDEX.md` just before editing it and to add new rows at the end of the table. Existing chat projects keep the style they were created with.

@@ -9,6 +9,7 @@ import type { Db } from '../db.js';
 import type { RuntimeBinding } from './runtimes.js';
 import { RuntimeResultCapacity } from './runtime-results/capacity.js';
 import { RESULT_RESERVATION_BYTES, type ResultCapacityLimits } from './runtime-results/limits.js';
+import { resultSettles } from './runtime-results/settle.js';
 
 export interface RuntimeObservationState {
   captureEnabled: boolean;
@@ -159,5 +160,7 @@ export class RuntimeObservationStore {
         json,
         bytes,
       );
+    // Fires only after the outermost transaction commits (X30).
+    if (result.status !== 'running') resultSettles(this.db).noted(binding.runtime_id, result.turn);
   }
 }

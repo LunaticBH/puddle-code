@@ -11,6 +11,7 @@ import {
 import type { RuntimeConnections } from '../transport/connections.js';
 import type { RuntimeReconciler } from './reconcile.js';
 import type { RuntimeTurnCaller } from './turns/caller.js';
+import { ASK_FALLBACK_MAX_MS, ASK_READ_MS, type TurnWakeSource } from './turns/wake.js';
 
 interface Target {
   id: string;
@@ -32,6 +33,9 @@ export class RuntimeProgrammeTurns {
      * hooks name the conversation and its status, but carry no reply (K24).
      */
     private readonly scriptedTurns: (agentType: string) => boolean,
+    /** The read delay. Injected only by tests, which never wait on the real clock. */
+    private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = (ms, signal) =>
+      delay(ms, undefined, { signal }),
   ) {}
 
   inspect(reference: string) {
@@ -133,6 +137,11 @@ export class RuntimeProgrammeTurns {
     schema?: Record<string, unknown>,
     preserveOnAbort: () => boolean = () => false,
     dispatched: () => void = () => {},
+    /**
+     * Wakes the read when the result commits (peer agents X30). Without it the
+     * read runs every 100 ms, as puddlang and huddle callers keep.
+     */
+    wake?: TurnWakeSource,
   ): Promise<string> {
     signal.throwIfAborted();
     const target = this.target(reference);
@@ -210,6 +219,7 @@ export class RuntimeProgrammeTurns {
       // The prompt has been sent once. Its result can outlive daemon admission.
       dispatched();
       const discoveryDeadline = Date.now() + 15_000;
+      let fallback = ASK_READ_MS;
       for (;;) {
         signal.throwIfAborted();
         // Observing admitted work may remain authorised after fresh dispatch is revoked.
@@ -225,7 +235,12 @@ export class RuntimeProgrammeTurns {
           );
         if (!['prepared', 'running'].includes(this.runtimes.get(target.id)?.state ?? ''))
           throw new Error('Runtime ended without a committed turn outcome');
-        await delay(100, undefined, { signal });
+        if (!wake) {
+          await this.sleep(ASK_READ_MS, signal);
+          continue;
+        }
+        await this.wakeOrSleep(wake, target.id, turn, fallback, signal);
+        fallback = Math.min(fallback * 2, ASK_FALLBACK_MAX_MS);
       }
     } finally {
       if (turn !== undefined && (!sent || rejected)) {
@@ -252,6 +267,26 @@ export class RuntimeProgrammeTurns {
         }
       }
       this.pending.delete(target.id);
+    }
+  }
+
+  /** The settle event or the fallback read, whichever comes first. The loser is cancelled. */
+  private async wakeOrSleep(
+    wake: TurnWakeSource,
+    runtimeId: string,
+    turn: number,
+    ms: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const done = new AbortController();
+    const both = AbortSignal.any([signal, done.signal]);
+    // The sleep is the only side that rejects, so an abort fails as today's read does.
+    const sleeping = this.sleep(ms, both);
+    try {
+      await Promise.race([sleeping, wake.next(runtimeId, turn, both)]);
+    } finally {
+      done.abort();
+      sleeping.catch(() => {});
     }
   }
 }

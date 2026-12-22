@@ -358,6 +358,7 @@ packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
 packages/daemon/test/puddlang/outcomes.test.ts
 packages/daemon/test/puddlang/puddlang.test.ts
+packages/daemon/test/runtime/ask-settle-event.test.ts
 packages/daemon/test/runtime/controller/checkpoint.test.ts
 packages/daemon/test/runtime/controller/console-reap.test.ts
 packages/daemon/test/runtime/controller/controls.test.ts

@@ -1377,6 +1377,17 @@ retirement evidence can release unused charges; uncertain work stays protected.
 Bounded maintenance reclaims consumed outcomes without deleting their mappings,
 watermarks or disposition audit. These are managed result capacities, not a bound
 on physical SQLite storage.
+An exact ask reads its committed result every 100 ms while its turn is open
+(`RuntimeProgrammeTurns.askFor`). A caller may pass a wake source instead (peer
+agents X30). The store that writes a settled turn result
+(`RuntimeObservationStore`) then notes it to `RuntimeResultSettles`
+(`db/stores/runtime-results/settle.ts`, one per database). The event fires in a
+microtask, after the outermost transaction has committed, and only when the
+committed row reads settled, so a write that rolled back wakes nothing. Nothing is
+queued for a turn nobody waits on. The woken ask still has a fallback read that
+starts at 100 ms and doubles to 2 s, so a missed event costs at most one 2 s wait
+and an open ask reads about once per 2 s. Puddlang and huddle asks pass no wake
+source and keep the 100 ms read. No caller passes one yet: peer asks (X13) will.
 Code-execution terminals use that same independent owner path, including their one-shot
 command followed by an interactive shell. Migration 034 stores each canonical
 managed run directory in `runtime_code_runs`, keyed by runtime id, atomically with
