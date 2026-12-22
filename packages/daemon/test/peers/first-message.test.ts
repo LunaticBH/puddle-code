@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONCURRENT_TEMPLATE } from '@puddle/shared';
 import { peerChildHeader, peerFirstMessage } from '../../src/peers/first-message.js';
+import { buildConcurrentWorktreeNote } from '../../src/sessions/onboarding.js';
 
 /**
  * The child header of roadmap 3.13.2 (peer agents X12). A pure function: X13
@@ -71,6 +73,56 @@ describe('the child header', () => {
       caller: { ...base.caller, title: null, label: null },
     });
     expect(header).toContain('Caller: "Untitled chat" (claude-code, account unknown)');
+  });
+
+  it('prints the folder note after the Folder line and leaves the rest unchanged (X37)', () => {
+    const note = buildConcurrentWorktreeNote(undefined, null);
+    const header = peerChildHeader({ ...base, folderNote: note });
+    const lines = header.split('\n');
+    const folder = lines.indexOf('Folder: /srv/repo. You share it with the caller.');
+    expect(folder).toBeGreaterThan(0);
+    expect(lines[folder + 1]).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    // Removing the note gives back the header without one, line for line.
+    expect([...lines.slice(0, folder + 1), ...lines.slice(folder + 2)].join('\n')).toBe(
+      peerChildHeader(base),
+    );
+  });
+
+  it('normalises and bounds a custom folder note (X37)', () => {
+    const custom = buildConcurrentWorktreeNote(
+      'Others\r\nwork here.\rKeep to caf\u00e9\u0007 files\t\u{1F600}.\n\n',
+      null,
+    );
+    const header = peerChildHeader({ ...base, folderNote: custom });
+    const lines = header.split('\n');
+    const folder = lines.findIndex((line) => line.startsWith('Folder: '));
+    expect(lines.slice(folder + 1, folder + 4)).toEqual([
+      'Others',
+      'work here.',
+      'Keep to cafe files ?.',
+    ]);
+    expect(lines[folder + 4]).toBe(
+      'Your reply: the last message of each turn goes back to the caller word for',
+    );
+    for (const ch of header) {
+      const code = ch.codePointAt(0)!;
+      expect(code === 0x0a || (code >= 0x20 && code <= 0x7e), `byte ${code}`).toBe(true);
+    }
+    // At most 2 KiB of note, however long the template.
+    const long = peerChildHeader({
+      ...base,
+      folderNote: `${'word '.repeat(1000)}\n${'x'.repeat(4000)}`,
+    });
+    const without = peerChildHeader(base);
+    expect(long.length - without.length - 1).toBeLessThanOrEqual(2048);
+    expect(long.length - without.length - 1).toBeGreaterThan(2000);
+  });
+
+  it('adds no line for an empty folder note (X37)', () => {
+    for (const template of ['', '   \n\t\n'])
+      expect(
+        peerChildHeader({ ...base, folderNote: buildConcurrentWorktreeNote(template, null) }),
+      ).toBe(peerChildHeader(base));
   });
 
   it('puts the task after the header', () => {

@@ -29,12 +29,43 @@ export interface PeerChildHeaderInput {
   others: number;
   /** False when the child will hold a `child` grant: it may not start peers (3.3). */
   mayStart: boolean;
+  /**
+   * The profile's concurrency note (X37, D29), which a peer child no longer
+   * gets as a launch prompt. Printed after the Folder line, as LF ASCII of at
+   * most 2 KiB. Absent or empty: no line.
+   */
+  folderNote?: string;
 }
 
-const clean = (value: string | null, fallback: string) => {
+/** The most bytes of folder note the header carries. */
+export const FOLDER_NOTE_MAX = 2048;
+
+/**
+ * A caller's title or label as the header splices it: quotes, control bytes
+ * and newlines removed, cut to 80 characters, else `fallback`.
+ */
+export function cleanPeerLabel(value: string | null, fallback: string): string {
   const text = value === null ? '' : asciiLine(value, LABEL_MAX, { quotes: false });
   return text === '' ? fallback : text;
-};
+}
+
+const clean = cleanPeerLabel;
+
+/**
+ * The folder note as header lines: CRLF and CR become LF, each line is made
+ * ASCII as titles are (quotes kept), blank lines at either end are dropped and
+ * the whole is cut to 2 KiB. An empty result means no line.
+ */
+export function peerFolderNote(note: string | undefined): string {
+  if (note === undefined) return '';
+  const lines = note
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => asciiLine(line, FOLDER_NOTE_MAX));
+  while (lines.length > 0 && lines[0] === '') lines.shift();
+  while (lines.length > 0 && lines.at(-1) === '') lines.pop();
+  return lines.join('\n').slice(0, FOLDER_NOTE_MAX).trimEnd();
+}
 
 const ACCESS = {
   read: 'Access requested: Please do not create, change or delete files.',
@@ -49,12 +80,14 @@ export function peerChildHeader(input: PeerChildHeaderInput): string {
   const folder = asciiLine(input.folder, FOLDER_MAX);
   const others =
     input.others > 0 ? `, and with ${input.others} other chat${input.others === 1 ? '' : 's'}` : '';
+  const note = peerFolderNote(input.folderNote);
   return [
     '[Puddle peer chat]',
     'You were started by another chat through Puddle, not by the owner.',
     `Caller: "${title}" (${provider}, account ${label}), chat ${id}.`,
     ACCESS[input.access],
     `Folder: ${folder}. You share it with the caller${others}.`,
+    ...(note === '' ? [] : [note]),
     'Your reply: the last message of each turn goes back to the caller word for',
     'word. Make it complete and self-contained. Keep it under 50 KB where you',
     'can, so it can be passed on to another model. List any files you changed',

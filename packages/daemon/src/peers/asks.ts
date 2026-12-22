@@ -63,6 +63,7 @@ import { ApiError } from '../http/errors.js';
 import { PeerRouteError } from '../http/routes/agent-peer/guard.js';
 import type { RuntimeProgrammeTurns } from '../runtime/controller/programme-turns.js';
 import { ASK_FALLBACK_MAX_MS, ASK_READ_MS } from '../runtime/controller/turns/wake.js';
+import { buildConcurrentWorktreeNote } from '../sessions/onboarding.js';
 import { accountIn } from './session-peers.js';
 import { peerFirstMessage } from './first-message.js';
 import { normalisePeerPrompt } from './prompt-text.js';
@@ -320,7 +321,8 @@ export class PeerAsks {
       const account = accountIn(deps.accounts, chat.account_id, caller.profileId);
       calls = account?.peer_access === 'full' || account?.peer_access === 'call_only';
     }
-    const maxDepth = deps.profiles.getSettings(caller.profileId).peerLimits.maxDepth;
+    const settings = deps.profiles.getSettings(caller.profileId);
+    const maxDepth = settings.peerLimits.maxDepth;
     return peerFirstMessage({
       caller: {
         id: own.id,
@@ -332,6 +334,8 @@ export class PeerAsks {
       folder: chat.worktree_path,
       others,
       mayStart: calls && (maxDepth === undefined || link.depth < maxDepth),
+      // The child launched with no prompt, so the folder note comes here (X37).
+      folderNote: buildConcurrentWorktreeNote(settings.concurrentTemplate, null),
       task,
     });
   }

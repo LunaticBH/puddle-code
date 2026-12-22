@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { createAdaptorServer, type ServerType } from '@hono/node-server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_CONCURRENT_TEMPLATE,
   PEER_ROUTE_ERRORS,
   peerAskRecordSchema,
   peerStartRequestSchema,
@@ -339,6 +340,64 @@ describe('sending an ask', () => {
     await post(x, token, kid.id, { prompt: 'Now the tests.' });
     await x.settle();
     expect(starts(x, kid.id)[1]!.prompt).toBe('Now the tests.');
+  });
+
+  it("makes a started child's first native turn the header with the folder note, then the task (X37)", async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    // A started child gets no launch prompt (launch-note.test.ts), so the
+    // first turn it is sent is this ask: nothing went before it.
+    expect(starts(x, kid.id)).toEqual([]);
+    await post(x, token, kid.id, { prompt: 'Read the plan.' });
+    await x.settle();
+    const sent = starts(x, kid.id);
+    expect(sent).toHaveLength(1);
+    const lines = sent[0]!.prompt!.split('\n');
+    expect(lines[0]).toBe('[Puddle peer chat]');
+    const folder = lines.findIndex((line) => line.startsWith('Folder: '));
+    expect(lines[folder + 1]).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    expect(lines[folder + 2]).toMatch(/^Your reply: /);
+    expect(sent[0]!.prompt!.endsWith('\n\nTask:\nRead the plan.')).toBe(true);
+
+    // The owner's own note goes in its place, and an empty one adds no line.
+    x.profiles.patchSettings(x.profile.id, { concurrentTemplate: 'Ask before you commit.' });
+    const custom = x.child(me);
+    await post(x, token, custom.id, { prompt: 'Go.' });
+    await x.settle();
+    const customLines = starts(x, custom.id)[0]!.prompt!.split('\n');
+    const at = customLines.findIndex((line) => line.startsWith('Folder: '));
+    expect(customLines[at + 1]).toBe('Ask before you commit.');
+    x.profiles.patchSettings(x.profile.id, { concurrentTemplate: '' });
+    const bare = x.child(me);
+    await post(x, token, bare.id, { prompt: 'Go.' });
+    await x.settle();
+    const bareLines = starts(x, bare.id)[0]!.prompt!.split('\n');
+    const bareAt = bareLines.findIndex((line) => line.startsWith('Folder: '));
+    expect(bareLines[bareAt + 1]).toMatch(/^Your reply: /);
+  });
+
+  it('puts the folder note in a relay sent as the first message (X37)', async () => {
+    const { x, me, kid } = setup();
+    const target = x.child(me);
+    const token = await x.tokenOf(me);
+    await post(x, token, kid.id, { prompt: 'Review the plan.' });
+    await x.settle();
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'Use a mutex.' });
+    await x.settle();
+    const row = x.db
+      .prepare('SELECT ask_id FROM peer_turns WHERE target_session_id = ?')
+      .get(kid.id) as { ask_id: string };
+    const relayed = await x.call('POST', '/relays', token, {
+      request_id: randomUUID().replace(/-/g, '').slice(0, 24),
+      ask_id: row.ask_id,
+      chat_id: target.id,
+      instruction: 'Check it.',
+    });
+    expect(relayed.status).toBe(202);
+    await x.settle();
+    const lines = starts(x, target.id)[0]!.prompt!.split('\n');
+    const folder = lines.findIndex((line) => line.startsWith('Folder: '));
+    expect(lines[folder + 1]).toBe(DEFAULT_CONCURRENT_TEMPLATE);
   });
 
   it('settles owner_took_over when free human input ends the turn', async () => {

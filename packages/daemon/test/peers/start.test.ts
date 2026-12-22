@@ -269,7 +269,10 @@ describe('the child', () => {
     expect(mode).toBe('interactive');
     expect(programme).toBeUndefined();
     expect(creation).toBeDefined();
-    expect(options).toEqual({ unattended: true });
+    // No launch prompt: the folder note goes in the child header (X37).
+    expect(options).toEqual({ unattended: true, launchNote: 'omit' });
+    expect(t.calls[0]).toMatchObject({ kind: 'launch' });
+    expect(t.calls[0]!.opts.prompt).toBeUndefined();
     expect(
       (
         t.db.prepare('SELECT unattended FROM sessions WHERE id = ?').get(child.chat_id) as {
@@ -420,6 +423,110 @@ describe('the child', () => {
     expect(PEER_ROUTE_ERRORS[error!.code].status).toBe(400);
     expect(t.count('peer_links')).toBe(0);
     expect(t.launch).not.toHaveBeenCalled();
+  });
+});
+
+describe('no launch note and a peer title (X37)', () => {
+  it('refuses the private option without a creation caller or a joined folder', async () => {
+    const t = setup();
+    const sessions = t.count('sessions');
+    const input = {
+      project_id: t.f.ids.project,
+      account_id: t.f.ids.account,
+      join_worktree: t.f.repoPath,
+      separate_branch: false,
+      separate_worktree: false,
+    };
+    await expect(
+      t.f.service.create(input, 'interactive', undefined, undefined, { launchNote: 'omit' }),
+    ).rejects.toThrow(/launch note/i);
+    const creation = peerCreationCaller(t.links, {
+      kind: 'child',
+      profileId: t.f.ids.profile,
+      callerSessionId: t.root,
+      pattern: 'delegate',
+      access: 'read',
+      lifetime: 'caller',
+      requestId: 'no-folder',
+      intentDigest: 'b'.repeat(64),
+    });
+    const { join_worktree: _joined, ...unjoined } = input;
+    await expect(
+      t.f.service.create(unjoined, 'interactive', undefined, creation, { launchNote: 'omit' }),
+    ).rejects.toThrow(/launch note/i);
+    expect(t.count('sessions')).toBe(sessions);
+    expect(t.count('peer_links')).toBe(0);
+    expect(t.launch).not.toHaveBeenCalled();
+  });
+
+  it('titles a child started with no title as a peer of its caller, for every provider', async () => {
+    for (const id of ['claude-code', 'codex', 'gemini-cli', 'opencode']) {
+      const t = setup({ adapter: { id } });
+      const child = await t.start();
+      const title = 'Peer of "Main chat" on personal';
+      expect(child.title, id).toBe(title);
+      expect(t.create.mock.calls[0]![0].title, id).toBe(title);
+      expect(t.f.service.get(child.chat_id).title, id).toBe(title);
+      expect(t.f.service.get(child.chat_id).agent_type, id).toBe(id);
+    }
+  });
+
+  it('cleans the caller title and label, and names an untitled caller plainly', async () => {
+    const t = setup();
+    t.f.stores.accounts.setLabel(t.f.ids.account, 'my "team"\tone');
+    t.f.stores.sessions.setTitle(t.root, 'Fix `it` "now"\u0007 caf\u00e9 ' + 'x'.repeat(300));
+    const child = await t.start({ account: String(t.f.ids.account) });
+    expect(child.title!.startsWith('Peer of "Fix it now cafe xxx')).toBe(true);
+    expect(child.title!.endsWith('" on my team one')).toBe(true);
+    expect(child.title!.length).toBeLessThanOrEqual(200);
+    const caller = /^Peer of "([^"]*)"/.exec(child.title!)![1]!;
+    expect(caller.length).toBe(80);
+    // A caller with no title of its own or of its agent.
+    t.f.stores.sessions.setTitle(t.root, null);
+    const plain = await t.start({ account: String(t.f.ids.account) });
+    expect(plain.title).toBe('Peer of "Untitled chat" on my team one');
+    // The agent's own title stands in for the caller's, as in the child header.
+    t.f.stores.sessions.setAgentSessionRef(t.root, 'root-ref');
+    t.f.stores.sessions.setAgentTitle(t.root, 'Agent named it');
+    expect(t.f.service.get(t.root).agent_title).toBe('Agent named it');
+    const named = await t.start({ account: String(t.f.ids.account) });
+    expect(named.title).toBe('Peer of "Agent named it" on my team one');
+  });
+
+  it('stores a given title as given', async () => {
+    const t = setup();
+    const child = await t.start({ title: 'Review "the" parser' });
+    expect(child.title).toBe('Review "the" parser');
+    expect(t.f.service.get(child.chat_id).title).toBe('Review "the" parser');
+  });
+
+  it('keeps the title through a later agent title, and lets an owner rename win', async () => {
+    const t = setup();
+    const request = t.body();
+    const child = await t.starts.start(t.caller, request);
+    const app = new Hono();
+    app.route(
+      '/api/sessions',
+      sessionRoutes({
+        service: t.f.service,
+        scanner: t.f.scanner,
+        transcripts: { page: async () => ({}) as never },
+        peers: { ...t.f.stores, links: t.links, now: () => NOW },
+      }),
+    );
+    const listed = async () =>
+      sessionPeersResponseSchema.parse(
+        await (await app.request(`/api/sessions/${t.root}/peers`)).json(),
+      ).chats[0]!.title;
+    t.f.stores.sessions.setAgentTitle(child.chat_id, 'Shared worktree branch coordination');
+    expect((await t.starts.start(t.caller, request)).title).toBe(child.title);
+    expect(await listed()).toBe(child.title);
+    t.f.service.rename(child.chat_id, 'Parser review');
+    expect((await t.starts.start(t.caller, request)).title).toBe('Parser review');
+    expect(await listed()).toBe('Parser review');
+    // Clearing the rename falls back to the agent's title, as for any chat.
+    t.f.service.rename(child.chat_id, '');
+    expect(await listed()).toBe('Shared worktree branch coordination');
   });
 });
 

@@ -1956,7 +1956,11 @@ runtime in launch preparation before supervisor dispatch. The intent binds owner
 execution, invocation, activation, revision and resolved account/provider/mode/
 project/worktree settings. Existing login/permission/worktree admission stays in
 SessionService; managed creation permits independent agents in existing worktrees,
-with task prompts reserved for separate exact asks. Stop intent fences unbound
+with task prompts reserved for separate exact asks. A huddle spawn still launches
+with the profile's concurrency note. Only a peer start passes the private
+`launchNote: 'omit'`, refused without a creation caller and a joined folder, which
+launches with no prompt, measures only the empty text in the Windows preflight and
+defers saved history (peer agents X37). Stop intent fences unbound
 launches, and boot excludes undispatched huddle placements from automatic resume.
 Retained ownership never follows a replacement runtime in the same placement.
 Per-execution/owner/host retention caps refuse new work without dropping consumed
@@ -2902,7 +2906,7 @@ Terminal sessions advertise an optional, transient `detected_agent_type` (protoc
 Environment setup is not deterministic per repo — whether _this particular worktree_ needs a fresh `.venv`, a symlink to a shared one, or none at all is often the user's call in the moment. So setup is split into **standing rules** and **per-worktree discretion**:
 
 1. **Standing rules — `repos.onboarding_notes`.** A user-authored, freeform text block per repo (editable in the Projects settings tab, which holds per-repository settings), holding whatever the user has decided is always true: "always `pnpm install`", "shared `.venv` lives at `<repo>/.venv`; symlink it unless I say otherwise", "never install playwright browsers", "ask me before touching Docker". Empty is fine — everything is then discretionary.
-2. **Every freshly created worktree onboards — and only those.** The daemon prepends an _onboarding preamble_ (the profile's **launch text**, see below) to the agent's first prompt (or delivers it alone when the session was started without a task prompt): read the notes; inspect the codebase for setup requirements (README/CONTRIBUTING, lockfiles, `.tool-versions`, `pyproject.toml`, …); **apply what the notes settle without asking; ask the user about anything the notes leave open** — stating trade-offs where relevant (a symlinked `.venv` saves gigabytes per worktree, but parallel sessions then share mutable dependency state). Execute only what the notes prescribe or the user approves, then proceed to the user's actual task. Sessions that _reuse_ an existing worktree — resumes, and tier-2 hand-offs (§5) — never receive the preamble; their environment already exists, and the resume note or hand-off prompt takes its place. Sessions in a chat project (§11 Chat projects, 28.55) receive neither the preamble nor the concurrency note: their first message goes alone. The launch text is **editable per profile** (Settings → Sessions), with three templates: one for a freshly created worktree — where a `{{rules}}` token is replaced with `repos.onboarding_notes` — one for joining an existing/shared worktree, and one sent when a session is **resumed after a daemon restart or machine reboot**; any may be cleared to send no preamble, defaulting to the built-in text (`profileSettings.onboardingTemplate` / `concurrentTemplate` / `restartTemplate`; absent → default, empty string → intentionally empty).
+2. **Every freshly created worktree onboards — and only those.** The daemon prepends an _onboarding preamble_ (the profile's **launch text**, see below) to the agent's first prompt (or delivers it alone when the session was started without a task prompt): read the notes; inspect the codebase for setup requirements (README/CONTRIBUTING, lockfiles, `.tool-versions`, `pyproject.toml`, …); **apply what the notes settle without asking; ask the user about anything the notes leave open** — stating trade-offs where relevant (a symlinked `.venv` saves gigabytes per worktree, but parallel sessions then share mutable dependency state). Execute only what the notes prescribe or the user approves, then proceed to the user's actual task. Sessions that _reuse_ an existing worktree — resumes, and tier-2 hand-offs (§5) — never receive the preamble; their environment already exists, and the resume note or hand-off prompt takes its place. Sessions in a chat project (§11 Chat projects, 28.55) receive neither the preamble nor the concurrency note: their first message goes alone. A chat another chat started (peer agents X37) launches with no prompt at all: its concurrency note goes in the child header of its first exact ask instead (§6 agent peer routes). The launch text is **editable per profile** (Settings → Sessions), with three templates: one for a freshly created worktree — where a `{{rules}}` token is replaced with `repos.onboarding_notes` — one for joining an existing/shared worktree, and one sent when a session is **resumed after a daemon restart or machine reboot**; any may be cleared to send no preamble, defaulting to the built-in text (`profileSettings.onboardingTemplate` / `concurrentTemplate` / `restartTemplate`; absent → default, empty string → intentionally empty).
 3. **Rules can be taught through the agent.** If during onboarding the user states a standing rule ("always do X from now on"), the preamble instructs the agent to write the updated notes to `.puddle/onboarding-notes.md` in the worktree; the daemon syncs that file into `repos.onboarding_notes` and confirms with a toast. Syncs are last-writer-wins (several sessions can onboard concurrently), so the daemon logs the previous notes to `events` and the toast links the change — an unwanted overwrite is one click to inspect and revert. The notes remain user-owned prose — the agent records decisions, it doesn't invent policy. (`.puddle/` is git-excluded, never committed.)
 4. **Placements keep Puddle names; conversations keep native names.** A session's display name is `title ?? agent_title ?? <id-prefix>`. `title` is the placement's user override (`PATCH /api/sessions/:id`), so the same native conversation may be labelled differently in different projects. `agent_title` is the joined `agent_conversations.native_title` — for Claude Code, the transcript's `agent-name`/`ai-title`; for Codex, `threads.name`. Adapter point refreshes still run on status/exit/OSC cues and periodically, while catalogue scans catch changes in inactive conversations without reading transcript bodies. An empty UI title clears only the Puddle override. Native-title refreshes broadcast `renamed` for the live placement and catalogue scans broadcast `sessions-changed` for every affected project; user overrides continue to win. The git branch is fixed at placement creation and never renamed by either title path.
 
@@ -3610,6 +3614,12 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # (requested)" or "write": a request the child is told, never enforced. The child is made by
                 # managed creation (`SessionService.create` with the peer creation caller): the caller's
                 # project and worktree, no branch or worktree of its own, no prompt, `unattended`, its title,
+                # with the private create option `launchNote: 'omit'` (X37), so the agent launches with no
+                # prompt at all, not even the profile's concurrency note. A start with no `title` stores
+                # `Peer of "{caller title}" on {account label}`, the caller's title (or its agent's title,
+                # else "Untitled chat") and the label cleaned as the child header cleans them, the same for
+                # every provider. It is the owner's title column, so an owner rename wins and the provider's
+                # own name stays in agent_title,
                 # and skip only when the target account may skip (`skipRefusal`) and `neverSkip` is off,
                 # never from the caller. The limits are counted again inside the session insert transaction
                 # before its row, so two starts at once cannot both pass one. They are not counted again
@@ -3619,7 +3629,12 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # read and delegate for write. Events `peer_started` on the caller ({chat_id, account_id,
                 # pattern, access, lifetime, depth}) and `peer_started_by` on the child ({caller_id}), ids
                 # only. The child header the first ask carries (roadmap 3.13.2) is built by
-                # `peers/first-message.ts`, and sent with the first ask (X13). A chat's status answers only
+                # `peers/first-message.ts`, and sent with the first ask (X13). After its Folder line it
+                # carries the profile's concurrency note (X37): the profile's template or the built-in
+                # default, CRLF and CR made LF, each line made ASCII as titles are, cut to 2 KiB, and no
+                # line when the template is empty. A relay sent as a child's first message carries it the
+                # same way. So a started child's first native turn is the header and its caller's first
+                # task. A chat's status answers only
                 # the caller's own children. Any other chat, a sibling's child, a grandchild, the owner's
                 # own, another project's or profile's, or an unknown id, gets the same 404 unknown_chat
                 # Asks (28.99, peer agents X13, `peers/asks.ts`, `peers/turn-caller.ts`, shapes in `api/peers/asks.ts`),

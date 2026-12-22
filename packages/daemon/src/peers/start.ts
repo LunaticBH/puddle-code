@@ -15,8 +15,10 @@
  * 5. Folder trust: the target account's own recorded answer, read only.
  * 6. Each limit the owner set, and the one live writer per folder.
  *
- * The child is created through managed creation: no prompt, the caller's own
- * worktree and project, `unattended`, and the peer creation caller, whose row
+ * The child is created through managed creation: no prompt, not even the
+ * profile's folder note, which its first ask's header carries instead (X37),
+ * a `Peer of` title unless the caller gave one, the caller's own worktree and
+ * project, `unattended`, and the peer creation caller, whose row
  * commits with the session. Skip is on only when the target account may skip
  * and the owner did not set `neverSkip`. It is never taken from the caller and
  * no request can carry it. The limits are counted again inside the session
@@ -32,6 +34,7 @@ import {
   type CreateSessionRequest,
   type PeerStartRequest,
   type PeerStartResponse,
+  type Session,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import type { AccountStore } from '../db/stores/accounts.js';
@@ -54,11 +57,14 @@ import { folderTrustAsks, ownFolderTrust } from '../sessions/migration/folder-tr
 import { targetAccountSkip } from '../sessions/migration/move-options.js';
 import type { SessionService } from '../sessions/service.js';
 import { peerCreationCaller } from './creation-caller.js';
+import { cleanPeerLabel } from './first-message.js';
 import { limitedByChat, peerLimitReading } from './listing.js';
 import { accountIn } from './session-peers.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
+/** The start schema's longest title. */
+const PEER_TITLE_MAX = 200;
 
 export interface PeerStartDeps {
   sessions: Pick<SessionStore, 'get' | 'listByStatus'>;
@@ -105,6 +111,21 @@ function secondsUntil(oldest: string | null, windowMs: number, at: number): numb
   const opens = Date.parse(oldest) + windowMs;
   if (!Number.isFinite(opens)) return undefined;
   return Math.max(1, Math.ceil((opens - at) / 1000));
+}
+
+/**
+ * The title of a child started with no `--title` (X37, D30), the same for
+ * every provider: `Peer of "{caller title}" on {account label}`, each part
+ * cleaned as the child header cleans it. It is the owner's `title` column, so
+ * an owner rename wins, and the provider's own name stays in `agent_title`.
+ */
+export function peerDefaultTitle(
+  caller: Pick<Session, 'title' | 'agent_title'>,
+  account: Pick<Account, 'label'>,
+): string {
+  const title = cleanPeerLabel(caller.title ?? caller.agent_title ?? null, 'Untitled chat');
+  const label = cleanPeerLabel(account.label, 'unknown');
+  return `Peer of "${title}" on ${label}`.slice(0, PEER_TITLE_MAX);
 }
 
 /** The refusal code of an error `SessionService.create` threw. */
@@ -222,7 +243,7 @@ export class PeerStarts {
       join_worktree: folder,
       separate_branch: false,
       separate_worktree: false,
-      ...(body.title !== undefined ? { title: body.title } : {}),
+      title: body.title ?? peerDefaultTitle(own, account),
       ...(skip ? { skip_permissions: true } : {}),
       ...(choice.model !== null ? { model: choice.model } : {}),
       ...(choice.effort !== null ? { effort: choice.effort } : {}),
@@ -230,7 +251,11 @@ export class PeerStarts {
     const creation = this.creation(caller, position, body, account, pattern, lifetime, digest);
     let failure: unknown = null;
     try {
-      await deps.service.create(input, mode, undefined, creation, { unattended: true });
+      // No launch prompt: the folder note goes in the child header (X37, D29).
+      await deps.service.create(input, mode, undefined, creation, {
+        unattended: true,
+        launchNote: 'omit',
+      });
     } catch (error) {
       failure = error;
     }

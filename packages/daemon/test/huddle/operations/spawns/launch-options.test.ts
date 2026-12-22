@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_CONCURRENT_TEMPLATE,
   HUDDLE_RUNTIME_CAPABILITIES,
   huddleComponentSchema,
   runtimeReleaseCapabilities,
@@ -687,6 +688,12 @@ describe('at spawn time', () => {
     });
   });
 
+  it('keeps its launch note: it never asks create to omit it (peer agents X37)', async () => {
+    const t = spawnFixture();
+    expect((await t.spawn())?.message).toBe('create reached');
+    expect(t.create.mock.calls[0]![4]).toEqual({ unattended: true });
+  });
+
   it('records the mapping only when the created chat stores the same pair', () => {
     const t = spawnFixture();
     for (const pair of [{}, { agent_model: 'sonnet' as const }, { agent_effort: null }]) {
@@ -864,6 +871,13 @@ describe('the run chat', () => {
         opts: { model: 'sonnet', effort: 'high' },
       });
     }
+  });
+
+  it("launches with the profile's folder note, byte for byte (peer agents X37)", async () => {
+    const { f, calls, input, provider } = setup();
+    await f.service.create(input(), 'interactive', undefined, undefined, { unattended: true });
+    expect(calls.at(-1)!.opts.prompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    expect(provider().prompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
   });
 
   it('is refused by create, with no row and no launch, for an effort the agent does not take', async () => {

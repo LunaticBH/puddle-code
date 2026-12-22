@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { puddlangStartSchema, type Session } from '@puddle/shared';
+import { DEFAULT_CONCURRENT_TEMPLATE, puddlangStartSchema, type Session } from '@puddle/shared';
 import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
 import { PuddlangOperations } from '../../src/puddlang/operations.js';
 import { PuddlangStore } from '../../src/puddlang/store.js';
@@ -105,6 +105,15 @@ describe('a standalone puddlang spawn', () => {
         opts: { model: 'sonnet', effort: 'low' },
       });
     }
+  });
+
+  it("keeps the profile's folder note as its launch prompt (peer agents X37)", async () => {
+    const t = setup();
+    await t.spawn();
+    expect(t.create.mock.calls[0]![4]).toBeUndefined();
+    expect(t.calls[0]).toMatchObject({ kind: 'launch' });
+    expect(t.calls[0]!.opts.prompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    expect(t.provider().prompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
   });
 
   it('passes nothing new when the programme names neither', async () => {

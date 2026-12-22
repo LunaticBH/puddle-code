@@ -331,6 +331,7 @@ packages/daemon/test/peers/control.test.ts
 packages/daemon/test/peers/first-message.test.ts
 packages/daemon/test/peers/guide.test.ts
 packages/daemon/test/peers/helper-assets.test.ts
+packages/daemon/test/peers/launch-note.test.ts
 packages/daemon/test/peers/launch-origin.test.ts
 packages/daemon/test/peers/launch-unchanged.test.ts
 packages/daemon/test/peers/listing.test.ts

@@ -807,10 +807,17 @@ export class SessionService extends EventEmitter {
      * spawned with nobody present (artifacts and schedules A7). Its launches
      * carry the adapter's `unattendedEnv()` until the owner takes over.
      * `origin`: the create route's lease, remote or local (peer agents X10,
-     * rule 9), recorded beside the runtime binding.
+     * rule 9), recorded beside the runtime binding. `launchNote: 'omit'`: a
+     * peer child (peer agents X37, D29) launches with no prompt at all, so its
+     * first native turn is its caller's first ask, which carries the folder
+     * note in the child header instead. Only managed creation in a joined
+     * folder may pass it. Huddle spawns and puddlang keep their note.
      */
-    options?: { unattended?: boolean; origin?: 'remote' | 'local' },
+    options?: { unattended?: boolean; origin?: 'remote' | 'local'; launchNote?: 'omit' },
   ): Promise<Session> {
+    const omitNote = options?.launchNote === 'omit';
+    if (omitNote && (!creation || !input.join_worktree))
+      throw new Error('Only managed creation in a joined folder may omit the launch note');
     if (creation) {
       if (
         programme ||
@@ -868,6 +875,7 @@ export class SessionService extends EventEmitter {
       effort: input.effort,
       skipPermissions: input.skip_permissions,
       prompts: () => {
+        if (omitNote) return [''];
         if (chat) return [input.prompt ?? ''];
         const settings = this.deps.profiles.getSettings(project.profile_id);
         return worktreeFreshness(input, separateBranch, separateWorktree).map((fresh) =>
@@ -932,11 +940,14 @@ export class SessionService extends EventEmitter {
     // heads-up rather than going in bare. The launch text is the profile's
     // template (Settings → Sessions), falling back to the built-in default.
     // A chat project's chats (28.55) are conversations, not tasks in a
-    // worktree: the first message goes alone, with neither text.
+    // worktree: the first message goes alone, with neither text. A peer child
+    // gets no launch text at all (X37): its header carries the folder note.
     const settings = this.deps.profiles.getSettings(project.profile_id);
-    const preamble = chat
-      ? (input.prompt ?? '')
-      : launchPrompt(settings, repo.onboarding_notes, input.prompt, worktree.created);
+    const preamble = omitNote
+      ? ''
+      : chat
+        ? (input.prompt ?? '')
+        : launchPrompt(settings, repo.onboarding_notes, input.prompt, worktree.created);
     const launchOpts = {
       worktreePath: worktree.worktreePath,
       sessionId,
