@@ -8,6 +8,7 @@ import {
   peerChatSchema,
   peerChatsResponseSchema,
 } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { ProjectStore } from '../../src/db/stores/projects.js';
 import { RepoStore } from '../../src/db/stores/repos.js';
@@ -32,22 +33,32 @@ afterEach(async () => {
   world = null;
 });
 
-function rig() {
+interface RigOptions {
+  /** The start's agent: absent, every account answers as unavailable. */
+  adapter?: AgentAdapter;
+  now?: () => number;
+}
+
+function rig(options: RigOptions = {}) {
   const w = peerGrantWorld(PORT);
   world = w;
   w.accounts.setPeerSettings(w.account!.id, { peer_access: 'full' });
   const create = vi.fn(async () => {
     throw new Error('A refused start must not create a chat');
   });
+  const { adapter } = options;
   const starts = new PeerStarts({
     sessions: w.sessions,
     accounts: w.accounts,
     profiles: w.profiles,
     links: w.links,
     events: w.events,
-    adapters: { has: () => false, get: () => ({ id: 'none', displayName: 'None' }) as never },
+    adapters: adapter
+      ? { has: (id) => id === adapter.id, get: () => adapter }
+      : { has: () => false, get: () => ({ id: 'none', displayName: 'None' }) as never },
     paths: { profilesDir: join(w.home, 'profiles') },
     service: { create },
+    ...(options.now ? { now: options.now } : {}),
   });
   const reads = {
     sessions: w.sessions,
@@ -242,6 +253,57 @@ describe('addressing a tree', () => {
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
       'invalid_request',
     );
+    expect(r.written()).toEqual(before);
+  });
+});
+
+describe('the start windows through the guard', () => {
+  it('sends Retry-After with budget_exhausted and start_rate_exceeded, and the plain body', async () => {
+    const now = Date.now();
+    const adapter = {
+      id: 'runtime-test',
+      displayName: 'Runtime test',
+      scriptedTurns: true,
+    } as AgentAdapter;
+    const r = rig({ adapter, now: () => now });
+    const { w } = r;
+    const me = w.chat(w.root, new Date(now - 60 * 60_000));
+    // One start of this caller four minutes ago.
+    w.chat(me, new Date(now - 4 * 60_000));
+    const token = await r.tokenOf(me);
+    const post = () =>
+      r.call('POST', '/chats', token, {
+        request_id: randomUUID().replace(/-/g, '').slice(0, 20),
+        account: 'fixture',
+      });
+
+    w.profiles.patchSettings(w.profile.id, { peerLimits: { maxStartsPer10Min: 1 } });
+    const before = r.written();
+    const rate = await post();
+    expect(rate.status).toBe(429);
+    // The window frees its place when the start four minutes ago leaves it.
+    expect(rate.headers.get('retry-after')).toBe(String(6 * 60));
+    expect(await rate.json()).toEqual({
+      error: {
+        code: 'start_rate_exceeded',
+        message: PEER_ROUTE_ERRORS.start_rate_exceeded.message,
+      },
+    });
+
+    w.profiles.patchSettings(w.profile.id, {
+      peerLimits: { maxStartsPer10Min: null, maxStartsPerDay: 2 },
+    });
+    const daily = await post();
+    expect(daily.status).toBe(429);
+    // The root's oldest start of the day, an hour ago, leaves it in 23 hours.
+    expect(daily.headers.get('retry-after')).toBe(String(23 * 60 * 60));
+    expect(await daily.json()).toEqual({
+      error: {
+        code: 'budget_exhausted',
+        message: PEER_ROUTE_ERRORS.budget_exhausted.message,
+      },
+    });
+    expect(r.create).not.toHaveBeenCalled();
     expect(r.written()).toEqual(before);
   });
 });

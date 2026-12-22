@@ -40,6 +40,12 @@ const MINUTE = 60_000;
 
 interface SetupOptions {
   adapter?: Partial<AgentAdapter>;
+  /**
+   * True: the recorded launcher runs the creation caller's `check` and `bind`
+   * after the row is written, as the real launcher does, and keeps each
+   * refusal in `bindErrors`.
+   */
+  binds?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -59,7 +65,26 @@ function setup(options: SetupOptions = {}) {
     },
     ...options.adapter,
   } as AgentAdapter;
-  const launch = vi.fn<RuntimeLauncher['launch']>(async () => {});
+  const bindErrors: unknown[] = [];
+  const launch = vi.fn<RuntimeLauncher['launch']>(async (sessionId, _command, launchOptions) => {
+    const creation = launchOptions?.creation;
+    if (options.binds !== true || creation === undefined) return;
+    try {
+      creation.check();
+      creation.bind({
+        runtime_id: randomUUID(),
+        incarnation: randomUUID(),
+        launch_id: randomUUID(),
+        profile_id: f.ids.profile,
+        project_id: f.ids.project,
+        session_id: sessionId,
+        canonical_worktree_path: f.repoPath,
+      });
+    } catch (error) {
+      bindErrors.push(error);
+      throw error;
+    }
+  });
   const f = fixture({
     adapter,
     runtimeLauncher: { launch, launchOptionsSupported: () => true } as unknown as RuntimeLauncher,
@@ -161,6 +186,7 @@ function setup(options: SetupOptions = {}) {
     adapter,
     links,
     launch,
+    bindErrors,
     calls,
     create,
     starts,
@@ -455,6 +481,52 @@ describe('the owner limits', () => {
       'worktree_writer_busy',
     );
     await t.start({ access: 'read' });
+  });
+
+  it('counts the limits again inside the insert, so a start that raced past them is refused', async () => {
+    const t = setup();
+    const { sessions, profiles } = t.f.stores;
+    profiles.patchSettings(t.f.ids.profile, { peerLimits: { maxChildren: 1 } });
+    const sessionCount = t.count('sessions');
+    // Another start commits its child between the last check before the insert
+    // and this start's insert.
+    const insert = sessions.create.bind(sessions);
+    let competitor: string | null = null;
+    vi.spyOn(sessions, 'create').mockImplementation((...args) => {
+      if (args[2] !== undefined && competitor === null) {
+        competitor = '';
+        competitor = t.chat({ caller: t.root });
+      }
+      return insert(...args);
+    });
+    expect((await t.refusal())?.code).toBe('children_exceeded');
+    expect(competitor).not.toBeNull();
+    expect(t.count('peer_links')).toBe(1);
+    expect(t.links.liveChildren(t.root, t.f.ids.profile)).toBe(1);
+    expect(t.count('sessions')).toBe(sessionCount + 1);
+    expect(t.launch).not.toHaveBeenCalled();
+  });
+
+  it('does not count the admitted chat against its own limits after its row is written', async () => {
+    const cases: Array<{
+      name: string;
+      limits: Record<string, number>;
+      access: 'read' | 'write';
+    }> = [
+      { name: 'maxChildren', limits: { maxChildren: 1 }, access: 'read' },
+      { name: 'maxLive', limits: { maxLive: 1 }, access: 'read' },
+      { name: 'maxStartsPerDay', limits: { maxStartsPerDay: 1 }, access: 'read' },
+      { name: 'maxStartsPer10Min', limits: { maxStartsPer10Min: 1 }, access: 'read' },
+      { name: 'the one writer per folder', limits: {}, access: 'write' },
+    ];
+    for (const { name, limits, access } of cases) {
+      const t = setup({ binds: true });
+      t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: limits });
+      const child = await t.start({ access });
+      expect(t.launch, name).toHaveBeenCalledTimes(1);
+      expect(t.bindErrors, name).toEqual([]);
+      expect(t.links.get(child.chat_id), name).toMatchObject({ access });
+    }
   });
 });
 
