@@ -1341,7 +1341,16 @@ intent and status after bounded preview work; claims precede emission, so restar
 does not duplicate alerts. A crash after the claim can lose a notification; no
 delivery acknowledgement or automatic resend is implied. Native previews remain
 adapter-owned, with an exact-condition private terminal preview as fallback.
-No preview body enters runtime metadata or public audit events. Terminal owners
+No preview body enters runtime metadata or public audit events. Peer agents X17
+adds quiet notifications for chats another chat started (`peers/attention.ts`).
+A `waiting_input` condition with no usage limit, no open prompt and no owner
+takeover is claimed and never told when the last peer ask sent on that runtime
+ran in the condition's segment, its retained turn result is completed, failed
+or cancelled, and the condition came at or after the ask and no later than 10 s
+after it settled. A permission wait, a limit, an exit, a turn the owner's input
+ended and a later turn of the owner's own still notify. Every other notification
+of such a chat starts its body with `Peer of "<caller title>": `, within the
+same 256-character bound. A failed check notifies as before. Terminal owners
 reuse the foreground-agent monitor with process inspection restricted to their
 main PTY. The optional private `terminal_agent` hint is transient; the daemon
 exposes it only from the selected, connected owner. Explicit busy evidence arms

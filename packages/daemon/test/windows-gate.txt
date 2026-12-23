@@ -344,6 +344,7 @@ packages/daemon/test/peers/launch-unchanged.test.ts
 packages/daemon/test/peers/listing.test.ts
 packages/daemon/test/peers/no-secrets-logged.test.ts
 packages/daemon/test/peers/peer-links.test.ts
+packages/daemon/test/peers/quiet-attention.test.ts
 packages/daemon/test/peers/relay.test.ts
 packages/daemon/test/peers/report.test.ts
 packages/daemon/test/peers/restart.test.ts

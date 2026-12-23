@@ -33,6 +33,7 @@ import { PeerReports } from './peers/report.js';
 import { runtimeHasUnsettledTurn } from './db/stores/runtime-results/pending.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerTakeover } from './peers/takeover.js';
+import { PeerAttention } from './peers/attention.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
@@ -92,6 +93,7 @@ import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
 import { followTranscriptContinuity } from './sessions/transcript/continuity.js';
 import { TranscriptFollowers } from './sessions/transcript/follower.js';
+import { RuntimeObservationStore } from './db/stores/runtime-observations.js';
 import { RuntimeStore } from './db/stores/runtimes.js';
 import { hostReleaseCapabilities } from '@puddle/shared';
 import { HostUpdateCompatibility } from './updates/preflight/compatibility.js';
@@ -1276,6 +1278,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         ),
       emit: (event) => service.emit('agent-notification', event),
       limitAlerts,
+      // A peer ask's ended turn raises no idle notification, and every other
+      // notification of a chat another chat started names it (X17).
+      peer: new PeerAttention({
+        links: peerLinks,
+        asks: peerAsks.store,
+        turns: new RuntimeObservationStore(db),
+        sessions,
+        pendingPrompt: (id) => (runtimeReconciler.prompts.pending(id) ?? null) !== null,
+      }),
     });
     failedStartup.push(() => runtimeNotifications.close());
     // Auto-continue (SPEC §5): moves a session at its usage limit to another account

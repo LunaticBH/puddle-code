@@ -25,7 +25,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X14 Set, steer, stop, lifetimes and the off switch | Built, automated tests pass. Real run 1 stopped single children from a real Claude. XM12, the tree stop, Not run | X13 |
 | X15 Relay, consult and report | Built, automated tests pass. Real-CLI row XM6 Not run | X14 |
 | X16 Move | Not built | X5, X12, X13, X14, X34, X35, X37, and X36 for a Codex target |
-| X17 Owner takeover, hand back and quiet notifications | Takeover and hand back built (2026-12-23), automated tests pass, see "X17, 2026-12-23". Quiet notifications not built yet. Real-CLI rows XM8 and XM9 Not run | X13, X29 |
+| X17 Owner takeover, hand back and quiet notifications | Built (2026-12-23), automated tests pass, see "X17, 2026-12-23". Real-CLI rows XM8 and XM9 Not run | X13, X29 |
 | X18 Generalised skill installer and the Claude skill | Built, automated tests pass. Real run 1: the skill was installed in both real Claude accounts and a real Claude Code 2.1.303 ran its verbs in auto mode. XM1 partly run. XF10 (manual mode) Not run | X9, X11, X27 |
 | X19 Codex as a caller | Not built | X1 (XF5 to XF7), X4, X11 |
 | X20 OpenCode as target and caller | Not built | X1 (XF13), X18 |
@@ -1281,6 +1281,28 @@ Failing first. The tests were written before the source. The 3 shared tests fail
 Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The whole `@puddle/shared` project: 105 files passed and 1 skipped, 870 tests passed, 17 skipped. `takeover.test.ts`: 18 passed. The 41 files that import `peers/asks.ts`, the link store, `routes/sessions.ts` or the peer worlds, with `peer-owner-routes-access`: 39 files passed, 585 tests passed and 5 skipped. The other 2, `http/session-transcript-route` and `session-transcript-subagent`, are outside the Windows gate and fail on Windows with a 404 and a ZodError in the transcript read, which this package does not touch. The 111 files of the Windows gate that import the session service, the daemon fixture or `daemon.ts`: 1,659 passed, 17 skipped. That run took about 19 minutes. Linux clone (Ubuntu 24.04 under WSL): `pnpm typecheck` and `pnpm lint` pass. The whole `@puddle/shared` project: 103 files passed and 3 skipped, 822 tests passed, 65 skipped. The 41 files above: 593 passed, 2 skipped. All 142 files that import the session service, the daemon fixture or `daemon.ts`, gated or not, in three runs: 140 passed and 2 skipped, 1,968 tests passed, 33 skipped.
 
 Not tested: no real owner has typed into, resumed or answered a real child, and no real child has been handed back (XM8, XM9 Not run). The takeover and its grant revocation have run only in process, against fake connections and recorded launches. Whether a real Claude dialogue reads `waiting_input` with an unsettled turn, as the answer rule expects, is not checked on a real CLI. A keystroke at the moment an ask is pasted into an idle chat, before its status turns to running, reads as an answer, not a takeover: this window is neither guarded nor tested. No UI shows the takeover or offers hand back before X22.
+
+Quiet notifications, built in a second commit. `daemon/src/peers/attention.ts` gives `RuntimeNotifications` an optional `peer` seam. Before it reads a preview, the notifier asks `quiet`: a `waiting_input` condition of a chat another chat started, with no usage limit, no open prompt and no takeover, is claimed and never told when the last ask sent on that runtime ran in the condition's segment, its retained turn result is `completed`, `failed` or `cancelled`, and the condition came at or after the ask and no later than 10 s after it settled. Every other notification of such a chat starts its body with `Peer of "<caller title>": `, bounded as before. A check that throws notifies as before. The owner-side attention in `runtime/state/attention.ts` is unchanged, so the seam is the daemon's notifier and no runtime protocol changes.
+
+`packages/daemon/test/peers/quiet-attention.test.ts`, 13 tests, over the peer ask world with the real notifier and `Date` faked to the world's clock:
+
+- A turn a peer ask ended as `completed`, `failed` or `cancelled` raises no notification, and its condition is claimed, so it is never told later.
+- A condition that arrives after the retained result but before the ask's own settle is quiet too.
+- A permission wait during the ask notifies, and its body names the caller.
+- An open prompt the adapter reports notifies even after the ask turn ended.
+- A usage limit notifies.
+- An exit notifies.
+- A turn the owner's input ended notifies.
+- A condition more than the grace after the ask settled, a later turn of the owner's own, notifies.
+- A child the owner took over notifies.
+- A child no ask has reached notifies with the caller named, and the root chat keeps its preview unchanged.
+- A caller title with a control character and 300 more characters gives a body within 256 characters with no control character.
+
+Failing first: the file was written before the source and failed to load, since `peers/attention.ts` did not exist. One case then failed on its own fixture, which used a chat that had a caller as the root, and was fixed to use the world's root.
+
+Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The files that import the notifier, `huddle/operations/spawns/stop-completed`, `runtime/controller/limit-alert`, `notification-delivery`, `notification-limit` and `notifications`, with `quiet-attention` and `takeover`: 7 files, 93 passed, 2 skipped. The gated tests that build the whole daemon, `agents/agent-not-installed`, `host/lifecycle/shutdown`, `host/removal/startup`, `http/accounts-routes`, `refused-bodies`, `agent-peer-denials`, `runtime/lifecycle/default-launch` and `updates/worker/daemon/stop`: 8 files, 59 passed. Linux clone: `pnpm typecheck` and `pnpm lint` pass. Those 15 files with the ungated whole-daemon tests `host/shutdown/daemon`, `network/runtime-port`, `updates/catalogue/control`, `updates/checkpoints/store`, `updates/maintenance/daemon` and `http/session-transcript-route`: 21 files, 169 passed, 5 skipped. `integration/e2e.test.ts` was not run.
+
+Not tested for quiet notifications: no real child's idle notification has been suppressed, and no real owner has seen a named preview (XM9 Not run). Whether a real owner's idle condition arrives within 10 s of the ask's settle is not measured. A turn the owner typed that ends within the grace after a peer ask settled would be taken for the ask's: the owner's typing takes the chat over, which ends quiet, unless it was an answer. The web shows the named body as it shows any body, and no browser check ran.
 
 ## Not tested
 

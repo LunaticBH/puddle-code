@@ -13,6 +13,7 @@ import {
 } from '../../sessions/notification-content.js';
 import type { LimitAlert, LimitAlerts } from '../../sessions/migration/limit-alert.js';
 import type { RuntimeReconciler } from './reconcile.js';
+import type { PeerAttentionHooks } from '../../peers/attention.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 
 /** Older conditions remain inspectable, but never become a backlog of toasts/pushes. */
@@ -41,6 +42,12 @@ export class RuntimeNotifications {
        * (`limit-alert.ts`). Absent: every notification goes out as it comes.
        */
       limitAlerts?: Pick<LimitAlerts, 'alert' | 'released'>;
+      /**
+       * Chats another chat started (peer agents X17): an idle attention that
+       * only says a peer ask's turn ended is claimed and never told, and every
+       * other notification names the starting chat. Absent: no peer chats.
+       */
+      peer?: PeerAttentionHooks;
       emit(event: AgentNotification): void;
     },
   ) {
@@ -150,7 +157,7 @@ export class RuntimeNotifications {
         }
         const pick = () => (alert.kind === 'reason' ? this.held(row) : this.current(row));
         const session = pick();
-        if (!session) {
+        if (!session || (alert.kind === 'now' && this.quiet(session, row))) {
           this.deps.store.claim(row);
           continue;
         }
@@ -177,6 +184,7 @@ export class RuntimeNotifications {
             session: session.id,
           };
         }
+        content = this.peerPreview(session, content);
         if (this.closed || this.paused) return;
         if (!this.deps.ready(row.runtimeId)) continue;
         const current = pick();
@@ -224,13 +232,31 @@ export class RuntimeNotifications {
         id: alert.attention.id,
         session: session.id,
         reason: alert.attention.reason,
-        content: {
+        content: this.peerPreview(session, {
           title: notificationTitle(session),
           body: notificationSnippet(alert.body),
           project: session.project_id,
           session: session.id,
-        },
+        }),
       });
+    }
+  }
+
+  /** Whether a peer ask's ended turn is all this attention says. A failed read notifies. */
+  private quiet(session: Session, row: PendingRuntimeAttention): boolean {
+    try {
+      return this.deps.peer?.quiet(session, row) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The content naming the chat that started this one, or as it was. */
+  private peerPreview(session: Session, content: NotificationContent): NotificationContent {
+    try {
+      return this.deps.peer?.preview(session, content) ?? content;
+    } catch {
+      return content;
     }
   }
 
