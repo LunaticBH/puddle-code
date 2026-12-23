@@ -7,6 +7,7 @@ import {
   DEFAULT_CONCURRENT_TEMPLATE,
   peerMoveCancelResponseSchema,
   peerMoveRequestSchema,
+  peerMoveResponseSchema,
   type PeerMoveRequest,
   type PeerStopOutcome,
   type SessionStatus,
@@ -14,7 +15,8 @@ import {
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
 import { ApiError } from '../../src/http/errors.js';
-import { PeerRouteError } from '../../src/http/routes/agent-peer/guard.js';
+import { agentPeerRoutes, PeerRouteError } from '../../src/http/routes/agent-peer/guard.js';
+import { agentPeerMoveRoutes } from '../../src/http/routes/agent-peer/move.js';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
 import type { PeerAdmission, PeerAskCaller } from '../../src/peers/asks.js';
 import { peerCreationCaller } from '../../src/peers/creation-caller.js';
@@ -816,6 +818,107 @@ describe('the briefing’s authority', () => {
     expect(() => peerTargetAllowed(deps, caller, created)).toThrow(
       expect.objectContaining({ code: 'unknown_chat' }),
     );
+  });
+});
+
+describe('the agent route', () => {
+  const PORT = 40_517;
+  /** `POST /agent-peer/move` through the real guard, with one grant per token. */
+  function route(
+    t: ReturnType<typeof setup>,
+    grants: Record<string, { chat: string; scope: 'caller' | 'child' }>,
+  ) {
+    const app = new Hono();
+    app.route(
+      '/agent-peer',
+      agentPeerRoutes(
+        {
+          grants: {
+            port: () => PORT,
+            isCurrent: () => true,
+            lookup: (token: string) =>
+              grants[token]
+                ? {
+                    profileId: t.f.ids.profile,
+                    runtimeId: `runtime-${token}`,
+                    scope: grants[token].scope,
+                    generation: 1,
+                    reply: 'reply-key',
+                  }
+                : null,
+          },
+          runtimes: {
+            get: (id: string) => {
+              const token = id.slice('runtime-'.length);
+              return grants[token]
+                ? ({ profile_id: t.f.ids.profile, active_session_id: grants[token].chat } as never)
+                : null;
+            },
+          },
+        },
+        agentPeerMoveRoutes({ moves: t.moves }),
+      ),
+    );
+    return async (token: string, body: unknown) => {
+      const response = await app.request('/agent-peer/move', {
+        method: 'POST',
+        headers: {
+          host: `127.0.0.1:${PORT}`,
+          authorization: `Bearer ${token}`,
+          'puddle-peer-helper': '5',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+  }
+
+  it('schedules from caller scope, refuses child scope, a loose body and another chat', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const kid = t.child(root);
+    const post = route(t, {
+      me: { chat: root, scope: 'caller' },
+      kid: { chat: kid, scope: 'child' },
+    });
+    const valid = { request_id: 'first-move', account: String(t.work), note: 'Carry on.' };
+    const refused = (status: number, code: string) => ({
+      status,
+      body: { error: expect.objectContaining({ code }) },
+    });
+    expect(await post('kid', valid)).toEqual(refused(403, 'not_permitted'));
+    expect(await post('me', { ...valid, skip_permissions: true })).toEqual(
+      refused(400, 'invalid_request'),
+    );
+    expect(await post('me', { ...valid, chat: kid })).toEqual(refused(404, 'unknown_chat'));
+    expect(t.count('peer_moves')).toBe(0);
+    const scheduled = await post('me', valid);
+    expect(scheduled.status).toBe(200);
+    expect(peerMoveResponseSchema.parse(scheduled.body)).toMatchObject({
+      chat_id: root,
+      kind: 'hand_over',
+      status: 'pending',
+    });
+  });
+
+  it('refuses a helper request id in the shape of a move’s briefing', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const post = route(t, { me: { chat: root, scope: 'caller' } });
+    const reserved = `move-${randomUUID()}`;
+    expect(
+      await post('me', { request_id: reserved, account: String(t.work), note: 'Carry on.' }),
+    ).toEqual({
+      status: 400,
+      body: { error: expect.objectContaining({ code: 'invalid_request' }) },
+    });
+    expect(t.count('peer_moves')).toBe(0);
+    // An id that only starts with the word is the helper's own.
+    expect(
+      (await post('me', { request_id: 'move-parser', account: String(t.work), note: 'Go.' }))
+        .status,
+    ).toBe(200);
   });
 });
 

@@ -30,6 +30,7 @@ import type { RuntimeStore } from '../db/stores/runtimes.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { PeerRouteError } from '../http/routes/agent-peer/guard.js';
 import type { RuntimeTurnCaller } from '../runtime/controller/turns/caller.js';
+import { peerMoveBriefingMoveId } from './move-briefing.js';
 
 export interface PeerTurnCallerDeps {
   db: Db;
@@ -92,11 +93,6 @@ export function ownerMayWait(
   );
 }
 
-/** The request id of a hand-over move's briefing ask (X16): never one a helper can send. */
-export function peerMoveBriefingRequestId(moveId: string): string {
-  return `move-${moveId}`;
-}
-
 /**
  * Whether `requestId` is the briefing of the hand-over move that created
  * `link`'s chat, sent by the moved chat (peer agents X16). The new chat takes
@@ -110,8 +106,8 @@ function moveBriefing(
   requestId: string | undefined,
 ): boolean {
   if (deps.db === undefined || link.kind !== 'move' || requestId === undefined) return false;
-  if (!requestId.startsWith('move-')) return false;
-  const moveId = requestId.slice('move-'.length);
+  const moveId = peerMoveBriefingMoveId(requestId);
+  if (moveId === null) return false;
   return new PeerMoveStore(deps.db).briefing(link.session_id, callerSessionId, moveId) !== null;
 }
 

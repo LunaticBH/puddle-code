@@ -31,7 +31,7 @@ import { peerCreateRefusal } from './account-choice.js';
 import type { PeerAdmission, PeerAskCaller } from './asks.js';
 import { peerCreationCaller } from './creation-caller.js';
 import { peerOmitsLaunchNote } from './launch-note.js';
-import { peerMoveBriefingRequestId } from './turn-caller.js';
+import { peerMoveBriefingRequestId } from './move-briefing.js';
 import { RUNTIME_LIMITS } from '@puddle/shared';
 
 /** What one run ended with. `stopping_source`: created, waiting for the new chat to run. */

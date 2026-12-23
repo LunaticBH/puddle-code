@@ -54,6 +54,7 @@ import {
   PeerSlotAbandoned,
   type PeerSlot,
 } from '../../../peers/limits.js';
+import { peerMoveBriefingMoveId } from '../../../peers/move-briefing.js';
 import { isLoopbackHostWithPort } from '../../../security/middleware.js';
 import type { PeerGrant, PeerGrants, PeerScope } from '../../../security/peer-grants.js';
 import { ApiError } from '../../errors.js';
@@ -334,6 +335,11 @@ export function agentPeerRoutes(deps: PeerGuardDeps, routes: readonly PeerRouteS
       const parsed = spec.body.safeParse(read.value);
       if (!parsed.success) return refuse('invalid_request', grant);
       body = parsed.data;
+      // A move's briefing request id is the daemon's own (X16): no helper
+      // request may send it or take it before the move does.
+      const requestId = requestIdOf(body);
+      if (requestId !== undefined && peerMoveBriefingMoveId(requestId) !== null)
+        return refuse('invalid_request', grant);
     }
     // 8. Maintenance admission.
     let release: (() => void) | undefined;
