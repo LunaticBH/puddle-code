@@ -78,6 +78,18 @@ export class RuntimeProgrammeTurns {
     return this.connections.get(owner.runtime_id)?.state?.agent?.status ?? null;
   }
 
+  /**
+   * The `control_ready` the runtime last published, or null when it is not
+   * known: no running owner, an owner not yet reconciled, or no agent state.
+   * A read only, with no request to the owner (peer agents X46).
+   */
+  controlReady(reference: string): boolean | null {
+    const owner = this.runtimes.get(reference) ?? this.runtimes.ownerOf(reference);
+    if (!owner || owner.state !== 'running') return null;
+    if (this.reconciler.pendingIds().includes(owner.runtime_id)) return null;
+    return this.connections.get(owner.runtime_id)?.state?.agent?.control_ready ?? null;
+  }
+
   private target(reference: string): Target {
     const current = this.inspect(reference);
     if (!current) throw ApiError.conflict('agent_not_live', 'The agent has no independent runtime');

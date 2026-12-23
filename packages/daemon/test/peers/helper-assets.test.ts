@@ -55,10 +55,15 @@ const PINNED: Record<number, string> = {
   // X39: an action line after a failed ask with a reason. Its review settled
   // the wording before any release pinned helper 3.
   3: '02d3991189f6889ae544cbb57da829370d8b0096731c3331217263be0279e9f2',
+  // X46: new not_acknowledged advice, and an action line after a
+  // peer_prompt_unsent refusal.
+  4: 'c00aa28f7b7a8b5352a2aa2b5f0abe38e3142ba3ef8b3a01b4e5160ff88b2228',
 };
 
 /** Helper 2 as it shipped, kept to show what an older pinned helper prints. */
 const HELPER_2 = fileURLToPath(new URL('./fixtures/puddle-peer-2.mjs', import.meta.url));
+/** Helper 3 as it shipped, kept to show what it prints of a refusal it predates. */
+const HELPER_3 = fileURLToPath(new URL('./fixtures/puddle-peer-3.mjs', import.meta.url));
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -89,7 +94,7 @@ interface Answer {
 }
 type Handler = (seen: Seen) => Answer | 'drop' | Promise<Answer | 'drop'>;
 
-const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2, 3] } };
+const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2, 3, 4] } };
 
 interface Peer {
   base: string;
@@ -322,6 +327,10 @@ describe('pins and the generated module', () => {
 describe('an older pinned helper', () => {
   it('keeps helper 2 at its pinned digest', () => {
     expect(sha256(readFileSync(HELPER_2))).toBe(PINNED[2]);
+  });
+
+  it('keeps helper 3 at its pinned digest', () => {
+    expect(sha256(readFileSync(HELPER_3))).toBe(PINNED[3]);
   });
 });
 
@@ -1253,6 +1262,104 @@ describe('the reason of a failed ask (helper 3, X39)', () => {
     expect(result.stdout.split('\n')).toContain('reason: prompt_replaced');
     expect(actions(result.stdout)).toEqual([]);
     for (const entry of p.seen) expect(entry.headers['puddle-peer-helper']).toBe('2');
+  });
+});
+
+describe('a peer that holds an unsent prompt (helper 4, X46)', () => {
+  const ACTION = 'What to do: ';
+  const actions = (stdout: string) => stdout.split('\n').filter((line) => line.startsWith(ACTION));
+  const normal = (text: string) => {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    return flat.charAt(0).toLowerCase() + flat.slice(1);
+  };
+  /** The guide's Errors entry for `code`, its wrapped lines joined. */
+  function guideEntry(code: string): string {
+    const lines = PEER_GUIDE_TEMPLATE.split('\n');
+    const at = lines.findIndex((line) => line.startsWith(`- ${code}: `));
+    expect(at, code).toBeGreaterThan(-1);
+    const parts = [lines[at]!.slice(`- ${code}: `.length)];
+    for (const line of lines.slice(at + 1)) {
+      if (!line.startsWith('  ')) break;
+      parts.push(line.trim());
+    }
+    return parts.join(' ');
+  }
+  const unsent: Answer = {
+    status: 409,
+    body: {
+      error: {
+        code: 'peer_prompt_unsent',
+        message: 'That chat holds a prompt Puddle pasted that was never sent.',
+      },
+    },
+  };
+  const refusing =
+    (answer: Answer): Handler =>
+    (seen) =>
+      seen.method === 'POST' && /^\/agent-peer\/chats\/[^/]+\/asks$/.test(seen.path)
+        ? answer
+        : { status: 404, body: { error: { code: 'not_found', message: 'No route.' } } };
+
+  it('advises a caller after not_acknowledged not to ask that chat again', async () => {
+    const p = await peer(
+      asks({
+        status: 200,
+        body: {
+          v: 1,
+          ask_id: 'a1',
+          status: 'failed',
+          error: 'turn_failed',
+          reason: 'not_acknowledged',
+        },
+      }),
+    );
+    const [line] = actions((await p.run(['wait', 'a1', '--timeout', '5'])).stdout);
+    expect(line).toContain('Do not ask that chat again.');
+    expect(line).toContain('puddle-peer stop CHAT');
+    expect(line).toContain('unless the owner says otherwise');
+    expect(line).not.toContain('Run status');
+  });
+
+  it('prints one fixed action line after a peer_prompt_unsent refusal, the guide entry word for word', async () => {
+    const p = await peer(refusing(unsent));
+    const result = await p.run(['ask', 'c1', '--prompt-file', promptFile(p, 'Go.')]);
+    expect(result.code).toBe(5);
+    const out = result.stdout.split('\n');
+    const error = out.findIndex((line) => line.startsWith('error peer_prompt_unsent: '));
+    expect(error).toBeGreaterThan(-1);
+    const found = actions(result.stdout);
+    expect(found).toHaveLength(1);
+    expect(out.indexOf(found[0]!)).toBe(error + 1);
+    expect(normal(found[0]!.slice(ACTION.length))).toBe(normal(guideEntry('peer_prompt_unsent')));
+    // The ask was sent once and refused: nothing more.
+    expect(p.calls()).toHaveLength(1);
+  });
+
+  it('prints no action line under --json, only the error object', async () => {
+    const p = await peer(refusing(unsent));
+    const result = await p.run(['ask', 'c1', '--prompt-file', promptFile(p, 'Go.'), '--json']);
+    expect(result.code).toBe(5);
+    expect(result.stdout).not.toContain(ACTION);
+    const document = JSON.parse(result.stdout) as { error?: { code?: string } };
+    expect(document.error?.code).toBe('peer_prompt_unsent');
+  });
+
+  it('prints no action line for another refusal', async () => {
+    const p = await peer(
+      refusing({ status: 409, body: { error: { code: 'peer_busy', message: 'Busy.' } } }),
+    );
+    const result = await p.run(['ask', 'c1', '--prompt-file', promptFile(p, 'Go.')]);
+    expect(result.code).toBe(5);
+    expect(actions(result.stdout)).toEqual([]);
+  });
+
+  it('helper 3 prints the refusal with no action line, exit 5', async () => {
+    const p = await peer(refusing(unsent), { text: readFileSync(HELPER_3, 'latin1') });
+    const result = await p.run(['ask', 'c1', '--prompt-file', promptFile(p, 'Go.')]);
+    expect(result.code).toBe(5);
+    expect(result.stdout).toContain('error peer_prompt_unsent: ');
+    expect(actions(result.stdout)).toEqual([]);
+    for (const entry of p.seen) expect(entry.headers['puddle-peer-helper']).toBe('3');
   });
 });
 

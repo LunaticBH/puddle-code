@@ -21,12 +21,13 @@ describe('peerHelper', () => {
     expect(runtimeAgentCapabilitiesSchema.parse(older).peerHelper).toBeUndefined();
   });
 
-  it('is helper 3 (X39), and the daemon still serves helpers 1 and 2', () => {
-    // Helper 3 prints an action line after a failed ask with a reason. A chat
-    // keeps the helper it pinned until it restarts, so 1 and 2 stay served.
-    expect(PEER_HELPER_VERSION).toBe(3);
-    expect(runtimeAgentCapabilities('1.2.3').peerHelper).toBe(3);
-    expect(PEER_SERVED_HELPERS).toEqual([1, 2, 3]);
+  it('is helper 4 (X46), and the daemon still serves helpers 1, 2 and 3', () => {
+    // Helper 4 prints new not_acknowledged advice and an action line after a
+    // peer_prompt_unsent refusal. A chat keeps the helper it pinned until it
+    // restarts, so 1, 2 and 3 stay served.
+    expect(PEER_HELPER_VERSION).toBe(4);
+    expect(runtimeAgentCapabilities('1.2.3').peerHelper).toBe(4);
+    expect(PEER_SERVED_HELPERS).toEqual([1, 2, 3, 4]);
   });
 
   it('accepts a later helper number and refuses anything but a positive integer', () => {

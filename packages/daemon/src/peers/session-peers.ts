@@ -21,7 +21,14 @@ export interface SessionPeersDeps {
   accounts: Pick<AccountStore, 'get'>;
   links: Pick<PeerLinkStore, 'children'>;
   /** The open ask on each chat (X13). Absent: none is shown. */
-  asks?: { openOn(chatId: string): string | null };
+  asks?: PeerChatAsks;
+}
+
+/** What a chat record reads from the ask service. */
+export interface PeerChatAsks {
+  openOn(chatId: string): string | null;
+  /** Whether the chat holds a prompt that was never sent (X46). Absent: never shown. */
+  unsentPrompt?(chatId: string): boolean;
 }
 
 /** An account of `profileId` by id, or null when it is gone or in another profile. */
@@ -61,6 +68,8 @@ export function peerChatEntry(
     open_ask: deps.asks?.openOn(session.id) ?? null,
     last_report_at: link.report_at,
     owner_took_over: link.owner_took_over_at !== null,
+    // Only when true (28.104, X46): older helpers print every key they get.
+    ...(deps.asks?.unsentPrompt?.(session.id) === true ? { unsent_prompt: true as const } : {}),
   };
 }
 

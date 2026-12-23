@@ -5,8 +5,14 @@ import {
   PEER_ASK_STATUSES,
   PEER_ASKS_FEATURE,
   PEER_ASK_LIMITS,
+  PEER_PROMPT_UNSENT_FEATURE,
+  PEER_ROUTE_ERROR_CODES,
   PEER_ROUTE_ERRORS,
   PROTOCOL_VERSION,
+  peerChatSchema,
+  peerChatsResponseSchema,
+  peerChatStatusResponseSchema,
+  peerRouteErrorSchema,
   peerAckRequestSchema,
   peerAckResponseSchema,
   peerAskReasonSchema,
@@ -221,5 +227,56 @@ describe('a reason with every failed ask (28.102, peer agents X38)', () => {
         false,
       );
     }
+  });
+});
+
+describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => {
+  const chatRecord = {
+    chat_id: chat,
+    title: 'Review',
+    account: 'work',
+    account_id: 1,
+    provider: 'claude-code',
+    model: null,
+    effort: null,
+    status: 'waiting_input',
+    access: 'read',
+    lifetime: 'caller',
+    open_ask: null,
+    last_report_at: null,
+    owner_took_over: false,
+  };
+
+  it('arrives in application 28.104', () => {
+    expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ major: 28, minor: 104 });
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 104 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PROMPT_UNSENT_FEATURE)).toBe(true);
+    expect(supportsApplicationFeature({ major: 28, minor: 103 }, PEER_PROMPT_UNSENT_FEATURE)).toBe(
+      false,
+    );
+  });
+
+  it('names the refusal peer_prompt_unsent, a 409', () => {
+    expect(PEER_ROUTE_ERROR_CODES).toContain('peer_prompt_unsent');
+    expect(PEER_ROUTE_ERRORS.peer_prompt_unsent.status).toBe(409);
+    const body = {
+      error: { code: 'peer_prompt_unsent', message: PEER_ROUTE_ERRORS.peer_prompt_unsent.message },
+    };
+    expect(peerRouteErrorSchema.parse(body)).toEqual(body);
+  });
+
+  it('reads unsent_prompt: true on a chat record and its status, and a record without it', () => {
+    const marked = { ...chatRecord, unsent_prompt: true };
+    expect(peerChatSchema.parse(marked)).toEqual(marked);
+    expect(peerChatSchema.parse(chatRecord)).toEqual(chatRecord);
+    expect(peerChatStatusResponseSchema.parse(marked)).toEqual(marked);
+    expect(peerChatsResponseSchema.parse({ chats: [marked], more: false }).chats[0]).toEqual(
+      marked,
+    );
+  });
+
+  it('refuses any value of unsent_prompt but true', () => {
+    for (const unsent_prompt of [false, null, 'true', 1])
+      expect(peerChatSchema.safeParse({ ...chatRecord, unsent_prompt }).success).toBe(false);
   });
 });

@@ -517,7 +517,9 @@
 // 28.103: the efforts `ultra` and `persistent`, a Codex catalogue on `GET /api/agents`, and
 // `effort_unsupported` and `model_refused` as the error of a failed peer ask (peer agents X4,
 // 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 103 } as const;
+// 28.104: the peer route refusal `peer_prompt_unsent` and an optional `unsent_prompt: true` on a
+// peer chat record, for a child that holds a prompt it never sent (peer agents X46, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 104 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

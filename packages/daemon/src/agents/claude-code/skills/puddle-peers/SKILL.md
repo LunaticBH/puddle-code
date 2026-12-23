@@ -290,9 +290,10 @@ below says so.
 - input_interrupted: the peer's own program started another turn over
   yours. Do not resend at once. Run status, ask once more when the peer is
   idle, and tell the owner if it repeats.
-- not_acknowledged: the peer did not show it received the prompt. Do not
-  resend. Run status, follow rule 1 of the guide if it waits on the owner,
-  else tell the owner.
+- not_acknowledged: the peer did not show it received the prompt, so it may
+  still hold it unsent. Do not ask that chat again. Tell the owner it holds a
+  prompt that was not sent, and stop it with puddle-peer stop CHAT unless the
+  owner says otherwise. Start a new peer only if you still need one.
 - agent_ended: the peer's program ended. Run chats, and start a new peer
   only if you still need one.
 - conversation_changed: the peer switched conversation and lost the ask and
@@ -341,8 +342,13 @@ valid prints "usage error: message" and exits 2. Check its options.
   first.
 - waiting_owner: the peer waits on the owner. See rule 1.
 - owner_took_over: the owner has that chat now. See rule 4.
-- child_not_ready: the new peer never became ready, often because a
-  first-run or trust screen waits for the owner. Tell the owner.
+- child_not_ready: the peer did not become ready within 3 minutes. Nothing
+  was sent. A new peer may wait on a first-run or trust screen. A peer that
+  already answered may still be busy. Run status, and tell the owner.
+- peer_prompt_unsent: that peer holds a prompt that was not sent. Nothing
+  was sent now. Do not ask that chat again. Tell the owner it holds a
+  prompt that was not sent, and stop it with puddle-peer stop CHAT unless
+  the owner says otherwise. Start a new peer only if you still need one.
 - folder_trust_required: the owner must open that account in this folder
   once.
 - depth_exceeded, children_exceeded, profile_peers_exceeded, asks_exceeded:

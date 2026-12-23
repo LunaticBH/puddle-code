@@ -5,7 +5,8 @@
  * Admission runs every check that needs no write first, in this order, and a
  * refusal writes nothing: peer control, the prompt, a repeated request id
  * (the first ask, or `request_conflict`), the chat, its owner, account and
- * switch, whether it can take asks, the deadline, the owner's open and daily
+ * switch, whether it can take asks, whether it holds a prompt that was never
+ * sent (`peer_prompt_unsent`, X46), the deadline, the owner's open and daily
  * ask limits, an open ask on the chat (`peer_busy`) and a full result store
  * (`results_full`). Then the row is written and the route answers 202. A
  * relay (X15, `relay.ts`) is admitted through the same checks by `admit`.
@@ -126,7 +127,10 @@ export interface PeerAskDeps {
       'scriptedTurns' | 'peerWaitCapSeconds' | 'turnFailureReasons' | 'launchRefusal'
     >;
   };
-  turns: Pick<RuntimeProgrammeTurns, 'inspect' | 'agentStatus' | 'askFor' | 'cancelFor'>;
+  turns: Pick<
+    RuntimeProgrammeTurns,
+    'inspect' | 'agentStatus' | 'controlReady' | 'askFor' | 'cancelFor'
+  >;
   /** Whether a chat has an open prompt its adapter reports (3.12). */
   pendingPrompt?: (sessionId: string) => boolean;
   limits?: ResultCapacityLimits;
@@ -253,6 +257,8 @@ export class PeerAsks {
     } catch (error) {
       if (this.notAskable(chatId, error)) throw new PeerRouteError('peer_not_askable');
     }
+    // A child still holding an unsent paste would only wait 3 minutes (D36).
+    if (this.unsentPrompt(chatId)) throw new PeerRouteError('peer_prompt_unsent');
     const deadline = this.deadline(caller.profileId, intent.deadlineSeconds);
     const at = this.now();
     const position = deps.links.position(caller.sessionId) ?? {
@@ -714,6 +720,23 @@ export class PeerAsks {
     if (!(error instanceof ApiError) || error.code !== 'scripted_turns_unavailable') return false;
     const status = this.deps.turns.agentStatus(chatId);
     return status !== null && status !== 'starting';
+  }
+
+  /**
+   * Whether a chat holds a prompt Puddle pasted and never saw sent (X46, D36):
+   * the last ask sent to it on its current runtime failed `not_acknowledged`,
+   * and that runtime's published `control_ready` is false. The interactive
+   * control stays busy after such an ask until a native turn has run, and
+   * Puddle writes no key to clear the composer, so a new ask could only wait
+   * for `child_not_ready`. An unknown `control_ready` (not reconciled), or a
+   * new runtime of the chat, is not such a chat. Reads only, in one tick.
+   */
+  unsentPrompt(chatId: string): boolean {
+    const owner = this.deps.runtimes.ownerOf(chatId);
+    if (owner === null || owner.active_session_id !== chatId) return false;
+    if (this.deps.turns.controlReady(owner.runtime_id) !== false) return false;
+    const last = this.store.lastSentOn(owner.runtime_id, chatId);
+    return last !== null && last.status === 'failed' && last.reason === 'not_acknowledged';
   }
 
   private open(askId: string): boolean {

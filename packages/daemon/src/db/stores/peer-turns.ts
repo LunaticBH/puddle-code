@@ -155,6 +155,23 @@ export class PeerTurnStore {
     );
   }
 
+  /**
+   * The last ask sent to a chat on one runtime: the one with the highest turn
+   * (X46). It walks the `(runtime_id, turn)` unique index from the newest turn
+   * and stops at the first row for the chat, so it reads only that runtime's
+   * rows and never the whole table.
+   */
+  lastSentOn(runtimeId: string, targetSessionId: string): PeerTurn | null {
+    return rowOf(
+      this.db
+        .prepare(
+          `SELECT * FROM peer_turns WHERE runtime_id = ? AND target_session_id = ?
+          ORDER BY turn DESC LIMIT 1`,
+        )
+        .get(runtimeId, targetSessionId),
+    );
+  }
+
   /** Open asks of a profile, for the off switch. */
   openInProfile(profileId: string): PeerTurn[] {
     return rowsOf(

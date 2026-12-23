@@ -83,6 +83,27 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.104** (peer agents X46) adds a child that holds an unsent prompt. Additive:
+`PEER_ROUTE_ERRORS` in `api/peers/read.ts` gains `peer_prompt_unsent`, a 409 that
+`POST /agent-peer/chats/:id/asks` answers when the chat's latest sent ask on its current
+runtime failed with reason `not_acknowledged` and that runtime still publishes
+`control_ready: false`. Nothing is written for that ask. `peerChatSchema` gains an optional
+`unsent_prompt: true`, sent only in that state and left out otherwise. It reaches
+`GET /agent-peer/chats/:id`, `GET /agent-peer/chats` and the owner's
+`GET /api/sessions/:id/peers`, which share that schema. The web parses none of these with a
+schema. Helpers 1 to 3 print the refusal as `error peer_prompt_unsent: ...` with exit 5, as any
+other refusal, and print the new key as one `unsent_prompt: true` line. A client older than
+28.104 that parses the refusal with a closed code list sees an unknown code.
+`PEER_PROMPT_UNSENT_FEATURE` names the floor. No migration and no runtime protocol change: the
+state is read from the existing `peer_turns` rows and the control state owners already publish.
+
+Unversioned, on 28.104 (peer agents X46): `PEER_HELPER_VERSION` becomes 4, so
+`RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 4` and a new runtime pins helper 4. It
+differs from helper 3 only in its fixed `not_acknowledged` action line and in one fixed action
+line after a `peer_prompt_unsent` refusal, never under `--json`. Its requests and exit codes are
+unchanged. `PEER_SERVED_HELPERS` becomes `[1, 2, 3, 4]`, so the probe lists helpers 1 to 4, and
+a chat that pinned an older helper keeps working.
+
 Application **28.103** (peer agents X4) adds Codex model and effort. Additive: `AGENT_EFFORTS`
 in `api/agents/launch-options.ts` gains `ultra` and `persistent` after the earlier five, so
 `agentEffortSchema` takes them wherever an effort travels: `POST /api/sessions`, `GET` and

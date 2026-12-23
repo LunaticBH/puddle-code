@@ -230,8 +230,9 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X4's review named the refused-choice codes in "When an ask fails".
-      '41281b54207bbfc2bc0c4ce182a54aa84da1b83557a4b74aff8186ba804f9973',
+      // X46: not_acknowledged advises not to ask that chat again, and Errors
+      // names peer_prompt_unsent.
+      '95232bc6ddee31fed8864f422114ff5bfd1f2e4253c74ebb0136a992a1828e06',
     );
   });
 
@@ -322,6 +323,40 @@ describe('the static guide', () => {
       expect(mentions(failing, code), code).toBe(true);
     expect(failing).toMatch(/do\s+not\s+ask\s+again\s+with\s+the\s+same\s+choice/);
     expect(failing).toMatch(/run\s+list\s+and\s+pick\s+a\s+listed\s+model\s+or\s+effort/);
+  });
+
+  it('says a peer holding an unsent prompt is not asked again, and child_not_ready blames no trust screen for a peer that ran (X46)', () => {
+    /** One "- code: text" entry with its indented continuation lines, on one line. */
+    const entry = (code: string, heading = 'Errors') => {
+      const lines = section(PEER_GUIDE_TEMPLATE, heading).split('\n');
+      const at = lines.findIndex((line) => line.startsWith(`- ${code}:`));
+      expect(at, code).toBeGreaterThanOrEqual(0);
+      const parts = [lines[at]!];
+      for (const line of lines.slice(at + 1)) {
+        if (!line.startsWith('  ')) break;
+        parts.push(line.trim());
+      }
+      return parts.join(' ');
+    };
+    const unsent = entry('peer_prompt_unsent');
+    expect(unsent).toMatch(/Do not ask that chat again/);
+    expect(unsent).toMatch(/Tell the owner it holds a prompt that was not sent/);
+    expect(unsent).toMatch(/stop it with puddle-peer stop CHAT unless the owner says otherwise/);
+    expect(unsent).toMatch(/Start a new peer only if you still need one/);
+    // The reason that leaves a prompt unsent gives the same advice.
+    const notAcknowledged = entry('not_acknowledged', 'When an ask fails');
+    expect(notAcknowledged).toMatch(/may still hold it unsent/);
+    expect(notAcknowledged).toMatch(/Do not ask that chat again/);
+    expect(notAcknowledged).toMatch(/Tell the owner it holds a prompt that was not sent/);
+    expect(notAcknowledged).toMatch(
+      /stop it with puddle-peer stop CHAT unless the owner says otherwise/,
+    );
+    expect(notAcknowledged).toMatch(/Start a new peer only if you still need one/);
+    const notReady = entry('child_not_ready');
+    // The trust screen is named for a new peer only, not as the likely cause.
+    expect(notReady).not.toMatch(/often because/);
+    expect(notReady).toMatch(/A new peer may wait on a first-run or trust screen/);
+    expect(notReady).toMatch(/A peer that already answered/);
   });
 
   it('fills every block, and refuses a missing or unknown one', () => {

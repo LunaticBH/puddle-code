@@ -1354,3 +1354,109 @@ describe('the ask limits the owner may set', () => {
     expect((await post(x, token, kids[4]!.id, {})).status).toBe(202);
   });
 });
+
+describe('a child that holds an unsent prompt (X46, D36)', () => {
+  /** Sends one ask that ends not_acknowledged, and leaves the child's control busy. */
+  async function unsent(x: PeerAskWorld, token: string, kid: ReturnType<PeerAskWorld['child']>) {
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    kid.result(starts(x, kid.id).at(-1)!.turn!, {
+      status: 'failed',
+      error: TURN_ERRORS.notAcknowledged,
+    });
+    // The control keeps the child busy after a paste it never saw submitted.
+    kid.ready = false;
+    await x.settle();
+    expect(x.row(askId)).toMatchObject({ status: 'failed', reason: 'not_acknowledged' });
+    return askId;
+  }
+
+  const chatOf = async (x: PeerAskWorld, token: string, id: string) =>
+    json(await x.call('GET', `/chats/${id}`, token));
+  const listed = async (x: PeerAskWorld, token: string, id: string) =>
+    (
+      (await json(await x.call('GET', '/chats', token))).chats as Array<Record<string, unknown>>
+    ).find((chat) => chat.chat_id === id);
+
+  it('refuses the next ask at once with peer_prompt_unsent, writing no row, event or turn', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await unsent(x, token, kid);
+    const before = x.written();
+    const sleeps = x.sleeps.length;
+    const refused = await post(x, token, kid.id, {});
+    expect(refused.status).toBe(409);
+    expect(await json(refused)).toEqual({
+      error: { code: 'peer_prompt_unsent', message: PEER_ROUTE_ERRORS.peer_prompt_unsent.message },
+    });
+    // At once: no readiness wait was started, so nothing waits 3 minutes.
+    await x.settle();
+    expect(x.sleeps.length).toBe(sleeps);
+    expect(x.openSleeps()).toEqual([]);
+    expect(x.written()).toEqual(before);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(kid.writes).toEqual([]);
+  });
+
+  it('shows unsent_prompt: true in status and chats only while the child holds it', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+    await unsent(x, token, kid);
+    expect(await chatOf(x, token, kid.id)).toMatchObject({ unsent_prompt: true });
+    expect(await listed(x, token, kid.id)).toMatchObject({ unsent_prompt: true });
+    // A native turn ran (the owner sent the text, or typed another): ready again.
+    kid.ready = true;
+    expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+    expect(await listed(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+  });
+
+  it('admits an ask as before once a native turn has run and the control is ready', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await unsent(x, token, kid);
+    expect((await post(x, token, kid.id, {})).status).toBe(409);
+    kid.ready = true;
+    const accepted = await post(x, token, kid.id, {});
+    expect(accepted.status).toBe(202);
+    await x.settle();
+    expect(starts(x, kid.id)).toHaveLength(2);
+  });
+
+  it('admits an ask to a busy child whose last ask ended for another reason, and waits as before', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    kid.result(starts(x, kid.id)[0]!.turn!, {
+      status: 'failed',
+      error: TURN_ERRORS.promptReplaced,
+    });
+    kid.ready = false;
+    await x.settle();
+    expect(x.row(askId)).toMatchObject({ reason: 'prompt_replaced' });
+    const accepted = await post(x, token, kid.id, {});
+    expect(accepted.status).toBe(202);
+    expect(await json(accepted)).toMatchObject({ status: 'awaiting_ready' });
+    expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+  });
+
+  it('admits an ask to the same chat on a new runtime, which holds no paste', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await unsent(x, token, kid);
+    // The chat was restarted: a new runtime, still starting its control.
+    const next = x.connect(kid.id);
+    next.ready = false;
+    expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+    expect((await post(x, token, kid.id, {})).status).toBe(202);
+  });
+
+  it('admits an ask while the child is not reconciled, since control_ready is not known', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await unsent(x, token, kid);
+    kid.connected = false;
+    expect((await post(x, token, kid.id, {})).status).toBe(202);
+  });
+});

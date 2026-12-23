@@ -27,6 +27,12 @@ import { PEER_HELPER_VERSION } from '../../runtime/capabilities.js';
 /** The application minor the peer routes arrived in. */
 export const PEER_ROUTES_FEATURE = { major: 28, minor: 96 } as const;
 
+/**
+ * The application minor of `peer_prompt_unsent` and the chat record's
+ * `unsent_prompt` (peer agents X46).
+ */
+export const PEER_PROMPT_UNSENT_FEATURE = { major: 28, minor: 104 } as const;
+
 /** Sent by the helper on every request, with its own number. */
 export const PEER_HELPER_HEADER = 'Puddle-Peer-Helper';
 
@@ -42,9 +48,10 @@ export const PEER_REPLY_HEADER = 'Puddle-Peer-Reply';
  * A chat keeps the helper it pinned until it restarts, so older helpers stay
  * served. Helper 2 (X15) differs from 1 only in sending `report` from `caller`
  * scope, and helper 3 (X39) from 2 only in printing an action line after a
- * failed ask with a reason.
+ * failed ask with a reason. Helper 4 (X46) differs from 3 only in its
+ * `not_acknowledged` advice and an action line after `peer_prompt_unsent`.
  */
-export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, 2, PEER_HELPER_VERSION]);
+export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, 2, 3, PEER_HELPER_VERSION]);
 
 export const PEER_ROUTE_LIMITS = {
   /** Bytes of a POST or PUT body. */
@@ -111,6 +118,8 @@ export const PEER_ROUTE_ERROR_CODES = [
   'reply_too_large',
   'reply_unavailable',
   'report_too_large',
+  // A child that holds an unsent prompt (28.104, X46).
+  'peer_prompt_unsent',
 ] as const;
 export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
 
@@ -231,6 +240,10 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
       'That ask has no reply to pass on. Wait for it to complete, then relay it.',
     ),
     report_too_large: entry(413, 'The report is over 16 KiB. Shorten it.'),
+    peer_prompt_unsent: entry(
+      409,
+      'That chat holds a prompt Puddle pasted that was never sent. Nothing was sent. Do not ask it again. Tell the owner.',
+    ),
   });
 
 export const peerRouteErrorSchema = z.strictObject({
@@ -368,6 +381,13 @@ export const peerChatSchema = z.strictObject({
   open_ask: z.string().nullable(),
   last_report_at: isoTimestamp.nullable(),
   owner_took_over: z.boolean(),
+  /**
+   * 28.104 (X46, D36): present and true only while the chat holds a prompt
+   * Puddle pasted and never saw sent: its last sent ask on this runtime failed
+   * `not_acknowledged` and its control has not been ready since. An ask then
+   * answers 409 `peer_prompt_unsent`. Absent otherwise, never false.
+   */
+  unsent_prompt: z.literal(true).optional(),
 });
 export type PeerChat = z.infer<typeof peerChatSchema>;
 

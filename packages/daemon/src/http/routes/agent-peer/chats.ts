@@ -24,7 +24,7 @@ import type { PeerLinkStore } from '../../../db/stores/peer-links.js';
 import type { SessionStore } from '../../../db/stores/sessions.js';
 import type { PeerControl } from '../../../peers/control.js';
 import type { PeerStarts } from '../../../peers/start.js';
-import { peerChatEntry } from '../../../peers/session-peers.js';
+import { peerChatEntry, type PeerChatAsks } from '../../../peers/session-peers.js';
 import { PeerRouteError, type PeerRouteSpec } from './guard.js';
 
 export interface PeerChatDeps {
@@ -33,7 +33,7 @@ export interface PeerChatDeps {
   links: Pick<PeerLinkStore, 'get'>;
   starts: Pick<PeerStarts, 'start'>;
   /** The open ask on each chat (X13). */
-  asks?: { openOn(chatId: string): string | null };
+  asks?: PeerChatAsks;
   /** Set, stop and stop all (X14). Absent: those rows are not served. */
   control?: Pick<PeerControl, 'set' | 'stop' | 'stopAll'>;
 }

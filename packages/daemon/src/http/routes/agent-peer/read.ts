@@ -45,6 +45,8 @@ export interface PeerReadDeps {
   asks?: {
     openCount(callerSessionId: string): number;
     openOn(chatId: string): string | null;
+    /** Whether a chat holds a prompt that was never sent (X46). */
+    unsentPrompt?(chatId: string): boolean;
     asksToday(rootSessionId: string, at: Date): number;
   };
   /** The host's platform, for the guide's command form. Default `process.platform`. */

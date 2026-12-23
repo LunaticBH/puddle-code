@@ -244,7 +244,10 @@ Helper 3 (X39) prints one fixed line `What to do: <advice>` after a settled ask 
 complete and carries a `reason`, from a table in the helper by reason code, with one generic
 line for a code it does not know. It prints none under `--json` and changes no exit code.
 The daemon still serves helpers 1 and 2, which print the reason as a plain `reason: <code>`
-line and no advice. The helper imports only Node's own modules and reads
+line and no advice. Helper 4 (X46) changes the `not_acknowledged` advice to not asking that
+chat again, and prints one fixed `What to do:` line after a `peer_prompt_unsent` refusal,
+never under `--json`. The daemon serves helpers 1 to 4, and helper 3 prints that refusal with
+no advice. The helper imports only Node's own modules and reads
 no environment variable. It reads one file of its own, `peer-route.json` in the runtime
 folder that holds its `helpers` folder, after checking that folder sits at
 `runtimes/<id>/helpers`, with the history script's ownership, mode and handle checks. It
@@ -3591,7 +3594,7 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
                 # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
                 # the work settled is written no body and no reply key
-Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2, 3]} since helper 3 (X39)
+Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2, 3, 4]} since helper 4 (X46)
            GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
            GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
@@ -3600,6 +3603,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 access?, lifetime?, pattern?}                # 28.98 (X12): start a child → 201 the chat
            GET  /agent-peer/chats/:id                       # 28.98 (X12): one of the caller's children, as chats lists it
                                                             # 28.101 (X15): with its last report, when it sent one
+                                                            # 28.104 (X46): chats and this read carry unsent_prompt: true
+                                                            # while the chat holds a prompt it never sent
            POST /agent-peer/chats/:id/asks {request_id, prompt, deadline_seconds?}  # 28.99 (X13): one exact ask → 202 the ask
            GET  /agent-peer/asks?open=1                     # 28.99 (X13): the caller's asks, newest first, at most 50
            GET  /agent-peer/asks/:id?wait=N                 # 28.99 (X13): one ask, with the reply when completed; wait is a long poll
@@ -3733,7 +3738,10 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # when its digest of chat, prompt and deadline matches, else 409 request_conflict, also when the id names
                 # a start or a cancel), the chat (only the caller's own child, else the same 404 unknown_chat), 409
                 # owner_took_over, 409 account_peer_off unless the chat's account is full or start_only, 409 peer_off when
-                # the chat's peer_control is off, 409 peer_not_askable without exact turns, the deadline (default 30 min,
+                # the chat's peer_control is off, 409 peer_not_askable without exact turns, 409 peer_prompt_unsent
+                # (28.104, X46) when the latest sent ask on the chat's current runtime failed not_acknowledged and that
+                # runtime still publishes control_ready false (a runtime not running, not reconciled or with no
+                # published state is not refused, and Puddle never writes a key to clear the prompt), the deadline (default 30 min,
                 # or maxAskDeadline when that is set and shorter, a longer one 400 deadline_too_long), maxOpenAsks (409
                 # asks_exceeded), maxAsksPerDay (the root's asks in 24 h, 429 budget_exhausted with Retry-After), an open
                 # ask on the chat (409 peer_busy) and a full result store (409 results_full, tried in a rolled-back
@@ -4165,7 +4173,8 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # touches the agent. 400 peer_control_agent_only for a terminal or huddle. Local/SSH only
            GET  /api/sessions/:id/peers      # 28.98 (peer agents X12) → {chats, more}: the chats this chat
                 # started, continued or adopted in its profile, live or archived within 24 h, newest first, at
-                # most 100, each as the caller's `chats` lists it. Read only when the owner opens the list.
+                # most 100, each as the caller's `chats` lists it, unsent_prompt included (28.104). Read only when
+                # the owner opens the list.
                 # Local/SSH only: profile access has no rule for it, so a remote lease gets its default deny
            POST /api/sessions/:id/peers/stop   # 28.100 (peer agents X14) → {chats: [{chat_id, outcome}]}: "Stop
                 # chats this chat started". One exact stop for every chat below this one, `independent` ones

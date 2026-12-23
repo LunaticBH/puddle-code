@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.103 for the Codex efforts', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 103 });
+  it('declares protocol 28.104 for a peer that holds an unsent prompt', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 104 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

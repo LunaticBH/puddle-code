@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 
-const HELPER = 3;
+const HELPER = 4;
 const HELPER_HEADER = 'Puddle-Peer-Helper';
 const REPLY_HEADER = 'puddle-peer-reply'; // lower-cased as node:http gives it
 const ROUTE_FILE = 'peer-route.json';
@@ -101,7 +101,7 @@ const REASON_ACTIONS = Object.freeze({
   input_interrupted:
     "The peer's own program started another turn over yours. Do not resend at once. Run status, ask once more when the peer is idle, and tell the owner if it repeats.",
   not_acknowledged:
-    'The peer did not show it received the prompt. Do not resend. Run status, follow rule 1 of the guide if it waits on the owner, else tell the owner.',
+    'The peer did not show it received the prompt, so it may still hold it unsent. Do not ask that chat again. Tell the owner it holds a prompt that was not sent, and stop it with puddle-peer stop CHAT unless the owner says otherwise. Start a new peer only if you still need one.',
   agent_ended:
     "The peer's program ended. Run chats, and start a new peer only if you still need one.",
   conversation_changed:
@@ -120,6 +120,16 @@ const REASON_ACTIONS = Object.freeze({
 });
 const REASON_UNKNOWN =
   'Puddle gave a reason this helper does not know. Do not resend. Run status for that peer, and tell the owner if it repeats.';
+
+// What to do after a refusal, by its code (helper 4, peer agents X46). Fixed
+// text, printed after the refusal line and never under --json. Keep each in
+// step with the guide's Errors entry for its code: helper-assets.test.ts
+// checks them.
+const CODE_ACTIONS = Object.freeze({
+  __proto__: null,
+  peer_prompt_unsent:
+    'That peer holds a prompt that was not sent. Nothing was sent now. Do not ask that chat again. Tell the owner it holds a prompt that was not sent, and stop it with puddle-peer stop CHAT unless the owner says otherwise. Start a new peer only if you still need one.',
+});
 
 // A 404 with one of these codes names a missing chat, ask or request. Any
 // other 404 is a route this Puddle does not have yet.
@@ -315,6 +325,7 @@ function fail(code, message, exit, retryAfter) {
     };
   else {
     out(`error ${code}: ${plain(message)}`);
+    if (Object.hasOwn(CODE_ACTIONS, code)) out(`What to do: ${CODE_ACTIONS[code]}`);
     if (retryAfter !== undefined) out(`retry after ${retryAfter}`);
   }
   return exit;
