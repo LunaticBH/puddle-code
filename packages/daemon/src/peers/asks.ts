@@ -839,10 +839,18 @@ export class PeerAsks {
           const waited =
             row.owner_waited === 1 ||
             childState(this.deps, row.target_session_id, row.child_busy === 1).waiting;
-          this.settle(row.ask_id, waited ? 'owner_answered' : 'owner_took_over', {
-            error_code: waited ? 'owner_answered' : 'owner_took_over',
-          });
-          return;
+          if (waited) {
+            this.settle(row.ask_id, 'owner_answered', { error_code: 'owner_answered' });
+            return;
+          }
+          // A takeover is what the stored mark says (X17, X50 review): input
+          // the mark leaves out, such as a bare cursor key, ends the turn in
+          // the owner process but takes nothing over, so the ask reads
+          // interrupted with its reason and the grant keeps admitting asks.
+          if (this.deps.links.get(row.target_session_id)?.owner_took_over_at != null) {
+            this.settle(row.ask_id, 'owner_took_over', { error_code: 'owner_took_over' });
+            return;
+          }
         }
         this.settle(row.ask_id, 'interrupted', {
           error_code: 'interrupted',

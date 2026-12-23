@@ -368,6 +368,7 @@ Past releases: see docs/changelogs/.
 - Refuse a peer ask at once with 409 `peer_not_askable` when the chat's runtime reads `native_sync: fallback` after its launch, writing nothing, and settle an ask that meets that reading later as `not_sent` with `peer_not_askable` at once, instead of waiting 3 minutes for `child_not_ready`. A start whose mode has no exact channel is refused with `peer_not_askable` too, where a headless one gave `launch_options_unsupported`.
 - Start an interactive Claude Code, Gemini CLI or OpenCode chat that another chat started with the profile's concurrency note as its launch prompt again, so the first ask waits until that turn has run instead of failing with `not_acknowledged` on Windows. Codex chats and headless chats still start with no launch prompt (peer agents X40).
 - Send what a viewer's terminal sends on its own, such as the focus report the browser terminal sends when its pane loses focus or a pointer report from a click or scroll, to a runtime owner as not typed by you. Opening a child's terminal view during a peer ask no longer ends the ask as `owner_took_over`, and an account switch with the chat's page open no longer leaves the chat reading `running`. The bytes still reach the agent unchanged (peer agents X50).
+- End a peer ask as `owner_took_over` only when you took the chat over. A bare cursor key you press in a child's terminal still ends its turn but takes nothing over, so the ask now ends `interrupted` with reason `input_interrupted` and the caller may ask again (peer agents X50).
 
 ### Runtime
 

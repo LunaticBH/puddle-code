@@ -17,9 +17,10 @@ const SHARED: Record<keyof typeof TURN_ERRORS, PeerAskReason> = {
   conversationChanged: 'conversation_changed',
   conversationChangedUnexpectedly: 'conversation_changed',
   conversationEnded: 'agent_ended',
-  // Only an `interrupted` result with this text is the owner's input, which
-  // keeps owner_took_over or owner_answered with no reason. Any other status
-  // carrying it says the turn was ended by input.
+  // An `interrupted` result with this text is the owner's input, which keeps
+  // owner_took_over (with the takeover mark) or owner_answered with no
+  // reason. With neither, and on any other status, it says the turn was
+  // ended by input.
   humanInput: 'input_interrupted',
   promptReplaced: 'prompt_replaced',
   turnFailed: 'agent_failed',

@@ -18,6 +18,7 @@ import { TURN_ERRORS } from '../../src/agents/turn-errors.js';
 import { runtimeHasUnsettledTurn } from '../../src/db/stores/runtime-results/pending.js';
 import type { RuntimeBinding } from '../../src/db/stores/runtimes.js';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
+import { ownerKeyed } from '../../src/peers/owner-keys.js';
 import { PeerTakeover } from '../../src/peers/takeover.js';
 import type { PortScanner } from '../../src/ports/scanner.js';
 import type { RuntimeControls } from '../../src/runtime/controller/controls.js';
@@ -168,6 +169,39 @@ describe('the owner taking a child over', () => {
     expect(o.takeover.ownerResume(o.x.root)).toBe(false);
     expect(o.takeover.ownerInput(randomUUID())).toBe(false);
     expect(o.events('peer_taken_over')).toEqual([]);
+  });
+
+  it('a lone cursor key reads the same from the ask outcome and the takeover mark (X50 review)', async () => {
+    const o = await setup();
+    const { askId, turn } = await o.sent();
+    o.x.sessions.setStatus(o.kid.id, 'running');
+    expect(await o.status(askId)).toBe('running');
+    // The session service marks a takeover only for a message `ownerKeyed`
+    // counts. A bare Up is not one, yet the owner process counts it as his
+    // input and ends the turn with the human input error.
+    const up = '\x1b[A';
+    if (ownerKeyed(up)) o.takeover.ownerInput(o.kid.id);
+    o.kid.result(turn, { status: 'interrupted', error: TURN_ERRORS.humanInput });
+    await o.x.settle();
+    expect(o.link().owner_took_over_at).toBeNull();
+    expect(o.x.row(askId)).toMatchObject({
+      status: 'interrupted',
+      error_code: 'interrupted',
+      reason: 'input_interrupted',
+    });
+    expect(o.events('peer_taken_over')).toEqual([]);
+    // The grant holds, so the caller's next ask is admitted.
+    expect(await o.opens(o.childToken)).toBe(true);
+    const next = await o.sent();
+    // A key he pressed is marked, and the turn it ends reads owner_took_over
+    // from its result too (the mark alone here, so the result decides).
+    o.x.sessions.setStatus(o.kid.id, 'running');
+    expect(await o.status(next.askId)).toBe('running');
+    if (ownerKeyed('x')) o.x.links.markTakenOver(o.kid.id, new Date(o.x.now()));
+    o.kid.result(next.turn, { status: 'interrupted', error: TURN_ERRORS.humanInput });
+    await o.x.settle();
+    expect(o.link().owner_took_over_at).not.toBeNull();
+    expect(o.x.row(next.askId)).toMatchObject({ status: 'owner_took_over' });
   });
 });
 

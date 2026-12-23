@@ -427,14 +427,31 @@ describe('sending an ask', () => {
     expect(lines[folder + 1]).toBe(DEFAULT_CONCURRENT_TEMPLATE);
   });
 
-  it('settles owner_took_over when free human input ends the turn', async () => {
+  it('settles owner_took_over when free human input that took the chat over ends the turn', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const record = await json(await post(x, token, kid.id, {}));
+    await x.settle();
+    // The session service marks the takeover before it forwards the key.
+    x.links.markTakenOver(kid.id, new Date(x.now()));
+    kid.result(starts(x, kid.id)[0]!.turn!, { status: 'interrupted', error: HUMAN_INPUT });
+    await x.settle();
+    expect(x.row(record.ask_id as string)).toMatchObject({ status: 'owner_took_over' });
+    expect(kid.writes).toEqual([]);
+  });
+
+  it('settles interrupted, input_interrupted, when human input ends the turn with no takeover mark (X50 review)', async () => {
     const { x, me, kid } = setup();
     const token = await x.tokenOf(me);
     const record = await json(await post(x, token, kid.id, {}));
     await x.settle();
     kid.result(starts(x, kid.id)[0]!.turn!, { status: 'interrupted', error: HUMAN_INPUT });
     await x.settle();
-    expect(x.row(record.ask_id as string)).toMatchObject({ status: 'owner_took_over' });
+    expect(x.row(record.ask_id as string)).toMatchObject({
+      status: 'interrupted',
+      error_code: 'interrupted',
+      reason: 'input_interrupted',
+    });
     expect(kid.writes).toEqual([]);
   });
 
@@ -684,16 +701,21 @@ describe('a reason with every failed ask (X38)', () => {
     });
     expect(x.row(provider)).toMatchObject({ status: 'failed', reason: 'other' });
     expect(JSON.stringify(settledEvents(x).at(-1))).not.toContain('quota');
-    const human = await ended(x, token, kid, {
-      status: 'interrupted',
-      error: TURN_ERRORS.humanInput,
-    });
-    expect(x.row(human)).toMatchObject({ status: 'owner_took_over', reason: null });
     const done = await ended(x, token, kid, { status: 'completed', reply: 'Fine.' } as never);
     const cancelled = await ended(x, token, kid, {
       status: 'cancelled',
       error: TURN_ERRORS.cancelled,
     });
+    // Last: a takeover refuses later asks to the chat.
+    const human = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.settle();
+    x.links.markTakenOver(kid.id, new Date(x.now()));
+    kid.result(starts(x, kid.id).at(-1)!.turn!, {
+      status: 'interrupted',
+      error: TURN_ERRORS.humanInput,
+    });
+    await x.settle();
+    expect(x.row(human)).toMatchObject({ status: 'owner_took_over', reason: null });
     // A record with no reason leaves the key out, as the event does, so an
     // older helper that prints every key adds no `reason: none` line to it.
     for (const id of [human, done, cancelled]) {
