@@ -130,8 +130,10 @@ export function peerAskWorld(
   const children = new Map<string, Child>();
   const byRuntime = new Map<string, Child>();
   /** A new child of `caller` with a running runtime and a fake connection. */
-  const child = (caller: string, lifetime?: 'caller' | 'independent' | 'one_shot'): Child => {
-    const id = w.chat(caller, undefined, lifetime);
+  const child = (caller: string, lifetime?: 'caller' | 'independent' | 'one_shot'): Child =>
+    connect(w.chat(caller, undefined, lifetime));
+  /** A running runtime and a fake connection for an existing chat, such as one a start created. */
+  const connect = (id: string): Child => {
     const runtimeId = w.launch(id);
     w.db
       .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
@@ -477,6 +479,7 @@ export function peerAskWorld(
     call,
     tokenOf,
     child,
+    connect,
     children,
     pending,
     sleeps,

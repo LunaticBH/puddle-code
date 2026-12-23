@@ -791,6 +791,16 @@ export interface AgentAdapter {
   /** Supports exact automated turns through its lifecycle resource. */
   scriptedTurns?: boolean;
   /**
+   * The CLI version and run on which an interactive chat of this agent,
+   * launched with no launch prompt, answered its first exact ask (peer agents
+   * X40, roadmap D35). Present: an interactive peer child starts with no
+   * launch prompt and its folder note goes only in the child header (X37).
+   * Absent: an interactive peer child keeps the profile's concurrency note as
+   * its launch prompt, so its control waits for that turn before the first
+   * ask. Headless peer children never get the note. Set only from a real run.
+   */
+  promptlessAsk?: string;
+  /**
    * The `peer_access` a new account of this agent starts with (peer agents
    * X7). Absent → `full`. `off` for an agent whose terms on peer use have not
    * been read (roadmap D11, open question 4). The owner may change it per account.

@@ -98,6 +98,11 @@ export const codex: AgentAdapter = {
   // and fresh chats in the main terminal until a Node viewer exists.
   detachedForks: process.platform !== 'win32',
   scriptedTurns: true,
+  // Peer agents X40 (roadmap D35, XF21): in real run 2 two interactive Codex
+  // 0.177.4 children under the lifecycle bridge on Windows, launched with no
+  // launch prompt, answered their first exact ask 3.6 s and 3.9 s after it was
+  // created. So a Codex peer child keeps X37's start with no join note.
+  promptlessAsk: 'codex-cli 0.177.4 under the lifecycle bridge on Windows, real run 2',
   // Peer agents XF9, observed on codex-cli 0.177.4 on Windows: Codex names its
   // shell `powershell` and runs each command as `powershell.exe -Command` under
   // Windows PowerShell 5.1, which has no `&&`. So the live peer guide gives a

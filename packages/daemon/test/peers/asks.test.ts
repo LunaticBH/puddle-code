@@ -21,7 +21,9 @@ import {
   peerAskRecordSchema,
   peerStartRequestSchema,
   puddlangStartSchema,
+  type CreateSessionRequest,
 } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { codex } from '../../src/agents/codex/index.js';
 import { CODEX_TURN_ERRORS } from '../../src/agents/codex/turn-errors.js';
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
@@ -32,6 +34,7 @@ import { ProgrammeTurnStore } from '../../src/puddlang/runtime-turn-store.js';
 import { PuddlangStore } from '../../src/puddlang/store.js';
 import { runtimeDirectory } from '../../src/runtime/ownership/storage.js';
 import { RuntimeRequestRejected } from '../../src/runtime/transport/client.js';
+import type { SessionCreationCaller } from '../../src/sessions/creation/caller.js';
 import { peerAskWorld, type PeerAskWorld } from '../helpers/peer-ask-world.js';
 
 const PORT = 40_531;
@@ -862,6 +865,91 @@ describe('asks only to a child with exact control (X35)', () => {
     launch.end();
     await x.drive(() => starts(x, kid.id).length > 0);
     expect(starts(x, kid.id)).toHaveLength(1);
+    expect(x.row(askId)).toMatchObject({ status: 'running' });
+  });
+
+  it('sends the first ask to an interactive Claude child only after its join note turn (X40)', async () => {
+    const { x, me } = setup();
+    const token = await x.tokenOf(me);
+    // The start service decides the launch note. The created chat's control is
+    // built from the prompt that note gives, as `interactiveResource` builds it
+    // (launch-note.test.ts pins the real creation).
+    const claude = {
+      id: 'claude-code',
+      displayName: 'Claude Code',
+      capabilities: { skipPermissions: false },
+      scriptedTurns: true,
+      prepareLifecycleLaunch: () => Promise.reject(new Error('Not launched in this test')),
+    } as unknown as AgentAdapter;
+    let launchPrompt: string | undefined;
+    const create = vi.fn(
+      async (
+        input: CreateSessionRequest,
+        mode: 'interactive' | 'headless',
+        _programme: unknown,
+        creation: SessionCreationCaller | undefined,
+        options?: { launchNote?: 'omit' },
+      ) => {
+        launchPrompt = options?.launchNote === 'omit' ? undefined : DEFAULT_CONCURRENT_TEMPLATE;
+        x.sessions.create(
+          {
+            id: randomUUID(),
+            project_id: input.project_id,
+            account_id: input.account_id!,
+            worktree_path: input.join_worktree!,
+            base_branch: 'main',
+            branch: 'main',
+            separate_branch: false,
+            kind: 'agent',
+            agent_type: 'runtime-test',
+            agent_mode: mode,
+            title: input.title ?? null,
+            skip_permissions: false,
+          },
+          undefined,
+          creation,
+        );
+      },
+    );
+    const peerStarts = new PeerStarts({
+      sessions: x.sessions,
+      accounts: x.accounts,
+      profiles: x.profiles,
+      links: x.links,
+      events: x.events,
+      adapters: { has: () => true, get: () => claude },
+      paths: { profilesDir: join(x.home, 'profiles') },
+      service: { create } as never,
+      asks: x.asks,
+    });
+    const started = await peerStarts.start(
+      { profileId: x.profile.id, sessionId: me },
+      peerStartRequestSchema.parse({ request_id: randomUUID(), account: 'fixture' }),
+    );
+    expect(create.mock.calls[0]![4]).toEqual({ unattended: true });
+    expect(launchPrompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    // The default title is unchanged.
+    expect(started.title).toMatch(/^Peer of ".+" on fixture$/);
+    expect(x.sessions.get(started.chat_id).title).toBe(started.title);
+
+    const kid = x.connect(started.chat_id);
+    const control = new InteractiveControl(() => {}, '\u001b', launchPrompt !== undefined);
+    control.lifecycle('native-ref', false);
+    kid.control = control;
+    const askId = (await json(await post(x, token, kid.id, {}))).ask_id as string;
+    await x.drive(() => x.sleeps.length >= 4);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    expect(starts(x, kid.id)).toHaveLength(0);
+    // The join note's turn starts, and the ask still waits while it runs.
+    const note = nativeTurn(control, 'native-ref', 'join-note-turn');
+    note.start();
+    await x.drive(() => x.sleeps.length >= 8);
+    expect(starts(x, kid.id)).toHaveLength(0);
+    expect(x.row(askId)).toMatchObject({ status: 'awaiting_ready' });
+    note.end();
+    await x.drive(() => starts(x, kid.id).length > 0);
+    expect(starts(x, kid.id)).toHaveLength(1);
+    expect(starts(x, kid.id)[0]!.prompt!.startsWith('[Puddle peer chat]\n')).toBe(true);
     expect(x.row(askId)).toMatchObject({ status: 'running' });
   });
 

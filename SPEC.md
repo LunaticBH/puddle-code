@@ -1964,7 +1964,10 @@ with task prompts reserved for separate exact asks. A huddle spawn still launche
 with the profile's concurrency note. Only a peer start passes the private
 `launchNote: 'omit'`, refused without a creation caller and a joined folder, which
 launches with no prompt, measures only the empty text in the Windows preflight and
-defers saved history (peer agents X37). Stop intent fences unbound
+defers saved history (peer agents X37). It passes it for a headless child and for an
+interactive child whose adapter declares `promptlessAsk`, the CLI version and run on
+which a chat launched with no prompt answered its first exact ask (Codex 0.177.4).
+Any other interactive peer child keeps the note as its launch prompt (peer agents X40). Stop intent fences unbound
 launches, and boot excludes undispatched huddle placements from automatic resume.
 Retained ownership never follows a replacement runtime in the same placement.
 Per-execution/owner/host retention caps refuse new work without dropping consumed
@@ -3622,9 +3625,14 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # worktree_writer_busy. The error body never carries the retry time. Access is "read
                 # (requested)" or "write": a request the child is told, never enforced. The child is made by
                 # managed creation (`SessionService.create` with the peer creation caller): the caller's
-                # project and worktree, no branch or worktree of its own, no prompt, `unattended`, its title,
-                # with the private create option `launchNote: 'omit'` (X37), so the agent launches with no
-                # prompt at all, not even the profile's concurrency note. A start with no `title` stores
+                # project and worktree, no branch or worktree of its own, no prompt, `unattended`, its title.
+                # A headless child, or an interactive one whose adapter declares `promptlessAsk` (Codex, shown
+                # askable with no launch prompt on 0.177.4), gets the private create option
+                # `launchNote: 'omit'` (X37), so the agent launches with no prompt at all, not even the
+                # profile's concurrency note. Any other interactive child (Claude Code, Gemini CLI, OpenCode)
+                # gets no option and keeps the note as its launch prompt, so its control holds the first ask
+                # until that turn has run (X40). The header of its first ask carries the note as well. A
+                # start with no `title` stores
                 # `Peer of "{caller title}" on {account label}`, the caller's title (or its agent's title,
                 # else "Untitled chat") and the label cleaned as the child header cleans them, the same for
                 # every provider. It is the owner's title column, so an owner rename wins and the provider's

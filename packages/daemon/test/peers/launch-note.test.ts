@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CONCURRENT_TEMPLATE, type RuntimeLaunch } from '@puddle/shared';
+import {
+  DEFAULT_CONCURRENT_TEMPLATE,
+  peerStartRequestSchema,
+  type RuntimeLaunch,
+} from '@puddle/shared';
 import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
 import { interactiveResource } from '../../src/agents/interactive/control.js';
 import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
 import { peerCreationCaller } from '../../src/peers/creation-caller.js';
+import { PeerStarts } from '../../src/peers/start.js';
 import { providerLaunchOpts } from '../../src/runtime/execution/agent.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import { WINDOWS_PROMPT_BUDGET } from '../../src/sessions/windows-prompt.js';
@@ -22,7 +27,9 @@ import {
  * concurrency note: the agent gets no prompt, its interactive control is not
  * held for an initial turn, the Windows preflight measures only the empty
  * text and its history waits for real work. The same creation without the
- * option still sends the profile's note byte for byte, as huddle spawns do.
+ * option still sends the profile's note byte for byte, as huddle spawns do,
+ * and an interactive peer start on an adapter that declares no
+ * `promptlessAsk`, such as Claude Code, passes no option (X40, D35).
  * The session service is the real one, with a recorded runtime launcher.
  */
 const fixtures: Fixture[] = [];
@@ -30,11 +37,15 @@ afterEach(() => {
   for (const f of fixtures.splice(0)) disposeFixture(f);
 });
 
-function setup(options: { platform?: NodeJS.Platform } = {}) {
+function setup(options: { platform?: NodeJS.Platform; id?: string } = {}) {
   const prompts: Array<string | undefined> = [];
   const base = fakeAdapter();
   const adapter: AgentAdapter = {
     ...base,
+    ...(options.id !== undefined ? { id: options.id } : {}),
+    scriptedTurns: true,
+    // The exact channel a peer start checks for. The recorded launcher never calls it.
+    prepareLifecycleLaunch: () => Promise.reject(new Error('Not launched in this test')),
     // Only its presence matters here: a launch with no prompt defers history.
     conversationDiscovery: {} as AgentAdapter['conversationDiscovery'],
     launchArgs: (opts: LaunchOpts) => {
@@ -117,7 +128,27 @@ function setup(options: { platform?: NodeJS.Platform } = {}) {
     return resource.control!.ready;
   };
   const historyPending = (id: string) => f.stores.sessions.pendingHistoryIds(id).has(id);
-  return { f, prompts, launch, create, ownerOpts, readyAfterBind, historyPending };
+  /** A peer start from the root chat, through the real start service (X40). */
+  const peerStart = () => {
+    f.stores.accounts.setLoggedIn(f.ids.account, true);
+    f.stores.accounts.setPeerSettings(f.ids.account, { peer_access: 'full' });
+    f.stores.profiles.patchSettings(f.ids.profile, { peerControl: true });
+    const starts = new PeerStarts({
+      sessions,
+      accounts: f.stores.accounts,
+      profiles: f.stores.profiles,
+      links,
+      events: f.stores.events,
+      adapters: f.adapters,
+      paths: f.paths,
+      service: f.service,
+    });
+    return starts.start(
+      { profileId: f.ids.profile, sessionId: root },
+      peerStartRequestSchema.parse({ request_id: randomUUID(), account: 'personal' }),
+    );
+  };
+  return { f, prompts, launch, create, ownerOpts, readyAfterBind, historyPending, peerStart };
 }
 
 describe('a peer child with no launch note', () => {
@@ -155,6 +186,20 @@ describe('the same creation without the option', () => {
     });
     expect(t.readyAfterBind(0)).toBe(false);
     expect(t.historyPending(child.id)).toBe(false);
+  });
+
+  it('is what an interactive Claude child started by a peer gets (X40)', async () => {
+    const t = setup({ id: 'claude-code' });
+    const child = await t.peerStart();
+    expect(t.f.service.get(child.chat_id).agent_type).toBe('claude-code');
+    // The concurrency note, byte for byte, as its launch prompt.
+    expect(t.prompts).toEqual([DEFAULT_CONCURRENT_TEMPLATE]);
+    expect(t.launch.mock.calls[0]![2]!.provider).toMatchObject({
+      prompt: DEFAULT_CONCURRENT_TEMPLATE,
+    });
+    expect(t.ownerOpts(0).prompt).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    // So its control is built with `awaitingInitialTurn` true: not ready once bound.
+    expect(t.readyAfterBind(0)).toBe(false);
   });
 
   it("sends the profile's own note byte for byte", async () => {

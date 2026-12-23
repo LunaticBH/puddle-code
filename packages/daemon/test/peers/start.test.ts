@@ -4,12 +4,17 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import {
+  DEFAULT_CONCURRENT_TEMPLATE,
   PEER_ROUTE_ERRORS,
   peerStartRequestSchema,
   sessionPeersResponseSchema,
   type PeerStartRequest,
 } from '@puddle/shared';
 import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { codex } from '../../src/agents/codex/index.js';
+import { geminiCli } from '../../src/agents/gemini-cli/index.js';
+import { opencode } from '../../src/agents/opencode/index.js';
 import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
 import { PeerRouteError } from '../../src/http/routes/agent-peer/guard.js';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
@@ -254,7 +259,8 @@ describe('the permission mode', () => {
 
 describe('the child', () => {
   it('is created unattended, with no prompt, in the caller’s worktree', async () => {
-    const t = setup();
+    // An adapter shown askable with no launch prompt (X40), as Codex is.
+    const t = setup({ adapter: { promptlessAsk: 'test CLI 1.0, test run' } });
     const child = await t.start({ title: 'Review the parser', access: 'write' });
     const [input, mode, programme, creation, options] = t.create.mock.calls[0]!;
     expect(input).toMatchObject({
@@ -427,6 +433,40 @@ describe('the child', () => {
 });
 
 describe('no launch note and a peer title (X37)', () => {
+  it('keeps the join note for an interactive child unless its adapter was shown askable without one (X40)', async () => {
+    // Claude Code, Gemini CLI and OpenCode declare nothing: their interactive
+    // children get the concurrency note as launch prompt, as before X37.
+    for (const id of ['claude-code', 'gemini-cli', 'opencode']) {
+      const t = setup({ adapter: { id } });
+      await t.start();
+      const [, mode, , , options] = t.create.mock.calls[0]!;
+      expect(mode, id).toBe('interactive');
+      expect(options, id).toEqual({ unattended: true });
+      expect(options, id).not.toHaveProperty('launchNote');
+      expect(t.calls[0]!.opts.prompt, id).toBe(DEFAULT_CONCURRENT_TEMPLATE);
+    }
+    // An adapter that declares `promptlessAsk`, as Codex does, keeps X37's start.
+    const codexLike = setup({ adapter: { id: 'codex', promptlessAsk: 'test CLI 1.0, test run' } });
+    await codexLike.start();
+    expect(codexLike.create.mock.calls[0]![4]).toEqual({ unattended: true, launchNote: 'omit' });
+    expect(codexLike.calls[0]!.opts.prompt).toBeUndefined();
+  });
+
+  it('starts every headless child with no join note (X40)', async () => {
+    const t = setup({ adapter: { id: 'claude-code' } });
+    await t.start({ mode: 'headless' });
+    const [, mode, , , options] = t.create.mock.calls[0]!;
+    expect(mode).toBe('headless');
+    expect(options).toEqual({ unattended: true, launchNote: 'omit' });
+    expect(t.calls[0]!.opts.prompt).toBeUndefined();
+  });
+
+  it('is declared by Codex only, which names the version and run it was shown on (X40)', () => {
+    expect(codex.promptlessAsk).toMatch(/0\.177\.4/);
+    for (const adapter of [claudeCode, geminiCli, opencode])
+      expect(adapter.promptlessAsk, adapter.id).toBeUndefined();
+  });
+
   it('refuses the private option without a creation caller or a joined folder', async () => {
     const t = setup();
     const sessions = t.count('sessions');

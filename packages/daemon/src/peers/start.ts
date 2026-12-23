@@ -15,8 +15,12 @@
  * 5. Folder trust: the target account's own recorded answer, read only.
  * 6. Each limit the owner set, and the one live writer per folder.
  *
- * The child is created through managed creation: no prompt, not even the
- * profile's folder note, which its first ask's header carries instead (X37),
+ * The child is created through managed creation: no prompt of the caller's.
+ * A headless child, or an interactive one whose adapter declares
+ * `promptlessAsk`, gets no launch prompt at all, not even the profile's
+ * folder note (X37). Any other interactive child keeps that note as its
+ * launch prompt until the input gate ships (X40, D35). Either way the first
+ * ask's header carries the note too,
  * a `Peer of` title unless the caller gave one, the caller's own worktree and
  * project, `unattended`, and the peer creation caller, whose row
  * commits with the session. Skip is on only when the target account may skip
@@ -251,10 +255,15 @@ export class PeerStarts {
     const creation = this.creation(caller, position, body, account, pattern, lifetime, digest);
     let failure: unknown = null;
     try {
-      // No launch prompt: the folder note goes in the child header (X37, D29).
+      // No launch prompt for a headless child, or an interactive one whose
+      // adapter was shown askable without one: the folder note goes only in
+      // the child header (X37, D29). Any other interactive child keeps the
+      // note as its launch prompt, so its control waits for that turn before
+      // the first ask (X40, D35).
+      const omitNote = mode === 'headless' || adapter.promptlessAsk !== undefined;
       await deps.service.create(input, mode, undefined, creation, {
         unattended: true,
-        launchNote: 'omit',
+        ...(omitNote ? { launchNote: 'omit' as const } : {}),
       });
     } catch (error) {
       failure = error;
