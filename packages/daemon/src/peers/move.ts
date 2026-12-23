@@ -5,7 +5,7 @@
  * `move` schedules one `peer_moves` row and answers at once. Every check that
  * needs no write runs first, and a refusal writes nothing: the profile's peer
  * switch, a repeated request id, the chat (only the calling chat in this
- * version), one pending move per chat, the account among the profile's own,
+ * version), one unsettled move per chat, the account among the profile's own,
  * `same_chat`, the account's peer access, login and limit, the kind, the
  * model and effort, folder trust read only, and each limit the owner set.
  *
@@ -159,7 +159,7 @@ export class PeerMoves implements PeerControlRequests {
     if (body.chat !== undefined && body.chat !== caller.sessionId)
       throw new PeerRouteError('unknown_chat');
     const own = deps.sessions.get(caller.sessionId);
-    if (this.store.pendingOf(own.id) !== null) throw new PeerRouteError('move_pending');
+    if (this.store.unsettledOf(own.id) !== null) throw new PeerRouteError('move_pending');
     const account = peerAccountByName(deps.accounts, caller.profileId, body.account);
     if (account === null || !deps.adapters.has(account.agent_type))
       throw new PeerRouteError('account_unavailable');
@@ -268,9 +268,7 @@ export class PeerMoves implements PeerControlRequests {
       if (pending !== null) this.settle(pending, 'pending', 'cancelled', ended);
     }
     if (NEW_CHAT_RUNS.includes(status))
-      for (const move of this.store.waiting())
-        if (move.status === 'stopping_source' && move.new_session_id === sessionId)
-          this.track(this.stopSource(move));
+      for (const move of this.store.stoppingFor(sessionId)) this.track(this.stopSource(move));
   }
 
   private track(work: Promise<void>): void {

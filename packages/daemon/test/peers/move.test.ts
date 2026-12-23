@@ -338,6 +338,32 @@ describe('scheduling a move', () => {
     expect(t.count('peer_moves')).toBe(0);
   });
 
+  it('refuses another move while one runs or waits to stop its source', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    let release!: () => void;
+    t.migrationPreflight.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return t.preflight as never;
+    });
+    const first = t.move(root);
+    t.f.stores.sessions.setStatus(root, 'waiting_input');
+    t.moves.statusChanged(root, 'waiting_input');
+    expect(t.row(first.scheduled).status).toBe('running');
+    expect(t.refusal(root, { account: String(t.other) })).toBe('move_pending');
+    release();
+    await t.moves.idle();
+    expect(t.row(first.scheduled).status).toBe('done');
+
+    const h = setup({ adapter: codexLike });
+    const source = await h.chat();
+    const stopping = h.move(source, { stop_source: true });
+    await h.status(source, 'waiting_input');
+    expect(h.row(stopping.scheduled).status).toBe('stopping_source');
+    expect(h.refusal(source, { account: String(h.other) })).toBe('move_pending');
+    expect(h.count('peer_moves')).toBe(1);
+  });
+
   it('never runs a pending move when the chat stops or is interrupted: it is cancelled', async () => {
     for (const [adapter, ended] of [
       [migratable(), 'exited'],
@@ -584,6 +610,37 @@ describe('a hand over', () => {
     expect(t.stopSource).toHaveBeenCalledOnce();
     expect(t.stopSource.mock.calls[0]!.slice(0, 2)).toEqual([root, root]);
     expect(t.row(scheduled.scheduled).status).toBe('done');
+  });
+
+  it('reads moves on another chat’s status through an index, never by scanning every move', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const bystander = await t.chat();
+    t.move(root, { stop_source: true });
+    await t.status(root, 'waiting_input');
+    const read: string[] = [];
+    const prepare = t.db.prepare.bind(t.db);
+    const spy = vi.spyOn(t.db, 'prepare').mockImplementation((sql: string) => {
+      if (/peer_moves/.test(sql)) read.push(sql);
+      return prepare(sql);
+    });
+    for (const value of ['running', 'waiting_input'] as const)
+      t.moves.statusChanged(bystander, value);
+    spy.mockRestore();
+    expect(read.length).toBeGreaterThan(0);
+    for (const sql of read) {
+      const plan = (
+        t.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(
+          ...sql
+            .split('?')
+            .slice(1)
+            .map(() => 'x'),
+        ) as {
+          detail: string;
+        }[]
+      ).map((row) => row.detail);
+      expect(plan.join('; '), sql).not.toMatch(/SCAN peer_moves/);
+    }
   });
 
   it('records a refused or uncertain source stop as failed, and never sends it again', async () => {

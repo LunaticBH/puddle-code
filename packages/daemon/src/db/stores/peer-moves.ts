@@ -67,14 +67,30 @@ export class PeerMoveStore {
     );
   }
 
-  /** Moves in a state a status signal may act on: pending, or waiting to stop the source. */
-  waiting(): PeerMove[] {
-    return (
+  /**
+   * The chat's move that has not ended: pending, running or waiting to stop
+   * its source. A second move of the chat refuses while one exists.
+   */
+  unsettledOf(sessionId: string): PeerMove | null {
+    return toMove(
       this.db
         .prepare(
-          "SELECT * FROM peer_moves WHERE status IN ('pending', 'stopping_source') ORDER BY created_at",
+          `SELECT * FROM peer_moves WHERE session_id = ?
+          AND status IN ('pending', 'running', 'stopping_source') LIMIT 1`,
         )
-        .all() as Row[]
+        .get(sessionId) as Row,
+    );
+  }
+
+  /**
+   * The hand overs whose new chat is `newSessionId` and that wait to stop
+   * their source, read through the `new_session_id` index.
+   */
+  stoppingFor(newSessionId: string): PeerMove[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM peer_moves WHERE new_session_id = ? AND status = 'stopping_source'")
+        .all(newSessionId) as Row[]
     ).map((row) => toMove(row)!);
   }
 
