@@ -21,9 +21,27 @@ import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
 import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
 import { hookArgs, runHook, type HookEntry } from '../helpers/hook-commands.js';
 import { claudePastedBlock, pinnedTurnHook } from '../helpers/pinned-turn-hook.js';
+import { prepareClaudeInteractive } from '../../src/agents/claude-code/control.js';
+
+/**
+ * The CLI version probe, which a test may answer without running any binary
+ * (peer agents X43). Every other caller in this file keeps the real probe.
+ */
+const versionProbe = vi.hoisted(() => ({ answer: null as boolean | null }));
+vi.mock('../../src/agents/lifecycle-version.js', async (original) => {
+  const real = await original<typeof import('../../src/agents/lifecycle-version.js')>();
+  return {
+    ...real,
+    lifecycleVersionAtLeast: (...args: Parameters<typeof real.lifecycleVersionAtLeast>) =>
+      versionProbe.answer === null
+        ? real.lifecycleVersionAtLeast(...args)
+        : Promise.resolve(versionProbe.answer),
+  };
+});
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  versionProbe.answer = null;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -629,5 +647,89 @@ describe('Claude pasted prompt wrapper', () => {
     const signal = await start('gemini', prompt);
     expect(signal.turn_id).not.toBe(turn);
     expect(signal).toMatchObject({ event: 'turn_start', prompt_hash: sha(prompt) });
+  });
+});
+
+/**
+ * Peer agents X43 (D32): the Claude Code control gets the adapter's composer
+ * rules, so a chat started with no prompt takes automated asks only from a
+ * settled composer. The version probe is answered by the test, and the screen
+ * is a fake drawn in the shape real run 2 recorded. No CLI runs.
+ */
+describe('Claude Code composer rules in the control', () => {
+  const RULE = '─'.repeat(120);
+  const composer = (inside: string[]) =>
+    [RULE, ...inside, RULE, '  example-model', '  auto mode on'].join('\n');
+
+  it('holds a Claude chat started with no prompt until a settled composer shows', async () => {
+    vi.useFakeTimers();
+    versionProbe.answer = true;
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-composer-'));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const config = join(dir, 'account');
+    mkdirSync(config, { mode: 0o700 });
+    let text = ' Welcome to the agent';
+    let revision = 1;
+    const listeners = new Set<() => void>();
+    const draw = (next: string) => {
+      text = next;
+      revision += 1;
+      for (const listener of [...listeners]) listener();
+    };
+    const write = vi.fn<(data: string) => void>();
+    const reportControlReady = vi.fn();
+    const resource = await prepareClaudeInteractive({
+      account: { config_dir: config },
+      opts: { worktreePath: dir, sessionId: randomUUID(), skipPermissions: false },
+      args: [],
+      signalUrl: 'http://127.0.0.1:1',
+      signalNonce: randomUUID(),
+      env: {},
+      writeInput: write,
+      reportControlReady,
+      screen: {
+        capture: async () => {
+          const at = revision;
+          return { text, revision: at };
+        },
+        revision: () => revision,
+        onOutput: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    });
+    cleanups.push(async () => resource.dispose());
+    const control = resource.control as InteractiveControl;
+    control.lifecycle(randomUUID(), false);
+    expect(control.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(control.ready).toBe(false);
+    await expect(control.ask('too early', new AbortController().signal)).rejects.toThrow(
+      'not ready',
+    );
+
+    draw(composer(['❯']));
+    await vi.advanceTimersByTimeAsync(749);
+    expect(control.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(control.ready).toBe(true);
+    expect(reportControlReady).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+
+    // The paste goes into the ready composer, and the Enter waits for its echo.
+    const pending = control.ask('What is two and two?', new AbortController().signal);
+    const settled = pending.catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).toHaveBeenCalledTimes(1);
+    const paste = write.mock.calls[0]![0];
+    const line = /\[puddle-turn:[0-9a-f-]{36}\]/.exec(paste)![0];
+    await vi.advanceTimersByTimeAsync(100);
+    expect(write).toHaveBeenCalledTimes(1);
+    draw(composer(['❯ What is two and two?', '', `  ${line}`]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write.mock.calls.map(([data]) => data)).toEqual([paste, '\r']);
+    control.dispose();
+    expect(await settled).toBeInstanceOf(Error);
   });
 });

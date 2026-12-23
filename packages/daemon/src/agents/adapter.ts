@@ -6,6 +6,7 @@ import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } fr
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
 import type { CachedReading } from './background-refresh.js';
+import type { ComposerRules } from './interactive/input-gate.js';
 
 export interface AgentUsage {
   input_tokens: number;
@@ -826,6 +827,13 @@ export interface AgentAdapter {
    * ask. Headless peer children never get the note. Set only from a real run.
    */
   promptlessAsk?: string;
+  /**
+   * The plain-text composer rules this agent's interactive control checks its
+   * paste and Enter against (peer agents X43, roadmap D32). Declared here for
+   * the runtime capability that names the agents whose owner gates input (X45).
+   * Absent: the control writes the paste and a blind Enter, as before.
+   */
+  composerScreen?: ComposerRules;
   /**
    * The `peer_access` a new account of this agent starts with (peer agents
    * X7). Absent → `full`. `off` for an agent whose terms on peer use have not

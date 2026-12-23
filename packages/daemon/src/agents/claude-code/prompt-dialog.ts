@@ -196,6 +196,13 @@ function inner(line: string): string {
     .trim();
 }
 
+/**
+ * A numbered option line in the form this check reads, with or without the
+ * highlighted option's cursor and inside or outside a box's side borders. The
+ * composer rules share it (peer agents X43, `composer-screen.ts`).
+ */
+export const claudeOptionLine = (line: string): boolean => OPTION.test(inner(line));
+
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**

@@ -3,6 +3,7 @@ import {
   claudePromptAnswer,
   FINGERPRINT_CHARS,
 } from '../../../src/agents/claude-code/prompt-dialog.js';
+import { BASH_OPTIONS, boxed, ruled } from '../../helpers/claude-prompt-screens.js';
 
 /**
  * The screen check behind chat prompt answers (roadmap chat-mode C24). Every
@@ -10,48 +11,10 @@ import {
  * from its documentation and the plan's survey. Fact R9 (the option lines and
  * their order, the digit keys, the title and how the command or path shows) is
  * unconfirmed, so these screens pin the matcher's rules, not Claude's layout.
+ * The dialogues are shared with the composer rules' test (peer agents X43).
  */
 const cwd = '/work/project';
 const bash = { toolName: 'Bash', fingerprint: 'npm run deploy-secret-step', cwd };
-
-function boxed(title: string, body: string[], options: string[], above: string[] = []): string {
-  const width = 70;
-  const row = (text: string) => `│ ${text.padEnd(width - 4)} │`;
-  return [
-    ...above,
-    '',
-    `╭${'─'.repeat(width - 2)}╮`,
-    row(title),
-    row(''),
-    ...body.map((line) => row(`  ${line}`)),
-    row(''),
-    row('Do you want to proceed?'),
-    ...options.map((option, index) => row(`${index === 0 ? '❯' : ' '} ${option}`)),
-    `╰${'─'.repeat(width - 2)}╯`,
-    '',
-  ].join('\n');
-}
-
-/** The same dialog under a plain rule, with no side borders. */
-function ruled(title: string, body: string[]): string {
-  return [
-    '',
-    '─'.repeat(70),
-    ` ${title}`,
-    '',
-    ...body.map((line) => `   ${line}`),
-    '',
-    ' Do you want to proceed?',
-    ' ❯ 1. Yes',
-    '   2. No, and tell Claude what to do differently (esc)',
-  ].join('\n');
-}
-
-const BASH_OPTIONS = [
-  '1. Yes',
-  "2. Yes, and don't ask again for npm run commands in /work/project",
-  '3. No, and tell Claude what to do differently (esc)',
-];
 
 const idle = [
   '● Bash(npm run deploy-secret-step)',

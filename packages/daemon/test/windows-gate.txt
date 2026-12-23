@@ -26,6 +26,7 @@ packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
 packages/daemon/test/agents/claude-code/artifacts.test.ts
 packages/daemon/test/agents/claude-code/chat-project.test.ts
+packages/daemon/test/agents/claude-code/composer-screen.test.ts
 packages/daemon/test/agents/claude-code/continue-build.test.ts
 packages/daemon/test/agents/claude-code/continue.test.ts
 packages/daemon/test/agents/claude-code/folder-trust.test.ts

@@ -3509,9 +3509,30 @@ flight at a time and one more after a chunk that arrived during it, the control 
 timer alone and never twice. If no turn starts within 15 seconds of the ask, it fails
 `not_acknowledged` as before, whether or not the Enter was written, and the control
 stays busy. A control without the rules keeps the paste and the blind Enter 50 ms later,
-byte for byte. No adapter passes rules yet, so every agent keeps today's writes. It is
-owner code that a new runtime pins, with no wire, capability or runtime protocol change,
-and an older live owner keeps its blind Enter until it is restarted.
+byte for byte. Only Claude Code passes rules (below), so every other agent keeps today's
+writes. It is owner code that a new runtime pins, with no wire, capability or runtime
+protocol change, and an older live owner keeps its blind Enter until it is restarted.
+
+Claude Code's composer rules (peer agents X43, `agents/claude-code/composer-screen.ts`)
+read the capture as plain text, as Claude Code 2.1.303 drew it on Windows in real run 2:
+an upper rule, the composer, a lower rule, then a status row and a mode line. A rule is
+at least three `─` from the first column. Below the lower rule only blank rows and at
+most three footer lines may sit (provisional until XF28). A footer line is any non-blank
+row that is not a rule, a box edge or a numbered option line in the form the prompt
+answer check reads. `ready` needs both rules inside the capture, a first line between
+them that is `❯` or `>` alone or followed by a space, and no line between them that is
+an option line, a box edge, a paste placeholder or a `[puddle-turn:` marker. Lines above
+the upper rule never refuse, so a reply with a numbered list or a notice box above the
+composer does not. `holds` is true when the last text line above the lower rule ends with
+the ask's marker, which needs no upper rule since a long paste pushes it out of the 32
+captured rows. It is also true when both rules are inside the capture and the only text
+between them is the one line `❯ [Pasted text #<n> +<k> lines]` with `<k>` the paste's
+line feeds. Every other form refuses. The plain text cannot tell greyed suggestion text
+from a draft, so a typed draft is covered by the control's draft flag instead. The
+interactive Claude Code control passes these rules, so a chat launched or resumed with
+no prompt takes peer, puddlang and huddle asks only from a settled composer. A launch
+with a prompt is held by its launch turn as before. The Claude job reattachment passes
+no rules and keeps the blind Enter. The adapter declares the rules as `composerScreen`.
 
 Headless mode runs the actual CLI's structured non-interactive interface inside
 a persistent transcript PTY. The adapter owns flags, account isolation and native

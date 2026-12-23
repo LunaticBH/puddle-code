@@ -12,6 +12,7 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { runsManagedHelper, writeManagedHelper } from '../managed-helpers.js';
+import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
 import { CLAUDE_PASTED_PROMPT_SOURCE } from './pasted-prompt.js';
 import {
   CLAUDE_PROMPT_HOOKS_FROM,
@@ -161,7 +162,18 @@ export async function prepareClaudeInteractive(
   const prompts = await claudePromptHooksWanted(promptGate, process.platform, supports);
   // StopFailure is version-gated; older normal TUIs keep their existing hooks.
   installClaudeTurnHooks(context.account.config_dir, { prompts });
-  const resource = interactiveResource(context, context.account.config_dir, '\x1b');
+  // Peer agents X43 (D32): the paste and the Enter of an exact ask are checked
+  // against the screen. In real run 2 (Claude Code 2.1.303 on Windows) a child
+  // started with no prompt held the whole paste in its composer, the marker on
+  // its last line and "auto mode on" under it, while the Enter written 50 ms
+  // after the paste, about 2 s after creation, was lost. An idle chat showed the
+  // same paste as one placeholder line. A job reattachment passes no rules.
+  const resource = interactiveResource(
+    context,
+    context.account.config_dir,
+    '\x1b',
+    CLAUDE_COMPOSER_RULES,
+  );
   // The owner keeps prompt state only when the hooks that report it are installed.
   return prompts ? { ...resource, promptEvents: true } : resource;
 }

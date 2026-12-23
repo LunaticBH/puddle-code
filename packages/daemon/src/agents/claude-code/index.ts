@@ -1,6 +1,7 @@
 import { observeClaudeJobs } from './jobs/store.js';
 import { claudeJobRuntimeProtocol } from './jobs/launch.js';
 import { prepareClaudeInteractive, refreshClaudeTurnHooks } from './control.js';
+import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
 import {
@@ -196,6 +197,13 @@ export const claudeCode: AgentAdapter = {
   scriptedTurns: true,
   prepareHeadlessLaunch: prepareClaudeHeadless,
   prepareLifecycleLaunch: prepareClaudeInteractive,
+  // Peer agents X43 (D32, XF25): the composer the interactive control checks
+  // the paste and Enter of an exact ask against, as Claude Code 2.1.303 drew it
+  // on Windows in real run 2: two rules, the prompt line between them, a status
+  // row and the mode line below. A paste showed in full with the ask's marker
+  // last, or as one `[Pasted text #<n> +<k> lines]` line with <k> its line
+  // feeds. The footer and the start-up dialogues stay provisional until XF28.
+  composerScreen: CLAUDE_COMPOSER_RULES,
   id: 'claude-code',
   displayName: 'Claude Code',
   binary: 'claude',
