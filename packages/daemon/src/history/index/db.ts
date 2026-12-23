@@ -8,9 +8,11 @@
  * Settings, and why:
  *
  * - `journal_mode = DELETE` with `synchronous = FULL`. Each slice is one
- *   transaction. A worker terminated mid-slice leaves a hot rollback journal,
- *   which SQLite rolls back at the next open, so a slice that did not commit
- *   never shows a row. Between transactions and after a clean close no
+ *   transaction. A worker killed mid-slice leaves its rollback journal. A hot
+ *   one is rolled back by SQLite at the next open. One whose header is still
+ *   zero (nothing synced yet) is not hot: SQLite ignores it, and the next
+ *   open removes it under SQLite's exclusive lock. Either way a slice that did
+ *   not commit never shows a row. Between transactions and after a clean close no
  *   journal, `-wal` or `-shm` file is left beside the index, so a profile
  *   folder can be renamed as soon as its worker is drained (on Windows an
  *   open or leftover file blocks that). WAL would leave `-wal` and `-shm`
@@ -260,7 +262,10 @@ export async function openIndex(
     try {
       db = new Database(file, { fileMustExist: true });
       configure(db, maxBytes);
-      if (check(db) === 'ok') return made(db, null);
+      if (check(db) === 'ok') {
+        await removeStaleJournal(db, fs, `${file}-journal`);
+        return made(db, null);
+      }
       rebuild = 'version';
     } catch (error) {
       if (!isCorruptIndexError(error)) {
@@ -274,6 +279,48 @@ export async function openIndex(
   return create(fs, file, maxBytes, rebuild).then((db) =>
     db ? made(db, rebuild) : { state: 'unavailable' },
   );
+}
+
+/**
+ * Removes a journal a killed worker left beside a good index. Taking the
+ * exclusive lock first makes SQLite roll back a hot journal itself, and while
+ * it is held no other connection is in a write transaction, so a journal still
+ * there belongs to nobody: its header is zero, and SQLite would ignore it until
+ * the next write. Any fault here is passing: the journal is kept and the index
+ * still opens.
+ */
+async function removeStaleJournal(
+  db: IndexDatabase,
+  fs: ArchiveFs,
+  journal: string,
+): Promise<void> {
+  try {
+    await fs.lstat(journal);
+  } catch {
+    return;
+  }
+  try {
+    db.exec('BEGIN EXCLUSIVE');
+  } catch {
+    return;
+  }
+  try {
+    const stats = await fs.lstat(journal);
+    if (stats.isFile() && !stats.isSymbolicLink()) await fs.unlink(journal);
+  } catch {
+    // Gone already, busy or refused: it stays until the next open or write.
+  } finally {
+    try {
+      db.exec('COMMIT');
+    } catch {
+      // Nothing was written in this transaction: end it whichever way works.
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // No transaction is left open.
+      }
+    }
+  }
 }
 
 /**

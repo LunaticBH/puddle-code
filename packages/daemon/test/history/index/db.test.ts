@@ -261,6 +261,39 @@ describe('the index file', () => {
     expect(readdirSync(indexDir(w))).toEqual(['index.sqlite']);
   });
 
+  it('removes a journal SQLite does not treat as hot at the next open, and keeps every row', async () => {
+    const w = world();
+    await oneChat(w, 'kept');
+    await w.run(indexCloseContract, {});
+    // A worker ended before its first sync leaves a journal whose header is still zero.
+    const journal = `${indexFile(w)}-journal`;
+    writeFileSync(journal, Buffer.alloc(512));
+    expect(
+      await w.run(indexOpenContract, { profilesDir: w.profilesDir, profile: w.profile }),
+    ).toEqual({ state: 'ready', rebuilt: null });
+    expect(existsSync(journal)).toBe(false);
+    expect((await w.query('kept')).rows).toHaveLength(1);
+    await w.run(indexCloseContract, {});
+    expect(readdirSync(indexDir(w))).toEqual(['index.sqlite']);
+  });
+
+  it('keeps a stale journal it cannot remove, and still opens the index', async () => {
+    const w = world();
+    await oneChat(w, 'kept');
+    await w.run(indexCloseContract, {});
+    const journal = `${indexFile(w)}-journal`;
+    writeFileSync(journal, Buffer.alloc(512));
+    expect(
+      await w.run(testIndexOpenContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        faults: [{ call: 'unlink', suffix: 'index.sqlite-journal', code: 'EBUSY' }],
+      }),
+    ).toMatchObject({ state: 'ready', rebuilt: null });
+    expect(existsSync(journal)).toBe(true);
+    expect((await w.query('kept')).rows).toHaveLength(1);
+  });
+
   it('never shows a slice whose worker was terminated mid-write', async () => {
     const pool = harness.pool({ drainMs: 200 });
     const w = indexWorld(pool);
