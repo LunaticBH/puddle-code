@@ -87,12 +87,38 @@ function sidecarEnv(home: string): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * Records what the owner's agent screen gives the agent control (peer agents
+ * X49 review). After each output chunk that the screen reports, it captures the
+ * text and writes it to `screen-probe.json` once the text holds the marker. A
+ * launch given no screen writes `{ missing: true }` at once, so a test fails on
+ * that rather than on a timeout. No timer runs.
+ */
+function probeScreen(context: LifecycleLaunchContext, marker: string): void {
+  const file = join(context.account.config_dir, 'screen-probe.json');
+  const screen = context.screen;
+  if (!screen) {
+    atomicPrivateJson(file, { missing: true });
+    return;
+  }
+  screen.onOutput(() => {
+    void screen.capture().then(
+      ({ text }) => {
+        if (text.includes(marker)) atomicPrivateJson(file, { text });
+      },
+      () => undefined,
+    );
+  });
+}
+
 /** No installed provider CLI is used: this sidecar exposes an in-memory counter. */
 async function prepare(context: LifecycleLaunchContext) {
   if (context.env?.['PUDDLE_TEST_UNSUPPORTED'] === '1') throw new Error('Unsupported test version');
   // Reject an unusable fixture record directory before creating a sidecar that
   // cannot be recorded and returned to the owner's cleanup path.
   privateDirectory(context.account.config_dir);
+  const probe = context.env?.['PUDDLE_TEST_SCREEN_PROBE'];
+  if (probe) probeScreen(context, probe);
   const child = spawn(
     process.execPath,
     [

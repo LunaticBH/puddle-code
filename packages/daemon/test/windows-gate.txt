@@ -422,6 +422,7 @@ packages/daemon/test/runtime/controller/turn-idle.test.ts
 packages/daemon/test/runtime/daemon-adoption.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
 packages/daemon/test/runtime/execution/agent-launch-opts.test.ts
+packages/daemon/test/runtime/execution/agent-screen-owner.test.ts
 packages/daemon/test/runtime/execution/agent.test.ts
 packages/daemon/test/runtime/execution/assets.test.ts
 packages/daemon/test/runtime/execution/codex-native-turns.test.ts
