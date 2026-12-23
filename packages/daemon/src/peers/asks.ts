@@ -414,7 +414,7 @@ export class PeerAsks {
     )
       throw new PeerRouteError('request_conflict');
     intent.check?.();
-    peerTargetAllowed(deps, caller, chatId);
+    peerTargetAllowed(deps, caller, chatId, intent.requestId);
     const chat = deps.sessions.get(chatId);
     if (
       chat.agent_type === null ||

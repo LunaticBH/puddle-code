@@ -29,7 +29,9 @@ import { loginChangedListeners } from './peers/login-listeners.js';
 import { PeerAsks } from './peers/asks.js';
 import { PeerControl } from './peers/control.js';
 import { PeerRelays } from './peers/relay.js';
+import { PeerMoves } from './peers/move.js';
 import { PeerReports } from './peers/report.js';
+import { buildHandoffPrompt } from './sessions/handoff.js';
 import { runtimeHasUnsettledTurn } from './db/stores/runtime-results/pending.js';
 import { PeerStarts } from './peers/start.js';
 import { PeerTakeover } from './peers/takeover.js';
@@ -89,7 +91,7 @@ import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
-import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
+import { SessionService, type SessionSwitchEvent, type StatusEvent } from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
 import { followTranscriptContinuity } from './sessions/transcript/continuity.js';
 import { TranscriptFollowers } from './sessions/transcript/follower.js';
@@ -680,6 +682,40 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // checks, and a report's request ids join the caller's key space.
     const peerRelays = new PeerRelays({ asks: peerAsks, sessions, accounts, events });
     const peerReports = new PeerReports({ profiles, links: peerLinks, events, asks: peerAsks });
+    // Move (X16): scheduled by the chat, run once on the status that ends its
+    // turn, never by polling. Its request ids join the caller's key space.
+    const peerMoves = new PeerMoves({
+      db,
+      sessions,
+      accounts,
+      profiles,
+      links: peerLinks,
+      events,
+      adapters,
+      paths,
+      service,
+      asks: peerAsks,
+      requestTaken: (callerId, requestId) => peerAsks.requestTaken(callerId, requestId),
+      briefing: async (id) => {
+        const session = sessions.get(id);
+        return buildHandoffPrompt(
+          {
+            adapter: adapters.get(session.agent_type!),
+            account: accounts.get(session.account_id!),
+            session,
+            logs,
+          },
+          platform,
+        );
+      },
+      stopSource: (sourceId, moverId, authorised) =>
+        peerControl.moveStop(sourceId, moverId, authorised),
+    });
+    peerAsks.attachControl(peerMoves);
+    service.on('status', (event: StatusEvent) =>
+      peerMoves.statusChanged(event.session, event.status),
+    );
+    failedStartup.push(() => void peerMoves.close());
     service.setPeerLifetimes(peerControl);
     runtimeReconciler.on('changed', (projectId: string) =>
       service.emit('sessions-changed', { projectIds: [projectId] }),
@@ -901,6 +937,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Peer asks a restart left open (X26): never sent is not_sent, and each sent
     // one gets its deadline timer. No observer runs: a read settles it.
     peerAsks.boot();
+    // A move a stopped daemon left running is recorded failed, never run again (X16).
+    peerMoves.boot();
     if (reconciled.interrupted.length > 0) {
       console.log(`reconcile: ${reconciled.interrupted.length} session(s) marked interrupted`);
     }
@@ -1154,6 +1192,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           // Relay and report (X15).
           relays: { relays: peerRelays },
           reports: { reports: peerReports },
+          // Move and the owner's cancel (X16).
+          moves: { moves: peerMoves },
         },
         historySkill,
         historyImports,
@@ -1654,6 +1694,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const asksClosed = peerAsks.close().catch(() => undefined);
         // Sets and stops in flight finish, and no new one is admitted (X14).
         const controlClosed = peerControl.close().catch(() => undefined);
+        // A move in flight finishes; no new one runs (X16).
+        const movesClosed = peerMoves.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1709,6 +1751,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await peersClosed;
           await asksClosed;
           await controlClosed;
+          await movesClosed;
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.

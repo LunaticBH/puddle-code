@@ -90,8 +90,10 @@ import { agentPeerChatRoutes, type PeerChatDeps } from './routes/agent-peer/chat
 import { agentPeerAskRoutes, type PeerAskRouteDeps } from './routes/agent-peer/asks.js';
 import { agentPeerReadRoutes, type PeerReadDeps } from './routes/agent-peer/read.js';
 import { agentPeerRelayRoutes, type PeerRelayRouteDeps } from './routes/agent-peer/relays.js';
+import { agentPeerMoveRoutes, type PeerMoveRouteDeps } from './routes/agent-peer/move.js';
 import { agentPeerReportRoutes, type PeerReportRouteDeps } from './routes/agent-peer/report.js';
 import type { PeerControl } from '../peers/control.js';
+import type { PeerMoves } from '../peers/move.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -162,6 +164,8 @@ export interface AppDeps {
       relays?: PeerRelayRouteDeps;
       /** Report (peer agents X15). */
       reports?: PeerReportRouteDeps;
+      /** Move, and the owner's cancel of one (peer agents X16). */
+      moves?: PeerMoveRouteDeps & { moves: Pick<PeerMoves, 'move' | 'cancel'> };
     };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the
@@ -292,6 +296,8 @@ export function buildApp(deps: AppDeps): Hono {
               },
               // "Stop chats this chat started" (X14) shares the caller's stop.
               ...(api.agentPeer.owner ? { peerControl: api.agentPeer.owner } : {}),
+              // The owner's cancel of a chat's move (X16).
+              ...(api.agentPeer.moves ? { peerMoves: api.agentPeer.moves.moves } : {}),
             }
           : {}),
       }),
@@ -380,6 +386,7 @@ export function buildApp(deps: AppDeps): Hono {
             ...(peer.asks ? agentPeerAskRoutes(peer.asks) : []),
             ...(peer.relays ? agentPeerRelayRoutes(peer.relays) : []),
             ...(peer.reports ? agentPeerReportRoutes(peer.reports) : []),
+            ...(peer.moves ? agentPeerMoveRoutes(peer.moves) : []),
           ],
         ),
       );

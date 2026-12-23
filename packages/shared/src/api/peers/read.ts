@@ -127,6 +127,10 @@ export const PEER_ROUTE_ERROR_CODES = [
   'report_too_large',
   // A child that holds an unsent prompt (28.104, X46).
   'peer_prompt_unsent',
+  // Move (28.107, X16).
+  'same_chat',
+  'move_pending',
+  'stop_source_unsupported',
 ] as const;
 export type PeerRouteErrorCode = (typeof PEER_ROUTE_ERROR_CODES)[number];
 
@@ -250,6 +254,12 @@ export const PEER_ROUTE_ERRORS: Readonly<Record<PeerRouteErrorCode, PeerRouteErr
     peer_prompt_unsent: entry(
       409,
       'That chat holds a prompt Puddle pasted that was never sent. Nothing was sent. Do not ask it again. Tell the owner.',
+    ),
+    same_chat: entry(409, 'A chat cannot move to its own account. Pick another account.'),
+    move_pending: entry(409, 'A move of that chat is already waiting. Let it run.'),
+    stop_source_unsupported: entry(
+      409,
+      'This move keeps the same chat, which stops anyway. Leave out --stop-source.',
     ),
   });
 

@@ -24,7 +24,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X13 Asks, waits and acknowledgement | Built, automated tests pass. Real run 1 (2026-12-22, Windows) ran XM3, which failed on a Claude child (fault 1) and on a Codex child (fault 2). Real run 2 passed XM3 for a headless Claude child and interactive Codex children, and the first ask to an interactive Claude child failed (fault 3). XF11 Not run | X12, X30 |
 | X14 Set, steer, stop, lifetimes and the off switch | Built, automated tests pass. Real run 1 stopped single children from a real Claude. XM12, the tree stop, Not run | X13 |
 | X15 Relay, consult and report | Built, automated tests pass. Real-CLI row XM6 Not run | X14 |
-| X16 Move | Not built | X5, X12, X13, X14, X34, X35, X37, and X36 for a Codex target |
+| X16 Move | Built (2026-12-23), automated tests pass, see "X16, 2026-12-23". Real-CLI row XM7 Not run | X5, X12, X13, X14, X34, X35, X37, and X36 for a Codex target |
 | X17 Owner takeover, hand back and quiet notifications | Built (2026-12-23), automated tests pass, see "X17, 2026-12-23". Real-CLI rows XM8 and XM9 Not run | X13, X29 |
 | X18 Generalised skill installer and the Claude skill | Built, automated tests pass. Real run 1: the skill was installed in both real Claude accounts and a real Claude Code 2.1.303 ran its verbs in auto mode. XM1 partly run. XF10 (manual mode) Not run | X9, X11, X27 |
 | X19 Codex as a caller | Not built | X1 (XF5 to XF7), X4, X11 |
@@ -1323,6 +1323,40 @@ Failing first: the pointer case failed with eight takeover calls where none was 
 Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `takeover.test.ts`, `quiet-attention`, and the files that use `observeInput` or `owner-activity` (`huddle/operations/spawns/stop-completed`, `sessions/migration/auto-continue-redecision`, `sessions/migration/owner-activity`, `sessions/prompt-answer-service`, `sessions/snapshot-launch`, `sessions/unattended-env`): 8 files, 148 passed, 2 skipped. Linux clone: `pnpm typecheck` and `pnpm lint` pass, the same 8 files 150 passed.
 
 Not tested: a real terminal's wheel, touch scroll or click in a real child (XM8 Not run). A paste that holds only cursor keys and pointer reports takes nothing over, and no real paste was tried. The end-of-turn gap and the paste gap before an ask's status turns to running stay open: a key there is an answer, not a takeover. A trust or start-up dialogue on a child before its first ask is a takeover.
+
+### X16, 2026-12-23
+
+Built: application 28.107 and migration 067 (`peer_moves`), with no runtime protocol change. `POST /agent-peer/move` schedules one move of the calling chat and answers at once. `daemon/src/peers/move.ts` runs every check that needs no write first, and a refusal writes nothing: the peer switch, a repeated request id, the chat (only the caller itself until X32), `move_pending`, the account among the caller's profile's own, `same_chat`, the account's peer access, login and limit, the kind, `stop_source_unsupported` on a continue, an askable target for a hand over, the model and effort, folder trust read only, and each limit the owner set. The move runs once on the session service's `status` event that ends the chat's turn, never at scheduling and with no timer. `daemon/src/peers/move-run.ts` does the work. A continue reads the preflight and is dropped with its reason when anything would be interrupted, then migrates with the X5 options. A hand over creates through managed creation and the peer creation caller, sends the briefing and note as the first exact ask, and with `stop_source` stops the source through `PeerControl.moveStop` once the new chat runs. The owner cancels through local/SSH `POST /api/sessions/:id/peer/move/cancel`. Where this differs from the package text is in the roadmap's X16 deviation note.
+
+Tests and what each proves. `packages/daemon/test/peers/move.test.ts`, 23 tests, with the real session service and a recorded runtime launcher, a recorder for the migration preflight and a recorder for the ask admission:
+
+- Nothing moves while the chat runs, the move runs on `waiting_input`, and a later status runs nothing again.
+- A second pending move refuses `move_pending` and writes nothing.
+- The chat's own account refuses `same_chat`. Another profile's account, by label or id, refuses `account_unavailable` like a missing one.
+- A repeated request id answers the first move, and another body under it refuses `request_conflict`.
+- Claude to Claude (a migratable fake) continues through the real migration with the new model and effort, passes the reviewed fingerprint, `refuseInterruption`, no trust carry and skip from the target account, creates no chat and carries no trust.
+- A continue refuses `--stop-source` and writes nothing, and its scheduled event says the source stops.
+- A continue whose preflight lists a process is dropped with `processes_running` and never migrates.
+- Codex to Codex hands over to a new chat that stores the move's model and effort and carries them on two later resumes.
+- A Codex hand over launches with no prompt and `launchNote: 'omit'`, and the briefing and note, led by the folder note, are the first exact ask from the moved chat with request id `move-<move id>`.
+- Codex to Claude launches with the join note alone, and the briefing ask holds the briefing and note only.
+- The new chat's `peer_links` row exists when the launcher runs, with kind `move`, no caller, the original root and depth 0.
+- Skip is not copied from a skipping source, and follows a target account that skips.
+- No folder trust is written on either kind.
+- `--take-children` passes both children to the new chat, and without it they stay.
+- `--stop-source` stops the source once, only after the new chat reads running.
+- A failure (a live limit the owner set after scheduling) is recorded with its code and never retried.
+- The owner's cancel works on a pending move, through the route too, and on a waiting source stop, which keeps the source. Another chat's move answers 404.
+- The briefing's authority admits exactly the `move-<move id>` ask from the moved chat, and refuses any other ask `unknown_chat`.
+- Six chained hand overs from a depth-0 chat stay under the original root, and the seventh move is refused `budget_exhausted` with a move limit of 6 and accepted with none. A continue counts against the root at once, and not after it is cancelled.
+
+`packages/shared/test/peer-move.test.ts`, 4 tests: the feature floor is 28.107, the request is strict with no permission field, the reply and the observe kind `move` parse, and the three new refusals are 409s. `api.test.ts` pins 28.107, and `peer-takeover.test.ts` no longer pins 28.106 exactly.
+
+Failing first. See "X16 failing first, 2026-12-23" below.
+
+Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The whole `@puddle/shared` project: 106 files passed and 1 skipped, 874 tests passed, 17 skipped. `move.test.ts`: 23 passed. The other 17 peer test files that import the start, ask, control, link store or turn caller modules: 340 passed, 1 skipped. `http/agent-peer-denials`, `owner-peers-open-ask`, `app`, `peer-settings-routes`, `db/db`, the two latest peer migration tests and `history/peer-launch-no-grant`: 57 passed. `host/releases/notes.test.ts`, outside the Windows gate, fails one symlink case on Windows, which this package does not touch.
+
+Not tested: no real chat has moved (XM7 Not run). The briefing ask has run only against a recorder of the admission: the real ask service, its readiness wait and the turn have not carried a briefing. The real hand-off briefing builder has not run inside a move. The trigger has run only through direct status calls, not through the reconciler's re-emitted owner status. A move scheduled while the chat already reads `waiting_input` waits for the next such status, and no test pins that. The source stop has run only against a recorder, not the queued runtime stop. No web marker or Cancel button exists before X22, and the transcript marker kind `peer_move` was not built. The route `POST /agent-peer/move` has not been called through the guard in a test, only its service. Remote denial of the owner's cancel route rests on profile access's default deny, which no new test pins.
 
 ## Not tested
 

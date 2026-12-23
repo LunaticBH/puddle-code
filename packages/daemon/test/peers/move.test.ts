@@ -1,0 +1,682 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import {
+  DEFAULT_CONCURRENT_TEMPLATE,
+  peerMoveCancelResponseSchema,
+  peerMoveRequestSchema,
+  type PeerMoveRequest,
+} from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
+import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
+import { ApiError } from '../../src/http/errors.js';
+import { PeerRouteError } from '../../src/http/routes/agent-peer/guard.js';
+import { sessionRoutes } from '../../src/http/routes/sessions.js';
+import type { PeerAdmission, PeerAskCaller } from '../../src/peers/asks.js';
+import { peerCreationCaller } from '../../src/peers/creation-caller.js';
+import { PeerMoves } from '../../src/peers/move.js';
+import { peerTargetAllowed } from '../../src/peers/turn-caller.js';
+import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
+import {
+  disposeFixture,
+  fakeAdapter,
+  fixture,
+  fixtureDatabase,
+  type Fixture,
+} from '../helpers/daemon-fixtures.js';
+
+/**
+ * Move (peer agents X16, roadmap 3.16, D19, D22). A chat schedules one move
+ * of itself; it runs once after the chat's turn ends, as a continue through
+ * migration (same agent, migratable sessions) or a hand over through managed
+ * creation, with the briefing as the new chat's first exact ask. The session
+ * service is the real one with a recorded runtime launcher. The migration
+ * preflight is a recorder, since no runtime owner runs here.
+ */
+const fixtures: Fixture[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) disposeFixture(f);
+});
+
+const NOW = Date.parse('2026-12-23T12:00:00.000Z');
+const CATALOGUE = {
+  models: [
+    { value: 'sonnet', label: 'Sonnet' },
+    { value: 'opus', label: 'Opus' },
+  ],
+  efforts: ['low', 'high'],
+} as const;
+
+interface SetupOptions {
+  /** The moved chat's agent. */
+  adapter?: Partial<AgentAdapter>;
+  /** The second agent ('fake2'), always askable. */
+  second?: Partial<AgentAdapter>;
+  /** The source chat skips permission prompts. */
+  sourceSkips?: boolean;
+  /** The 'work' account (same agent as the chat) skips by default. */
+  workSkips?: boolean;
+}
+
+function setup(options: SetupOptions = {}) {
+  const base = fakeAdapter();
+  const prompts: Array<string | undefined> = [];
+  const carry = vi.fn(() => 'carried' as const);
+  const askable = {
+    scriptedTurns: true,
+    prepareLifecycleLaunch: () => Promise.reject(new Error('Not launched in this test')),
+    prepareHeadlessLaunch: () => Promise.reject(new Error('Not launched in this test')),
+    launchOptions: CATALOGUE,
+  };
+  const adapter: AgentAdapter = {
+    ...base,
+    ...askable,
+    folderTrust: { read: () => 'accepted', readWithin: () => 'accepted', carry },
+    launchArgs: (opts) => {
+      prompts.push(opts.prompt);
+      return base.launchArgs(opts);
+    },
+    ...options.adapter,
+  } as AgentAdapter;
+  const launch = vi.fn<RuntimeLauncher['launch']>(async () => {});
+  const f = fixture({
+    adapter,
+    secondAgent: true,
+    runtimeLauncher: { launch, launchOptionsSupported: () => true } as unknown as RuntimeLauncher,
+  });
+  fixtures.push(f);
+  const second = f.adapters.get('fake2');
+  const secondLaunchArgs = second.launchArgs.bind(second);
+  Object.assign(second, {
+    ...askable,
+    folderTrust: { read: () => 'accepted', readWithin: () => 'accepted', carry },
+    launchArgs: (opts: Parameters<AgentAdapter['launchArgs']>[0]) => {
+      prompts.push(opts.prompt);
+      return secondLaunchArgs(opts);
+    },
+    ...options.second,
+  });
+  const db = fixtureDatabase(f);
+  const links = new PeerLinkStore(db);
+  const { accounts, sessions, profiles, events } = f.stores;
+  profiles.patchSettings(f.ids.profile, { peerControl: true, allowSkipPermissions: true });
+  /** A logged-in account of the profile that peers may start on. */
+  const account = (agent: string, label: string, skip = false, profile = f.ids.profile) => {
+    const dir = f.paths.accountConfigDir(profile, agent, label);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'creds.json'), '{}');
+    const made = accounts.create({
+      profile_id: profile,
+      agent_type: agent,
+      label,
+      config_dir: dir,
+      skip_permissions_default: skip,
+    });
+    accounts.setLoggedIn(made.id, true);
+    accounts.setPeerSettings(made.id, { peer_access: 'full' });
+    return made.id;
+  };
+  accounts.setLoggedIn(f.ids.account, true);
+  accounts.setPeerSettings(f.ids.account, { peer_access: 'full' });
+  const work = account(adapter.id, 'work', options.workSkips ?? false);
+  const other = f.stores.accounts.list(f.ids.profile).find((a) => a.agent_type === 'fake2')!.id;
+  accounts.setLoggedIn(other, true);
+  accounts.setPeerSettings(other, { peer_access: 'full' });
+
+  let clock = NOW;
+  const create = vi.fn((...args: Parameters<Fixture['service']['create']>) =>
+    f.service.create(...args),
+  );
+  const preflight = {
+    busy: false,
+    reason: null as string | null,
+    omitted: 0,
+    processes: [] as Array<{ kind: string }>,
+    fingerprint: 'f'.repeat(64),
+  };
+  const migrationPreflight = vi.fn(async () => preflight as never);
+  // The real switch, without the preflight recheck the recorder cannot answer.
+  const migrate = vi.fn(
+    async (...[id, target, authorised, opts]: Parameters<Fixture['service']['migrate']>) => {
+      const { expectedPreflight: _e, refuseInterruption: _r, ...rest } = opts ?? {};
+      return f.service.migrate(id, target, authorised, rest);
+    },
+  );
+  vi.spyOn(f.service, 'kill').mockImplementation(async (id) => {
+    sessions.setStatus(id, 'exited');
+    return f.service.get(id);
+  });
+  const admitted: Array<{
+    caller: PeerAskCaller;
+    chatId: string;
+    text: string;
+    requestId: string;
+  }> = [];
+  const asks = {
+    gate: vi.fn(),
+    admit: vi.fn((caller: PeerAskCaller, chatId: string, intent: PeerAdmission) => {
+      const text = intent.compose('ask', () => null);
+      intent.admitted?.({ ask_id: randomUUID() } as never);
+      admitted.push({ caller, chatId, text, requestId: intent.requestId });
+    }),
+  };
+  const briefing = vi.fn(async () => 'BRIEFING of the earlier chat');
+  const stopSource = vi.fn(async () => {});
+  const moves = new PeerMoves({
+    db,
+    sessions,
+    accounts,
+    profiles,
+    links,
+    events,
+    adapters: f.adapters,
+    paths: f.paths,
+    service: { create, migrate, migrationPreflight },
+    asks,
+    briefing,
+    stopSource,
+    now: () => clock,
+  });
+
+  /** A chat of the fixture's repository on `accountId`, mid-turn, created as the owner would. */
+  const chat = async (accountId = f.ids.account, more: { skip?: boolean } = {}) => {
+    const made = await f.service.create({
+      project_id: f.ids.project,
+      account_id: accountId,
+      title: 'Main chat',
+      separate_branch: false,
+      separate_worktree: false,
+      ...(more.skip ? { skip_permissions: true } : {}),
+    });
+    sessions.setAgentSessionRef(made.id, `ref-${made.id}`);
+    sessions.setStatus(made.id, 'running');
+    return made.id;
+  };
+  /** A child of `caller`, as a start writes it. */
+  const child = (caller: string) => {
+    const id = randomUUID();
+    sessions.create(
+      {
+        id,
+        project_id: f.ids.project,
+        account_id: f.ids.account,
+        worktree_path: f.repoPath,
+        base_branch: 'main',
+        branch: 'main',
+        separate_branch: false,
+        kind: 'agent',
+        agent_type: adapter.id,
+        title: null,
+        skip_permissions: false,
+      },
+      undefined,
+      peerCreationCaller(links, {
+        kind: 'child',
+        profileId: f.ids.profile,
+        callerSessionId: caller,
+        pattern: 'delegate',
+        access: 'read',
+        lifetime: 'caller',
+        requestId: randomUUID(),
+        intentDigest: 'a'.repeat(64),
+      }),
+    );
+    return id;
+  };
+
+  const body = (more: Partial<PeerMoveRequest> & Record<string, unknown> = {}) =>
+    peerMoveRequestSchema.parse({
+      request_id: randomUUID(),
+      account: String(work),
+      note: 'Carry on with the parser.',
+      ...more,
+    });
+  const move = (from: string, more: Parameters<typeof body>[0] = {}) =>
+    moves.move({ profileId: f.ids.profile, sessionId: from }, body(more));
+  const refusal = (from: string, more: Parameters<typeof body>[0] = {}) => {
+    try {
+      move(from, more);
+      return null;
+    } catch (error) {
+      if (error instanceof PeerRouteError) return error.code;
+      throw error;
+    }
+  };
+  /** The chat's turn ends: its status says so, as the session service emits it. */
+  const status = async (id: string, value: 'running' | 'waiting_input' | 'exited') => {
+    sessions.setStatus(id, value);
+    moves.statusChanged(id, value);
+    await moves.idle();
+  };
+  const row = (id: string) => moves.store.get(id)!;
+  const count = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  return {
+    f,
+    db,
+    adapter,
+    links,
+    launch,
+    prompts,
+    carry,
+    create,
+    migrate,
+    migrationPreflight,
+    preflight,
+    admitted,
+    asks,
+    briefing,
+    stopSource,
+    moves,
+    work,
+    other,
+    account,
+    chat,
+    child,
+    move,
+    refusal,
+    status,
+    row,
+    count,
+    setClock: (value: number) => {
+      clock = value;
+    },
+  };
+}
+
+/** Claude Code's shape: sessions migrate between accounts of one agent. */
+const migratable = (base = fakeAdapter()): Partial<AgentAdapter> => ({
+  capabilities: { ...base.capabilities, migratableSessions: true },
+  migrateSession: async () => {},
+});
+/** Codex's shape: askable with no launch prompt (X40), sessions that do not migrate. */
+const codexLike: Partial<AgentAdapter> = { id: 'codex', promptlessAsk: 'test CLI 1.0, test run' };
+
+describe('scheduling a move', () => {
+  it('moves nothing before the turn ends, then runs once', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    expect(scheduled).toMatchObject({ kind: 'hand_over', status: 'pending', chat_id: root });
+    await t.status(root, 'running');
+    expect(t.create).not.toHaveBeenCalled();
+    expect(t.row(scheduled.scheduled).status).toBe('pending');
+    await t.status(root, 'waiting_input');
+    expect(t.create).toHaveBeenCalledOnce();
+    expect(t.row(scheduled.scheduled).status).toBe('done');
+    await t.status(root, 'waiting_input');
+    expect(t.create).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a second pending move, writing nothing', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    t.move(root);
+    expect(t.refusal(root)).toBe('move_pending');
+    expect(t.count('peer_moves')).toBe(1);
+  });
+
+  it('refuses the chat its own account, and another profile’s account like a missing one', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    expect(t.refusal(root, { account: String(t.f.ids.account) })).toBe('same_chat');
+    const elsewhere = t.f.stores.profiles.create({
+      name: 'Elsewhere',
+      branch_prefix: 'elsewhere/',
+    }).id;
+    const foreign = t.account('codex', 'elsewhere', false, elsewhere);
+    expect(t.refusal(root, { account: 'elsewhere' })).toBe('account_unavailable');
+    expect(t.refusal(root, { account: String(foreign) })).toBe('account_unavailable');
+    expect(t.refusal(root, { account: 'nobody' })).toBe('account_unavailable');
+    expect(t.count('peer_moves')).toBe(0);
+  });
+
+  it('answers a repeated request id with the first move', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const sent = { request_id: 'move-once' };
+    const first = t.move(root, sent);
+    expect(t.move(root, sent)).toEqual(first);
+    expect(t.refusal(root, { ...sent, note: 'Something else.' })).toBe('request_conflict');
+  });
+});
+
+describe('a continue', () => {
+  it('continues the same chat through migration with the new model and effort', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    const scheduled = t.move(root, { model: 'sonnet', effort: 'high' });
+    expect(scheduled).toMatchObject({ kind: 'continue', stops_source: true });
+    expect(t.migrate).not.toHaveBeenCalled();
+    await t.status(root, 'waiting_input');
+    expect(t.migrate).toHaveBeenCalledOnce();
+    expect(t.migrate.mock.calls[0]![3]).toEqual({
+      expectedPreflight: 'f'.repeat(64),
+      refuseInterruption: true,
+      launchOptions: { model: 'sonnet', effort: 'high' },
+      carryTrust: false,
+      skip: 'target_account',
+    });
+    expect(t.f.service.get(root)).toMatchObject({
+      account_id: t.work,
+      agent_model: 'sonnet',
+      agent_effort: 'high',
+    });
+    expect(t.row(scheduled.scheduled)).toMatchObject({ status: 'done', new_session_id: null });
+    expect(t.create).not.toHaveBeenCalled();
+    expect(t.carry).not.toHaveBeenCalled();
+  });
+
+  it('refuses --stop-source, and says it stops the source', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    expect(t.refusal(root, { stop_source: true })).toBe('stop_source_unsupported');
+    expect(t.count('peer_moves')).toBe(0);
+    t.move(root);
+    expect(
+      t.f.stores.events.list(root).find((event) => event.type === 'peer_move_scheduled')?.payload,
+    ).toMatchObject({ kind: 'continue', stops_source: true });
+  });
+
+  it('drops a continue that would interrupt processes, with its reason', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    t.preflight.processes = [{ kind: 'process' }];
+    const scheduled = t.move(root);
+    await t.status(root, 'waiting_input');
+    expect(t.migrate).not.toHaveBeenCalled();
+    expect(t.row(scheduled.scheduled)).toMatchObject({
+      status: 'dropped',
+      error_code: 'processes_running',
+    });
+  });
+});
+
+describe('a hand over', () => {
+  it('hands Codex over to a new Codex chat that keeps the move’s model and effort on every resume', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root, { model: 'sonnet', effort: 'high' });
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    expect(t.f.service.get(created)).toMatchObject({
+      account_id: t.work,
+      agent_model: 'sonnet',
+      agent_effort: 'high',
+    });
+    t.f.stores.sessions.setAgentSessionRef(created, 'exact-ref');
+    writeFileSync(join(t.f.stores.accounts.get(t.work).config_dir, 'conv-exact-ref'), '');
+    for (const round of [1, 2]) {
+      t.f.stores.sessions.setStatus(created, 'exited');
+      await t.f.service.resume(created);
+      expect(t.launch.mock.calls.at(-1)![2]!.provider, `resume ${round}`).toMatchObject({
+        resume_ref: 'exact-ref',
+        model: 'sonnet',
+        effort: 'high',
+      });
+    }
+  });
+
+  it('launches Codex with no prompt and sends the briefing and note as the first exact ask', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const launches = t.launch.mock.calls.length;
+    const prompts = t.prompts.length;
+    const scheduled = t.move(root);
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    const [input, mode, , creation, options] = t.create.mock.calls[0]!;
+    expect(input).not.toHaveProperty('prompt');
+    expect(input).toMatchObject({ join_worktree: t.f.repoPath, account_id: t.work });
+    expect(mode).toBe('interactive');
+    expect(creation).toBeDefined();
+    expect(options).toEqual({ unattended: true, launchNote: 'omit' });
+    expect(t.launch.mock.calls.length).toBe(launches + 1);
+    expect(t.prompts.slice(prompts)).toEqual([undefined]);
+    expect(t.admitted).toEqual([
+      {
+        caller: { profileId: t.f.ids.profile, sessionId: root },
+        chatId: created,
+        requestId: `move-${scheduled.scheduled}`,
+        text: expect.stringContaining('BRIEFING of the earlier chat\n\nCarry on with the parser.'),
+      },
+    ]);
+    // Launched with no prompt, so the folder note leads the first ask.
+    expect(t.admitted[0]!.text.startsWith(DEFAULT_CONCURRENT_TEMPLATE.slice(0, 40))).toBe(true);
+    expect(t.row(scheduled.scheduled).briefing_ask_id).not.toBeNull();
+  });
+
+  it('hands Codex over to Claude with the join note alone as its launch prompt', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const prompts = t.prompts.length;
+    const scheduled = t.move(root, { account: String(t.other) });
+    expect(scheduled.kind).toBe('hand_over');
+    await t.status(root, 'waiting_input');
+    expect(t.create.mock.calls[0]![4]).toEqual({ unattended: true });
+    expect(t.prompts.slice(prompts)).toEqual([DEFAULT_CONCURRENT_TEMPLATE]);
+    expect(t.admitted[0]!.text).toBe('BRIEFING of the earlier chat\n\nCarry on with the parser.');
+  });
+
+  it('commits the new chat’s peer_links row with the session, under the original root', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    let linkedAtLaunch: unknown = 'unset';
+    const scheduled = t.move(root);
+    t.launch.mockImplementationOnce(async (sessionId) => {
+      linkedAtLaunch = t.links.get(sessionId);
+    });
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    expect(linkedAtLaunch).toMatchObject({ session_id: created, kind: 'move' });
+    expect(t.links.get(created)).toMatchObject({
+      kind: 'move',
+      caller_session_id: null,
+      root_session_id: root,
+      depth: 0,
+    });
+  });
+
+  it('never copies skip from the source: it follows the target account', async () => {
+    const off = setup({ adapter: codexLike });
+    const skipping = await off.chat(off.account(off.adapter.id, 'skipper', true), { skip: true });
+    off.move(skipping);
+    await off.status(skipping, 'waiting_input');
+    expect(off.create.mock.calls[0]![0]).not.toHaveProperty('skip_permissions');
+    const on = setup({ adapter: codexLike, workSkips: true });
+    const plain = await on.chat();
+    on.move(plain);
+    await on.status(plain, 'waiting_input');
+    expect(on.create.mock.calls[0]![0]).toMatchObject({ skip_permissions: true });
+  });
+
+  it('writes no folder trust', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    t.move(root);
+    await t.status(root, 'waiting_input');
+    expect(t.carry).not.toHaveBeenCalled();
+  });
+
+  it('passes the source’s children with --take-children in one update, and keeps them without', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const kids = [t.child(root), t.child(root)];
+    const scheduled = t.move(root, { take_children: true });
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    for (const kid of kids) expect(t.links.get(kid)!.caller_session_id).toBe(created);
+    const keep = setup({ adapter: codexLike });
+    const source = await keep.chat();
+    const kid = keep.child(source);
+    keep.move(source);
+    await keep.status(source, 'waiting_input');
+    expect(keep.links.get(kid)!.caller_session_id).toBe(source);
+  });
+
+  it('stops the source with --stop-source only after the new chat runs', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root, { stop_source: true });
+    expect(scheduled.stops_source).toBe(true);
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    expect(t.row(scheduled.scheduled).status).toBe('stopping_source');
+    expect(t.stopSource).not.toHaveBeenCalled();
+    await t.status(created, 'running');
+    expect(t.stopSource).toHaveBeenCalledOnce();
+    expect(t.stopSource.mock.calls[0]!.slice(0, 2)).toEqual([root, root]);
+    expect(t.row(scheduled.scheduled).status).toBe('done');
+  });
+
+  it('records a failure and never retries it', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    // A live child fills the live limit the owner sets after scheduling.
+    t.f.stores.sessions.setStatus(t.child(root), 'running');
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: { maxLive: 1 } });
+    await t.status(root, 'waiting_input');
+    expect(t.row(scheduled.scheduled)).toMatchObject({
+      status: 'failed',
+      error_code: 'profile_peers_exceeded',
+      new_session_id: null,
+    });
+    const sessions = t.count('sessions');
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: {} });
+    await t.status(root, 'running');
+    await t.status(root, 'waiting_input');
+    expect(t.count('sessions')).toBe(sessions);
+    expect(t.admitted).toEqual([]);
+  });
+});
+
+describe('the owner’s cancel', () => {
+  it('cancels a pending move, which then never runs', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    expect(t.moves.cancel(root, scheduled.scheduled)).toEqual({
+      move_id: scheduled.scheduled,
+      cancelled: true,
+      status: 'cancelled',
+    });
+    await t.status(root, 'waiting_input');
+    expect(t.create).not.toHaveBeenCalled();
+  });
+
+  it('answers the owner’s cancel route, and 404 for another chat’s move', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const other = await t.chat();
+    const scheduled = t.move(root);
+    const app = new Hono();
+    app.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code } }, err.status as 404)
+        : c.json({ error: { code: 'internal' } }, 500),
+    );
+    app.route(
+      '/api/sessions',
+      sessionRoutes({
+        service: t.f.service,
+        scanner: t.f.scanner,
+        transcripts: { page: async () => ({}) as never },
+        peerMoves: t.moves,
+      }),
+    );
+    const cancel = (chat: string) =>
+      app.request(`/api/sessions/${chat}/peer/move/cancel`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ move_id: scheduled.scheduled }),
+      });
+    expect((await cancel(other)).status).toBe(404);
+    expect(t.row(scheduled.scheduled).status).toBe('pending');
+    const response = await cancel(root);
+    expect(response.status).toBe(200);
+    expect(peerMoveCancelResponseSchema.parse(await response.json())).toEqual({
+      move_id: scheduled.scheduled,
+      cancelled: true,
+      status: 'cancelled',
+    });
+  });
+
+  it('cancels a waiting source stop, which keeps the source', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root, { stop_source: true });
+    await t.status(root, 'waiting_input');
+    expect(t.moves.cancel(root, scheduled.scheduled).cancelled).toBe(true);
+    await t.status(t.row(scheduled.scheduled).new_session_id!, 'running');
+    expect(t.stopSource).not.toHaveBeenCalled();
+  });
+});
+
+describe('the briefing’s authority', () => {
+  it('lets the moved chat send exactly its briefing to the new chat, and nothing else', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    const deps = { ...t.f.stores, links: t.links, db: t.db };
+    const caller = { profileId: t.f.ids.profile, sessionId: root };
+    expect(() =>
+      peerTargetAllowed(deps, caller, created, `move-${scheduled.scheduled}`),
+    ).not.toThrow();
+    expect(() => peerTargetAllowed(deps, caller, created, 'another-ask')).toThrow(
+      expect.objectContaining({ code: 'unknown_chat' }),
+    );
+    expect(() => peerTargetAllowed(deps, caller, created)).toThrow(
+      expect.objectContaining({ code: 'unknown_chat' }),
+    );
+  });
+});
+
+describe('counting against the original root', () => {
+  /** Six hand overs in a chain from a depth-0 chat, alternating agents, then a seventh. */
+  async function chain(limit: number | undefined) {
+    const t = setup({ adapter: migratable() });
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, {
+      peerLimits: limit === undefined ? {} : { maxMovesPerDay: limit },
+    });
+    const root = await t.chat();
+    let current = root;
+    for (let i = 0; i < 6; i++) {
+      const target = i % 2 === 0 ? t.other : t.f.ids.account;
+      const scheduled = t.move(current, { account: String(target) });
+      await t.status(current, 'waiting_input');
+      const created = t.row(scheduled.scheduled).new_session_id!;
+      expect(t.links.position(created)).toEqual({ root_session_id: root, depth: 0 });
+      t.f.stores.sessions.setStatus(created, 'running');
+      current = created;
+    }
+    return { t, root, current };
+  }
+
+  it('refuses the seventh move in 24 hours when the owner set a move limit of 6', async () => {
+    const { t, current } = await chain(6);
+    expect(t.refusal(current, { account: String(t.other) })).toBe('budget_exhausted');
+  });
+
+  it('accepts it when the limit is unset', async () => {
+    const { t, root, current } = await chain(undefined);
+    expect(t.move(current, { account: String(t.other) }).status).toBe('pending');
+    expect(t.links.startsInLastDay(root, new Date(NOW))).toBe(6);
+    expect(t.links.movesInLastDay(root, new Date(NOW))).toBe(6);
+  });
+
+  it('counts a continue against the root, and not once it is cancelled', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    expect(t.links.movesInLastDay(root, new Date(NOW))).toBe(1);
+    expect(t.links.startsInLastDay(root, new Date(NOW))).toBe(1);
+    t.moves.cancel(root, scheduled.scheduled);
+    expect(t.links.movesInLastDay(root, new Date(NOW))).toBe(0);
+  });
+});

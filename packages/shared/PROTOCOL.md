@@ -96,6 +96,17 @@ the chat or his Resume, and cleared by hand back. The daemon writes two new even
 parses these two. An older daemon answers 404 for the route. `PEER_HAND_BACK_FEATURE` names
 the floor. No migration and no runtime protocol change.
 
+Application **28.107** (peer agents X16) adds the move of a chat. Additive: `POST /agent-peer/move`
+(`peerMoveRequestSchema` in `api/peers/move.ts`) schedules one move of the calling chat and answers
+`peerMoveResponseSchema`. `GET /agent-peer/requests/:id` gains the observe kind `move`, and the peer route
+refusals gain `same_chat`, `move_pending` and `stop_source_unsupported`. Local/SSH
+`POST /api/sessions/:id/peer/move/cancel` (`peerMoveCancelRequestSchema`, `peerMoveCancelResponseSchema`)
+lets the owner cancel a pending move. No existing shape changes. Only the pinned peer helper sends
+the move, and it already did: older daemons answered it 404. A strict client that parses observe
+replies or route errors meets the new kind and codes only from a daemon that schedules moves.
+The daemon writes `peer_move_scheduled` and `peer_move_done` events, free strings no client parses.
+`PEER_MOVE_FEATURE` names the floor. Migration 067 adds `peer_moves`. No runtime protocol change.
+
 Application **28.105** (peer agents X47) adds a reason for a headless permission refusal.
 Additive: `PEER_ASK_REASONS` in `api/peers/asks.ts` gains `permission_needed`, before `other`, so
 `peerAskReasonSchema` takes it on the optional `reason` of a peer ask record and in the

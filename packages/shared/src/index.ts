@@ -27,6 +27,7 @@ export * from './api/peers/control.js';
 export * from './api/peers/relay.js';
 export * from './api/peers/report.js';
 export * from './api/peers/takeover.js';
+export * from './api/peers/move.js';
 export * from './peers/guide.js';
 export * from './api/history/skill.js';
 export * from './api/history/continue.js';

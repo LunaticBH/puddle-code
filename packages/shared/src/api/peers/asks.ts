@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isoTimestamp } from '../common.js';
 import { peerSetResponseSchema, peerStoppedChatSchema } from './control.js';
+import { peerMoveResponseSchema } from './move.js';
 import { peerReportResponseSchema } from './report.js';
 import { peerRequestIdSchema } from './start.js';
 
@@ -213,6 +214,12 @@ export const peerObserveResponseSchema = z.discriminatedUnion('kind', [
     request_id: peerRequestIdSchema,
     kind: z.literal('report'),
     report: peerReportResponseSchema,
+  }),
+  // 28.107 (X16): a move, read from its stored row.
+  z.strictObject({
+    request_id: peerRequestIdSchema,
+    kind: z.literal('move'),
+    move: peerMoveResponseSchema,
   }),
 ]);
 export type PeerObserveResponse = z.infer<typeof peerObserveResponseSchema>;

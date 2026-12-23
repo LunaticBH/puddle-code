@@ -16,7 +16,7 @@ import {
 describe('hand back (28.106, peer agents X17)', () => {
   it('arrives in application 28.106', () => {
     expect(PEER_HAND_BACK_FEATURE).toEqual({ major: 28, minor: 106 });
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 106 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 105 }, PEER_HAND_BACK_FEATURE)).toBe(
       false,

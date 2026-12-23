@@ -523,7 +523,10 @@
 // permission nobody can answer there (peer agents X47, 2026-12-22).
 // 28.106: local/SSH `POST /api/sessions/:id/peer/hand-back` and its 409 `peer_no_caller`, which
 // clear the owner's takeover of a chat another chat started (peer agents X17, 2026-12-23).
-export const PROTOCOL_VERSION = { major: 28, minor: 106 } as const;
+// 28.107: `POST /agent-peer/move`, the observe kind `move`, the refusals `same_chat`,
+// `move_pending` and `stop_source_unsupported`, and local/SSH `POST /api/sessions/:id/peer/move/cancel`
+// (peer agents X16, 2026-12-23).
+export const PROTOCOL_VERSION = { major: 28, minor: 107 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

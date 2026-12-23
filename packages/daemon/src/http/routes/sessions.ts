@@ -21,6 +21,8 @@ import {
   type SessionEnvResponse,
   type SessionPeersResponse,
   type SessionPeersStopResponse,
+  peerMoveCancelRequestSchema,
+  type PeerMoveCancelResponse,
   type SessionPortsResponse,
   type TranscriptPageQuery,
   type TranscriptPageResponse,
@@ -28,6 +30,7 @@ import {
 import type { PortScanner } from '../../ports/scanner.js';
 import type { SessionService } from '../../sessions/service.js';
 import type { PeerControl } from '../../peers/control.js';
+import type { PeerMoves } from '../../peers/move.js';
 import { ownerSessionPeers } from '../../peers/session-peers.js';
 import {
   TranscriptServiceError,
@@ -85,6 +88,8 @@ export function sessionRoutes(deps: {
   peers?: Parameters<typeof ownerSessionPeers>[0] & { now?: () => number };
   /** Stop chats this chat started (28.100, peer agents X14). Absent: the route answers 404. */
   peerControl?: Pick<PeerControl, 'ownerStop'>;
+  /** The owner's cancel of a chat's move (28.107, peer agents X16). Absent: the route answers 404. */
+  peerMoves?: Pick<PeerMoves, 'cancel'>;
 }): Hono {
   return (
     new Hono()
@@ -175,6 +180,16 @@ export function sessionRoutes(deps: {
         deps.service.get(id); // 404 guard
         // Each stop checks the request's lease again at its dispatch.
         return c.json<SessionPeersStopResponse>(await control.ownerStop(id, requestAuthority(c)));
+      })
+      // The owner cancels a chat's pending move, or its waiting source stop
+      // (SPEC §6, 28.107, peer agents X16). Local/SSH only, as above.
+      .post('/:id/peer/move/cancel', async (c) => {
+        const moves = deps.peerMoves;
+        if (!moves) throw new ApiError(404, 'not_found', 'Peer moves are not available here');
+        const id = c.req.param('id');
+        deps.service.get(id); // 404 guard
+        const body = await parseBody(c, peerMoveCancelRequestSchema);
+        return c.json<PeerMoveCancelResponse>(moves.cancel(id, body.move_id));
       })
       // The owner hands a chat he took over back to the chat that started it
       // (SPEC §6, 28.106, peer agents X17). Local/SSH only, as above.

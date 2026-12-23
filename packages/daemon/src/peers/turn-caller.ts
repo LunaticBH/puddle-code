@@ -19,7 +19,8 @@
 import type { RuntimePlacement, RuntimeTurnResult } from '@puddle/shared';
 import type { Db } from '../db/db.js';
 import type { AccountStore } from '../db/stores/accounts.js';
-import type { PeerLinkStore } from '../db/stores/peer-links.js';
+import type { PeerLink, PeerLinkStore } from '../db/stores/peer-links.js';
+import { PeerMoveStore } from '../db/stores/peer-moves.js';
 import { isOpenAsk, type PeerTurn, type PeerTurnStore } from '../db/stores/peer-turns.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
 import { RuntimeObservationStore } from '../db/stores/runtime-observations.js';
@@ -91,21 +92,47 @@ export function ownerMayWait(
   );
 }
 
+/** The request id of a hand-over move's briefing ask (X16): never one a helper can send. */
+export function peerMoveBriefingRequestId(moveId: string): string {
+  return `move-${moveId}`;
+}
+
+/**
+ * Whether `requestId` is the briefing of the hand-over move that created
+ * `link`'s chat, sent by the moved chat (peer agents X16). The new chat takes
+ * the source's caller, so the moved chat is not its caller: this one ask is
+ * its only authority over it.
+ */
+function moveBriefing(
+  deps: { db?: Db },
+  link: PeerLink,
+  callerSessionId: string,
+  requestId: string | undefined,
+): boolean {
+  if (deps.db === undefined || link.kind !== 'move' || requestId === undefined) return false;
+  if (!requestId.startsWith('move-')) return false;
+  const moveId = requestId.slice('move-'.length);
+  return new PeerMoveStore(deps.db).briefing(link.session_id, callerSessionId, moveId) !== null;
+}
+
 /**
  * Peer authority over the target chat, without the row: shared by admission
- * and by `check`. Throws the code the ask answers.
+ * and by `check`. Throws the code the ask answers. `requestId` is the ask's,
+ * which only a move's briefing needs.
  */
 export function peerTargetAllowed(
-  deps: Pick<PeerTurnCallerDeps, 'profiles' | 'links' | 'sessions' | 'accounts'>,
+  deps: Pick<PeerTurnCallerDeps, 'profiles' | 'links' | 'sessions' | 'accounts'> & { db?: Db },
   caller: { profileId: string; sessionId: string },
   targetSessionId: string,
+  requestId?: string,
 ): void {
   if (deps.profiles.getSettings(caller.profileId).peerControl !== true)
     throw new PeerRouteError('peer_control_off');
   const link = deps.links.get(targetSessionId);
   if (
     link === null ||
-    link.caller_session_id !== caller.sessionId ||
+    (link.caller_session_id !== caller.sessionId &&
+      !moveBriefing(deps, link, caller.sessionId, requestId)) ||
     link.profile_id !== caller.profileId
   )
     throw new PeerRouteError('unknown_chat');
@@ -152,6 +179,7 @@ export class PeerTurnCaller implements RuntimeTurnCaller {
       this.deps,
       { profileId: row.profile_id, sessionId: row.caller_session_id },
       row.target_session_id,
+      row.request_id,
     );
     const binding = this.deps.runtimes.get(runtimeId);
     if (binding === null || binding.active_session_id !== row.target_session_id)

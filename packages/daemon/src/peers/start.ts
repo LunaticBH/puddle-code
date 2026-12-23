@@ -31,10 +31,7 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  effortsFor,
   type Account,
-  type AgentEffort,
-  type AgentModel,
   type CreateSessionRequest,
   type PeerStartRequest,
   type PeerStartResponse,
@@ -52,16 +49,21 @@ import type {
 } from '../db/stores/peer-links.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
 import type { SessionStore } from '../db/stores/sessions.js';
-import { ApiError } from '../http/errors.js';
 import { PeerRouteError } from '../http/routes/agent-peer/guard.js';
 import type { PuddlePaths } from '../paths.js';
 import type { SessionCreationCaller } from '../sessions/creation/caller.js';
-import { checkLaunchOptions } from '../sessions/launch-options.js';
 import { folderTrustAsks, ownFolderTrust } from '../sessions/migration/folder-trust.js';
 import { targetAccountSkip } from '../sessions/migration/move-options.js';
 import type { SessionService } from '../sessions/service.js';
+import {
+  peerAccountByName,
+  peerCreateRefusal,
+  peerLaunchChoice,
+  peerStartable,
+} from './account-choice.js';
 import { peerCreationCaller } from './creation-caller.js';
 import { cleanPeerLabel } from './first-message.js';
+import { peerOmitsLaunchNote } from './launch-note.js';
 import { limitedByChat, peerLimitReading } from './listing.js';
 import { accountIn } from './session-peers.js';
 
@@ -132,26 +134,6 @@ export function peerDefaultTitle(
   return `Peer of "${title}" on ${label}`.slice(0, PEER_TITLE_MAX);
 }
 
-/** The refusal code of an error `SessionService.create` threw. */
-function createRefusal(error: unknown): PeerRouteError {
-  if (error instanceof PeerRouteError) return error;
-  if (error instanceof ApiError) {
-    switch (error.code) {
-      case 'effort_unsupported':
-      case 'launch_options_unsupported':
-      case 'account_logged_out':
-        return new PeerRouteError(error.code);
-      case 'agent_mode':
-        return new PeerRouteError('launch_options_unsupported');
-      case 'foreign_account':
-        return new PeerRouteError('account_unavailable');
-      case 'host_maintenance':
-        throw error;
-    }
-  }
-  return new PeerRouteError('start_failed');
-}
-
 export class PeerStarts {
   private readonly now: () => number;
   /** Starts in flight, by caller and request id. */
@@ -208,12 +190,12 @@ export class PeerStarts {
       depth: 0,
     };
     // 2. The account, among the caller's profile's accounts only.
-    const account = this.account(caller.profileId, body.account);
+    const account = peerAccountByName(deps.accounts, caller.profileId, body.account);
     if (account === null || !deps.adapters.has(account.agent_type))
       throw new PeerRouteError('account_unavailable');
     const adapter = deps.adapters.get(account.agent_type);
     // 3. Its peer access, login, limit and asks.
-    this.startable(account);
+    peerStartable(account);
     if (!account.logged_in) throw new PeerRouteError('account_logged_out');
     const chatLimited = limitedByChat(deps.sessions).has(account.id);
     if (peerLimitReading(account, adapter, chatLimited).state === 'limited')
@@ -225,7 +207,7 @@ export class PeerStarts {
       mode === 'headless' ? adapter.prepareHeadlessLaunch : adapter.prepareLifecycleLaunch;
     if (adapter.scriptedTurns !== true || !channel) throw new PeerRouteError('peer_not_askable');
     // 4. Model and effort.
-    const choice = this.choice(adapter, body);
+    const choice = peerLaunchChoice(adapter, body);
     // 5. Folder trust: read only, nothing is carried while nobody is present.
     const folder = own.worktree_path;
     if (
@@ -260,7 +242,7 @@ export class PeerStarts {
       // the child header (X37, D29). Any other interactive child keeps the
       // note as its launch prompt, so its control waits for that turn before
       // the first ask (X40, D35).
-      const omitNote = mode === 'headless' || adapter.promptlessAsk !== undefined;
+      const omitNote = peerOmitsLaunchNote(adapter, mode);
       await deps.service.create(input, mode, undefined, creation, {
         unattended: true,
         ...(omitNote ? { launchNote: 'omit' as const } : {}),
@@ -271,50 +253,9 @@ export class PeerStarts {
     // A chat that exists is the outcome, even when its launch failed: its
     // status says so, and a repeated request id returns the same chat.
     const link = deps.links.byRequest(caller.sessionId, body.request_id);
-    if (link === null || link.intent_digest !== digest) throw createRefusal(failure);
+    if (link === null || link.intent_digest !== digest) throw peerCreateRefusal(failure);
     this.record(caller, link, account);
     return this.reply(link, caller.profileId);
-  }
-
-  /** An account of `profileId` by id, else by a label only one account holds. */
-  private account(profileId: string, name: string): Account | null {
-    const accounts = this.deps.accounts
-      .list(profileId)
-      .filter((account) => account.profile_id === profileId);
-    if (/^[1-9][0-9]{0,15}$/.test(name)) {
-      const byId = accounts.find((account) => account.id === Number(name));
-      if (byId) return byId;
-    }
-    const byLabel = accounts.filter((account) => account.label === name);
-    return byLabel.length === 1 ? byLabel[0]! : null;
-  }
-
-  private startable(account: Pick<Account, 'peer_access'>): void {
-    const access = account.peer_access ?? 'off';
-    if (access !== 'full' && access !== 'start_only') throw new PeerRouteError('account_peer_off');
-  }
-
-  /** The model and effort to create with: checked as creation checks them. */
-  private choice(
-    adapter: AgentAdapter,
-    body: PeerStartRequest,
-  ): { model: AgentModel | null; effort: AgentEffort | null } {
-    const model = body.model ?? null;
-    let effort = body.effort ?? null;
-    if (effort !== null && body.effort_optional === true) {
-      const efforts = adapter.launchOptions ? effortsFor(adapter.launchOptions, model) : [];
-      if (efforts.length === 0) effort = null;
-    }
-    try {
-      // The runtime release check runs in creation, with the selected release.
-      return checkLaunchOptions(
-        adapter,
-        { ...(model !== null ? { model } : {}), ...(effort !== null ? { effort } : {}) },
-        () => true,
-      );
-    } catch (error) {
-      throw createRefusal(error);
-    }
   }
 
   /** Each limit the owner set (3.6), and at most one live writer per folder (3.17). */
@@ -374,7 +315,7 @@ export class PeerStarts {
     let recorded = false;
     const check = () => {
       this.peerControlOn(caller.profileId);
-      this.startable(this.deps.accounts.get(account.id));
+      peerStartable(this.deps.accounts.get(account.id));
       if (!recorded) this.limits(caller, position, body.access);
     };
     const inner = peerCreationCaller(

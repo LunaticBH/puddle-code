@@ -62,7 +62,7 @@ export const PEER_CONTROL_REQUESTS = 4096;
 /** An agent runtime's main terminal: the one a restart recreates. */
 const AGENT_TERMINAL = 'agent';
 
-export type PeerStopBy = 'caller' | 'owner' | 'lifetime';
+export type PeerStopBy = 'caller' | 'owner' | 'lifetime' | 'move';
 
 export interface PeerControlDeps {
   sessions: Pick<SessionStore, 'get'>;
@@ -422,6 +422,22 @@ export class PeerControl {
       chats: PeerStopResponse['chats'];
     };
     return { chats: answer.chats };
+  }
+
+  /**
+   * Stops the source of a hand-over move that asked for it, once its new chat
+   * runs (peer agents X16, roadmap 3.16 step 4): one exact queued stop of
+   * that chat alone, never of what is below it. `authorised` is the move's
+   * own check, run again in the runtime's queue before the stop intent.
+   */
+  async moveStop(
+    sourceSessionId: string,
+    moverSessionId: string,
+    authorised: () => boolean,
+  ): Promise<PeerStopOutcome> {
+    if (this.closed) throw ApiError.conflict('host_maintenance', 'The daemon is stopping');
+    const run = this.stopOne(sourceSessionId, 'move', moverSessionId, authorised);
+    return (await this.track(run)).outcome;
   }
 
   /**

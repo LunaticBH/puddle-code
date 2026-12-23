@@ -85,6 +85,13 @@ export function peerStartedSql(sessionColumn: string): string {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * A continue that counts against its root (peer agents X16). It keeps its
+ * placement and writes no `peer_links` row, so its `peer_moves` row counts
+ * in the tree's daily starts and moves, unless it was cancelled or dropped.
+ */
+const COUNTED_CONTINUE = "kind = 'continue' AND status NOT IN ('cancelled', 'dropped')";
+
 /** The session states a live peer chat is in, as SQL. */
 const LIVE = "('starting', 'running', 'waiting_input')";
 
@@ -119,6 +126,7 @@ export class PeerLinkStore {
   /**
    * Chats started or continued in the tree of `rootSessionId` in the 24 hours
    * before `now`. A row stamped after `now` (a clock set back) still counts.
+   * A continue counts through its `peer_moves` row (X16).
    */
   startsInLastDay(rootSessionId: string, now: Date): number {
     return this.countSince(rootSessionId, now, "('child', 'move')");
@@ -132,10 +140,13 @@ export class PeerLinkStore {
     const since = new Date(now.getTime() - DAY_MS).toISOString();
     const row = this.db
       .prepare(
-        `SELECT MIN(created_at) AS oldest FROM peer_links
-        WHERE root_session_id = ? AND created_at > ? AND kind IN ('child', 'move')`,
+        `SELECT MIN(oldest) AS oldest FROM (
+          SELECT MIN(created_at) AS oldest FROM peer_links
+          WHERE root_session_id = ? AND created_at > ? AND kind IN ('child', 'move')
+          UNION ALL SELECT MIN(created_at) AS oldest FROM peer_moves
+          WHERE root_session_id = ? AND created_at > ? AND ${COUNTED_CONTINUE})`,
       )
-      .get(rootSessionId, since) as { oldest: string | null };
+      .get(rootSessionId, since, rootSessionId, since) as { oldest: string | null };
     return row.oldest;
   }
 
@@ -377,10 +388,12 @@ export class PeerLinkStore {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS n FROM peer_links
-          WHERE root_session_id = ? AND created_at > ? AND kind IN ${kinds}`,
+          `SELECT (SELECT COUNT(*) FROM peer_links
+            WHERE root_session_id = ? AND created_at > ? AND kind IN ${kinds})
+          + (SELECT COUNT(*) FROM peer_moves
+            WHERE root_session_id = ? AND created_at > ? AND ${COUNTED_CONTINUE}) AS n`,
         )
-        .get(rootSessionId, since) as { n: number }
+        .get(rootSessionId, since, rootSessionId, since) as { n: number }
     ).n;
   }
 

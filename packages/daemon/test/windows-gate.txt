@@ -342,6 +342,7 @@ packages/daemon/test/peers/launch-note.test.ts
 packages/daemon/test/peers/launch-origin.test.ts
 packages/daemon/test/peers/launch-unchanged.test.ts
 packages/daemon/test/peers/listing.test.ts
+packages/daemon/test/peers/move.test.ts
 packages/daemon/test/peers/no-secrets-logged.test.ts
 packages/daemon/test/peers/peer-links.test.ts
 packages/daemon/test/peers/quiet-attention.test.ts
