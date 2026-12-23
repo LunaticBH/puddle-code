@@ -19,8 +19,8 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
  * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`,
- * X17 `POST /api/sessions/:id/peer/hand-back`. Later packages add their own routes
- * here (X31).
+ * X17 `POST /api/sessions/:id/peer/hand-back`, X16 `POST /api/sessions/:id/peer/move/cancel`.
+ * Later packages add their own routes here (X31).
  */
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -95,6 +95,10 @@ function fixture() {
   });
   app.post('/api/sessions/:id/peer/hand-back', (c) => {
     reached.push('hand-back');
+    return c.json({});
+  });
+  app.post('/api/sessions/:id/peer/move/cancel', (c) => {
+    reached.push('move-cancel');
     return c.json({});
   });
   app.patch('/api/accounts/:id', (c) => {
@@ -213,4 +217,24 @@ it('denies the owner’s hand back of a chat to a remote lease (X17)', async () 
   const local = f.authority.create().token;
   expect((await f.request('POST', path, local)).status).toBe(200);
   expect(f.reached).toEqual(['hand-back']);
+});
+
+it('denies the owner’s cancel of a chat’s move to a remote lease (X16)', async () => {
+  const f = fixture();
+  const path = `/api/sessions/${f.session.id}/peer/move/cancel`;
+  const body = { move_id: randomUUID() };
+  // A remote lease of the chat's own profile, another profile's, and an unknown chat.
+  const remote = f.authority.create(f.profile.id).token;
+  const other = f.authority.create(f.second.id).token;
+  expect((await f.request('POST', path, remote, body)).status).toBe(403);
+  expect((await f.request('POST', path, other, body)).status).toBe(403);
+  expect(
+    (await f.request('POST', `/api/sessions/${randomUUID()}/peer/move/cancel`, remote, body))
+      .status,
+  ).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches it.
+  const local = f.authority.create().token;
+  expect((await f.request('POST', path, local, body)).status).toBe(200);
+  expect(f.reached).toEqual(['move-cancel']);
 });

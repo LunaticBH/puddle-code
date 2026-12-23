@@ -18,7 +18,7 @@ import { ApiError } from '../../src/http/errors.js';
 import { agentPeerRoutes, PeerRouteError } from '../../src/http/routes/agent-peer/guard.js';
 import { agentPeerMoveRoutes } from '../../src/http/routes/agent-peer/move.js';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
-import type { PeerAdmission, PeerAskCaller } from '../../src/peers/asks.js';
+import { PeerAsks, type PeerAdmission, type PeerAskCaller } from '../../src/peers/asks.js';
 import { peerCreationCaller } from '../../src/peers/creation-caller.js';
 import { PeerMoves } from '../../src/peers/move.js';
 import { peerTargetAllowed } from '../../src/peers/turn-caller.js';
@@ -543,6 +543,35 @@ describe('a hand over', () => {
     expect(t.admitted[0]!.text).toBe('BRIEFING of the earlier chat\n\nCarry on with the parser.');
   });
 
+  it('hands Codex over to Claude with the move’s model and effort, kept on every resume', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const scheduled = t.move(root, { account: String(t.other), model: 'opus', effort: 'low' });
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    expect(t.f.service.get(created)).toMatchObject({
+      account_id: t.other,
+      agent_type: 'fake2',
+      agent_model: 'opus',
+      agent_effort: 'low',
+    });
+    expect(t.launch.mock.calls.at(-1)![2]!.provider).toMatchObject({
+      model: 'opus',
+      effort: 'low',
+    });
+    t.f.stores.sessions.setAgentSessionRef(created, 'claude-ref');
+    writeFileSync(join(t.f.stores.accounts.get(t.other).config_dir, 'conv-claude-ref'), '');
+    for (const round of [1, 2]) {
+      t.f.stores.sessions.setStatus(created, 'exited');
+      await t.f.service.resume(created);
+      expect(t.launch.mock.calls.at(-1)![2]!.provider, `resume ${round}`).toMatchObject({
+        resume_ref: 'claude-ref',
+        model: 'opus',
+        effort: 'low',
+      });
+    }
+  });
+
   it('commits the new chat’s peer_links row with the session, under the original root', async () => {
     const t = setup({ adapter: codexLike });
     const root = await t.chat();
@@ -953,6 +982,62 @@ describe('counting against the original root', () => {
     expect(t.move(current, { account: String(t.other) }).status).toBe('pending');
     expect(t.links.startsInLastDay(root, new Date(NOW))).toBe(6);
     expect(t.links.movesInLastDay(root, new Date(NOW))).toBe(6);
+  });
+
+  it('counts the hand-over chat’s asks against the original root', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const kid = t.child(root);
+    const scheduled = t.move(root, { take_children: true });
+    await t.status(root, 'waiting_input');
+    const created = t.row(scheduled.scheduled).new_session_id!;
+    expect(t.links.get(kid)!.caller_session_id).toBe(created);
+    // One ask the root sent earlier today fills an ask limit of one.
+    t.db
+      .prepare(
+        `INSERT INTO peer_turns (ask_id, profile_id, caller_session_id, root_session_id,
+        request_id, intent_digest, target_session_id, created_at, deadline_at, status)
+        VALUES (?, ?, ?, ?, 'earlier', ?, ?, ?, ?, 'completed')`,
+      )
+      .run(
+        randomUUID(),
+        t.f.ids.profile,
+        root,
+        root,
+        'b'.repeat(64),
+        kid,
+        new Date(NOW - 60 * 60_000).toISOString(),
+        new Date(NOW).toISOString(),
+      );
+    // The real ask admission, from the hand-over chat to the child it took.
+    const asks = new PeerAsks({
+      db: t.db,
+      sessions: t.f.stores.sessions,
+      accounts: t.f.stores.accounts,
+      profiles: t.f.stores.profiles,
+      links: t.links,
+      runtimes: { get: () => null, ownerOf: () => null } as never,
+      events: t.f.stores.events,
+      adapters: t.f.adapters,
+      turns: {
+        inspect: () => undefined,
+        agentStatus: () => 'waiting_input',
+        controlReady: () => true,
+      } as never,
+      now: () => NOW,
+    });
+    const caller = { profileId: t.f.ids.profile, sessionId: created };
+    const ask = () =>
+      asks.ask(caller, kid, { request_id: randomUUID(), prompt: 'How far is the parser?' });
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: { maxAsksPerDay: 1 } });
+    expect(ask).toThrow(expect.objectContaining({ code: 'budget_exhausted' }));
+    expect(t.count('peer_turns')).toBe(1);
+    // The count is the original root's: a limit of two lets one more through.
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: { maxAsksPerDay: 2 } });
+    expect(ask().chat_id).toBe(kid);
+    expect(t.count('peer_turns')).toBe(2);
+    // Its send ends here, with no cancel and no settle, before the fixture closes.
+    await asks.close();
   });
 
   it('counts a continue against the root, and not once it is cancelled', async () => {
