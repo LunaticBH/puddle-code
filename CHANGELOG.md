@@ -304,6 +304,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep a chat's model and effort when a peer move continues it on another account of the same agent, changing only what the move names, and give the resumed chat the move's note as its first message, behind one `[Puddle]` line naming both accounts, so it acts on the note instead of sitting idle. A hand over to the same agent keeps them too. A note that cannot be delivered, such as one too long for a Windows command line, is refused when the move is asked for, with nothing recorded.
 - Refuse an ask at once with 409 `peer_prompt_unsent` (protocol 28.104), writing nothing, while a peer chat still holds a prompt Puddle pasted but could not confirm sent, instead of waiting 3 minutes for `child_not_ready`. Show `unsent_prompt: true` on that chat in `status`, `chats` and the owner's peer list, and make helper 4 and the guide tell the caller not to ask that chat again, to tell the owner and to stop it unless the owner says otherwise. Puddle still never writes a key to clear the prompt.
 - Let a past-chat search from Claude wait up to 5 seconds for an index pass that is running, start a pass when the last began a minute ago, and leave the asking chat out of its coverage, so its answer is current and says partial only when it is.
 - Answer 201 with the new chat project when the conversation catalogue fails to refresh after its rows are written, instead of 500, and remove a chat folder whose registration fails through the bounded folder walk.

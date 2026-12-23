@@ -188,6 +188,10 @@ Moving, stopping and reporting
     --take-children: when the move makes a new chat, your peers go with it.
     Without it they stay with this chat. --stop-source stops this chat once
     the new one runs.
+    A move to another account of the same agent keeps the model and effort
+    you do not name. When it keeps this same chat, the note becomes the
+    chat's first message on the new account, so write it as an instruction
+    to yourself.
   puddle-peer stop CHAT         stops that peer and the peers it started
   puddle-peer stop --all
   puddle-peer report (--file FILE | --file -)
@@ -210,7 +214,8 @@ Effort levels are the ones list shows for that account and model. Some
 providers take different levels on different models. "High thinking"
 means --effort high. If a provider has no effort setting, add
 --effort-optional or leave --effort out. Leave model and effort out to use
-the account's own default.
+the account's own default, except in a move to the same agent, which keeps
+the chat's own.
 
 ## How to brief a peer
 

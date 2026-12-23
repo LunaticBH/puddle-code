@@ -230,9 +230,9 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X47: the --mode lines say what a headless peer cannot do, and
-      // permission_needed has its advice.
-      '2ee0855f5c6e859806b414a0657fad3d44f312b68b8f44317fb0d0a9d4118ff4',
+      // X51: a move to the same agent keeps the model and effort not named,
+      // and a continue's note is the chat's first message on the new account.
+      'fc817364aadcca6053647f8294f66d2554cd8c32755086600577d26abf59d7b4',
     );
   });
 

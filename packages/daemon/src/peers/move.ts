@@ -7,7 +7,10 @@
  * switch, a repeated request id, the chat (only the calling chat in this
  * version), one unsettled move per chat, the account among the profile's own,
  * `same_chat`, the account's peer access, login and limit, the kind, the
- * model and effort, folder trust read only, and each limit the owner set.
+ * model and effort, folder trust read only, a continue's first message, and
+ * each limit the owner set. On the same agent the model and effort checked
+ * are the ones the chat will run with: what the move names, else the chat's
+ * stored ones (X51).
  *
  * The move runs once, when the moved chat's status says its turn ended
  * (`waiting_input`), never at scheduling and with no polling. A chat that
@@ -51,7 +54,10 @@ import type { SessionService } from '../sessions/service.js';
 import { peerAccountByName, peerLaunchChoice, peerStartable } from './account-choice.js';
 import type { PeerAskCaller, PeerControlRequests } from './asks.js';
 import { limitedByChat, peerLimitReading } from './listing.js';
+import { assertMoveMessageFits } from './move-note.js';
 import {
+  continueMessage,
+  keptLaunchChoice,
   runContinue,
   runHandOver,
   type PeerMoveOutcome,
@@ -98,6 +104,11 @@ export interface PeerMoveDeps extends Omit<PeerMoveRunDeps, 'moves' | 'now'> {
     authorised: () => boolean,
   ) => Promise<PeerStopOutcome>;
   now?: () => number;
+  /**
+   * Windows only: why the target agent's resume launch would refuse a continue's
+   * first message (cmd.exe), or null. The switch's own check, run again there.
+   */
+  continueRefusal?: (message: string, accountId: number) => string | null;
 }
 
 /** The digest of a move body without its request id, in a fixed key order. */
@@ -181,6 +192,16 @@ export class PeerMoves implements PeerControlRequests {
       if (adapter.scriptedTurns !== true || !channel) throw new PeerRouteError('peer_not_askable');
     }
     const choice = peerLaunchChoice(adapter, body);
+    // The same agent keeps the chat's stored pair for what the move does not
+    // name (X51), so that pair is checked as agent-settings checks a choice.
+    // The switch and creation check it again, with the selected release.
+    if (account.agent_type === own.agent_type) {
+      const kept = keptLaunchChoice(own, choice);
+      peerLaunchChoice(adapter, {
+        ...(kept.model !== null ? { model: kept.model } : {}),
+        ...(kept.effort !== null ? { effort: kept.effort } : {}),
+      });
+    }
     // Folder trust: read only, never written, for either kind (3.14).
     if (
       folderTrustAsks(adapter, mode) &&
@@ -188,6 +209,14 @@ export class PeerMoves implements PeerControlRequests {
     )
       throw new PeerRouteError('folder_trust_required');
     const note = normalisePeerText(body.note, PEER_MOVE_LIMITS.noteBytes, 'prompt_too_large');
+    // A continue's note becomes the chat's first message on the target. One
+    // that cannot work is refused now, not dropped at the turn end (X51).
+    if (kind === 'continue')
+      assertMoveMessageFits(
+        continueMessage(deps, own, { target_account_id: account.id, note }),
+        deps.platform ?? process.platform,
+        deps.continueRefusal && ((message) => deps.continueRefusal!(message, account.id)),
+      );
     const position: PeerPosition = deps.links.position(own.id) ?? {
       root_session_id: own.id,
       depth: 0,

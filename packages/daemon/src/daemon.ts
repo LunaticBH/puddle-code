@@ -710,6 +710,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       },
       stopSource: (sourceId, moverId, authorised) =>
         peerControl.moveStop(sourceId, moverId, authorised),
+      platform,
+      // Windows: what the agent's resume launch would refuse in a continue's
+      // first message, checked when the move is asked for (X51).
+      ...(platform === 'win32'
+        ? {
+            continueRefusal: (message: string, accountId: number) =>
+              agentContinueRefusal(
+                message,
+                adapters.get(accounts.get(accountId).agent_type),
+                process.env,
+              ),
+          }
+        : {}),
     });
     peerAsks.attachControl(peerMoves);
     service.on('status', (event: StatusEvent) =>

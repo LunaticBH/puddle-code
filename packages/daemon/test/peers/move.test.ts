@@ -21,6 +21,7 @@ import { sessionRoutes } from '../../src/http/routes/sessions.js';
 import { PeerAsks, type PeerAdmission, type PeerAskCaller } from '../../src/peers/asks.js';
 import { peerCreationCaller } from '../../src/peers/creation-caller.js';
 import { PeerMoves } from '../../src/peers/move.js';
+import { peerMoveMessage } from '../../src/peers/move-note.js';
 import { peerTargetAllowed } from '../../src/peers/turn-caller.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import {
@@ -62,6 +63,10 @@ interface SetupOptions {
   sourceSkips?: boolean;
   /** The 'work' account (same agent as the chat) skips by default. */
   workSkips?: boolean;
+  /** The host platform the move shapes and checks its message for. */
+  platform?: NodeJS.Platform;
+  /** What the agent's Windows launch would refuse in a continue's message. */
+  continueRefusal?: (message: string, accountId: number) => string | null;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -182,6 +187,8 @@ function setup(options: SetupOptions = {}) {
     briefing,
     stopSource,
     now: () => clock,
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.continueRefusal ? { continueRefusal: options.continueRefusal } : {}),
   });
 
   /** A chat of the fixture's repository on `accountId`, mid-turn, created as the owner would. */
@@ -441,6 +448,12 @@ describe('a continue', () => {
       launchOptions: { model: 'sonnet', effort: 'high' },
       carryTrust: false,
       skip: 'target_account',
+      prompt: peerMoveMessage(
+        t.f.stores.accounts.get(t.f.ids.account).label,
+        t.f.stores.accounts.get(t.work).label,
+        'Carry on with the parser.',
+        process.platform,
+      ),
     });
     expect(t.f.service.get(root)).toMatchObject({
       account_id: t.work,
@@ -474,6 +487,187 @@ describe('a continue', () => {
       status: 'dropped',
       error_code: 'processes_running',
     });
+  });
+});
+
+describe('a continue keeps the chat and delivers its note (X51, D38)', () => {
+  const label = (t: ReturnType<typeof setup>, id: number) => t.f.stores.accounts.get(id).label;
+
+  it('launches with the chat’s stored model and effort when the move names neither', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    const scheduled = t.move(root);
+    // The reply says what the move named: nothing.
+    expect(scheduled).toMatchObject({ model: null, effort: null });
+    await t.status(root, 'waiting_input');
+    expect(t.migrate.mock.calls[0]![3]).toMatchObject({
+      launchOptions: { model: 'opus', effort: 'low' },
+    });
+    expect(t.f.service.get(root)).toMatchObject({
+      account_id: t.work,
+      agent_model: 'opus',
+      agent_effort: 'low',
+    });
+    expect(t.launch.mock.calls.at(-1)![2]!.provider).toMatchObject({
+      model: 'opus',
+      effort: 'low',
+    });
+  });
+
+  it('keeps the stored model when the move names only an effort', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    t.move(root, { effort: 'high' });
+    await t.status(root, 'waiting_input');
+    expect(t.migrate.mock.calls[0]![3]).toMatchObject({
+      launchOptions: { model: 'opus', effort: 'high' },
+    });
+    expect(t.f.service.get(root)).toMatchObject({ agent_model: 'opus', agent_effort: 'high' });
+  });
+
+  it('reads the stored pair when the move runs, not when it was scheduled', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    t.move(root, { effort: 'high' });
+    // The owner picks a model while the turn still runs.
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'sonnet', effort: null });
+    await t.status(root, 'waiting_input');
+    expect(t.migrate.mock.calls[0]![3]).toMatchObject({
+      launchOptions: { model: 'sonnet', effort: 'high' },
+    });
+  });
+
+  it('passes exactly one message, the wrapped note, as the switch’s prompt', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    const launches = t.launch.mock.calls.length;
+    const note = 'Now write the tests for the parser.\nThen run them.';
+    t.move(root, { note });
+    await t.status(root, 'waiting_input');
+    const prompt = t.migrate.mock.calls[0]![3]!.prompt!;
+    // The message of this host: a fixed sentence naming both accounts by label, then the note.
+    expect(prompt).toBe(
+      peerMoveMessage(label(t, t.f.ids.account), label(t, t.work), note, process.platform),
+    );
+    expect(prompt).toMatch(/^\[Puddle\] This chat moved itself /);
+    // One launch on the target, carrying that message and nothing else: no
+    // profile continue message beside it.
+    expect(t.launch.mock.calls.slice(launches).map((call) => call[2]!.provider)).toEqual([
+      expect.objectContaining({ prompt, resume_ref: `ref-${root}` }),
+    ]);
+  });
+
+  it('delivers a note that begins with "-", because the message starts with a fixed sentence', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    const scheduled = t.move(root, { note: '--resume something else' });
+    await t.status(root, 'waiting_input');
+    expect(t.row(scheduled.scheduled)).toMatchObject({ status: 'done', error_code: null });
+    const prompt = t.migrate.mock.calls[0]![3]!.prompt!;
+    expect(prompt.startsWith('[Puddle] ')).toBe(true);
+    expect(prompt.endsWith('--resume something else')).toBe(true);
+    expect(t.launch.mock.calls.at(-1)![2]!.provider!.prompt).toBe(prompt);
+  });
+
+  it('shapes the message per host: the note on its own lines, or one line on Windows', () => {
+    const note = 'First step.\n\n  - second step\nthird';
+    const head =
+      '[Puddle] This chat moved itself from the account labelled main to the account ' +
+      'labelled second one. The note it left for itself follows.';
+    expect(peerMoveMessage('main', 'second one', note, 'linux')).toBe(`${head}\n${note}`);
+    expect(peerMoveMessage('main', 'second one', note, 'darwin')).toBe(`${head}\n${note}`);
+    // A Windows host refuses a line break in the resumed agent's first message.
+    expect(peerMoveMessage('main', 'second one', note, 'win32')).toBe(
+      `${head} First step. - second step third`,
+    );
+    // Labels lose what a header or cmd.exe cannot carry.
+    expect(peerMoveMessage('a "b" 50%!', 'c\nd', 'x', 'win32')).toMatch(
+      /^\[Puddle\] This chat moved itself from the account labelled a b 50 to the account labelled c ?d\. /,
+    );
+  });
+
+  it('refuses at move a note that cannot fit a Windows command line, recording nothing', async () => {
+    const t = setup({ adapter: migratable(), platform: 'win32' });
+    const root = await t.chat();
+    // Under the 16 KiB note limit, but every quote doubles when it is quoted.
+    const note = 'x' + '"'.repeat(13_000);
+    expect(t.refusal(root, { note })).toBe('prompt_too_large');
+    expect(t.count('peer_moves')).toBe(0);
+    expect(t.f.stores.events.list(root).some((e) => e.type === 'peer_move_scheduled')).toBe(false);
+    // The same note fits a POSIX host's exec limits, as a switch by hand does.
+    const posix = setup({ adapter: migratable(), platform: 'linux' });
+    expect(posix.move(await posix.chat(), { note }).status).toBe('pending');
+  });
+
+  it('refuses at move what the Windows launch of the agent cannot carry, recording nothing', async () => {
+    const refusal = vi.fn((_message: string, _account: number): string | null => 'no percent');
+    const t = setup({ adapter: migratable(), platform: 'win32', continueRefusal: refusal });
+    const root = await t.chat();
+    expect(t.refusal(root, { note: 'Use 50% of the budget.' })).toBe('invalid_request');
+    expect(refusal).toHaveBeenCalledWith(expect.stringContaining('Use 50% of the budget.'), t.work);
+    expect(t.count('peer_moves')).toBe(0);
+    refusal.mockReturnValue(null);
+    expect(t.move(root, { note: 'Carry on.' }).status).toBe('pending');
+  });
+
+  it('refuses at move a kept effort the named model does not take', async () => {
+    const t = setup({
+      adapter: {
+        ...migratable(),
+        launchOptions: {
+          models: [
+            { value: 'sonnet', label: 'Sonnet', efforts: ['high'] },
+            { value: 'opus', label: 'Opus' },
+          ],
+          efforts: ['low', 'high'],
+        },
+      },
+    });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    expect(t.refusal(root, { model: 'sonnet' })).toBe('effort_unsupported');
+    expect(t.count('peer_moves')).toBe(0);
+    expect(t.move(root, { model: 'sonnet', effort: 'high' }).status).toBe('pending');
+  });
+});
+
+describe('a hand over keeps the stored choice only for the same agent (X51)', () => {
+  it('keeps the source’s stored model and effort on another account of the same agent', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    const kept = t.move(root);
+    await t.status(root, 'waiting_input');
+    expect(t.f.service.get(t.row(kept.scheduled).new_session_id!)).toMatchObject({
+      account_id: t.work,
+      agent_model: 'opus',
+      agent_effort: 'low',
+    });
+    const t2 = setup({ adapter: codexLike });
+    const source = await t2.chat();
+    t2.f.stores.sessions.setLaunchOptions(source, { model: 'opus', effort: 'low' });
+    const effortOnly = t2.move(source, { effort: 'high' });
+    await t2.status(source, 'waiting_input');
+    expect(t2.f.service.get(t2.row(effortOnly.scheduled).new_session_id!)).toMatchObject({
+      agent_model: 'opus',
+      agent_effort: 'high',
+    });
+  });
+
+  it('uses the target account’s default on another agent, as before', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    const scheduled = t.move(root, { account: String(t.other) });
+    await t.status(root, 'waiting_input');
+    const created = t.f.service.get(t.row(scheduled.scheduled).new_session_id!);
+    expect(created.account_id).toBe(t.other);
+    expect(created.agent_model ?? null).toBeNull();
+    expect(created.agent_effort ?? null).toBeNull();
+    // The briefing and note still arrive as the first exact ask, unchanged.
+    expect(t.admitted[0]!.text).toBe('BRIEFING of the earlier chat\n\nCarry on with the parser.');
   });
 });
 

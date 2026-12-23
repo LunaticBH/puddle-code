@@ -4,25 +4,31 @@
  * and the records. These two functions do the work and answer an outcome.
  *
  * - A continue moves the same chat through migration with private options
- *   (X5): the new model and effort, no trust carry, and skip from the target
- *   account. The preflight is read first, and a switch that would interrupt
- *   anything is dropped with its reason, never forced.
+ *   (X5): the model and effort the move names and the chat's stored ones for
+ *   whatever it does not name, no trust carry, and skip from the target
+ *   account. Its note goes in through the switch's own `prompt`, wrapped by
+ *   `peerMoveMessage`, as the resumed chat's first message (X51, D38). The
+ *   preflight is read first, and a switch that would interrupt anything is
+ *   dropped with its reason, never forced.
  * - A hand over creates a new chat through managed creation and the peer
  *   creation caller, whose `peer_links` row commits with the session, then
  *   sends the briefing and the caller's note as its first exact ask. The
  *   launch never carries them: it takes the same launch-note rule as start.
  */
 import { createHash } from 'node:crypto';
-import type { CreateSessionRequest, Session } from '@puddle/shared';
+import type { AgentEffort, AgentModel, CreateSessionRequest, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import type { Db } from '../db/db.js';
+import type { AccountStore } from '../db/stores/accounts.js';
 import type { PeerLinkStore } from '../db/stores/peer-links.js';
 import type { PeerMove, PeerMoveStore } from '../db/stores/peer-moves.js';
 import type { ProfileStore } from '../db/stores/profiles.js';
+import type { SessionStore } from '../db/stores/sessions.js';
 import { ProjectStore } from '../db/stores/projects.js';
 import type { PeerTurn } from '../db/stores/peer-turns.js';
 import { ApiError } from '../http/errors.js';
 import type { SessionCreationCaller } from '../sessions/creation/caller.js';
+import type { LaunchChoice } from '../sessions/launch-options.js';
 import { preflightInterrupts } from '../sessions/migration/service.js';
 import { targetAccountSkip } from '../sessions/migration/move-options.js';
 import { buildConcurrentWorktreeNote } from '../sessions/onboarding.js';
@@ -32,6 +38,7 @@ import type { PeerAdmission, PeerAskCaller } from './asks.js';
 import { peerCreationCaller } from './creation-caller.js';
 import { peerOmitsLaunchNote } from './launch-note.js';
 import { peerMoveBriefingRequestId } from './move-briefing.js';
+import { peerMoveMessage } from './move-note.js';
 import { RUNTIME_LIMITS } from '@puddle/shared';
 
 /** What one run ended with. `stopping_source`: created, waiting for the new chat to run. */
@@ -41,6 +48,8 @@ export type PeerMoveOutcome =
 
 export interface PeerMoveRunDeps {
   db: Db;
+  sessions: Pick<SessionStore, 'get'>;
+  accounts: Pick<AccountStore, 'get'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
   links: PeerLinkStore;
   moves: PeerMoveStore;
@@ -52,6 +61,38 @@ export interface PeerMoveRunDeps {
   /** The hand-off briefing of a chat: its transcript, commits and status, bounded. */
   briefing(sessionId: string): Promise<string>;
   now: () => number;
+  /** The host the continue's first message is shaped for. The daemon's own by default. */
+  platform?: NodeJS.Platform;
+}
+
+/**
+ * The model and effort a move keeps on the same agent (X51, D38): what the
+ * move names wins, and whatever it does not name stays the chat's stored
+ * value, as an ordinary switch keeps both. Null in the move means not named.
+ */
+export function keptLaunchChoice(
+  stored: Pick<Session, 'agent_model' | 'agent_effort'>,
+  named: { model: AgentModel | null; effort: AgentEffort | null },
+): LaunchChoice {
+  return {
+    model: named.model ?? stored.agent_model ?? null,
+    effort: named.effort ?? stored.agent_effort ?? null,
+  };
+}
+
+/** The continue's first message: the fixed line, then the move's note. */
+export function continueMessage(
+  deps: Pick<PeerMoveRunDeps, 'accounts' | 'platform'>,
+  session: Pick<Session, 'account_id'>,
+  move: Pick<PeerMove, 'target_account_id' | 'note'>,
+): string {
+  const label = (id: number | null) => (id === null ? null : deps.accounts.get(id).label);
+  return peerMoveMessage(
+    label(session.account_id),
+    label(move.target_account_id),
+    move.note,
+    deps.platform ?? process.platform,
+  );
 }
 
 /** The code of an error a run met: a refusal's code, else `move_failed`. */
@@ -91,12 +132,19 @@ export async function runContinue(
   }
   if (!beginSwitch()) return { status: 'cancelled' };
   try {
+    // Read now, after the preflight: the stored pair and the labels as they are
+    // when the switch begins. The switch checks both again before the stop.
+    const session = deps.sessions.get(move.session_id);
+    const launchOptions = keptLaunchChoice(session, move);
+    const prompt = continueMessage(deps, session, move);
+    // One delivery: the launch carries the note, or the switch fails as a whole.
     await deps.service.migrate(move.session_id, move.target_account_id, authorised, {
       expectedPreflight: preflight.fingerprint,
       refuseInterruption: true,
-      launchOptions: { model: move.model, effort: move.effort },
+      launchOptions,
       carryTrust: false,
       skip: 'target_account',
+      prompt,
     });
   } catch (error) {
     const code = moveErrorCode(error);
@@ -129,6 +177,12 @@ export async function runHandOver(
     return { status: 'failed', code: moveErrorCode(error) };
   }
   const skip = targetAccountSkip(target.adapter, settings, target.account);
+  // The same agent keeps the source's stored pair for what the move does not
+  // name (X51). Another agent takes the account's default for it.
+  const choice =
+    target.adapter.id === source.agent_type
+      ? keptLaunchChoice(source, move)
+      : { model: move.model, effort: move.effort };
   const input: CreateSessionRequest = {
     project_id: source.project_id,
     account_id: target.account.id,
@@ -137,8 +191,8 @@ export async function runHandOver(
     separate_worktree: false,
     ...(source.title !== null ? { title: source.title } : {}),
     ...(skip ? { skip_permissions: true } : {}),
-    ...(move.model !== null ? { model: move.model } : {}),
-    ...(move.effort !== null ? { effort: move.effort } : {}),
+    ...(choice.model !== null ? { model: choice.model } : {}),
+    ...(choice.effort !== null ? { effort: choice.effort } : {}),
   };
   let failure: unknown = null;
   try {
