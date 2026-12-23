@@ -302,6 +302,128 @@ describe('the deadline after a restart', () => {
   });
 });
 
+/**
+ * Stops the ask service, lets `ms` pass while the daemon is down, then builds
+ * and boots the next one, as a daemon that comes back after the deadline.
+ */
+async function restartAfter(x: PeerAskWorld, ms: number): Promise<PeerAsks> {
+  await x.asks.close();
+  await x.advance(ms);
+  return restart(x);
+}
+
+describe('a deadline that passed while the owner is not yet reconciled (X26 review)', () => {
+  it('waits for the owner, so a result it kept settles the ask with no cancel', async () => {
+    const { x, me, kid, caller } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, { deadline_seconds: 60 }))).ask_id;
+    await x.settle();
+    // The owner is unavailable at boot: its journal result is not committed.
+    kid.connected = false;
+    x.reconciling.add(kid.runtimeId);
+    const asks = await restartAfter(x, 61_000);
+    await x.advance(0);
+    expect(x.row(askId as string)).toMatchObject({ status: 'running' });
+    expect(asks.view(caller, askId as string)).toMatchObject({ status: 'running' });
+    expect(x.openTimers()).toHaveLength(1);
+    // It reconnects and the reconciler commits the reply it kept.
+    kid.result(sends(x, kid.id)[0]!.turn!, { status: 'completed', reply: 'In time.' });
+    kid.connected = true;
+    x.reconciling.delete(kid.runtimeId);
+    await x.advance(1_000);
+    expect(asks.view(caller, askId as string)).toMatchObject({
+      status: 'completed',
+      reply: 'In time.',
+    });
+    expect(cancels(x, kid.id)).toEqual([]);
+    expect(settledEvents(x, askId as string)).toBe(1);
+    expect(x.openTimers()).toEqual([]);
+  });
+
+  it('ends it with one cancel once the owner is reconciled with the turn still running', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, { deadline_seconds: 60 }))).ask_id;
+    await x.settle();
+    kid.cancelSettles = false;
+    kid.connected = false;
+    x.reconciling.add(kid.runtimeId);
+    await restartAfter(x, 61_000);
+    await x.advance(0);
+    expect(x.row(askId as string)).toMatchObject({ status: 'running' });
+    kid.connected = true;
+    x.reconciling.delete(kid.runtimeId);
+    await x.advance(1_000);
+    expect(x.row(askId as string)).toMatchObject({
+      status: 'deadline',
+      cancellation_attempted: 1,
+    });
+    expect(cancels(x, kid.id)).toHaveLength(1);
+    expect(sends(x, kid.id)).toHaveLength(1);
+    expect(x.openTimers()).toEqual([]);
+  });
+
+  it('settles deadline once the grace ends while the owner stays unreconciled', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id, { deadline_seconds: 60 }))).ask_id;
+    await x.settle();
+    kid.connected = false;
+    x.reconciling.add(kid.runtimeId);
+    await restartAfter(x, 61_000);
+    await x.advance(0);
+    // One timer at a time while it waits, never more.
+    for (let i = 0; i < 20 && x.openTimers().length > 0; i++) {
+      expect(x.openTimers()).toHaveLength(1);
+      await x.advance(30_000);
+    }
+    expect(x.row(askId as string)).toMatchObject({ status: 'deadline', error_code: 'deadline' });
+    expect(cancels(x, kid.id)).toEqual([]);
+    expect(settledEvents(x, askId as string)).toBe(1);
+    expect(x.openTimers()).toEqual([]);
+  });
+});
+
+describe('the off switch after a restart (X26 review)', () => {
+  it('ends an open ask with exactly one cancel', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id))).ask_id as string;
+    await x.settle();
+    kid.cancelSettles = false;
+    await restart(x);
+    x.profiles.patchSettings(x.profile.id, { peerControl: false });
+    await x.settle();
+    expect(x.row(askId)).toMatchObject({
+      status: 'cancelled',
+      error_code: 'peer_control_off',
+      cancellation_attempted: 1,
+    });
+    expect(cancels(x, kid.id)).toHaveLength(1);
+    expect(kid.writes).toHaveLength(1);
+    expect(settledEvents(x, askId)).toBe(1);
+    expect(x.openTimers()).toEqual([]);
+    // Turned off twice, it sends nothing more.
+    x.profiles.patchSettings(x.profile.id, { peerControl: false });
+    await x.settle();
+    expect(cancels(x, kid.id)).toHaveLength(1);
+  });
+
+  it('writes nothing while the child may wait on its owner', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    const askId = (await json(await post(x, token, kid.id))).ask_id as string;
+    await x.settle();
+    await restart(x);
+    x.pending.add(kid.id);
+    x.profiles.patchSettings(x.profile.id, { peerControl: false });
+    await x.settle();
+    expect(x.row(askId)).toMatchObject({ status: 'cancelled', error_code: 'peer_control_off' });
+    expect(cancels(x, kid.id)).toEqual([]);
+    expect(kid.writes).toEqual([]);
+  });
+});
+
 describe('a cancel attempted before the restart', () => {
   it('is not sent again by the caller or by the deadline', async () => {
     const { x, me, kid, caller } = setup();

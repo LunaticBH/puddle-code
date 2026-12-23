@@ -250,6 +250,13 @@ export function peerAskWorld(
     ...(options.launchRefusal ? { launchRefusal: options.launchRefusal } : {}),
   };
   const pending = new Set<string>();
+  /**
+   * Runtime ids whose owner the daemon has not reconciled yet: unavailable at
+   * boot, or with a pass still pending (the X26 review).
+   */
+  const reconciling = new Set<string>();
+  /** The service the off switch reaches: the last one built, as a restarted daemon has. */
+  let latest: PeerAsks | null = null;
   /** A new ask service over the same database, booted as a restarted daemon builds it (X26). */
   const makeAsks = () => {
     const made = new PeerAsks({
@@ -263,6 +270,7 @@ export function peerAskWorld(
       adapters: { has: () => true, get: () => adapter },
       turns,
       pendingPrompt: (sessionId) => pending.has(sessionId),
+      reconciled: (runtimeId) => !reconciling.has(runtimeId),
       ...(options.limits ? { limits: options.limits } : {}),
       now,
       sleep,
@@ -278,6 +286,7 @@ export function peerAskWorld(
       },
     });
     made.boot();
+    latest = made;
     return made;
   };
   const asks = makeAsks();
@@ -285,7 +294,7 @@ export function peerAskWorld(
   const grantsChanged = w.profiles.onPeerChanged;
   w.profiles.onPeerChanged = (id) => {
     grantsChanged?.(id);
-    asks.profileChanged(id);
+    latest?.profileChanged(id);
   };
   /** Chats still on daemon-owned legacy terminals, which no runtime stop reaches. */
   const legacy = new Set<string>();
@@ -485,6 +494,7 @@ export function peerAskWorld(
     connect,
     children,
     pending,
+    reconciling,
     sleeps,
     openSleeps,
     timers,

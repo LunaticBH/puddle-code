@@ -37,7 +37,10 @@
  * retained result, or `unknown` once its runtime has gone with none. Its
  * deadline ends it once (`expire`): one exact cancel, never one already
  * attempted before the restart, and none while the child may wait on its
- * owner. A caller that resumed reads its asks the same way, by placement.
+ * owner. A deadline whose owner is not reconciled yet waits up to 3 minutes
+ * for the result that owner may have kept, one timer at a time. The off
+ * switch ends such an ask with the same one cancel. A caller that resumed
+ * reads its asks the same way, by placement.
  *
  * Disposal (X26, `disposal.ts`): `ack` marks one printed result consumed, and
  * a caller's kill or archive (`callerEnded`) marks every unread result of its
@@ -100,6 +103,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RUNTIME_CHANGED = 'Runtime changed before programme dispatch';
 /** How long a failed send's result may take to appear, as `askFor`'s lost reply. */
 const UNCERTAIN_DISCOVERY_MS = 15_000;
+/**
+ * How long a deadline that passed after a restart waits for its owner to be
+ * reconciled (X26 review), and the first and longest step between its checks,
+ * the owner connection retry's own steps.
+ */
+const RECONCILE_GRACE_MS = 3 * 60 * 1000;
+const RECONCILE_FIRST_MS = 1_000;
+const RECONCILE_MAX_MS = 30_000;
 
 /**
  * What `PeerControl` (X14) answers for the request ids of its sets and stops,
@@ -146,6 +157,11 @@ export interface PeerAskDeps {
   limits?: ResultCapacityLimits;
   /** Held around each send, so maintenance drains it. */
   admission?: Pick<HostAdmission, 'enter'>;
+  /**
+   * Whether the daemon holds a connection to a runtime's owner and its
+   * reconciliation has committed what the owner kept (X26 review). Unset: always.
+   */
+  reconciled?: (runtimeId: string) => boolean;
   /** Injected by tests, which never wait on the real clock. */
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
@@ -202,8 +218,13 @@ export class PeerAsks {
   private readonly adopted = new Map<string, unknown>();
   /** Open asks whose caller ended: their result is consumed when they settle (X26). */
   private readonly disposed = new Set<string>();
-  /** The one cancel of each ask a deadline ended after a restart, while it is in flight. */
+  /** The one cancel of each ask a restart left that was ended, while it is in flight. */
   private readonly expiring = new Set<Promise<void>>();
+  /**
+   * Asks a restart left whose deadline waits for their owner to be reconciled:
+   * when that wait ends, and the next step between checks (X26 review).
+   */
+  private readonly deferred = new Map<string, { until: number; stepMs: number }>();
   private booted = false;
   /** Wakes the waits of one ask when its row changes. */
   private readonly changed = new Map<string, Set<() => void>>();
@@ -246,34 +267,78 @@ export class PeerAsks {
         continue;
       }
       const ms = Math.max(0, Date.parse(row.deadline_at) - this.now());
-      this.adopted.set(
-        row.ask_id,
-        this.timers.set(() => this.expire(row.ask_id), Number.isFinite(ms) ? ms : 0),
-      );
+      this.arm(row.ask_id, Number.isFinite(ms) ? ms : 0);
     }
+  }
+
+  /** The one timer of an ask a restart left. A fired timer is dropped first. */
+  private arm(askId: string, ms: number): void {
+    this.adopted.set(
+      askId,
+      this.timers.set(() => {
+        this.adopted.delete(askId);
+        this.expire(askId);
+      }, ms),
+    );
   }
 
   /**
    * The deadline of an open ask no send drives. A retained result or a gone
-   * runtime settles it as a read would. Otherwise it settles `deadline` once,
-   * then sends one exact cancel through the turn caller, which claims it on
-   * the row first. No cancel when one was attempted before the restart, while
-   * the child may wait on its owner, or once the daemon is closing.
+   * runtime settles it as a read would. While its owner is not reconciled yet,
+   * the result it kept may still be committed, so it waits: one timer at a
+   * time, from 1 s doubling to 30 s, for at most 3 minutes, and a read in
+   * that time does not end it. Then it ends `deadline` once (`endUndriven`).
    */
   private expire(askId: string): void {
     const row = this.store.get(askId);
     if (row === null || !isOpenAsk(row.status) || this.active.has(askId) || row.turn === null)
       return;
     if (this.settleFromKnown(row)) return;
+    if (!this.closed && !this.isReconciled(row.runtime_id!)) {
+      const at = this.now();
+      const wait = this.deferred.get(askId) ?? {
+        until: at + RECONCILE_GRACE_MS,
+        stepMs: RECONCILE_FIRST_MS,
+      };
+      if (at < wait.until) {
+        this.deferred.set(askId, wait);
+        // A read while a timer is armed leaves it be.
+        if (!this.adopted.has(askId)) {
+          this.arm(askId, Math.min(wait.stepMs, wait.until - at));
+          wait.stepMs = Math.min(wait.stepMs * 2, RECONCILE_MAX_MS);
+        }
+        return;
+      }
+    }
+    this.endUndriven(row, 'deadline', 'deadline');
+  }
+
+  private isReconciled(runtimeId: string): boolean {
+    try {
+      return this.deps.reconciled?.(runtimeId) ?? true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Ends an open sent ask no send drives, once: the deadline or the off
+   * switch. It settles, then sends one exact cancel through the turn caller,
+   * which claims it on the row first. No cancel when one was attempted before
+   * the restart, while the child may wait on its owner, or once the daemon is
+   * closing. A cancel that cannot reach its owner is never sent later.
+   */
+  private endUndriven(row: PeerTurn, status: PeerAskStatus, code: string): void {
+    const askId = row.ask_id;
     const preserve =
       this.closed || row.cancellation_attempted === 1 || ownerMayWait(this.deps, row);
-    if (!this.settle(askId, 'deadline', { error_code: 'deadline' }) || preserve) return;
+    if (!this.settle(askId, status, { error_code: code }) || preserve) return;
     const work = this.deps.turns
       .cancelFor(
         row.target_session_id,
         this.caller(askId),
         { session_id: row.target_session_id, segment_id: row.segment_id! },
-        row.turn,
+        row.turn!,
         () => true,
       )
       .catch(() => {
@@ -875,6 +940,7 @@ export class PeerAsks {
         this.timers.clear(adopted);
         this.adopted.delete(askId);
       }
+      this.deferred.delete(askId);
       if (this.disposed.delete(askId) && row.turn !== null) {
         try {
           disposeResult(this.deps.db, row.runtime_id!, row.turn);
@@ -911,6 +977,12 @@ export class PeerAsks {
     const row = this.store.get(askId);
     if (row === null || !isOpenAsk(row.status)) return;
     const entry = this.active.get(askId);
+    // An ask a restart left (X26 review): what is known settles it, else the
+    // same one cancel as its deadline.
+    if (!entry && row.turn !== null) {
+      if (!this.settleFromKnown(row)) this.endUndriven(row, status, code ?? status);
+      return;
+    }
     // The safe reading: any waiting_input or open prompt writes nothing.
     if (entry) entry.preserve = ownerMayWait(this.deps, row);
     if (!this.settle(askId, status, { error_code: code ?? status })) return;
@@ -1230,7 +1302,8 @@ export class PeerAsks {
    * probably waits on its owner (3.9, 3.12).
    */
   profileChanged(profileId: string): void {
-    if (this.deps.profiles.getSettings(profileId).peerControl === true) return;
+    // A closed service leaves its rows open for the next daemon's boot pass.
+    if (this.closed || this.deps.profiles.getSettings(profileId).peerControl === true) return;
     for (const row of this.store.openInProfile(profileId))
       this.end(row.ask_id, 'cancelled', 'peer_control_off');
   }
@@ -1250,6 +1323,7 @@ export class PeerAsks {
     }
     for (const handle of this.adopted.values()) this.timers.clear(handle);
     this.adopted.clear();
+    this.deferred.clear();
     await Promise.allSettled(works);
     for (const waiters of this.changed.values()) for (const resolve of waiters) resolve();
   }

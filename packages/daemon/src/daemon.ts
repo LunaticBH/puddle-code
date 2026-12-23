@@ -571,6 +571,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       turns: runtimeProgrammeTurns,
       pendingPrompt: (id) => (runtimeReconciler.prompts.pending(id) ?? null) !== null,
       admission,
+      // An owner unavailable at boot, or whose pass failed, may still hold a
+      // result a restart's deadline must wait for (X26 review).
+      reconciled: (id) =>
+        runtimeConnections.get(id) !== null && !runtimeReconciler.pendingIds().includes(id),
     });
     failedStartup.push(() => void peerAsks.close());
     profiles.onPeerChanged = (id) => {

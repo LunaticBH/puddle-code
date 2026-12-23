@@ -3818,8 +3818,11 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # what is known, writing nothing to the child: a retained result settles it with its reason, and a
                 # runtime gone with no result is unknown (runtime_ended). Its deadline, or a read after it, ends it once:
                 # deadline, then one exact cancel, never one claimed before the restart and none while the child may
-                # wait on its owner or once the daemon is closing. A cancel whose owner is not connected is not sent,
-                # and never later. A caller that resumed reads its asks the same way, since rows are keyed to its
+                # wait on its owner or once the daemon is closing. While the owner is not connected, or its
+                # reconciliation failed, a passed deadline waits for the result that owner may have kept: one timer at
+                # a time, from 1 s doubling to 30 s, for at most 3 minutes, and a read meanwhile does not end it. A
+                # cancel whose owner is still not connected then is not sent, and never later. The off switch ends
+                # such an ask with the same one cancel. A caller that resumed reads its asks the same way, since rows are keyed to its
                 # placement. So a restart never leaves a child peer_busy and nothing is sent twice. Disposal
                 # (`peers/disposal.ts`): ack marks one settled result consumed, and the owner's kill or archive of a
                 # caller marks every unread result of its asks consumed, running ones included (the result upsert

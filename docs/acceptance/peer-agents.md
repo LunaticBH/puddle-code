@@ -1234,7 +1234,26 @@ Failing first. The tests were written before the source. 9 of the 14 failed: the
 
 Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. `restart.test.ts` and `asks.test.ts`: 66 passed. The importers of the changed modules, `turn-errors-pin`, `peer-cancel-requests-migration`, `peer-turn-reasons-migration`, `owner-peers-open-ask`, `addressing`, `control`, `relay`, `report` and `waiting-owner`: 9 files, 71 passed. Three tests that build the whole daemon, `host/lifecycle/shutdown`, `runtime/lifecycle/default-launch` and `agent-peer-denials`: 12 passed. The new file joined `daemon/test/windows-gate.txt`. Linux clone (Ubuntu 24.04 under WSL): `pnpm typecheck` and `pnpm lint` pass, and the 11 peer files above: 137 passed.
 
-Not tested: no real daemon has restarted with an open ask, and no real CLI has run it (XM11). The restart is a second ask service over the same test database, not a new process. A deadline that passes while the owner is not yet connected settles the ask with no cancel, and that cancel is never sent later. This is not tested. An ended caller's open ask is remembered in memory only, so after a restart the result of such an ask is still marked when the caller's end found its result row, and otherwise stays unread and protected. An ask of an ended caller that waits to be sent to an `independent` child is still sent, as X13 built it. Idle cost on a running daemon is X23.
+Not tested: no real daemon has restarted with an open ask, and no real CLI has run it (XM11). The restart is a second ask service over the same test database, not a new process. A deadline whose owner is still not connected after the 3 minute wait of the review fixes below settles the ask with no cancel, and that cancel is never sent later. An ended caller's open ask is remembered in memory only, so after a restart the result of such an ask is still marked when the caller's end found its result row, and otherwise stays unread and protected. An ask of an ended caller that waits to be sent to an `independent` child is still sent, as X13 built it. Idle cost on a running daemon is X23.
+
+### X26 review fixes, 2026-12-23
+
+A review found two faults. Both were real and both are fixed. No wire change, no migration and no runtime capability.
+
+1. A deadline that passed while the daemon was down settled `deadline` at boot when the child's owner was unavailable or its reconciliation had failed, before the result that owner kept was committed. A reply in time never reached the caller. `daemon.ts` reconciles every reachable owner before the boot pass, so only those owners were affected, and the earlier note's "usually" was wrong. Now `PeerAsks` takes an optional `reconciled` check (a connected client and no failed pass). While it is false, a passed deadline waits with one timer at a time, from 1 s doubling to 30 s, for at most 3 minutes, and a read meanwhile does not end the ask. A result committed in that time settles it. An owner reconciled with the turn still running gets `deadline` and one cancel. After the wait, it settles `deadline` as before.
+2. The off switch ended an ask a restart left with no cancel, because no send drove it. It now settles from what is known first, else settles `cancelled` (`peer_control_off`) and sends the same one cancel as the deadline, with none when one was attempted before the restart, while the child may wait on its owner or once the daemon is closing. A closed ask service now ignores the off switch, so its rows stay open for the next boot.
+
+Tests, in `packages/daemon/test/peers/restart.test.ts`, now 19. The world gained a set of unreconciled runtimes, and the off switch now reaches the last ask service built.
+
+- An overdue ask whose owner is unreconciled at boot stays `running`, a read included, with one timer. When the owner reconnects with the reply it kept, the ask settles `completed` with no cancel, one event and no timer left. Failed first: it read `deadline` at boot.
+- An owner reconciled with the turn still running gets `deadline` and one cancel at the next check. Failed first: it read `deadline` at boot with no cancel.
+- An owner that never reconciles settles `deadline` after the wait, with at most one timer at a time, no cancel and no timer left.
+- The off switch after a restart settles `cancelled` with exactly one cancel, and a second off sends nothing. Failed first: no cancel was sent.
+- The off switch while the child may wait on its owner writes nothing.
+
+Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass. The 8 files that import `peers/asks.ts` or the ask world: 133 passed. `host/lifecycle/shutdown`, `runtime/lifecycle/default-launch` and `agent-peer-denials`: 12 passed. Linux clone: `pnpm typecheck` and `pnpm lint` pass, and the same 11 files: 145 passed.
+
+Not tested: the `reconciled` check in `daemon.ts` (a connected client and `runtimeReconciler.pendingIds()`) has run only through the daemon tests above, never with an owner unavailable at a real boot (XM11). The wait is a bounded retry, not an attach event, so a reply committed after its 3 minutes still finds the ask `deadline`.
 
 ## Not tested
 
