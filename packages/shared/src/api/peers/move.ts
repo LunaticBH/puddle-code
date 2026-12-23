@@ -91,8 +91,9 @@ export type PeerMoveResponse = z.infer<typeof peerMoveResponseSchema>;
 
 /**
  * `POST /api/sessions/:id/peer/move/cancel`, local and SSH only: the owner
- * cancels the chat's pending move. It works until the move runs, and for a
- * hand over with `stop_source` until the source is stopped, which keeps it.
+ * cancels the chat's pending move. It works until the move runs, for a
+ * continue until its preflight is read and the switch begins, and for a hand
+ * over with `stop_source` until the source is stopped, which keeps it.
  */
 export const peerMoveCancelRequestSchema = z.strictObject({ move_id: z.uuid() });
 export type PeerMoveCancelRequest = z.infer<typeof peerMoveCancelRequestSchema>;

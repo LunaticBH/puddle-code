@@ -741,6 +741,52 @@ describe('the owner’s cancel', () => {
     });
   });
 
+  it('cancels a continue during its preflight, before anything stops', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    let release!: () => void;
+    t.migrationPreflight.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return t.preflight as never;
+    });
+    const scheduled = t.move(root);
+    t.f.stores.sessions.setStatus(root, 'waiting_input');
+    t.moves.statusChanged(root, 'waiting_input');
+    expect(t.row(scheduled.scheduled).status).toBe('running');
+    expect(t.moves.cancel(root, scheduled.scheduled)).toEqual({
+      move_id: scheduled.scheduled,
+      cancelled: true,
+      status: 'cancelled',
+    });
+    release();
+    await t.moves.idle();
+    expect(t.migrate).not.toHaveBeenCalled();
+    expect(t.row(scheduled.scheduled).status).toBe('cancelled');
+    expect(t.f.service.get(root).account_id).toBe(t.f.ids.account);
+  });
+
+  it('refuses to cancel a continue once its switch has begun', async () => {
+    const t = setup({ adapter: migratable() });
+    const root = await t.chat();
+    let release!: () => void;
+    const migrate = t.migrate.getMockImplementation()!;
+    t.migrate.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return migrate(...args);
+    });
+    const scheduled = t.move(root);
+    t.f.stores.sessions.setStatus(root, 'waiting_input');
+    t.moves.statusChanged(root, 'waiting_input');
+    await vi.waitFor(() => expect(t.migrate).toHaveBeenCalledOnce());
+    expect(t.moves.cancel(root, scheduled.scheduled)).toMatchObject({
+      cancelled: false,
+      status: 'running',
+    });
+    release();
+    await t.moves.idle();
+    expect(t.row(scheduled.scheduled).status).toBe('done');
+  });
+
   it('cancels a waiting source stop, which keeps the source', async () => {
     const t = setup({ adapter: codexLike });
     const root = await t.chat();

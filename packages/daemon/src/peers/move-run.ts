@@ -36,7 +36,8 @@ import { RUNTIME_LIMITS } from '@puddle/shared';
 
 /** What one run ended with. `stopping_source`: created, waiting for the new chat to run. */
 export type PeerMoveOutcome =
-  { status: 'done' | 'stopping_source' } | { status: 'failed' | 'dropped'; code: string };
+  | { status: 'done' | 'stopping_source' | 'cancelled' }
+  | { status: 'failed' | 'dropped'; code: string };
 
 export interface PeerMoveRunDeps {
   db: Db;
@@ -63,10 +64,15 @@ export function moveErrorCode(error: unknown): string {
   }
 }
 
+/**
+ * `beginSwitch` runs once the preflight is read, just before the switch, and
+ * answers false when the owner cancelled meanwhile: then nothing is switched.
+ */
 export async function runContinue(
   deps: PeerMoveRunDeps,
   move: PeerMove,
   authorised: () => boolean,
+  beginSwitch: () => boolean = () => true,
 ): Promise<PeerMoveOutcome> {
   let preflight;
   try {
@@ -83,6 +89,7 @@ export async function runContinue(
     const reason = preflight.reason ?? (preflight.busy ? 'busy' : 'processes_running');
     return { status: 'dropped', code: reason.slice(0, 64) };
   }
+  if (!beginSwitch()) return { status: 'cancelled' };
   try {
     await deps.service.migrate(move.session_id, move.target_account_id, authorised, {
       expectedPreflight: preflight.fingerprint,

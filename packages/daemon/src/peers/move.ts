@@ -125,6 +125,8 @@ export class PeerMoves implements PeerControlRequests {
   readonly store: PeerMoveStore;
   private readonly now: () => number;
   private readonly work = new Set<Promise<void>>();
+  /** Continues still reading their preflight: nothing has stopped, so Cancel still works. */
+  private readonly preflighting = new Set<string>();
   private closed = false;
 
   constructor(private readonly deps: PeerMoveDeps) {
@@ -300,7 +302,25 @@ export class PeerMoves implements PeerControlRequests {
     const refused = this.allowed(move);
     if (refused !== null) return { status: 'failed', code: refused };
     const runDeps: PeerMoveRunDeps = { ...deps, moves: this.store, now: this.now };
-    if (move.kind === 'continue') return runContinue(runDeps, move, authorised);
+    if (move.kind === 'continue') {
+      // A Cancel during the preflight turns the row to `cancelled`: the
+      // checks before the stop then refuse, and the switch never begins.
+      const live = () => this.store.get(move.id)?.status === 'running';
+      this.preflighting.add(move.id);
+      try {
+        return await runContinue(
+          runDeps,
+          move,
+          () => authorised() && live(),
+          () => {
+            this.preflighting.delete(move.id);
+            return live();
+          },
+        );
+      } finally {
+        this.preflighting.delete(move.id);
+      }
+    }
     const account = deps.accounts.get(move.target_account_id);
     const adapter = deps.adapters.get(account.agent_type);
     const source = deps.sessions.get(move.session_id);
@@ -387,18 +407,19 @@ export class PeerMoves implements PeerControlRequests {
   // ---- The owner ----
 
   /**
-   * The owner cancels `moveId` of chat `sessionId`: a pending move, or a hand
-   * over still waiting to stop its source, which keeps the source.
+   * The owner cancels `moveId` of chat `sessionId`: a pending move, a continue
+   * still reading its preflight, or a hand over still waiting to stop its
+   * source, which keeps the source.
    */
   cancel(sessionId: string, moveId: string): PeerMoveCancelResponse {
     const move = this.store.get(moveId);
     if (move === null || move.session_id !== sessionId)
       throw new ApiError(404, 'move_not_found', 'No such move of this chat');
-    for (const from of ['pending', 'stopping_source'] as const)
-      if (move.status === from) {
-        this.settle(move, from, 'cancelled', null);
-        break;
-      }
+    if (move.status === 'pending' || move.status === 'stopping_source')
+      this.settle(move, move.status, 'cancelled', null);
+    // A continue reading its preflight has stopped nothing yet.
+    else if (move.status === 'running' && this.preflighting.has(moveId))
+      this.settle(move, 'running', 'cancelled', null);
     const now = this.store.get(moveId)!;
     return { move_id: moveId, cancelled: now.status === 'cancelled', status: now.status };
   }
