@@ -2234,9 +2234,24 @@ The same throwaway test home, upgraded in place from 0.5.13 to this build at `f5
 
 Teardown: plain `teardown.mjs` stopped the runtime, the daemon and the supervisor, found no process naming the run folder and no scheduled task, and kept the sign-ins. No Codex or Antigravity process and no listener on 7434 or 7453 was left.
 
+### Whole Windows daemon gate run (2026-12-23)
+
+On Windows 11, in the `integration` worktree, the whole daemon gate list (`packages/daemon/test/windows-gate.txt`, 640 files) ran twice, each time in three parts one after another. A part is every third line of the list. The list no longer fits one Windows command line, so it cannot be passed whole.
+
+| Tip | Files | Tests | Time |
+| --- | --- | --- | --- |
+| `de7a105b` | 639 passed, 1 failed | 7,061 passed, 1 failed, 141 skipped | 29 minutes |
+| `a16572c0` | 640 passed | 7,062 passed, 141 skipped | 29 minutes |
+
+The one failure of the first run was `test/history/archive/reconcile.test.ts`, in "when its worker ran out of memory". Run alone it failed 5 of 6 times. The test limited its worker to 64 MiB and then made it hold memory after three chats. The real import no longer fits that limit reliably, so the worker often died before it wrote the chats the list was to reconcile. With 192 MiB the file passed 6 of 6 alone, and `a16572c0` makes that change. No product file changed: production workers run with 256 MiB. The same file was a known flake in the Linux runs, and it has not been run on Linux since the change.
+
+The second run is the first green whole run of this list on this machine. No node process was left running after either run.
+
+Not covered: the daemon test files outside the list, the CLI, web and shared lists, and typecheck, lint and build, none of which were run again at `a16572c0`. The only change since they last ran is one limit and a comment in that test file, which ESLint and Prettier pass.
+
 ## Not tested
 
-- No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
+- The whole Windows daemon gate list has been green once, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"). No whole run was green before that: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. It has not been run since, so no later tip is covered.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
