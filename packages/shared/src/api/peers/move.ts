@@ -1,7 +1,15 @@
 import { z } from 'zod';
 import { agentEffortSchema, agentModelSchema } from '../agents/launch-options.js';
 import { rowId } from '../common.js';
+import { peerMoveKindSchema, peerMoveStatusSchema } from './move-status.js';
 import { peerRequestIdSchema } from './start.js';
+
+export {
+  peerMoveKindSchema,
+  peerMoveStatusSchema,
+  type PeerMoveKind,
+  type PeerMoveStatus,
+} from './move-status.js';
 
 /**
  * Move (application 28.107, peer agents X16, roadmap 3.16, SPEC §6 "Agent
@@ -46,26 +54,6 @@ export const peerMoveRequestSchema = z.strictObject({
   stop_source: z.boolean().optional(),
 });
 export type PeerMoveRequest = z.infer<typeof peerMoveRequestSchema>;
-
-export const peerMoveKindSchema = z.enum(['continue', 'hand_over']);
-export type PeerMoveKind = z.infer<typeof peerMoveKindSchema>;
-
-/**
- * `pending` until the moved chat's turn ends, then `running`. A hand over
- * with `stop_source` waits in `stopping_source` until the new chat runs.
- * `done`, `failed`, `dropped` (a continue that would interrupt processes) and
- * `cancelled` are final. A move is never run twice.
- */
-export const peerMoveStatusSchema = z.enum([
-  'pending',
-  'running',
-  'stopping_source',
-  'done',
-  'failed',
-  'dropped',
-  'cancelled',
-]);
-export type PeerMoveStatus = z.infer<typeof peerMoveStatusSchema>;
 
 /** The scheduled move, or the first move a repeated request id scheduled. */
 export const peerMoveResponseSchema = z.strictObject({

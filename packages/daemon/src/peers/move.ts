@@ -398,6 +398,9 @@ export class PeerMoves implements PeerControlRequests {
     const row = this.store.get(move.id)!;
     this.event(move.session_id, 'peer_move_done', {
       move_id: move.id,
+      kind: move.kind,
+      account_id: move.target_account_id,
+      stops_source: move.kind === 'continue' || move.stop_source,
       status: to,
       ...(code !== null ? { error_code: code } : {}),
       ...(row.new_session_id !== null ? { new_chat_id: row.new_session_id } : {}),

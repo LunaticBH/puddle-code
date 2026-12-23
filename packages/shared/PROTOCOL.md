@@ -104,7 +104,10 @@ refusals gain `same_chat`, `move_pending` and `stop_source_unsupported`. Local/S
 lets the owner cancel a pending move. No existing shape changes. Only the pinned peer helper sends
 the move, and it already did: older daemons answered it 404. A strict client that parses observe
 replies or route errors meets the new kind and codes only from a daemon that schedules moves.
-The daemon writes `peer_move_scheduled` and `peer_move_done` events, free strings no client parses.
+The daemon writes `peer_move_scheduled` and `peer_move_done` events, and the transcript page query
+takes `peers=2`, which adds the marker kind `peer_move` (`transcriptEventSchema`) to the `peers=1`
+markers. A client of 28.98 to 28.106 asks with `peers=1` and never meets the kind, and a daemon before
+28.107 refuses `peers=2`, so a client asks for it only from 28.107.
 `PEER_MOVE_FEATURE` names the floor. Migration 067 adds `peer_moves`. No runtime protocol change.
 
 Application **28.105** (peer agents X47) adds a reason for a headless permission refusal.

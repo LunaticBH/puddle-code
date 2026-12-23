@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { peerMoveKindSchema, peerMoveStatusSchema } from '../peers/move-status.js';
 
 /**
  * Chat transcript entries (SPEC §5, "Chat transcript projection"). An agent
@@ -471,6 +472,28 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     marker: z.literal('peer_started_by'),
     caller_title: nullableText(P.eventLabelChars),
   }),
+  /**
+   * In a chat, a move it scheduled for itself (28.107, peer agents X16): one
+   * marker with `status: pending` when scheduled, and one with the final
+   * status when it ends. `stops_source` is true for every continue. `move_id`
+   * is what the owner's cancel takes. The target account's label and the new
+   * chat's title are read when the page is built, never a chat id. Sent only
+   * to a page query with `peers=2`, so a client asking with `peers=1` never
+   * meets the kind.
+   */
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.literal('peer_move'),
+    move_id: z.uuid(),
+    move_kind: peerMoveKindSchema,
+    status: peerMoveStatusSchema,
+    stops_source: z.boolean(),
+    account: nullableText(P.eventLabelChars),
+    /** A refusal code, or the reason the move was dropped or cancelled. */
+    error: z.string().max(64).nullable(),
+    new_chat_title: nullableText(P.eventLabelChars),
+  }),
 ]);
 export type TranscriptEvent = z.infer<typeof transcriptEventSchema>;
 
@@ -525,10 +548,12 @@ export const transcriptPageQueryBaseSchema = z.strictObject({
     .pipe(z.number().max(P.entries))
     .optional(),
   /**
-   * `1` adds the peer markers (28.98, peer agents X12). A daemon before 28.98
-   * refuses the key, as any unknown key, so a client asks only from 28.98.
+   * `1` adds the peer markers (28.98, peer agents X12). `2` adds the move
+   * marker `peer_move` too (28.107, X16). A daemon before 28.98 refuses the
+   * key and one before 28.107 refuses `2`, as any value it does not know, so
+   * a client asks for each only from that version.
    */
-  peers: z.literal('1').optional(),
+  peers: z.enum(['1', '2']).optional(),
 });
 
 /** The page query's one rule across keys. Shared with the conversation page (28.80). */

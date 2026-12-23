@@ -55,6 +55,35 @@ export function eventText(event: TranscriptEvent): string {
     }
     case 'peer_started_by':
       return `Started by ${event.caller_title ?? 'another chat'}`;
+    // A move (28.107, X16), sent only to a page that asks with `peers=2`,
+    // which no page asks yet. X22 owns its final wording and its Cancel.
+    case 'peer_move':
+      return moveText(event);
+  }
+}
+
+const MOVE_ENDED = {
+  failed: 'failed',
+  dropped: 'was dropped',
+  cancelled: 'was cancelled',
+} as const;
+
+function moveText(event: Extract<TranscriptEvent, { marker: 'peer_move' }>): string {
+  const to = event.account ?? 'another account';
+  const continues = event.move_kind === 'continue';
+  switch (event.status) {
+    case 'pending':
+    case 'running':
+    case 'stopping_source':
+      return continues
+        ? `Moving to ${to} after this turn. This chat stops and resumes there`
+        : `Handing over to ${to} after this turn${event.stops_source ? ', then this chat stops' : ''}`;
+    case 'done':
+      return continues
+        ? `Moved to ${to}`
+        : `Handed over to ${event.new_chat_title ?? 'a new chat'} on ${to}`;
+    default:
+      return `The move to ${to} ${MOVE_ENDED[event.status]}`;
   }
 }
 
@@ -70,6 +99,8 @@ function eventGlyph(event: TranscriptEvent): MarkerGlyph {
     case 'peer_started':
     case 'peer_started_by':
       return 'fork';
+    case 'peer_move':
+      return 'account';
   }
 }
 

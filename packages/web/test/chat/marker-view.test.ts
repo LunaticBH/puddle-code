@@ -22,6 +22,31 @@ const event = (value: EventBody, id = 1): TranscriptEvent =>
   ({ id, at, ...value }) as TranscriptEvent;
 
 describe('chat markers', () => {
+  it('says a continue stops the chat, and names a hand over and its end (X16)', () => {
+    const move = {
+      marker: 'peer_move',
+      move_id: '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10',
+      stops_source: true,
+      account: 'Home',
+      error: null,
+      new_chat_title: null,
+    } as const;
+    expect(eventText(event({ ...move, move_kind: 'continue', status: 'pending' }))).toBe(
+      'Moving to Home after this turn. This chat stops and resumes there',
+    );
+    expect(
+      eventText(event({ ...move, move_kind: 'hand_over', status: 'pending', stops_source: false })),
+    ).toBe('Handing over to Home after this turn');
+    expect(
+      eventText(event({ ...move, move_kind: 'hand_over', status: 'done', new_chat_title: 'Next' })),
+    ).toBe('Handed over to Next on Home');
+    expect(
+      eventText(
+        event({ ...move, move_kind: 'hand_over', status: 'cancelled', account: null, error: 'x' }),
+      ),
+    ).toBe('The move to another account was cancelled');
+  });
+
   it('names switches by their cause and accounts by their labels', () => {
     expect(eventText(event({ marker: 'switched_to', cause: 'clear' }))).toBe(
       'Continued in a new conversation after /clear',

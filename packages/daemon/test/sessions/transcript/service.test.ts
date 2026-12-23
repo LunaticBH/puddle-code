@@ -371,6 +371,63 @@ describe('TranscriptService', () => {
     expect(JSON.stringify(page.events)).not.toContain(CODEX_SESSION);
   });
 
+  it('shows move markers only to a query that asks with peers=2 (X16)', async () => {
+    await writeTranscript(3);
+    const move = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10';
+    sessions.set(CODEX_SESSION, session(CODEX_SESSION, { agent_type: 'codex', title: 'Next' }));
+    recordAt(
+      SESSION,
+      'peer_move_scheduled',
+      { move_id: move, kind: 'hand_over', account_id: 2, stops_source: true },
+      '2026-12-06T10:00:02.500Z',
+    );
+    recordAt(
+      SESSION,
+      'peer_move_done',
+      {
+        move_id: move,
+        status: 'failed',
+        error_code: 'stop_uncertain',
+        new_chat_id: CODEX_SESSION,
+        kind: 'hand_over',
+        account_id: 2,
+        stops_source: true,
+      },
+      '2026-12-06T10:00:03.000Z',
+    );
+    // A malformed record shows nothing rather than a marker with no move.
+    recordAt(SESSION, 'peer_move_done', { status: 'done' }, '2026-12-06T10:00:03.500Z');
+    const service = new TranscriptService(deps());
+    expect((await service.page(SESSION, {})).events).toEqual([]);
+    expect((await service.page(SESSION, { peers: '1' })).events).toEqual([]);
+    const page = await service.page(SESSION, { peers: '2' });
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      {
+        at: '2026-12-06T10:00:02.500Z',
+        marker: 'peer_move',
+        move_id: move,
+        move_kind: 'hand_over',
+        status: 'pending',
+        stops_source: true,
+        account: 'home',
+        error: null,
+        new_chat_title: null,
+      },
+      {
+        at: '2026-12-06T10:00:03.000Z',
+        marker: 'peer_move',
+        move_id: move,
+        move_kind: 'hand_over',
+        status: 'failed',
+        stops_source: true,
+        account: 'home',
+        error: 'stop_uncertain',
+        new_chat_title: 'Next',
+      },
+    ]);
+    expect(JSON.stringify(page.events)).not.toContain(CODEX_SESSION);
+  });
+
   it('gives an account switch the digest of its continue message and drops a withdrawn one (K3)', async () => {
     await writeTranscript(3);
     const digest = 'a'.repeat(64);

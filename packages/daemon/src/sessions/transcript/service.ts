@@ -2,6 +2,8 @@ import { opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import {
   TRANSCRIPT_PAGE_LIMITS,
+  peerMoveKindSchema,
+  peerMoveStatusSchema,
   transcriptAgentIdSchema,
   transcriptConflictLabelSchema,
   type Account,
@@ -81,6 +83,18 @@ const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter(
  * to a query with `peers=1`, so an older client never meets their kinds.
  */
 const PEER_MARKER_TYPES = Object.freeze(['peer_started', 'peer_started_by'] as const);
+
+/**
+ * The move events a page shows as `peer_move` markers (28.107, peer agents
+ * X16), only to a query with `peers=2`, so a client asking with `peers=1`
+ * never meets the kind.
+ */
+const PEER_MOVE_MARKER_TYPES = Object.freeze(['peer_move_scheduled', 'peer_move_done'] as const);
+
+/** A move id as the move service records it. */
+const MOVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A move's error code as the move service records it. */
+const MOVE_CODE = /^[a-z0-9_]{1,64}$/;
 
 /** A continue message's SHA-256 digest, as the `migrated` and `resumed` events record it. */
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -173,8 +187,8 @@ export interface TranscriptPageQuery {
   before?: string;
   after?: string;
   limit?: number;
-  /** `1` adds the peer start markers (28.98, peer agents X12). */
-  peers?: '1';
+  /** `1` adds the peer start markers (28.98, peer agents X12), `2` the move markers too (28.107, X16). */
+  peers?: '1' | '2';
 }
 
 export type TranscriptSession = Pick<
@@ -367,8 +381,7 @@ export class TranscriptService {
       try {
         page = await this.readFile(hooks, target, ref, agent, query);
         // Placement events and conflict copies belong to the session's own conversation.
-        events =
-          agent === null ? this.events(session.id, page, newest(query), query.peers === '1') : [];
+        events = agent === null ? this.events(session.id, page, newest(query), query.peers) : [];
       } catch (error) {
         if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
           continue;
@@ -477,7 +490,7 @@ export class TranscriptService {
     if (!page || page.agent_session_ref !== ref) return null;
     let events: TranscriptEvent[];
     try {
-      events = this.events(session.id, page, false, query.peers === '1');
+      events = this.events(session.id, page, false, query.peers);
     } catch (error) {
       throw mapError(error);
     }
@@ -584,7 +597,7 @@ export class TranscriptService {
     sessionId: string,
     page: TranscriptPage,
     newest: boolean,
-    peers = false,
+    peers?: '1' | '2',
   ): TranscriptEvent[] {
     const reachesEnd = !newest && page.tail !== null;
     let since: string | undefined;
@@ -598,7 +611,11 @@ export class TranscriptService {
     // A withdrawn marker and its withdrawal take no place on the page (K3).
     const rows = this.deps.events.listTypes(
       sessionId,
-      peers ? [...MARKER_TYPES, ...PEER_MARKER_TYPES] : MARKER_TYPES,
+      peers === '2'
+        ? [...MARKER_TYPES, ...PEER_MARKER_TYPES, ...PEER_MOVE_MARKER_TYPES]
+        : peers === '1'
+          ? [...MARKER_TYPES, ...PEER_MARKER_TYPES]
+          : MARKER_TYPES,
       {
         since,
         limit: TRANSCRIPT_SERVICE_LIMITS.events,
@@ -624,7 +641,13 @@ export class TranscriptService {
       ? (this.deps.events.namedBy?.(sessionId, 'switch_failed', 'migrated', markers) ?? new Set())
       : new Set<number>();
     const chat = (value: unknown) => this.peerChat(value);
-    return rows.map((row) => toEvent(row, label, failed.has(row.id), chat));
+    return rows.flatMap((row) => {
+      if (row.type === 'peer_move_scheduled' || row.type === 'peer_move_done') {
+        const marker = moveEvent(row, label, chat);
+        return marker === null ? [] : [marker];
+      }
+      return [toEvent(row, label, failed.has(row.id), chat)];
+    });
   }
 
   /**
@@ -653,6 +676,39 @@ export class TranscriptService {
       account: chat.account_id === null ? null : cut(this.account(chat.account_id)?.label ?? null),
     };
   }
+}
+
+/**
+ * A move event as its `peer_move` marker (28.107, X16), or null for a record
+ * without a valid move id, kind or status, which shows nothing.
+ */
+function moveEvent(
+  row: EventRow,
+  label: (value: unknown) => string | null,
+  chat: (value: unknown) => { title: string | null },
+): TranscriptEvent | null {
+  const fields: object = row.payload && typeof row.payload === 'object' ? row.payload : {};
+  const payload = fields as Record<string, unknown>;
+  const scheduled = row.type === 'peer_move_scheduled';
+  const kind = peerMoveKindSchema.safeParse(payload.kind);
+  const status = peerMoveStatusSchema.safeParse(scheduled ? 'pending' : payload.status);
+  if (typeof payload.move_id !== 'string' || !MOVE_ID.test(payload.move_id)) return null;
+  if (!kind.success || !status.success) return null;
+  return {
+    id: row.id,
+    at: row.created_at,
+    marker: 'peer_move',
+    move_id: payload.move_id,
+    move_kind: kind.data,
+    status: status.data,
+    stops_source: payload.stops_source === true,
+    account: label(payload.account_id),
+    error:
+      typeof payload.error_code === 'string' && MOVE_CODE.test(payload.error_code)
+        ? payload.error_code
+        : null,
+    new_chat_title: scheduled ? null : chat(payload.new_chat_id).title,
+  };
 }
 
 function toEvent(

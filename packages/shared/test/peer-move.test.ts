@@ -8,6 +8,8 @@ import {
   peerMoveResponseSchema,
   peerObserveResponseSchema,
   supportsApplicationFeature,
+  transcriptEventSchema,
+  transcriptPageQuerySchema,
 } from '../src/index.js';
 
 /** Move (application 28.107, peer agents X16, roadmap 3.16). */
@@ -54,6 +56,43 @@ describe('move (28.107, peer agents X16)', () => {
       peerObserveResponseSchema.parse({ request_id: 'm1', kind: 'move', move: response }),
     ).toMatchObject({ kind: 'move' });
     expect(peerMoveCancelRequestSchema.safeParse({ move_id: id }).success).toBe(true);
+  });
+
+  it('parses the peer_move marker, asked for with peers=2 only', () => {
+    const at = '2026-12-23T12:00:00.000Z';
+    const markers = [
+      {
+        id: 1,
+        at,
+        marker: 'peer_move',
+        move_id: id,
+        move_kind: 'continue',
+        status: 'pending',
+        stops_source: true,
+        account: 'work',
+        error: null,
+        new_chat_title: null,
+      },
+      {
+        id: 2,
+        at,
+        marker: 'peer_move',
+        move_id: id,
+        move_kind: 'hand_over',
+        status: 'failed',
+        stops_source: true,
+        account: null,
+        error: 'stop_uncertain',
+        new_chat_title: 'Main chat',
+      },
+    ] as const;
+    for (const marker of markers) expect(transcriptEventSchema.parse(marker)).toEqual(marker);
+    expect(transcriptEventSchema.safeParse({ ...markers[0], move_kind: 'teleport' }).success).toBe(
+      false,
+    );
+    expect(transcriptPageQuerySchema.parse({ peers: '2' })).toEqual({ peers: '2' });
+    expect(transcriptPageQuerySchema.parse({ peers: '1' })).toEqual({ peers: '1' });
+    expect(transcriptPageQuerySchema.safeParse({ peers: '3' }).success).toBe(false);
   });
 
   it('names each new refusal with a message', () => {
