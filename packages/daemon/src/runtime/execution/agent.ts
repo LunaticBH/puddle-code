@@ -327,7 +327,7 @@ export class RuntimeAgent {
         },
         revision: () => revision(),
         onOutput: (listener) => {
-          if (this.closed) return () => {};
+          if (this.closed) return () => false;
           // A wrapper, so one listener added twice is still removed once each.
           const entry = () => listener();
           this.outputListeners.add(entry);

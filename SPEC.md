@@ -225,7 +225,8 @@ accepted-output count (`statusRevision`), null while a native switch freezes the
 and `revision()` reads it with no await, so a later different value means output arrived
 after the capture. `onOutput` adds a listener that the owner calls once per agent output
 chunk, after the status detector has read it. A listener that throws stops neither the
-others nor the output path. Closing the agent drops every listener. No timer is added:
+others nor the output path. Its removal returns true only when the listener was still kept.
+Closing the agent drops every listener, and one added after close is never kept. No timer is added:
 listeners run only when the agent prints. Headless launches get no screen, and neither
 does an owner that cannot give both the text and the revision. No adapter reads the
 screen yet. It is owner code that a new runtime pins, so it changes no wire shape, no

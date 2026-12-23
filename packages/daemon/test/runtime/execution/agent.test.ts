@@ -479,7 +479,10 @@ describe('the checked agent screen (peer agents X41)', () => {
    * reads, and the revision moves on each `print`, as the emulator's accepted
    * output count does. `during` runs while a capture's text read is pending.
    */
-  function screenWorld(mode: 'interactive' | 'headless', observers: { revision?: boolean } = {}) {
+  function screenWorld(
+    mode: 'interactive' | 'headless',
+    observers: { revision?: boolean; limitText?: RegExp } = {},
+  ) {
     const { home, launch } = prepare(mode);
     const world = {
       text: 'composer',
@@ -491,8 +494,12 @@ describe('the checked agent screen (peer agents X41)', () => {
       world.contexts.push(context);
       return { args: context.args, dispose: async () => {} };
     };
+    const base = fakeAdapter({ id: 'runtime-test' });
     const adapter = {
-      ...fakeAdapter({ id: 'runtime-test' }),
+      ...base,
+      ...(observers.limitText
+        ? { statusPatterns: { ...base.statusPatterns, limitReached: [observers.limitText] } }
+        : {}),
       prepareLifecycleLaunch: resource,
       prepareHeadlessLaunch: resource,
     } as ReturnType<typeof fakeAdapter>;
@@ -614,5 +621,40 @@ describe('the checked agent screen (peer agents X41)', () => {
     } finally {
       await runtime.close();
     }
+  });
+
+  it('runs listeners only after the status detector has read the chunk', async () => {
+    const { world, runtime, print } = screenWorld('interactive', { limitText: /LIMIT-HIT/ });
+    try {
+      await runtime.prepare();
+      const screen = world.contexts[0]!.screen!;
+      const seen: { status: string; limit: string | null }[] = [];
+      screen.onOutput(() =>
+        seen.push({ status: runtime.state().status, limit: runtime.limitSource() }),
+      );
+      expect(runtime.state().status).toBe('starting');
+      expect(runtime.limitSource()).toBeNull();
+      // Both the status and the limit come from this one chunk, so a listener
+      // run before the detector reads it would see 'starting' and no limit.
+      print('LIMIT-HIT');
+      expect(seen).toEqual([{ status: 'running', limit: 'screen' }]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('drops every listener on close and keeps none added after it', async () => {
+    const { world, runtime } = screenWorld('interactive');
+    await runtime.prepare();
+    const screen = world.contexts[0]!.screen!;
+    const removeOnce = screen.onOutput(() => {});
+    expect(removeOnce()).toBe(true);
+    expect(removeOnce()).toBe(false);
+    const removeKept = screen.onOutput(() => {});
+    await runtime.close();
+    // Close already removed it, so its own removal finds nothing.
+    expect(removeKept()).toBe(false);
+    // A listener added after close was never kept.
+    expect(screen.onOutput(() => {})()).toBe(false);
   });
 });

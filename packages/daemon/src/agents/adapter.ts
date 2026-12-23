@@ -354,8 +354,13 @@ export interface AgentScreen {
   capture(): Promise<{ text: string; revision: number | null }>;
   /** The current revision, read with no await. */
   revision(): number | null;
-  /** Called once per output chunk of the agent, never on a timer. Returns its removal. */
-  onOutput(listener: () => void): () => void;
+  /**
+   * Called once per output chunk of the agent, after the status detector has
+   * read it, never on a timer. Returns its removal, which is true only when the
+   * listener was still kept: false once removed, after close, or when it was
+   * added after close and so never kept.
+   */
+  onOutput(listener: () => void): () => boolean;
 }
 
 export interface LifecycleLaunchContext {
