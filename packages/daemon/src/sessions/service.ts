@@ -69,6 +69,7 @@ import {
 } from './migration/continue-source.js';
 import type { OwnerActivity } from './migration/owner-activity.js';
 import type { PeerTakeoverHooks } from '../peers/takeover.js';
+import { ownerKeyed } from '../peers/owner-keys.js';
 import { ownerTyped } from './migration/passive-input.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
@@ -552,11 +553,12 @@ export class SessionService extends EventEmitter {
     if (term !== 'agent') return;
     // The owner's first own input to the chat ends its unattended mark (A7),
     // before the input is forwarded. Terminal replies are not his input.
-    // In a chat another chat started it takes the chat over, unless it answers
-    // a question the chat waits on (peer agents X17, D21).
+    // In a chat another chat started a key he pressed takes the chat over,
+    // unless it answers a question the chat waits on (peer agents X17, D21).
+    // Scrolling or clicking to watch it does not (`ownerKeyed`).
     if (ownerTyped(data)) {
       this.clearUnattended(sessionId);
-      this.peerOwner(sessionId, 'input');
+      if (ownerKeyed(data)) this.peerOwner(sessionId, 'input');
     }
     if (!/[\r\n]/.test(data)) return;
     if (this.snapshotTarget(sessionId) !== null) this.snapshotCapture.burst(sessionId);

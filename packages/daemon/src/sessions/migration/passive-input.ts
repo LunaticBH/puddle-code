@@ -33,7 +33,7 @@ const PASSIVE =
   /\x1b\[[IO]|\x1b\](?:1[0-2]|4;\d+);rgb:[\dA-Fa-f]{1,4}\/[\dA-Fa-f]{1,4}\/[\dA-Fa-f]{1,4}(?:\x07|\x1b\\)|\x1b\[\??\d+;\d+\$y|\x1bP>\|[^\x1b]*\x1b\\|\x1bP!\|[\dA-Fa-f]*\x1b\\|\x1b\[<(\d+);\d+;\d+M|\x1b\[M([\s\S])[\s\S]{2}/g;
 
 /** `data` without what the terminal sent on its own. */
-function withoutPassive(data: string): string {
+export function withoutPassive(data: string): string {
   return stripDeviceReplies(data).replace(
     PASSIVE,
     (match, sgr: string | undefined, legacy: string | undefined) => {

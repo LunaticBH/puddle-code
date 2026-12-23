@@ -220,6 +220,27 @@ describe('an answer to the child’s question (D21)', () => {
     expect(await o.opens(o.childToken)).toBe(true);
   });
 
+  it('a keystroke after the turn ended but before its result is stored reads as an answer, and the next one takes over', async () => {
+    // X17 review: a Stop hook can set waiting_input before the turn result is
+    // stored. With an open prompt unknown to the adapter, that gap reads as a
+    // question, so the first keystroke there is an answer. Once the result is
+    // stored the chat no longer waits on him, and his next key takes it over.
+    const o = await setup();
+    const { askId, turn } = await o.sent();
+    o.x.sessions.setStatus(o.kid.id, 'running');
+    await o.status(askId);
+    o.x.sessions.setStatus(o.kid.id, 'waiting_input');
+    expect(o.takeover.ownerInput(o.kid.id)).toBe(false);
+    expect(o.link().owner_took_over_at).toBeNull();
+    o.kid.result(turn, { status: 'completed', reply: 'Done.' });
+    await o.x.settle();
+    expect(o.x.row(askId)).toMatchObject({ status: 'completed' });
+    expect(o.takeover.ownerInput(o.kid.id)).toBe(true);
+    expect(o.link().owner_took_over_at).not.toBeNull();
+    expect(await o.opens(o.childToken)).toBe(false);
+    expect((await o.ask()).status).toBe(409);
+  });
+
   it('a prompt/answer approve that keeps the turn leaves the ask open and the grant valid', async () => {
     // X29: on a runtime with promptAnswerKeepsTurn, an approve answers the
     // dialogue and the native turn runs on to its own end.
@@ -391,6 +412,37 @@ describe('the session service', () => {
     expect(calls).toEqual([`input:${run.id}`]);
     // A takeover changes the chat's peer object: the list is told.
     expect(changed).toHaveBeenCalled();
+  });
+
+  it('passes no scroll, click or bare cursor key, which still end the unattended mark', () => {
+    const { f, calls, chat } = serviceSetup();
+    const run = chat();
+    const clear = vi.spyOn(f.stores.sessions, 'clearUnattended');
+    const pointerOnly = [
+      '\x1b[<64;10;5M', // SGR wheel up
+      '\x1b[<65;10;5M\x1b[<65;10;6M', // SGR wheel down, twice
+      '\x1b[<0;10;5M\x1b[<0;10;5m', // SGR click press and release
+      '\x1b[M`*%', // legacy wheel up
+      '\x1b[M #%\x1b[M##%', // legacy click press and release
+      '\x1b[A\x1b[A\x1b[B', // wheel on the alternate screen, normal cursor mode
+      '\x1bOA\x1bOB', // the same in application cursor mode
+      '\x1b[1;5A', // a modified arrow
+    ];
+    for (const data of pointerOnly) f.service.observeInput(run.id, data, 'agent');
+    expect(calls).toEqual([]);
+    // The unattended mark still ends on them (A7): only the takeover is narrower.
+    expect(clear).toHaveBeenCalledTimes(pointerOnly.length);
+    f.service.observeInput(run.id, '\x1b[<64;10;5Mh', 'agent');
+    expect(calls).toEqual([`input:${run.id}`]);
+  });
+
+  it('passes a printable key, Enter, Backspace or Escape', () => {
+    for (const data of ['x', '\r', '\x7f', '\x1b', '\x03']) {
+      const { f, calls, chat } = serviceSetup();
+      const run = chat();
+      f.service.observeInput(run.id, data, 'agent');
+      expect(calls, JSON.stringify(data)).toEqual([`input:${run.id}`]);
+    }
   });
 
   it('passes the owner’s Resume, and no other resume', async () => {
