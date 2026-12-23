@@ -1449,7 +1449,7 @@ Tests and what each proves:
 
 Failing first: with the fix removed both new tests failed, each reading `owner_took_over` with no reason.
 
-Runs on 2026-12-23. Windows 11: the 16 importers of the peer ask service, all in the gate, pass (292 tests). Linux results are below the Not tested list of this section.
+Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass, and the 16 test files that use the peer ask service or its reasons, all in the gate, pass with 292 tests. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, and the same 16 files pass with 292 tests.
 
 Not tested: no real child has had a cursor key pressed in its terminal during an ask (XM9, Not run, owner step). The guide's text for `input_interrupted` still names the peer's own program, and was not changed, so no helper changes.
 
