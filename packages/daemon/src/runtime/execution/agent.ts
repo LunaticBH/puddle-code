@@ -15,6 +15,7 @@ import { deleteEnv } from '@puddle/shared/node/platform';
 import type {
   AgentAdapter,
   AgentControl,
+  AgentScreen,
   LaunchOpts,
   LifecycleLaunchResource,
   LifecycleUnavailableReason,
@@ -44,6 +45,11 @@ interface AgentObservers {
   nativeTurn?(event: AgentNativeTurn): void;
   nativeTurnGap?(ref: string, turn: string): void;
   screen?(): Promise<string>;
+  /**
+   * The agent screen's accepted-output count, read with no await, or null while
+   * a native switch freezes it (`PtyManager.statusRevision`, peer agents X41).
+   */
+  screenRevision?(): number | null;
   writeInput(data: string): void;
   lifecycle(signal: RuntimeLifecycle): void;
   /**
@@ -113,6 +119,8 @@ export class RuntimeAgent {
   private promptReported = false;
   private closed = false;
   private retainedSidecars: number[] = [];
+  /** The screen's output listeners (X41). Run only when the agent prints. */
+  private readonly outputListeners = new Set<() => void>();
 
   constructor(
     private readonly home: string,
@@ -198,6 +206,7 @@ export class RuntimeAgent {
           },
           // A control that turns ready without a signal (Codex's launch turn, X36).
           reportControlReady: () => this.publish(),
+          ...(headless ? {} : this.screenFor()),
           args,
           signalUrl,
           signalNonce: this.nonce,
@@ -300,8 +309,45 @@ export class RuntimeAgent {
     });
   }
 
+  /**
+   * The agent screen for an interactive launch's control (peer agents X41), or
+   * nothing when the owner cannot give both the text and its revision. The
+   * revision is read before the text, as the prompt answer check does, so a
+   * recheck with no await between it and a write sees any output in between.
+   */
+  private screenFor(): { screen: AgentScreen } | Record<string, never> {
+    const text = this.observers.screen;
+    const revision = this.observers.screenRevision;
+    if (!text || !revision) return {};
+    return {
+      screen: {
+        capture: async () => {
+          const before = revision();
+          return { text: await text(), revision: before };
+        },
+        revision: () => revision(),
+        onOutput: (listener) => {
+          if (this.closed) return () => {};
+          // A wrapper, so one listener added twice is still removed once each.
+          const entry = () => listener();
+          this.outputListeners.add(entry);
+          return () => this.outputListeners.delete(entry);
+        },
+      },
+    };
+  }
+
   output(data: string): void {
-    if (!this.closed) this.detector.feed(data);
+    if (this.closed) return;
+    this.detector.feed(data);
+    for (const listener of [...this.outputListeners]) {
+      // A control's failure must not stop the others or the owner's output path.
+      try {
+        listener();
+      } catch {
+        // The listener owns its own error handling.
+      }
+    }
   }
   control(): AgentControl | null {
     return this.closed || this.lifecycleUnavailable ? null : (this.resource?.control ?? null);
@@ -523,6 +569,7 @@ export class RuntimeAgent {
     if (this.closed) return;
     this.closed = true;
     this.status = 'exited';
+    this.outputListeners.clear();
     // The agent ended within the grace: its lost connection was the exit itself.
     if (this.fallbackTimer) clearTimeout(this.fallbackTimer);
     this.fallbackTimer = null;

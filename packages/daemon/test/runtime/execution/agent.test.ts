@@ -472,3 +472,147 @@ describe('the first lifecycle fallback reason (peer agents X36)', () => {
     }
   });
 });
+
+describe('the checked agent screen (peer agents X41)', () => {
+  /**
+   * An owner whose agent screen is a fake: `text` is what the next capture
+   * reads, and the revision moves on each `print`, as the emulator's accepted
+   * output count does. `during` runs while a capture's text read is pending.
+   */
+  function screenWorld(mode: 'interactive' | 'headless', observers: { revision?: boolean } = {}) {
+    const { home, launch } = prepare(mode);
+    const world = {
+      text: 'composer',
+      rev: 1 as number | null,
+      during: () => {},
+      contexts: [] as LifecycleLaunchContext[],
+    };
+    const resource = async (context: LifecycleLaunchContext) => {
+      world.contexts.push(context);
+      return { args: context.args, dispose: async () => {} };
+    };
+    const adapter = {
+      ...fakeAdapter({ id: 'runtime-test' }),
+      prepareLifecycleLaunch: resource,
+      prepareHeadlessLaunch: resource,
+    } as ReturnType<typeof fakeAdapter>;
+    const runtime = new RuntimeAgent(home, launch, adapter, {
+      writeInput: vi.fn(),
+      lifecycle: vi.fn(),
+      collision: vi.fn(),
+      state: vi.fn(),
+      screen: async () => {
+        world.during();
+        return world.text;
+      },
+      ...(observers.revision === false ? {} : { screenRevision: () => world.rev }),
+    });
+    const print = (data: string) => {
+      if (world.rev !== null) world.rev += 1;
+      runtime.output(data);
+    };
+    return { world, runtime, print };
+  }
+
+  it('gives an interactive launch the screen', async () => {
+    const { world, runtime } = screenWorld('interactive');
+    try {
+      await runtime.prepare();
+      expect(world.contexts).toHaveLength(1);
+      expect(world.contexts[0]!.screen).toBeDefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('captures the text with the revision read before it', async () => {
+    const { world, runtime, print } = screenWorld('interactive');
+    try {
+      await runtime.prepare();
+      const screen = world.contexts[0]!.screen!;
+      world.rev = 7;
+      world.text = 'ready composer';
+      // Output accepted while the text is read moves the revision past the one returned.
+      world.during = () => print('late');
+      expect(await screen.capture()).toEqual({ text: 'ready composer', revision: 7 });
+      expect(screen.revision()).toBe(8);
+      world.rev = null;
+      world.during = () => {};
+      expect(await screen.capture()).toEqual({ text: 'ready composer', revision: null });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('reads a later revision after more output, with no await', async () => {
+    const { world, runtime, print } = screenWorld('interactive');
+    try {
+      await runtime.prepare();
+      const screen = world.contexts[0]!.screen!;
+      const before = screen.revision();
+      print('more');
+      const after = screen.revision();
+      expect(before).toBe(1);
+      expect(after).toBe(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('calls each listener once per chunk, and none once removed or closed', async () => {
+    const { world, runtime, print } = screenWorld('interactive');
+    await runtime.prepare();
+    const screen = world.contexts[0]!.screen!;
+    const first = vi.fn();
+    const second = vi.fn();
+    const removeFirst = screen.onOutput(first);
+    screen.onOutput(second);
+    print('chunk');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    removeFirst();
+    print('chunk');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+    // A listener that throws neither stops the others nor the owner's output path.
+    const failing = vi.fn(() => {
+      throw new Error('listener failed');
+    });
+    const third = vi.fn();
+    screen.onOutput(failing);
+    screen.onOutput(third);
+    expect(() => print('chunk')).not.toThrow();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(third).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(3);
+    await runtime.close();
+    print('after close');
+    const late = vi.fn();
+    screen.onOutput(late)();
+    print('after close');
+    expect(second).toHaveBeenCalledTimes(3);
+    expect(third).toHaveBeenCalledTimes(1);
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  it('gives a headless launch no screen', async () => {
+    const { world, runtime } = screenWorld('headless');
+    try {
+      await runtime.prepare();
+      expect(world.contexts).toHaveLength(1);
+      expect(world.contexts[0]!.screen).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('gives no screen when the owner has no screen revision', async () => {
+    const { world, runtime } = screenWorld('interactive', { revision: false });
+    try {
+      await runtime.prepare();
+      expect(world.contexts[0]!.screen).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+});

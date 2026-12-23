@@ -216,6 +216,21 @@ launch. It is not part of the published runtime state or any wire shape, so it a
 protocol or capability. Runtime storage accounting counts it as metadata and its
 temporary name as temporary.
 
+Owner screen checks (peer agents X41). An interactive agent launch's control gets the
+agent screen from its owner as `screen` in its launch context, so a control can write a
+key only after it has seen the screen. `capture()` reads the screen's revision and then its
+text, as the prompt answer check does. The text is the last 32 visible rows of the agent
+terminal as plain text (`PtyManager.statusOutput`). The revision is the emulator's
+accepted-output count (`statusRevision`), null while a native switch freezes the screen,
+and `revision()` reads it with no await, so a later different value means output arrived
+after the capture. `onOutput` adds a listener that the owner calls once per agent output
+chunk, after the status detector has read it. A listener that throws stops neither the
+others nor the output path. Closing the agent drops every listener. No timer is added:
+listeners run only when the agent prints. Headless launches get no screen, and neither
+does an owner that cannot give both the text and the revision. No adapter reads the
+screen yet. It is owner code that a new runtime pins, so it changes no wire shape, no
+capability and no runtime protocol, and an older live owner keeps running without it.
+
 Every agent runtime pins the peer helper, `helpers/puddle-peer.mjs`, beside its adapter's
 own helpers (peer agents X9, `docs/roadmap/peer-agents.md` 3.11). It is a core asset, merged
 before the single pin of the runtime's helpers, so every agent launch, Codex included, now

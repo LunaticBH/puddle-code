@@ -290,6 +290,7 @@ export class RuntimeHost {
               else host.prompts.clear();
             },
             screen: () => host.ptys.statusOutput(id),
+            screenRevision: () => host.ptys.statusRevision(id),
             nativeTurnGap: (ref, turn) => host.nativeTurns?.unmatched(ref, turn),
             nativeTurn: (event) => {
               if (!host.nativeTurns) return;

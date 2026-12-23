@@ -342,7 +342,28 @@ export interface AgentControl {
 export type LifecycleUnavailableReason =
   'client_closed' | 'signal_failed' | 'start_failed' | 'unspecified';
 
+/**
+ * The owner's agent screen, for a control that writes a key only after it has
+ * seen the screen (peer agents X41, D32). The text is the last 32 visible rows
+ * as plain text. The revision is the screen's accepted-output count, null while
+ * a native switch freezes the screen: a later different value means output
+ * arrived after the capture. No timer runs behind it.
+ */
+export interface AgentScreen {
+  /** Reads the revision and then the text, so a recheck sees any output in between. */
+  capture(): Promise<{ text: string; revision: number | null }>;
+  /** The current revision, read with no await. */
+  revision(): number | null;
+  /** Called once per output chunk of the agent, never on a timer. Returns its removal. */
+  onOutput(listener: () => void): () => void;
+}
+
 export interface LifecycleLaunchContext {
+  /**
+   * The agent screen, given to interactive launches only (peer agents X41).
+   * An adapter that does not read it behaves as before.
+   */
+  screen?: AgentScreen;
   /** A saved native copy has released its writer while its parent remains bound. */
   detachedFork?: {
     directory: string;
