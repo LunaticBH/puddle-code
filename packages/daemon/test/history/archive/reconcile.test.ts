@@ -140,8 +140,11 @@ describe('an import that ended after three of five chats', () => {
   it('when its worker ran out of memory', async () => {
     world = archiveWorld();
     await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    // The heap must hold the real import of three chats before the hoard starts:
+    // at 64 MiB the worker often ran out of memory before it wrote chats 4 and 5,
+    // so the list had nothing to reconcile. The hoard still fills 192 MiB at once.
     const pool = harness.pool({
-      resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 8 },
+      resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 8 },
     });
     await expect(
       workerImport(pool, world, second, { hoardAfter: 3, checkpoint: NO_CHECKPOINT }),
