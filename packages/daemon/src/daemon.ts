@@ -878,6 +878,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     if (sweptStates > 0) console.log(`ui-state gc: ${sweptStates} stale row(s) removed`);
 
     const reconciled = reconcilePass({ sessions, events, projects, onboarding, runtimes });
+    // Peer asks a restart left open (X26): never sent is not_sent, and each sent
+    // one gets its deadline timer. No observer runs: a read settles it.
+    peerAsks.boot();
     if (reconciled.interrupted.length > 0) {
       console.log(`reconcile: ${reconciled.interrupted.length} session(s) marked interrupted`);
     }

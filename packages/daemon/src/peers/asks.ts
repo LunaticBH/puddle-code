@@ -30,9 +30,18 @@
  * one reason code (X38, `failure-reason.ts`), read from Puddle's own literal
  * end texts and never from a child's text. Every other status has none.
  *
- * A daemon restart is X26: rows survive, but this service starts nothing for
- * them yet. Until then a read settles an open ask no work drives from what is
- * known (`settleUndriven`), so a restart never leaves a child `peer_busy`.
+ * A daemon restart (X26): rows survive and the owner keeps the turn. `boot`
+ * starts no observer. It settles each ask that was never sent `not_sent`,
+ * since its prompt was never stored, and arms one deadline timer per open ask
+ * that was sent. A read of such an ask (`settleUndriven`) settles it from its
+ * retained result, or `unknown` once its runtime has gone with none. Its
+ * deadline ends it once (`expire`): one exact cancel, never one already
+ * attempted before the restart, and none while the child may wait on its
+ * owner. A caller that resumed reads its asks the same way, by placement.
+ *
+ * Disposal (X26, `disposal.ts`): `ack` marks one printed result consumed, and
+ * a caller's kill or archive (`callerEnded`) marks every unread result of its
+ * asks consumed, and the result of each of its open asks once it settles.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -74,6 +83,7 @@ import type { RuntimeProgrammeTurns } from '../runtime/controller/programme-turn
 import { ASK_FALLBACK_MAX_MS, ASK_READ_MS } from '../runtime/controller/turns/wake.js';
 import { buildConcurrentWorktreeNote } from '../sessions/onboarding.js';
 import { accountIn } from './session-peers.js';
+import { acknowledgePeerResult, disposeCallerResults, disposeResult } from './disposal.js';
 import { peerFirstMessage } from './first-message.js';
 import { normalisePeerPrompt } from './prompt-text.js';
 import {
@@ -188,6 +198,13 @@ export class PeerAsks {
   private readonly timers: PeerAskTimers;
   private readonly settles: RuntimeResultSettles;
   private readonly active = new Map<string, Active>();
+  /** The deadline timer of each open ask a restart left, which no send drives (X26). */
+  private readonly adopted = new Map<string, unknown>();
+  /** Open asks whose caller ended: their result is consumed when they settle (X26). */
+  private readonly disposed = new Set<string>();
+  /** The one cancel of each ask a deadline ended after a restart, while it is in flight. */
+  private readonly expiring = new Set<Promise<void>>();
+  private booted = false;
   /** Wakes the waits of one ask when its row changes. */
   private readonly changed = new Map<string, Set<() => void>>();
   /** The request ids of sets and stops (X14) and reports (X15), in the caller's key space. */
@@ -203,6 +220,95 @@ export class PeerAsks {
       clear: (handle) => clearTimeout(handle as NodeJS.Timeout),
     };
     this.settles = resultSettles(deps.db);
+  }
+
+  // ---- After a restart (X26) ----
+
+  /**
+   * The boot pass, once, before any route serves. An ask never sent settles
+   * `not_sent` (`peer_not_askable` when its child already reads fallback,
+   * X35), with no reason and nothing sent. Each open ask that was sent gets
+   * one deadline timer and nothing else: no loop, sleep or observer runs.
+   */
+  boot(): void {
+    if (this.booted || this.closed) return;
+    this.booted = true;
+    for (const row of this.store.openAll()) {
+      if (this.active.has(row.ask_id)) continue;
+      if (row.turn === null) {
+        let code = 'not_sent';
+        try {
+          this.deps.turns.inspect(row.target_session_id);
+        } catch (error) {
+          if (this.notAskable(row.target_session_id, error)) code = 'peer_not_askable';
+        }
+        this.settle(row.ask_id, 'not_sent', { error_code: code });
+        continue;
+      }
+      const ms = Math.max(0, Date.parse(row.deadline_at) - this.now());
+      this.adopted.set(
+        row.ask_id,
+        this.timers.set(() => this.expire(row.ask_id), Number.isFinite(ms) ? ms : 0),
+      );
+    }
+  }
+
+  /**
+   * The deadline of an open ask no send drives. A retained result or a gone
+   * runtime settles it as a read would. Otherwise it settles `deadline` once,
+   * then sends one exact cancel through the turn caller, which claims it on
+   * the row first. No cancel when one was attempted before the restart, while
+   * the child may wait on its owner, or once the daemon is closing.
+   */
+  private expire(askId: string): void {
+    const row = this.store.get(askId);
+    if (row === null || !isOpenAsk(row.status) || this.active.has(askId) || row.turn === null)
+      return;
+    if (this.settleFromKnown(row)) return;
+    const preserve =
+      this.closed || row.cancellation_attempted === 1 || ownerMayWait(this.deps, row);
+    if (!this.settle(askId, 'deadline', { error_code: 'deadline' }) || preserve) return;
+    const work = this.deps.turns
+      .cancelFor(
+        row.target_session_id,
+        this.caller(askId),
+        { session_id: row.target_session_id, segment_id: row.segment_id! },
+        row.turn,
+        () => true,
+      )
+      .catch(() => {
+        // A refused, stale or lost cancel is never sent again.
+      })
+      .finally(() => this.expiring.delete(work));
+    this.expiring.add(work);
+  }
+
+  /**
+   * Settles a sent open ask from what is recorded, writing nothing to the
+   * child: its retained result, or `unknown` once its runtime has gone with
+   * none. True when it settled.
+   */
+  private settleFromKnown(row: PeerTurn): boolean {
+    const result = new RuntimeObservationStore(this.deps.db).turn(row.runtime_id!, row.turn!);
+    if (result !== null && result.status !== 'running') {
+      this.settleResult(row, result);
+      return true;
+    }
+    if (!['prepared', 'running'].includes(this.deps.runtimes.get(row.runtime_id!)?.state ?? '')) {
+      this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * A caller was killed or archived (X26, 3.12): every unread result of its
+   * asks is marked consumed now, and each open ask's when it settles, so the
+   * children's result windows can reclaim them. Its rows stay.
+   */
+  callerEnded(callerSessionId: string): void {
+    disposeCallerResults(this.deps.db, callerSessionId);
+    for (const row of this.store.list(callerSessionId, true, -1)) this.disposed.add(row.ask_id);
   }
 
   // ---- Admission ----
@@ -764,6 +870,18 @@ export class PeerAsks {
       const row = this.store.get(askId)!;
       const entry = this.active.get(askId);
       if (entry) this.timers.clear(entry.deadline);
+      const adopted = this.adopted.get(askId);
+      if (adopted !== undefined) {
+        this.timers.clear(adopted);
+        this.adopted.delete(askId);
+      }
+      if (this.disposed.delete(askId) && row.turn !== null) {
+        try {
+          disposeResult(this.deps.db, row.runtime_id!, row.turn);
+        } catch {
+          // Unread stays protected. A lost mark changes no outcome.
+        }
+      }
       try {
         this.deps.events.record(row.caller_session_id, 'peer_ask_settled', {
           ask_id: row.ask_id,
@@ -859,26 +977,18 @@ export class PeerAsks {
   }
 
   /**
-   * An open ask that no work of this process drives, which only a daemon
-   * restart leaves until X26 adds its boot pass and deadline timers. Read on
-   * demand, it settles only from what is known, and never writes to the
-   * child: a never sent ask is `not_sent`, since its prompt was never stored,
-   * a retained result settles it, a runtime that has gone with no result
-   * leaves it `unknown`, and a passed deadline ends it in Puddle only.
+   * An open ask that no work of this process drives: one a daemon restart
+   * left (X26). Read on demand, it settles from what is known and writes
+   * nothing to the child: a never sent ask is `not_sent`, since its prompt was
+   * never stored, a retained result settles it, and a runtime that has gone
+   * with no result leaves it `unknown`. A read after its deadline, before the
+   * timer fires, ends it as the timer does (`expire`).
    */
   private settleUndriven(row: PeerTurn): PeerTurn {
     if (this.closed || !isOpenAsk(row.status) || this.active.has(row.ask_id)) return row;
-    if (row.turn === null) {
-      this.settle(row.ask_id, 'not_sent', { error_code: 'not_sent' });
-    } else {
-      const result = new RuntimeObservationStore(this.deps.db).turn(row.runtime_id!, row.turn);
-      const state = this.deps.runtimes.get(row.runtime_id!)?.state ?? '';
-      if (result !== null && result.status !== 'running') this.settleResult(row, result);
-      else if (!['prepared', 'running'].includes(state))
-        this.settle(row.ask_id, 'unknown', { error_code: 'runtime_ended' });
-      else if (this.now() >= Date.parse(row.deadline_at))
-        this.settle(row.ask_id, 'deadline', { error_code: 'deadline' });
-    }
+    if (row.turn === null) this.settle(row.ask_id, 'not_sent', { error_code: 'not_sent' });
+    else if (!this.settleFromKnown(row) && this.now() >= Date.parse(row.deadline_at))
+      this.expire(row.ask_id);
     return this.store.get(row.ask_id) ?? row;
   }
 
@@ -1034,7 +1144,10 @@ export class PeerAsks {
     const row = this.own(caller, askId);
     if (isOpenAsk(row.status) || row.turn === null)
       return { ask_id: row.ask_id, acknowledged: false };
-    return { ask_id: row.ask_id, acknowledged: this.store.consume(row.runtime_id!, row.turn) };
+    return {
+      ask_id: row.ask_id,
+      acknowledged: acknowledgePeerResult(this.deps.db, row.runtime_id!, row.turn),
+    };
   }
 
   /**
@@ -1122,16 +1235,21 @@ export class PeerAsks {
       this.end(row.ask_id, 'cancelled', 'peer_control_off');
   }
 
-  /** Stops the background work without a cancel or a settle: rows stay open (X26). */
+  /**
+   * Stops the background work without a cancel or a settle: rows stay open
+   * for the next daemon's boot pass (X26). A cancel already in flight ends.
+   */
   async close(): Promise<void> {
     this.closed = true;
-    const works: Promise<void>[] = [];
+    const works: Promise<void>[] = [...this.expiring];
     for (const entry of this.active.values()) {
       entry.preserve = true;
       this.timers.clear(entry.deadline);
       entry.controller.abort();
       works.push(entry.work);
     }
+    for (const handle of this.adopted.values()) this.timers.clear(handle);
+    this.adopted.clear();
     await Promise.allSettled(works);
     for (const waiters of this.changed.values()) for (const resolve of waiters) resolve();
   }

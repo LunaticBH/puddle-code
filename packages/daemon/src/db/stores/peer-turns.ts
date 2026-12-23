@@ -172,6 +172,11 @@ export class PeerTurnStore {
     );
   }
 
+  /** Every open ask, for the boot pass (X26). The partial `peer_turns_open` index covers it. */
+  openAll(): PeerTurn[] {
+    return rowsOf(this.db.prepare(`SELECT * FROM peer_turns WHERE ${OPEN}`).all());
+  }
+
   /** Open asks of a profile, for the off switch. */
   openInProfile(profileId: string): PeerTurn[] {
     return rowsOf(
@@ -284,18 +289,6 @@ export class PeerTurnStore {
           VALUES (?, ?, ?, ?)`,
         )
         .run(callerSessionId, requestId, askId, outcome).changes === 1
-    );
-  }
-
-  /** Marks a settled ask's retained result read, so its capacity can be reclaimed. */
-  consume(runtimeId: string, turn: number): boolean {
-    return (
-      this.db
-        .prepare(
-          `UPDATE runtime_turns SET consumed = 1 WHERE runtime_id = ? AND turn = ?
-          AND json_extract(result, '$.status') != 'running'`,
-        )
-        .run(runtimeId, turn).changes === 1
     );
   }
 }

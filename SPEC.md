@@ -3809,12 +3809,22 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # from 100 ms doubling to 2 s. Ack marks the retained result consumed. The result is never consumed by a
                 # read. Another caller's ask id gets the same 404 unknown_ask and another caller's request id the same 404
                 # unknown_request. Event `peer_ask_settled` on the caller ({ask_id, chat_id, status, reply_bytes?, reason?}), ids
-                # only, not a transcript marker. No prompt or reply is stored on the row, in an event or a log. A daemon
-                # restart leaves open rows, which X26 will drive. Until then any read of an open ask that no work of the
-                # running daemon drives (a view, a wait, a cancel, the list, an admission's busy and open-ask counts)
-                # settles it from what is known, writing nothing to the child: never sent is not_sent, a retained result
-                # settles it, a runtime gone with no result is unknown (runtime_ended), and a passed deadline is deadline
-                # in Puddle only. So a restart never leaves a child peer_busy.
+                # only, not a transcript marker. No prompt or reply is stored on the row, in an event or a log. After a
+                # daemon restart (peer agents X26) the owner keeps the turn and the rows survive. The boot pass, before
+                # the server listens, settles each ask never sent not_sent (peer_not_askable when its child already
+                # reads fallback), with no reason and nothing sent, since its prompt was never stored, and arms one
+                # deadline timer per open ask that was sent. No observer, loop or sleep runs for it. Any read of such
+                # an ask (a view, a wait, a cancel, the list, an admission's busy and open-ask counts) settles it from
+                # what is known, writing nothing to the child: a retained result settles it with its reason, and a
+                # runtime gone with no result is unknown (runtime_ended). Its deadline, or a read after it, ends it once:
+                # deadline, then one exact cancel, never one claimed before the restart and none while the child may
+                # wait on its owner or once the daemon is closing. A cancel whose owner is not connected is not sent,
+                # and never later. A caller that resumed reads its asks the same way, since rows are keyed to its
+                # placement. So a restart never leaves a child peer_busy and nothing is sent twice. Disposal
+                # (`peers/disposal.ts`): ack marks one settled result consumed, and the owner's kill or archive of a
+                # caller marks every unread result of its asks consumed, running ones included (the result upsert
+                # keeps the mark), and the result of each of its open asks when that ask settles in this daemon. Only
+                # consumed results that have settled are reclaimed.
                 # Set and stop (28.100, peer agents X14, `peers/control.ts`, `peers/subtree.ts`, shapes in
                 # `api/peers/control.ts`), a caller grant only, every check before any write. Set checks the profile
                 # switch, the request id, then the chat as an ask does (unknown_chat, owner_took_over, account_peer_off,
@@ -3848,7 +3858,8 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # repeated set or stop request id gets the first answer, another use of it 409 request_conflict. The
                 # ids are kept in memory for as long as the daemon runs (at most 4096). The caller-end rule (D17):
                 # the owner's kill (`POST /api/sessions/:id/kill`) and every archive of a chat stop each
-                # `caller`-lifetime chat below it the same way, at every depth (by lifetime, reason caller_ended). An
+                # `caller`-lifetime chat below it the same way, at every depth (by lifetime, reason caller_ended), after
+                # marking the ended caller's unread peer results consumed (X26). An
                 # `independent` chat, a chat the owner took over and everything below either stay. The kill or
                 # archive answers without waiting for these stops. They check its request's lease again at their
                 # dispatch, and shutdown waits for them. Kills inside the daemon (a migration, a puddlang stop, a

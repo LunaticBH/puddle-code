@@ -74,7 +74,10 @@ export interface PeerControlDeps {
   >;
   runtimes: Pick<RuntimeStore, 'get' | 'ownerOf' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
-  asks: Pick<PeerAsks, 'store' | 'openOn' | 'endOnStop' | 'attachControl' | 'requestTaken'>;
+  asks: Pick<
+    PeerAsks,
+    'store' | 'openOn' | 'endOnStop' | 'attachControl' | 'requestTaken' | 'callerEnded'
+  >;
   /**
    * The queued runtime stop (`RuntimeControls.stop`). `review` runs in the
    * runtime's queue after its dispatch checks, just before the durable stop
@@ -422,16 +425,22 @@ export class PeerControl {
   }
 
   /**
-   * A caller was killed or archived (3.17, D17): every `caller`-lifetime chat
-   * below it gets one exact stop, at every depth. An `independent` chat, a
-   * chat the owner took over and what is below either stay. Never throws: the
-   * kill or archive already happened. The kill or archive does not wait for
-   * this: the stops are tracked, so shutdown waits for them instead.
+   * A caller was killed or archived (3.17, D17): its unread results are
+   * marked consumed first (X26), then every `caller`-lifetime chat below it
+   * gets one exact stop, at every depth. An `independent` chat, a chat the
+   * owner took over and what is below either stay. Never throws: the kill or
+   * archive already happened. The kill or archive does not wait for this: the
+   * stops are tracked, so shutdown waits for them instead.
    */
   async callerEnded(
     sessionId: string,
     authorised: () => boolean = () => true,
   ): Promise<PeerStopResponse> {
+    try {
+      this.deps.asks.callerEnded(sessionId);
+    } catch {
+      // Unread results stay protected. A lost mark changes no stop.
+    }
     if (this.closed) return { chats: [] };
     let profileId: string;
     try {

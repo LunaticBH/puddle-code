@@ -250,9 +250,9 @@ export function peerAskWorld(
     ...(options.launchRefusal ? { launchRefusal: options.launchRefusal } : {}),
   };
   const pending = new Set<string>();
-  /** A new ask service over the same database, as a restarted daemon builds it. */
-  const makeAsks = () =>
-    new PeerAsks({
+  /** A new ask service over the same database, booted as a restarted daemon builds it (X26). */
+  const makeAsks = () => {
+    const made = new PeerAsks({
       db: w.db,
       sessions: w.sessions,
       accounts: w.accounts,
@@ -277,6 +277,9 @@ export function peerAskWorld(
         },
       },
     });
+    made.boot();
+    return made;
+  };
   const asks = makeAsks();
   // The off switch ends open asks, beside the grants it already rotates.
   const grantsChanged = w.profiles.onPeerChanged;
