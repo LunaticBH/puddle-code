@@ -8,6 +8,7 @@ import {
   peerMoveCancelResponseSchema,
   peerMoveRequestSchema,
   type PeerMoveRequest,
+  type SessionStatus,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { PeerLinkStore } from '../../src/db/stores/peer-links.js';
@@ -245,7 +246,10 @@ function setup(options: SetupOptions = {}) {
     }
   };
   /** The chat's turn ends: its status says so, as the session service emits it. */
-  const status = async (id: string, value: 'running' | 'waiting_input' | 'exited') => {
+  const status = async (
+    id: string,
+    value: 'running' | 'waiting_input' | 'exited' | 'interrupted' | 'archived',
+  ) => {
     sessions.setStatus(id, value);
     moves.statusChanged(id, value);
     await moves.idle();
@@ -331,6 +335,55 @@ describe('scheduling a move', () => {
     expect(t.refusal(root, { account: String(foreign) })).toBe('account_unavailable');
     expect(t.refusal(root, { account: 'nobody' })).toBe('account_unavailable');
     expect(t.count('peer_moves')).toBe(0);
+  });
+
+  it('never runs a pending move when the chat stops or is interrupted: it is cancelled', async () => {
+    for (const [adapter, ended] of [
+      [migratable(), 'exited'],
+      [codexLike, 'exited'],
+      [migratable(), 'interrupted'],
+      [codexLike, 'interrupted'],
+    ] as const) {
+      const t = setup({ adapter });
+      const root = await t.chat();
+      const scheduled = t.move(root);
+      // An owner stop, a kill or a failed spawn all read as the chat ending.
+      await t.status(root, ended);
+      expect(t.migrationPreflight).not.toHaveBeenCalled();
+      expect(t.migrate).not.toHaveBeenCalled();
+      expect(t.create).not.toHaveBeenCalled();
+      expect(t.row(scheduled.scheduled)).toMatchObject({
+        status: 'cancelled',
+        error_code: 'source_stopped',
+      });
+      expect(
+        t.f.stores.events.list(root).find((event) => event.type === 'peer_move_done')?.payload,
+      ).toMatchObject({ status: 'cancelled', error_code: 'source_stopped' });
+      // A later resume and turn end run nothing.
+      await t.status(root, 'running');
+      await t.status(root, 'waiting_input');
+      expect(t.migrate).not.toHaveBeenCalled();
+      expect(t.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('cancels a pending move when the chat is archived, and unarchiving runs nothing', async () => {
+    const t = setup({ adapter: codexLike });
+    t.f.service.on('status', (event: { session: string; status: SessionStatus }) =>
+      t.moves.statusChanged(event.session, event.status),
+    );
+    const root = await t.chat();
+    const scheduled = t.move(root);
+    await t.f.service.archive(root);
+    await t.moves.idle();
+    expect(t.row(scheduled.scheduled)).toMatchObject({
+      status: 'cancelled',
+      error_code: 'source_archived',
+    });
+    await t.f.service.unarchive(root);
+    await t.moves.idle();
+    expect(t.create).not.toHaveBeenCalled();
+    expect(t.row(scheduled.scheduled).status).toBe('cancelled');
   });
 
   it('answers a repeated request id with the first move', async () => {

@@ -10,8 +10,9 @@
  * model and effort, folder trust read only, and each limit the owner set.
  *
  * The move runs once, when the moved chat's status says its turn ended
- * (`waiting_input`, `exited` or `interrupted`), never at scheduling and with
- * no polling. The row goes from `pending` to `running` in one update, so it
+ * (`waiting_input`), never at scheduling and with no polling. A chat that
+ * stops instead (`exited`, `interrupted`, `archived`) cancels its pending
+ * move with the reason, so an owner's stop is never overridden. The row goes from `pending` to `running` in one update, so it
  * can never run twice. A daemon that stopped during a run marks it failed at
  * boot and never runs it again. A hand over with `stop_source` waits in
  * `stopping_source` until the new chat reads running, then stops the source
@@ -59,8 +60,18 @@ import { normalisePeerText } from './prompt-text.js';
 import { PEER_MOVE_LIMITS } from '@puddle/shared';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** The statuses that say the moved chat's turn ended. */
-const TURN_ENDED: readonly SessionStatus[] = ['waiting_input', 'exited', 'interrupted'];
+/** The status that says the moved chat's turn ended and it waits at its prompt. */
+const TURN_ENDED: SessionStatus = 'waiting_input';
+/**
+ * The statuses that say the moved chat stopped, by the owner, a kill, a failed
+ * spawn, an interruption or archive: a pending move is cancelled, never run,
+ * so a move never resumes or replaces a chat its owner stopped.
+ */
+const CHAT_ENDED: Readonly<Partial<Record<SessionStatus, string>>> = {
+  exited: 'source_stopped',
+  interrupted: 'source_stopped',
+  archived: 'source_archived',
+};
 /** The statuses that say a hand-over chat runs. */
 const NEW_CHAT_RUNS: readonly SessionStatus[] = ['running', 'waiting_input'];
 
@@ -239,9 +250,14 @@ export class PeerMoves implements PeerControlRequests {
   /** A chat's status changed. Wired to the session service's `status` events. */
   statusChanged(sessionId: string, status: SessionStatus): void {
     if (this.closed) return;
-    if (TURN_ENDED.includes(status)) {
+    if (status === TURN_ENDED) {
       const pending = this.store.pendingOf(sessionId);
       if (pending !== null) this.track(this.run(pending));
+    }
+    const ended = CHAT_ENDED[status];
+    if (ended !== undefined) {
+      const pending = this.store.pendingOf(sessionId);
+      if (pending !== null) this.settle(pending, 'pending', 'cancelled', ended);
     }
     if (NEW_CHAT_RUNS.includes(status))
       for (const move of this.store.waiting())
