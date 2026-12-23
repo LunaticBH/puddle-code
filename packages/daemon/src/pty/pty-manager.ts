@@ -279,13 +279,23 @@ export class PtyManager extends EventEmitter {
     void this.screens.release(currentStream, currentTerm);
   }
 
+  /** The last 32 visible agent rows, a soft-wrapped row joined onto the row above it. */
   statusOutput(stream: string): Promise<string> {
     return this.screens.textTail(stream, 'agent', true);
   }
 
   /**
+   * The same rows as drawn, each on its own line (peer agents X49). The agent control's
+   * composer rules read this: Claude Code draws its composer row straight after a
+   * full-width rule, so the joined read hides that rule.
+   */
+  statusRows(stream: string): Promise<string> {
+    return this.screens.textTail(stream, 'agent', true, 'drawn');
+  }
+
+  /**
    * The agent screen's accepted-output count (`TerminalScreenStateStore.inputRevision`).
-   * Read just before `statusOutput`, a later different value means output arrived
+   * Read just before `statusOutput` or `statusRows`, a later different value means output arrived
    * after the capture. Null when output may be held outside the screen (a native
    * switch is freezing it) or no screen exists.
    */

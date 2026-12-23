@@ -220,7 +220,11 @@ Owner screen checks (peer agents X41). An interactive agent launch's control get
 agent screen from its owner as `screen` in its launch context, so a control can write a
 key only after it has seen the screen. `capture()` reads the screen's revision and then its
 text, as the prompt answer check does. The text is the last 32 visible rows of the agent
-terminal as plain text (`PtyManager.statusOutput`). The revision is the emulator's
+terminal as plain text, each row as drawn on its own line (`PtyManager.statusRows`, peer
+agents X49). The joined read (`statusOutput`), which reads a soft-wrapped row onto the row
+above it, stays for the status detector, the prompt answer check and the login watch. A
+full-width rule followed with no line break by the next row flags that row wrapped, so the
+joined read would show the rule and the next row as one line. The revision is the emulator's
 accepted-output count (`statusRevision`), null while a native switch freezes the screen,
 and `revision()` reads it with no await, so a later different value means output arrived
 after the capture. `onOutput` adds a listener that the owner calls once per agent output
@@ -228,8 +232,8 @@ chunk, after the status detector has read it. A listener that throws stops neith
 others nor the output path. Its removal returns true only when the listener was still kept.
 Closing the agent drops every listener, and one added after close is never kept. No timer is added:
 listeners run only when the agent prints. Headless launches get no screen, and neither
-does an owner that cannot give both the text and the revision. No adapter reads the
-screen yet. It is owner code that a new runtime pins, so it changes no wire shape, no
+does an owner that cannot give both the text and the revision. Only Claude Code's
+composer rules read it (X43). It is owner code that a new runtime pins, so it changes no wire shape, no
 capability and no runtime protocol, and an older live owner keeps running without it.
 
 Every agent runtime pins the peer helper, `helpers/puddle-peer.mjs`, beside its adapter's
@@ -3521,19 +3525,22 @@ protocol change, and an older live owner keeps its blind Enter until it is resta
 
 Claude Code's composer rules (peer agents X43, `agents/claude-code/composer-screen.ts`)
 read the capture as plain text, as Claude Code 2.1.303 drew it on Windows in real run 2:
-an upper rule, the composer, a lower rule, then a status row and a mode line. A rule is
+an upper rule, the composer, a lower rule, then a status row and a mode line. They read
+the rows as drawn (X49): the upper rule fills the whole width and the composer row follows
+with no line break, so a joined read finds no upper rule. A rule is
 at least three `─` from the first column. Below the lower rule only blank rows and at
 most three footer lines may sit (provisional until XF28). A footer line is any non-blank
 row that is not a rule, a box edge or a numbered option line in the form the prompt
 answer check reads. `ready` needs both rules inside the capture, a first line between
-them that is `❯` or `>` alone or followed by a space, and no line between them that is
+them that is `❯` or `>` alone or followed by a space or U+00A0, which 2.1.303 draws after
+the mark (X49), and no line between them that is
 an option line, a box edge, a paste placeholder or a `[puddle-turn:` marker. Lines above
 the upper rule never refuse, so a reply with a numbered list or a notice box above the
 composer does not. `holds` is true when the last text line above the lower rule ends with
 the ask's marker, which needs no upper rule since a long paste pushes it out of the 32
 captured rows. It is also true when both rules are inside the capture and the only text
-between them is the one line `❯ [Pasted text #<n> +<k> lines]` with `<k>` the paste's
-line feeds. Every other form refuses. The plain text cannot tell greyed suggestion text
+between them is the one line `❯ [Pasted text #<n> +<k> lines]`, with one space or U+00A0
+after the mark and `<k>` the paste's line feeds. Every other form refuses. The plain text cannot tell greyed suggestion text
 from a draft, so a typed draft is covered by the control's draft flag instead. The
 interactive Claude Code control passes these rules, so a chat launched or resumed with
 no prompt takes peer, puddlang and huddle asks only from a settled composer. A launch

@@ -4,17 +4,25 @@ import { claudeOptionLine } from './prompt-dialog.js';
 /**
  * Claude Code's composer rules for the shared interactive control (peer agents
  * X43, D32). Pure functions over the owner's screen capture: the last 32
- * visible rows as plain text, each row without the spaces at its end, with
- * soft-wrapped rows joined (`pty/terminal-screen-state.ts`). A peer child's
- * terminal starts at 120x32 (`pty/pty-manager.ts`), so the capture is its
- * whole screen.
+ * visible rows as plain text, each row without the spaces at its end, and each
+ * row as drawn, never joined to the row above (`PtyManager.statusRows`). A peer
+ * child's terminal starts at 120x32 (`pty/pty-manager.ts`), so the capture is
+ * its whole screen.
+ *
+ * Two facts from replaying real run 2's terminal logs, confirmed in real run 3
+ * on Claude Code 2.1.303 on Windows (X49, XF25). The upper rule fills the whole
+ * width and the composer row follows with no line break, so the emulator flags
+ * that row soft-wrapped and a joined read sees one line of rule and prompt mark.
+ * And the prompt mark is followed by U+00A0, not a space, for an empty composer,
+ * greyed suggestion text and the placeholder alike. So the mark may be followed
+ * by a space or U+00A0, and nothing else.
  *
  * Recorded on Claude Code 2.1.303 on Windows in real run 2 (XF25): the bottom
  * of the screen is an upper rule, the composer, a lower rule, a status row with
  * the model name and a last row with the mode line, such as "auto mode on". A
  * paste of about 1,270 characters and 21 line feeds was drawn in full at
  * start-up, with the ask's marker as the composer's last line, and as the one
- * line `❯ [Pasted text #1 +21 lines]` in an idle chat, with the hint `paste
+ * line `❯ [Pasted text #1 +21 lines]` (with U+00A0 after the mark) in an idle chat, with the hint `paste
  * again to expand` in place of the mode line. These two forms are the only ones
  * `holds` accepts. Any other form refuses, so an unknown drawing leaves the ask
  * unsent or unsubmitted, never sent blind.
@@ -35,13 +43,16 @@ const RULE = /^─{3,}\s*$/;
 const RULE_LIKE = /^\s*[─━═]{3,}\s*$/;
 /** A row that starts or ends with a box edge. */
 const BOX_EDGE = /^\s*[╭╰│┃]|[╮╯│┃]\s*$/;
-/** The composer's first line: the prompt mark at the first column, then a space or nothing. */
-const PROMPT = /^[❯>](?: |$)/;
+/**
+ * The composer's first line: the prompt mark at the first column, then a space,
+ * U+00A0 (as 2.1.303 draws it, X49) or nothing.
+ */
+const PROMPT = /^[❯>](?:[ \u00a0]|$)/;
 /** What only an earlier unsent paste leaves in the composer. */
 const PLACEHOLDER = /\[Pasted text\b/;
 const MARKER = '[puddle-turn:';
-/** The collapsed paste XF25 recorded, as the composer's only line. */
-const PLACEHOLDER_LINE = /^[❯>] \[Pasted text #[1-9]\d* \+(\d+) lines\]$/;
+/** The collapsed paste XF25 recorded, as the composer's only line, with one separator after the mark. */
+const PLACEHOLDER_LINE = /^[❯>][ \u00a0]\[Pasted text #[1-9]\d* \+(\d+) lines\]$/;
 
 const blank = (row: string) => row.trim() === '';
 

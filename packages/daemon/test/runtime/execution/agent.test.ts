@@ -481,11 +481,14 @@ describe('the checked agent screen (peer agents X41)', () => {
    */
   function screenWorld(
     mode: 'interactive' | 'headless',
-    observers: { revision?: boolean; limitText?: RegExp } = {},
+    observers: { revision?: boolean; rows?: boolean; limitText?: RegExp } = {},
   ) {
     const { home, launch } = prepare(mode);
     const world = {
       text: 'composer',
+      /** The joined read, which only the status detector may use (X49). */
+      joined: 'rule and composer joined',
+      joinedReads: 0,
       rev: 1 as number | null,
       during: () => {},
       contexts: [] as LifecycleLaunchContext[],
@@ -509,9 +512,17 @@ describe('the checked agent screen (peer agents X41)', () => {
       collision: vi.fn(),
       state: vi.fn(),
       screen: async () => {
-        world.during();
-        return world.text;
+        world.joinedReads += 1;
+        return world.joined;
       },
+      ...(observers.rows === false
+        ? {}
+        : {
+            screenRows: async () => {
+              world.during();
+              return world.text;
+            },
+          }),
       ...(observers.revision === false ? {} : { screenRevision: () => world.rev }),
     });
     const print = (data: string) => {
@@ -607,6 +618,29 @@ describe('the checked agent screen (peer agents X41)', () => {
     try {
       await runtime.prepare();
       expect(world.contexts).toHaveLength(1);
+      expect(world.contexts[0]!.screen).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('gives the control the rows as drawn, never the joined read (X49)', async () => {
+    const { world, runtime } = screenWorld('interactive');
+    try {
+      await runtime.prepare();
+      const screen = world.contexts[0]!.screen!;
+      world.text = 'rule\ncomposer row';
+      expect(await screen.capture()).toEqual({ text: 'rule\ncomposer row', revision: 1 });
+      expect(world.joinedReads).toBe(0);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('gives no screen when the owner cannot read the rows as drawn (X49)', async () => {
+    const { world, runtime } = screenWorld('interactive', { rows: false });
+    try {
+      await runtime.prepare();
       expect(world.contexts[0]!.screen).toBeUndefined();
     } finally {
       await runtime.close();

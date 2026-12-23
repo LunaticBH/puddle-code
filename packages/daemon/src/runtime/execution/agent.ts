@@ -44,7 +44,13 @@ interface AgentObservers {
   prompt?(signal: AgentPromptSignal | null): void;
   nativeTurn?(event: AgentNativeTurn): void;
   nativeTurnGap?(ref: string, turn: string): void;
+  /** The joined screen read the status detector matches (`PtyManager.statusOutput`). */
   screen?(): Promise<string>;
+  /**
+   * The same rows as drawn, each on its own line (`PtyManager.statusRows`), which
+   * the agent control reads (peer agents X49).
+   */
+  screenRows?(): Promise<string>;
   /**
    * The agent screen's accepted-output count, read with no await, or null while
    * a native switch freezes it (`PtyManager.statusRevision`, peer agents X41).
@@ -317,9 +323,10 @@ export class RuntimeAgent {
    * nothing when the owner cannot give both the text and its revision. The
    * revision is read before the text, as the prompt answer check does, so a
    * recheck with no await between it and a write sees any output in between.
+   * The text is the rows as drawn, never the joined read (X49).
    */
   private screenFor(): { screen: AgentScreen } | Record<string, never> {
-    const text = this.observers.screen;
+    const text = this.observers.screenRows;
     const revision = this.observers.screenRevision;
     if (!text || !revision) return {};
     return {

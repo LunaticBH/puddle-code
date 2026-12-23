@@ -16,7 +16,11 @@ import { BASH_OPTIONS, boxed, ruled } from '../../helpers/claude-prompt-screens.
  * status row with the model name and a last row with the mode line, or the hint
  * `paste again to expand` while a paste shows as one placeholder line. Every
  * prompt text, status row and notice below is made up. The capture trims the
- * spaces at the end of each row, so an empty composer reads as the bare mark.
+ * spaces at the end of each row, so an empty composer may read as the bare
+ * mark. Real run 3 showed the mark is followed by U+00A0, not a space, for an
+ * empty composer, greyed suggestion text and the placeholder alike (X49), so
+ * the fixtures draw U+00A0 and each rule keeps one case with a plain space.
+ * Each row is its own line here, as the control reads the rows as drawn.
  */
 const WIDTH = 120;
 const ROWS = 32;
@@ -73,11 +77,17 @@ const SYNTHETIC_TRUST = [
 describe('Claude Code composer is ready (X43)', () => {
   it('reads an empty composer as ready, with or without the space after its mark', () => {
     expect(claudeComposerReady(screen(['❯']))).toBe(true);
+    // As Claude Code 2.1.303 draws it: the mark and U+00A0 (X49).
+    expect(claudeComposerReady(screen(['❯\u00a0']))).toBe(true);
+    expect(claudeComposerReady(screen(['>\u00a0']))).toBe(true);
     expect(claudeComposerReady(screen(['❯ ']))).toBe(true);
     expect(claudeComposerReady(screen(['> ']))).toBe(true);
+    // Another space-like character after the mark is not the recorded form.
+    expect(claudeComposerReady(screen(['❯\tText']))).toBe(false);
+    expect(claudeComposerReady(screen(['❯\u2003Text']))).toBe(false);
     // Greyed suggestion text cannot be told from a draft in plain text: the
     // control's dirty flag covers a typed draft.
-    expect(claudeComposerReady(screen(['❯ Try "explain this file"']))).toBe(true);
+    expect(claudeComposerReady(screen(['❯\u00a0Try "explain this file"']))).toBe(true);
   });
 
   it('reads a composer under an organisation notice box as ready', () => {
@@ -116,7 +126,7 @@ describe('Claude Code composer is ready (X43)', () => {
   });
 
   it('refuses an option line between the rules, with or without its cursor', () => {
-    expect(claudeComposerReady(screen(['❯ 1. Yes']))).toBe(false);
+    expect(claudeComposerReady(screen(['❯\u00a01. Yes']))).toBe(false);
     expect(claudeComposerReady(screen(['❯', '  2. No']))).toBe(false);
     expect(claudeComposerReady(screen(['> 1. Yes', '  2. No']))).toBe(false);
   });
@@ -144,10 +154,12 @@ describe('Claude Code composer is ready (X43)', () => {
 
   it('refuses a composer still holding a placeholder or a marker line from an earlier paste', () => {
     expect(
-      claudeComposerReady(screen(['❯ [Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] })),
+      claudeComposerReady(
+        screen(['❯\u00a0[Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] }),
+      ),
     ).toBe(false);
-    expect(claudeComposerReady(screen(['❯ Question', '', `  ${marker()}`]))).toBe(false);
-    expect(claudeComposerReady(screen([`❯ ${marker()}`]))).toBe(false);
+    expect(claudeComposerReady(screen(['❯\u00a0Question', '', `  ${marker()}`]))).toBe(false);
+    expect(claudeComposerReady(screen([`❯\u00a0${marker()}`]))).toBe(false);
   });
 
   it(`allows at most ${COMPOSER_FOOTER_LINES} footer lines, and only footer lines`, () => {
@@ -173,21 +185,21 @@ describe('Claude Code composer holds the ask (X43)', () => {
       true,
     );
     // The full form does not depend on the line feed count.
-    expect(claudeComposerHolds(screen(['❯ What is two and two?', '', `  ${line}`]), line, 7)).toBe(
-      true,
-    );
+    expect(
+      claudeComposerHolds(screen(['❯\u00a0What is two and two?', '', `  ${line}`]), line, 7),
+    ).toBe(true);
   });
 
   it('is true for a pasted numbered list ending with the marker', () => {
     const line = marker();
-    const inside = ['❯ Please check:', '  1. foo', '  2. bar', '', `  ${line}`];
+    const inside = ['❯\u00a0Please check:', '  1. foo', '  2. bar', '', `  ${line}`];
     expect(claudeComposerHolds(screen(inside), line, 4)).toBe(true);
   });
 
   it('is true for a 60-line paste on a 120x32 screen whose upper rule is outside the capture', () => {
     const line = marker();
     const paste = Array.from({ length: 60 }, (_, index) =>
-      index === 0 ? `❯ Line ${index + 1} of the task` : `  Line ${index + 1} of the task`,
+      index === 0 ? `❯\u00a0Line ${index + 1} of the task` : `  Line ${index + 1} of the task`,
     );
     const shown = screen([...paste, '', `  ${line}`]);
     expect(shown.split('\n')).toHaveLength(ROWS);
@@ -198,15 +210,15 @@ describe('Claude Code composer holds the ask (X43)', () => {
 
   it('is false with the marker only above the composer, in its middle or wrapped across rows', () => {
     const line = marker();
-    const above = ['❯ What is two and two?', '', `  ${line}`, '', '● Four.', ''];
+    const above = ['❯\u00a0What is two and two?', '', `  ${line}`, '', '● Four.', ''];
     expect(claudeComposerHolds(screen(['❯'], { above }), line, 2)).toBe(false);
-    expect(claudeComposerHolds(screen(['❯ Question', `  ${line}`, '  more text']), line, 2)).toBe(
-      false,
-    );
+    expect(
+      claudeComposerHolds(screen(['❯\u00a0Question', `  ${line}`, '  more text']), line, 2),
+    ).toBe(false);
     const cut = line.length - 12;
     expect(
       claudeComposerHolds(
-        screen(['❯ Question', '', `  ${line.slice(0, cut)}`, line.slice(cut)]),
+        screen(['❯\u00a0Question', '', `  ${line.slice(0, cut)}`, line.slice(cut)]),
         line,
         2,
       ),
@@ -215,41 +227,52 @@ describe('Claude Code composer holds the ask (X43)', () => {
 
   it('is false with an option line or a box between the marker and the lower rule', () => {
     const line = marker();
-    expect(claudeComposerHolds(screen(['❯ Question', '', `  ${line}`, '  1. Yes']), line, 2)).toBe(
-      false,
-    );
-    expect(claudeComposerHolds(screen(['❯ Question', '', `  ${line}`, ...NOTICE]), line, 2)).toBe(
-      false,
-    );
+    expect(
+      claudeComposerHolds(screen(['❯\u00a0Question', '', `  ${line}`, '  1. Yes']), line, 2),
+    ).toBe(false);
+    expect(
+      claudeComposerHolds(screen(['❯\u00a0Question', '', `  ${line}`, ...NOTICE]), line, 2),
+    ).toBe(false);
   });
 
   it('is true for the recorded placeholder with the line feed count and the hint on a footer row', () => {
     const shown = screen(['❯ [Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] });
     expect(claudeComposerHolds(shown, marker(), 21)).toBe(true);
     // A later paste of the same chat carries a higher number.
-    const later = screen(['❯ [Pasted text #3 +21 lines]'], { footer: [STATUS, MODE] });
+    const later = screen(['❯\u00a0[Pasted text #3 +21 lines]'], { footer: [STATUS, MODE] });
     expect(claudeComposerHolds(later, marker(), 21)).toBe(true);
+  });
+
+  it('holds the placeholder drawn with U+00A0 after the mark only for its own count (X49)', () => {
+    const shown = screen(['❯\u00a0[Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] });
+    expect(claudeComposerHolds(shown, marker(), 21)).toBe(true);
+    expect(claudeComposerHolds(shown, marker(), 20)).toBe(false);
+    // Two separators, or another space-like character, are another form.
+    const doubled = screen(['❯\u00a0 [Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] });
+    expect(claudeComposerHolds(doubled, marker(), 21)).toBe(false);
+    const tab = screen(['❯\t[Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] });
+    expect(claudeComposerHolds(tab, marker(), 21)).toBe(false);
   });
 
   it('is false for a placeholder in any other form', () => {
     const hold = (inside: string[], lineFeeds = 21, upper = true) =>
       claudeComposerHolds(screen(inside, { footer: [STATUS, HINT], upper }), marker(), lineFeeds);
-    expect(hold(['❯ [Pasted text #1 +21 lines]'], 20)).toBe(false);
-    expect(hold(['❯ Read this [Pasted text #1 +21 lines]'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines] and answer'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines][Pasted text #2 +21 lines]'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines] [Pasted text #2 +21 lines]'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines]', '  second line'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines]', '  1. Yes'])).toBe(false);
-    expect(hold(['❯ [Pasted text #1 +21 lines]'], 21, false)).toBe(false);
-    expect(hold(['❯ [Pasted text +21 lines]'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines]'], 20)).toBe(false);
+    expect(hold(['❯\u00a0Read this [Pasted text #1 +21 lines]'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines] and answer'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines][Pasted text #2 +21 lines]'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines] [Pasted text #2 +21 lines]'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines]', '  second line'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines]', '  1. Yes'])).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text #1 +21 lines]'], 21, false)).toBe(false);
+    expect(hold(['❯\u00a0[Pasted text +21 lines]'])).toBe(false);
     expect(hold(['  [Pasted text #1 +21 lines]'])).toBe(false);
   });
 
   it('allows three footer rows in either form and refuses four or an option line below', () => {
     const line = marker();
-    const full = ['❯ Question', '', `  ${line}`];
-    const placeholder = ['❯ [Pasted text #1 +3 lines]'];
+    const full = ['❯\u00a0Question', '', `  ${line}`];
+    const placeholder = ['❯\u00a0[Pasted text #1 +3 lines]'];
     for (const [inside, lineFeeds] of [
       [full, 2],
       [placeholder, 3],
@@ -265,7 +288,9 @@ describe('Claude Code composer holds the ask (X43)', () => {
 
   it('is false on a screen with no lower rule or a blank one', () => {
     const line = marker();
-    expect(claudeComposerHolds(['❯ Question', '', `  ${line}`].join('\n'), line, 2)).toBe(false);
+    expect(claudeComposerHolds(['❯\u00a0Question', '', `  ${line}`].join('\n'), line, 2)).toBe(
+      false,
+    );
     expect(claudeComposerHolds('', line, 2)).toBe(false);
   });
 });

@@ -42,6 +42,7 @@ import { RuntimeNativeTurnJournal } from './state/native-turns/journal.js';
 import { RuntimeStateFile } from './state/snapshot.js';
 import { RuntimeTurns, RuntimeTurnError } from './execution/turns.js';
 import { RuntimeAgent } from './execution/agent.js';
+import { agentScreenObservers } from './execution/screen-observers.js';
 import { humanAgentInput, promptAnswerInput } from './execution/agent-input.js';
 import { AdapterRegistry } from '../agents/registry.js';
 import { defaultAdapters } from '../agents/defaults.js';
@@ -289,8 +290,8 @@ export class RuntimeHost {
               if (signal) host.prompts.signal(host.segments.state().current.id, signal);
               else host.prompts.clear();
             },
-            screen: () => host.ptys.statusOutput(id),
-            screenRevision: () => host.ptys.statusRevision(id),
+            // Joined for the status detector, as drawn for the agent control (X49).
+            ...agentScreenObservers(host.ptys, id),
             nativeTurnGap: (ref, turn) => host.nativeTurns?.unmatched(ref, turn),
             nativeTurn: (event) => {
               if (!host.nativeTurns) return;

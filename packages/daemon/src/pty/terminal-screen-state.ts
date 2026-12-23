@@ -297,8 +297,18 @@ export class TerminalScreenStateStore {
     return state.queue.inputRevision;
   }
 
-  /** Bounded plain text without resizing; visible mode includes the footer below the cursor. */
-  async textTail(stream: string, term: string, visible = false): Promise<string> {
+  /**
+   * Bounded plain text without resizing; visible mode includes the footer below the cursor.
+   * `joined` reads a soft-wrapped row onto the row above it. `drawn` keeps every row on its
+   * own line, as the terminal shows it: a full-width rule followed with no line break by
+   * the next row flags that row wrapped, and joining would hide the rule (peer agents X49).
+   */
+  async textTail(
+    stream: string,
+    term: string,
+    visible = false,
+    rows: 'joined' | 'drawn' = 'joined',
+  ): Promise<string> {
     const state = this.states.get(this.key(stream, term));
     if (!state) return '';
     if (state.unavailable || state.forgotten) return '';
@@ -314,7 +324,7 @@ export class TerminalScreenStateStore {
       for (let row = Math.max(0, end - 32); row < end; row++) {
         const line = buffer.getLine(row);
         const text = line?.translateToString(true) ?? '';
-        if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+        if (rows === 'joined' && line?.isWrapped && lines.length) lines[lines.length - 1] += text;
         else lines.push(text);
       }
       return lines.join('\n');

@@ -2,8 +2,9 @@ import type { AgentScreen } from '../adapter.js';
 
 /**
  * An adapter's plain-text rules for its composer (peer agents X42, D32). Both
- * read the owner's screen capture, the last 32 visible rows as plain text, and
- * live in the adapter's own folder. The shared control stays agent-neutral.
+ * read the owner's screen capture, the last 32 visible rows as plain text with
+ * each row as drawn, never joined to the row above (X49), and live in the
+ * adapter's own folder. The shared control stays agent-neutral.
  */
 export interface ComposerRules {
   /** The bottom of the screen is an idle composer with no dialogue, so a paste may land in it. */

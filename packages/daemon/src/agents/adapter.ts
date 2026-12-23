@@ -351,7 +351,11 @@ export type LifecycleUnavailableReason =
  * arrived after the capture. No timer runs behind it.
  */
 export interface AgentScreen {
-  /** Reads the revision and then the text, so a recheck sees any output in between. */
+  /**
+   * Reads the revision and then the text, so a recheck sees any output in between.
+   * The text is the last 32 visible rows as drawn: each row on its own line, never
+   * a soft-wrapped row joined onto the one above (peer agents X49).
+   */
   capture(): Promise<{ text: string; revision: number | null }>;
   /** The current revision, read with no await. */
   revision(): number | null;
