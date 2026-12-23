@@ -546,7 +546,7 @@ describe('a hand over', () => {
       new_session_id: null,
     });
     const sessions = t.count('sessions');
-    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: {} });
+    t.f.stores.profiles.patchSettings(t.f.ids.profile, { peerLimits: { maxLive: null } });
     await t.status(root, 'running');
     await t.status(root, 'waiting_input');
     expect(t.count('sessions')).toBe(sessions);
