@@ -232,7 +232,9 @@ describe('the static guide', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
       // X51: a move to the same agent keeps the model and effort not named,
       // and a continue's note is the chat's first message on the new account.
-      'fc817364aadcca6053647f8294f66d2554cd8c32755086600577d26abf59d7b4',
+      // X51 review: a named model that does not take the kept effort runs on
+      // its default effort.
+      '8466fc0408ae45354874c5165961c796543da6c698c882bda56f78cae3d7055d',
     );
   });
 

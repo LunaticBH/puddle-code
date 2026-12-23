@@ -16,7 +16,14 @@
  *   launch never carries them: it takes the same launch-note rule as start.
  */
 import { createHash } from 'node:crypto';
-import type { AgentEffort, AgentModel, CreateSessionRequest, Session } from '@puddle/shared';
+import {
+  effortsFor,
+  type AgentEffort,
+  type AgentLaunchOptions,
+  type AgentModel,
+  type CreateSessionRequest,
+  type Session,
+} from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import type { Db } from '../db/db.js';
 import type { AccountStore } from '../db/stores/accounts.js';
@@ -51,6 +58,8 @@ export interface PeerMoveRunDeps {
   sessions: Pick<SessionStore, 'get'>;
   accounts: Pick<AccountStore, 'get'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
+  /** The target agent's catalogue decides which kept effort a named model takes. */
+  adapters: { get(id: string): AgentAdapter };
   links: PeerLinkStore;
   moves: PeerMoveStore;
   service: Pick<SessionService, 'create' | 'migrate' | 'migrationPreflight'>;
@@ -69,14 +78,24 @@ export interface PeerMoveRunDeps {
  * The model and effort a move keeps on the same agent (X51, D38): what the
  * move names wins, and whatever it does not name stays the chat's stored
  * value, as an ordinary switch keeps both. Null in the move means not named.
+ * A move that names a model and no effort keeps the stored effort only when
+ * the target agent's catalogue lists it for that model (`effortsFor`). Else
+ * the model runs on its default effort, as before X51, since the caller has
+ * no way to name the default.
  */
 export function keptLaunchChoice(
   stored: Pick<Session, 'agent_model' | 'agent_effort'>,
   named: { model: AgentModel | null; effort: AgentEffort | null },
+  catalogue: AgentLaunchOptions | undefined,
 ): LaunchChoice {
+  const storedEffort = stored.agent_effort ?? null;
+  const keepsEffort =
+    storedEffort !== null &&
+    (named.model === null ||
+      (catalogue !== undefined && effortsFor(catalogue, named.model).includes(storedEffort)));
   return {
     model: named.model ?? stored.agent_model ?? null,
-    effort: named.effort ?? stored.agent_effort ?? null,
+    effort: named.effort ?? (keepsEffort ? storedEffort : null),
   };
 }
 
@@ -135,7 +154,8 @@ export async function runContinue(
     // Read now, after the preflight: the stored pair and the labels as they are
     // when the switch begins. The switch checks both again before the stop.
     const session = deps.sessions.get(move.session_id);
-    const launchOptions = keptLaunchChoice(session, move);
+    const target = deps.adapters.get(deps.accounts.get(move.target_account_id).agent_type);
+    const launchOptions = keptLaunchChoice(session, move, target.launchOptions);
     const prompt = continueMessage(deps, session, move);
     // One delivery: the launch carries the note, or the switch fails as a whole.
     await deps.service.migrate(move.session_id, move.target_account_id, authorised, {
@@ -181,7 +201,7 @@ export async function runHandOver(
   // name (X51). Another agent takes the account's default for it.
   const choice =
     target.adapter.id === source.agent_type
-      ? keptLaunchChoice(source, move)
+      ? keptLaunchChoice(source, move, target.adapter.launchOptions)
       : { model: move.model, effort: move.effort };
   const input: CreateSessionRequest = {
     project_id: source.project_id,

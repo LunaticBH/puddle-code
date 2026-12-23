@@ -53,6 +53,14 @@ const CATALOGUE = {
   ],
   efforts: ['low', 'high'],
 } as const;
+/** Sonnet takes only high, Opus every listed effort. */
+const SPLIT_CATALOGUE = {
+  models: [
+    { value: 'sonnet', label: 'Sonnet', efforts: ['high'] },
+    { value: 'opus', label: 'Opus' },
+  ],
+  efforts: ['low', 'high'],
+} as const;
 
 interface SetupOptions {
   /** The moved chat's agent. */
@@ -612,24 +620,42 @@ describe('a continue keeps the chat and delivers its note (X51, D38)', () => {
     expect(t.move(root, { note: 'Carry on.' }).status).toBe('pending');
   });
 
-  it('refuses at move a kept effort the named model does not take', async () => {
-    const t = setup({
-      adapter: {
-        ...migratable(),
-        launchOptions: {
-          models: [
-            { value: 'sonnet', label: 'Sonnet', efforts: ['high'] },
-            { value: 'opus', label: 'Opus' },
-          ],
-          efforts: ['low', 'high'],
-        },
-      },
-    });
+  it('runs a named model on its default effort when the model does not take the kept one', async () => {
+    const t = setup({ adapter: { ...migratable(), launchOptions: SPLIT_CATALOGUE } });
     const root = await t.chat();
     t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
-    expect(t.refusal(root, { model: 'sonnet' })).toBe('effort_unsupported');
+    // Not refused: an effort the move did not name is kept only where it can work.
+    const scheduled = t.move(root, { model: 'sonnet' });
+    expect(scheduled.status).toBe('pending');
+    await t.status(root, 'waiting_input');
+    expect(t.row(scheduled.scheduled)).toMatchObject({ status: 'done', error_code: null });
+    expect(t.migrate.mock.calls[0]![3]).toMatchObject({
+      launchOptions: { model: 'sonnet', effort: null },
+    });
+    expect(t.f.service.get(root)).toMatchObject({ agent_model: 'sonnet' });
+    expect(t.f.service.get(root).agent_effort ?? null).toBeNull();
+  });
+
+  it('keeps the stored effort with a named model that takes it', async () => {
+    const t = setup({ adapter: { ...migratable(), launchOptions: SPLIT_CATALOGUE } });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'high' });
+    t.move(root, { model: 'sonnet' });
+    await t.status(root, 'waiting_input');
+    expect(t.migrate.mock.calls[0]![3]).toMatchObject({
+      launchOptions: { model: 'sonnet', effort: 'high' },
+    });
+  });
+
+  it('still refuses at move an effort the move names that the model does not take', async () => {
+    const t = setup({ adapter: { ...migratable(), launchOptions: SPLIT_CATALOGUE } });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'high' });
+    expect(t.refusal(root, { model: 'sonnet', effort: 'low' })).toBe('effort_unsupported');
+    // A named effort with the kept model is checked against that model.
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'sonnet', effort: null });
+    expect(t.refusal(root, { effort: 'low' })).toBe('effort_unsupported');
     expect(t.count('peer_moves')).toBe(0);
-    expect(t.move(root, { model: 'sonnet', effort: 'high' }).status).toBe('pending');
   });
 });
 
@@ -654,6 +680,17 @@ describe('a hand over keeps the stored choice only for the same agent (X51)', ()
       agent_model: 'opus',
       agent_effort: 'high',
     });
+  });
+
+  it('runs a named model on its default effort when it does not take the source’s', async () => {
+    const t = setup({ adapter: { ...codexLike, launchOptions: SPLIT_CATALOGUE } });
+    const root = await t.chat();
+    t.f.stores.sessions.setLaunchOptions(root, { model: 'opus', effort: 'low' });
+    const scheduled = t.move(root, { model: 'sonnet' });
+    await t.status(root, 'waiting_input');
+    const created = t.f.service.get(t.row(scheduled.scheduled).new_session_id!);
+    expect(created).toMatchObject({ account_id: t.work, agent_model: 'sonnet' });
+    expect(created.agent_effort ?? null).toBeNull();
   });
 
   it('uses the target account’s default on another agent, as before', async () => {

@@ -189,9 +189,10 @@ Moving, stopping and reporting
     Without it they stay with this chat. --stop-source stops this chat once
     the new one runs.
     A move to another account of the same agent keeps the model and effort
-    you do not name. When it keeps this same chat, the note becomes the
-    chat's first message on the new account, so write it as an instruction
-    to yourself.
+    you do not name, except an effort a model you name does not take: that
+    model then runs on its default effort. When it keeps this same chat,
+    the note becomes the chat's first message on the new account, so write
+    it as an instruction to yourself.
   puddle-peer stop CHAT         stops that peer and the peers it started
   puddle-peer stop --all
   puddle-peer report (--file FILE | --file -)

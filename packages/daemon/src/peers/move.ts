@@ -196,7 +196,7 @@ export class PeerMoves implements PeerControlRequests {
     // name (X51), so that pair is checked as agent-settings checks a choice.
     // The switch and creation check it again, with the selected release.
     if (account.agent_type === own.agent_type) {
-      const kept = keptLaunchChoice(own, choice);
+      const kept = keptLaunchChoice(own, choice, adapter.launchOptions);
       peerLaunchChoice(adapter, {
         ...(kept.model !== null ? { model: kept.model } : {}),
         ...(kept.effort !== null ? { effort: kept.effort } : {}),

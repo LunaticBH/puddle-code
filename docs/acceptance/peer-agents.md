@@ -59,7 +59,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X48 A headless Claude child in the account's own start mode | Not built | X47, XF26 |
 | X49 The agent control reads the screen rows as drawn, and Claude Code's prompt mark may be followed by a no-break space | Built, automated tests pass, see "X49, 2026-12-23". Real CLI: real run 4 (2026-12-23, Windows) passed XM20 on the built package, 4 of 4 and a second ask, and XM21 3 of 3 on the built package with a test switch that forced the gate. Linux not run | X41, X43 |
 | X50 Terminal reports are never owner input | Built (2026-12-23), automated tests pass, see "X50, 2026-12-23". Real CLI: XM23 and XM9 again Not run | X17, X42 |
-| X51 A continue keeps the chat's model and effort and delivers its note | Built (2026-12-23), automated tests pass, see "X51, 2026-12-23". Real CLI: the continue of XM7 again Not run | X16 |
+| X51 A continue keeps the chat's model and effort and delivers its note | Built (2026-12-23), automated tests pass, see "X51, 2026-12-23" and "X51 review fixes, 2026-12-23". Real CLI: the continue of XM7 again Not run | X16 |
 
 ## Manual acceptance script
 
@@ -1463,7 +1463,7 @@ Tests and what each proves, all in `packages/daemon/test/peers/move.test.ts`, th
 - A continue passes exactly the wrapped note as the switch's `prompt`, and the one target launch carries that message and no other. A note that begins with `-` is delivered and the move reads `done`, because the message starts with the fixed sentence.
 - The message has the note on its own lines on Linux and macOS and is one line on Windows, and labels lose quotes, `%`, `!` and line breaks.
 - On a Windows host a note under the 16 KiB limit that cannot fit the command line once quoted is refused at `move` with `prompt_too_large`, with no row and no event, and the same note is accepted for a POSIX host. A note the agent's Windows launch refuses is refused with `invalid_request` and nothing recorded.
-- A stored effort the named model does not take is refused at `move` with `effort_unsupported`, and naming an effort it takes is accepted.
+- A stored effort the named model does not take is refused at `move` with `effort_unsupported`, and naming an effort it takes is accepted. The review fixes below changed this: such a move now runs on the model's default effort.
 - A hand over to another account of the same agent keeps the stored model and effort, and an effort-only move keeps the model. A hand over to another agent takes that account's default and its briefing ask is unchanged.
 - The existing test of a continue now pins the `prompt` in the exact options object, with `carryTrust: false`, `skip: 'target_account'`, `refuseInterruption: true` and `expectedPreflight` as before and no other option.
 
@@ -1472,6 +1472,23 @@ Failing first. The tests were written before the source. Ten failed: the continu
 Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass, `node scripts/build-peer-skill.mjs --check` passes, and `move.test.ts` passes with 45 tests. With the importers of the changed modules, `guide.test.ts`, `peer-skill.test.ts`, `helper-assets.test.ts`, `first-message.test.ts` and `launch-note.test.ts`, all in the gate: 6 files, 206 tests pass. `refused-bodies.test.ts` and `agent-not-installed.test.ts`, which start the daemon with the changed composition, pass with 7 tests. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, the same 6 files pass with 206 tests, and the same two daemon start files with 7 tests.
 
 Not tested: no real Claude Code has been continued with a note or a kept model through these paths (the continue of XM7 again, Not run, an owner step). On Windows the one-line message has passed only the switch's own launch planning in process, not a real ConPTY launch. Whether a real Claude Code answers the note in its first turn is what that run checks.
+
+### X51 review fixes, 2026-12-23
+
+One finding, fixed. A same-agent move that named a model and no effort combined that model with the chat's stored effort, so a stored effort the named model does not take was refused with `effort_unsupported`. Before X51 such a move ran on the model's default effort, and the body has no way to name the default. `keptLaunchChoice` in `peers/move-run.ts` now takes the target agent's catalogue and keeps the stored effort with a named model only when `effortsFor` lists it for that model. Else the effort is null, the model's default. `move`, the continue and the same-agent hand over share the rule. A named effort is still checked against the model it runs with. The guide's move lines say so, and the Claude skill was regenerated, so the guide and skill digests moved. No wire, minor, migration or helper change.
+
+Tests and what each proves, in `packages/daemon/test/peers/move.test.ts`:
+
+- A continue of a chat stored on Opus with low, moved with `--model sonnet` where Sonnet takes only high, is scheduled, runs `done` and switches with `{ model: 'sonnet', effort: null }`, and the chat stores Sonnet and no effort. This replaces the X51 test that pinned the refusal.
+- A continue of a chat stored with high, moved to Sonnet, keeps high.
+- A named effort the model does not take is still refused at `move`, both with a named model and with the kept one, and nothing is recorded.
+- A same-agent hand over moved with `--model sonnet` from a chat stored on Opus with low creates a chat on Sonnet with no effort.
+
+Failing first: the two tests of a named model without the kept effort were written before the source and failed with `PeerRouteError: effort_unsupported`. The other two passed before and after, as guards.
+
+Runs on 2026-12-23. Windows 11: `pnpm typecheck` and `pnpm lint` pass, `node scripts/build-peer-skill.mjs --check` passes, and `move.test.ts` passes with 48 tests. With `guide.test.ts`, `peer-skill.test.ts`, `helper-assets.test.ts`, `first-message.test.ts`, `launch-note.test.ts`, `refused-bodies.test.ts` and `agent-not-installed.test.ts`, all in the gate: 8 files, 216 tests pass. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, and the same 8 files pass with 216 tests.
+
+Not tested: no real Claude Code or Codex has been moved with a named model through this rule (the continue of XM7 again, Not run, an owner step).
 
 ## Not tested
 
