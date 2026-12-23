@@ -51,12 +51,13 @@ This document records what actually ships and how it was verified. Each work pac
 | X40 A peer child keeps the join note unless its adapter was shown askable without one | Built, automated tests pass, see "X40, 2026-12-22". Real CLI: XM20 not run | X34, X35, X37 |
 | X41 A checked screen for the agent control | Built, automated tests pass, see "X41, 2026-12-22". No adapter reads the screen before X42 and X43 | X35 |
 | X42 An input gate and screen-checked writes in the shared interactive control | Built, automated tests pass, see "X42, 2026-12-22". No adapter passes composer rules before X43 | X41 |
-| X43 Claude Code composer rules | Built, automated tests pass, see "X43, 2026-12-22". Real CLI: XM21 not run, XF24 and XF28 open | X42 |
+| X43 Claude Code composer rules | Built, automated tests pass, see "X43, 2026-12-22". Real CLI: as built the rules refuse every real Claude Code screen, so each ask is refused before the paste (the replay under "Real run 3, 2026-12-23"). X49 corrects it. XF28 partly open | X42 |
 | X44 Gemini CLI composer rules | Not built | X42, X45, XF28 |
 | X45 Input gate capability, and promptless peer children on releases that have it | Not built | X40, X43 |
 | X46 A child that holds an unsent prompt | Built, automated tests pass, see "X46, 2026-12-22". Real CLI: XM21 not run | X38, X39 |
-| X47 Headless peers: a permission refusal gets a reason, and the guide says what a headless peer cannot do | Built, automated tests pass, see "X47, 2026-12-22". Real CLI: XM22 not run | X38, X39 |
+| X47 Headless peers: a permission refusal gets a reason, and the guide says what a headless peer cannot do | Built, automated tests pass, see "X47, 2026-12-22". Real CLI: XM22 partly run. Real run 3: a headless Claude child that needed a permission settled `permission_needed`, the helper printed its advice and no file was written | X38, X39 |
 | X48 A headless Claude child in the account's own start mode | Not built | X47, XF26 |
+| X49 The agent control reads the screen rows as drawn, and Claude Code's prompt mark may be followed by a no-break space | Not built. Both corrections ran in the test build of real run 3 | X41, X43 |
 
 ## Manual acceptance script
 
@@ -84,9 +85,9 @@ The steps are those of section 11 of the roadmap, with its own ids.
 | XM17 | Scheduled chat, after X6, A12, A14 and on Windows A19 | Not run |
 | XM18 | Rerun of real run 1, after X34, X35, X37, X38 and X39, and X36 for the Codex half | Run (real run 2, 2026-12-22, Windows). Passed for a headless Claude child and interactive Codex children: replies through `wait`, no join note turn, `Peer of ...` titles for children started without `--title`, a fenced reply from the interactive Claude child, a reason and action line, a stop during an ask. Failed for the interactive Claude child (fault 3, `not_acknowledged` 2 of 2). Not covered: XF20, a captured hook `prompt` (XF19) and manual mode (XF10). The condition of a `CODEX_HOME` outside the temporary folder cannot be met in the Windows test harness. Rerun as XM20 and XM21 |
 | XM19 | A headless Codex child on Windows | Not run |
-| XM20 | Interactive Claude children with the join note kept (X40), and X34's unwrap | Not run |
-| XM21 | The first ask to a promptless interactive child, after the input gate (X42, X43, X45) | Not run |
-| XM22 | A headless Claude child's route, report and permissions | Not run |
+| XM20 | Interactive Claude children with the join note kept (X40), and X34's unwrap | Passed for the peer asks on a test build (real run 3, 2026-12-23, Windows): 4 interactive Claude children kept the join note and answered their first ask, and a second ask to one of them completed. The puddlang ask is not run |
+| XM21 | The first ask to a promptless interactive child, after the input gate (X42, X43, X45) | Passed on Windows on a test build that forced the gate (real run 3): 3 of 3 promptless interactive Claude children answered their first ask. Not run: Linux, the built package, the trust dialogue step and the `peer_prompt_unsent` step |
+| XM22 | A headless Claude child's route, report and permissions | Partly run (real run 3): the permission refusal settled `permission_needed` with its advice. The route file and `report` are not checked |
 
 Note for every Codex step: a throwaway `CODEX_HOME` must not live under the system temporary folder. There Codex 0.177.4 warns that it cannot create its helper binaries. Put it in a folder of its own elsewhere. The Windows test harness cannot do this: the supervision test seam is honoured only for a home inside the temporary folder, so the harness sets the temporary folder to the run folder and `CODEX_HOME` lies under it (real run 2). That variant needs a run the owner sets up by hand.
 
@@ -119,11 +120,12 @@ The facts are those of section 12 of the roadmap, with its own ids. Each confirm
 | XF21 | Each CLI becomes ready with no launch prompt | Answered for Claude Code 2.1.303 on Windows (not ready for a submit about 2 s after creation, ready by about 12 s) and for Codex 0.177.4 under the bridge on Windows (askable at start). Open for Codex in fallback, Gemini CLI, OpenCode and Linux |
 | XF22 | Why and when a Codex child's lifecycle bridge falls back | Open (no real fallback in real run 2. An ordinary stop wrote no `lifecycle-fallback.json`, and the state after exit reads `fallback`) |
 | XF23 | Codex `-m` and `-c model_reasoning_effort` on a launch and a resume through the lifecycle bridge | Launch confirmed (real run 2, 0.177.4, Windows). Resume open |
-| XF24 | When an interactive Claude Code takes a submit after it starts, and whether a settled composer is enough | Open (real run 2's logs, no timing: paste mode is switched on before the banner, and in both failed starts the first drawn frame already held the pasted text, with the keyboard protocol query written after it, while in the idle start the query came before any paste. What took the lost Enter is not established) |
-| XF25 | How Claude Code's composer shows a long bracketed paste: whole text or a placeholder | Recorded for one size (2.1.303 on Windows, about 1,270 characters and 21 line feeds: in full with the marker on the last line at start-up, and as one line `[Pasted text #1 +21 lines]` with the hint `paste again to expand` in an idle chat). The terminal was 120x32. The collapse size, why the start-up paste was drawn in full, a second paste and Linux are open |
+| XF24 | When an interactive Claude Code takes a submit after it starts, and whether a settled composer is enough | Open (real run 2's logs, no timing: paste mode is switched on before the banner, and in both failed starts the first drawn frame already held the pasted text, with the keyboard protocol query written after it, while in the idle start the query came before any paste. What took the lost Enter is not established). Real run 3 (Windows, test build): with the 750 ms settle time the first ask of a promptless child started as a native turn 6.0 to 6.1 s after the chat was created, 3 of 3, and completed. Linux open |
+| XF25 | How Claude Code's composer shows a long bracketed paste: whole text or a placeholder | Recorded for one size (2.1.303 on Windows, about 1,270 characters and 21 line feeds: in full with the marker on the last line at start-up, and as one line `[Pasted text #1 +21 lines]` with the hint `paste again to expand` in an idle chat). The terminal was 120x32. The collapse size, why the start-up paste was drawn in full, a second paste and Linux are open. Real run 3 added: the prompt mark is followed by U+00A0, and the composer row is flagged soft-wrapped after the full-width upper rule, so the joined capture reads both as one line. The placeholder form was seen 7 more times for 21 line feeds, and a paste of 2 line feeds was drawn in full |
 | XF26 | Where the accounts set their start mode, and whether `claude --print` uses it | Open (real run 2's headless child read `permissionMode: "default"`) |
 | XF27 | A live headless child's route file, and whether a headless Claude child can run `report` | Open (no route file found in real run 2, read at an unrecorded time) |
-| XF28 | The start-up and idle screens of Claude Code and Gemini CLI on Windows and Linux | Open |
+| XF28 | The start-up and idle screens of Claude Code and Gemini CLI on Windows and Linux | Partly recorded (real run 3, Claude Code 2.1.303, Windows): the idle footer is two rows in every stable frame, a status row of the model name and `ctx N%`, then the mode line or the hint `paste again to expand`. Open: the start-up dialogues, the organisation notice, Linux and Gemini CLI |
+| XF29 | Whether the permission dialogue reader reads a real Claude Code dialogue right from the joined capture | Open. Not checked against a real dialogue |
 
 ### Fact results so far
 
@@ -280,6 +282,39 @@ The rerun of real run 1 (XM18) and XM2. Every prompt was written by the test. No
 ### Cleanup
 
 A plain `teardown.mjs` stopped three runtimes (proven), the daemon and the supervisor. No process named the run folder, the pointer was removed and the sign-ins were kept. Afterwards no `puddled`, `puddler` or `codex` process was left and nothing listened on 7434 or 7453.
+
+## Real run 3, 2026-12-23
+
+Windows 11, Claude Code 2.1.303 and Codex 0.177.4, the test profile with peer control on. The caller was a Claude chat in its account's own start mode (auto). The children ran on a second Claude account and on the ChatGPT test account. Every prompt was written by the test.
+
+The build was `integration` at the batch 14 tip (application protocol 28.105, helper 5) plus an uncommitted test patch of three parts: the agent control's screen read rows as drawn, the Claude composer rules took U+00A0 after the prompt mark, and a marker file in the test home made an interactive Claude child start with no launch prompt. The first two are what X49 builds. The third is test only.
+
+### The replay before the run
+
+Before any live turn, the stored terminal logs of real run 2 were replayed through the same terminal emulator and the same capture code the daemon uses, and `claudeComposerReady` and `claudeComposerHolds` were run on the capture after each chunk of bytes.
+
+- As built, `ready` was never true on any of the four logs. The composer's first row is flagged soft-wrapped, because the upper rule fills all 120 columns and the composer row follows with no line break. The capture joins soft-wrapped rows, so the upper rule and the composer row read as one line and no upper rule is found.
+- With rows as drawn, `ready` was still never true. The prompt mark is followed by U+00A0, not a space.
+- With both corrected, the replay was right on all four logs: ready on the empty composer, `holds` true for the placeholder `[Pasted text #1 +21 lines]` with 21 line feeds and for the full form in the two failed start-up children, and ready again after the turn.
+- So the build as pushed would refuse every automated ask to an interactive Claude Code chat before the paste, with `not_ready`. Nothing is written in that case. The unit tests passed because their composer fixtures were drawn by hand, with a plain space and with each row on its own line.
+
+### What ran
+
+| Step | Result |
+| --- | --- |
+| XM20, join note kept (4 children) | 4 of 4 first asks completed, 11.6 to 13.6 s from the ask to the reply, which includes the join note turn of about 8 s. A second ask to the first child completed in 1.7 s. The launch record showed interactive mode, 120x32 and the join note as the launch prompt. The native turns were the join note turn as an external turn, then the asks as automation turns |
+| X34 on a real CLI | The first ask was pasted 0.7 s after the join note turn ended, was drawn as the placeholder `[Pasted text #1 +21 lines]` and was acknowledged as the automated turn, so the unwrap matched |
+| XM21, forced gate (3 children with no launch prompt) | 3 of 3 first asks completed, 5.8 to 7.0 s from the ask to the reply. The native turn started 6.0 to 6.1 s after the chat was created each time. Real run 2 pasted at about 1.95 s and lost the Enter 2 of 2. Each paste was drawn as the placeholder |
+| Interactive Codex child | Completed in 3.5 s, with no launch prompt as before |
+| Headless Claude child | Completed in 5.5 s |
+| Headless Claude child asked to write a file | Failed after 11.1 s with `turn_failed` and reason `permission_needed`. The helper printed its advice line and exited 6. No file was written (X47) |
+| Cleanup | The caller stopped every child. The teardown left no process and no listener |
+
+In total 8 asks to interactive Claude children were pasted and submitted through the screen checks, and all 8 completed.
+
+### Not exercised
+
+Linux. Manual mode. A start-up dialogue such as the trust question. X46's refusal, since no ask ended `not_acknowledged`. A Gemini CLI or OpenCode child. XM22's route file and `report`. The prompt dialogue reader against a real dialogue (XF29). An ask whose capture loses the race with new output, which refuses at once with `not_ready`: none was seen in 8 asks. The built X49 itself, since the run used a test patch.
 
 ## Automated coverage
 
