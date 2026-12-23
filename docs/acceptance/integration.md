@@ -2249,9 +2249,31 @@ The second run is the first green whole run of this list on this machine. No nod
 
 Not covered: the daemon test files outside the list, the CLI, web and shared lists, and typecheck, lint and build, none of which were run again at `a16572c0`. The only change since they last ran is one limit and a comment in that test file, which ESLint and Prettier pass.
 
+### Whole Windows daemon gate runs at `cb53ae7b` (2026-12-23)
+
+The list had grown to 644 files. It ran twice more on the same machine, which was slower that day: a part took 15 to 19 minutes against about 10.
+
+| Run | Part 1 | Part 2 | Part 3 |
+| --- | --- | --- | --- |
+| First | 213 of 214 files. `test/history/continue/memory.test.ts` failed its loop-delay limit once, with a 99.4 ms maximum against 50 ms | 215 of 215 | 214 of 215. One test worker exited with no message |
+| Second | 214 of 214 | 215 of 215 | 214 of 215. The same exit |
+
+Neither run is green. `memory.test.ts` then passed 3 of 3 alone, so its failure is taken as load on the machine.
+
+The worker that exited was running `test/history/index/db.test.ts`. A JSON report of the second run shows that seven of its tests passed and four never finished. Run alone the file passed 6 of 6 at first. In a later check it crashed in 10 of 11 runs, and in 1 of 3 after that. What a closer look found, on Windows 11 with Node 24.14.1:
+
+- The test process dies with exit code 0xC0000005, an access violation in native code. Nothing is printed, and Windows records no crash event.
+- It happens in a plain `node` process too, with the real history worker pool and no vitest. The process dies after `terminate()` is called on a history worker thread and before that thread's exit event.
+- It does not need a held SQLite write or an open database. It needs a thread that has done real history work and is stopped while its heap is partway through a garbage collection marking cycle. A full collection before the thread spins gave 0 crashes in 30 tries, and so did a 300 ms wait.
+- The faulting native frame is not named. No debugger was used.
+- On Linux with Node 22.23.5 the file passed 10 of 10.
+
+The daemon stops a stuck history worker thread the same way, so a development build on Node 24 on Windows can die like this, with no log line. Release archives carry Node 22.21.1, which has not been tried on Windows, because it is not on this machine. No code was changed. Making the test wait before it stops the thread would hide the fault. The sound product change, history work in a child process, is larger than this evidence calls for yet.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green once, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"). No whole run was green before that: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. It has not been run since, so no later tip is covered.
+- The whole Windows daemon gate list has been green once, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"). No whole run was green before that: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b` were not green (see "Whole Windows daemon gate runs at `cb53ae7b` (2026-12-23)"), so no later tip is covered.
+- Whether the daemon can die when it stops a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 does.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
