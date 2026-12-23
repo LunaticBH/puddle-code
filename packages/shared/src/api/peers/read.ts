@@ -50,8 +50,15 @@ export const PEER_REPLY_HEADER = 'Puddle-Peer-Reply';
  * scope, and helper 3 (X39) from 2 only in printing an action line after a
  * failed ask with a reason. Helper 4 (X46) differs from 3 only in its
  * `not_acknowledged` advice and an action line after `peer_prompt_unsent`.
+ * Helper 5 (X47) differs from 4 only in an action line for `permission_needed`.
  */
-export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([1, 2, 3, PEER_HELPER_VERSION]);
+export const PEER_SERVED_HELPERS: readonly number[] = Object.freeze([
+  1,
+  2,
+  3,
+  4,
+  PEER_HELPER_VERSION,
+]);
 
 export const PEER_ROUTE_LIMITS = {
   /** Bytes of a POST or PUT body. */

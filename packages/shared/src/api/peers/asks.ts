@@ -72,11 +72,16 @@ export const PEER_OPEN_ASK_STATUSES: readonly PeerAskStatus[] = Object.freeze([
 /** The application minor a failed ask's `reason` arrived in (peer agents X38). */
 export const PEER_ASK_REASONS_FEATURE = { major: 28, minor: 102 } as const;
 
+/** The application minor of the reason `permission_needed` (peer agents X47). */
+export const PEER_PERMISSION_NEEDED_FEATURE = { major: 28, minor: 105 } as const;
+
 /**
  * What Puddle saw when a sent ask ended `failed`, or `interrupted` by
  * something other than human input (roadmap 3.12, D31). The daemon classifies
  * it from Puddle's own literal texts only, never from text of the child or its
  * provider, and anything else is `other`. Every other status has no reason.
+ * `permission_needed` (28.105, X47): a headless child's tool needed a
+ * permission nobody can answer there.
  */
 export const PEER_ASK_REASONS = [
   'prompt_replaced',
@@ -91,6 +96,7 @@ export const PEER_ASK_REASONS = [
   'not_ready',
   'agent_failed',
   'cancelled',
+  'permission_needed',
   'other',
 ] as const;
 export const peerAskReasonSchema = z.enum(PEER_ASK_REASONS);

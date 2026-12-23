@@ -58,12 +58,16 @@ const PINNED: Record<number, string> = {
   // X46: new not_acknowledged advice, and an action line after a
   // peer_prompt_unsent refusal.
   4: 'c00aa28f7b7a8b5352a2aa2b5f0abe38e3142ba3ef8b3a01b4e5160ff88b2228',
+  // X47: an action line for the reason permission_needed.
+  5: 'e020b052449c7b467cc04fb71fafb3a3822d1fd27ca4bcc797eb289c77b41248',
 };
 
 /** Helper 2 as it shipped, kept to show what an older pinned helper prints. */
 const HELPER_2 = fileURLToPath(new URL('./fixtures/puddle-peer-2.mjs', import.meta.url));
 /** Helper 3 as it shipped, kept to show what it prints of a refusal it predates. */
 const HELPER_3 = fileURLToPath(new URL('./fixtures/puddle-peer-3.mjs', import.meta.url));
+/** Helper 4 as it shipped, kept to show what it prints of a reason it predates. */
+const HELPER_4 = fileURLToPath(new URL('./fixtures/puddle-peer-4.mjs', import.meta.url));
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -94,7 +98,7 @@ interface Answer {
 }
 type Handler = (seen: Seen) => Answer | 'drop' | Promise<Answer | 'drop'>;
 
-const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2, 3, 4] } };
+const PROBE: Answer = { status: 200, body: { v: 1, helpers: [1, 2, 3, 4, 5] } };
 
 interface Peer {
   base: string;
@@ -331,6 +335,10 @@ describe('an older pinned helper', () => {
 
   it('keeps helper 3 at its pinned digest', () => {
     expect(sha256(readFileSync(HELPER_3))).toBe(PINNED[3]);
+  });
+
+  it('keeps helper 4 at its pinned digest', () => {
+    expect(sha256(readFileSync(HELPER_4))).toBe(PINNED[4]);
   });
 });
 
@@ -1223,6 +1231,35 @@ describe('the reason of a failed ask (helper 3, X39)', () => {
     // Not the line of any known reason, other included.
     expect(lines[0]).not.toBe(other[0]);
     expect(lines[0]).not.toContain('rm -rf');
+  });
+
+  it('says a headless peer cannot ask for a permission, and not to resend (X47)', async () => {
+    const p = await peer(asks(settled('failed', 'permission_needed')));
+    const result = await p.run(['wait', 'a1', '--timeout', '5']);
+    expect(result.code).toBe(6);
+    const [line] = actions(result.stdout);
+    expect(line).toMatch(/headless/);
+    expect(line).toMatch(/Do not resend/);
+    expect(line).toMatch(/tell the owner/i);
+    expect(line).toMatch(/interactive/);
+    // Only the read: nothing is sent again.
+    expect(p.calls().map((entry) => entry.path)).toEqual(['/agent-peer/asks/a1?wait=5']);
+  });
+
+  it('helper 4 prints permission_needed with its generic line, exit 6 (X47)', async () => {
+    const generic = actions(
+      (await (await peer(asks(settled('failed', 'brand_new_reason')))).run(['wait', 'a1'])).stdout,
+    );
+    const p = await peer(asks(settled('failed', 'permission_needed')), {
+      text: readFileSync(HELPER_4, 'latin1'),
+      probe: { status: 200, body: { v: 1, helpers: [1, 2, 3, 4] } },
+    });
+    const result = await p.run(['wait', 'a1', '--timeout', '5']);
+    expect(result.code).toBe(6);
+    expect(result.stdout.split('\n')).toContain('reason: permission_needed');
+    // Helper 4 does not know the code, so it prints the line for an unknown reason.
+    expect(actions(result.stdout)).toEqual(generic);
+    for (const entry of p.seen) expect(entry.headers['puddle-peer-helper']).toBe('4');
   });
 
   it('prints no action line under --json, only the exact body', async () => {

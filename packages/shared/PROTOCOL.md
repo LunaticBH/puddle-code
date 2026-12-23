@@ -83,6 +83,26 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.105** (peer agents X47) adds a reason for a headless permission refusal.
+Additive: `PEER_ASK_REASONS` in `api/peers/asks.ts` gains `permission_needed`, before `other`, so
+`peerAskReasonSchema` takes it on the optional `reason` of a peer ask record and in the
+`peer_ask_settled` event. The daemon gives it to a failed ask whose retained result ends with
+Claude Code's headless text "Claude requires tool permission; use interactive mode or configure
+the account permissions", through the Claude Code adapter's `turnFailureReasons`. The text is
+unchanged, so an owner pinned before this release still writes it and gets the new reason. Only
+the daemon parses a reason with this schema. The helper parses no schema: helpers 1 and 2 print
+`reason: permission_needed`, and helpers 3 and 4 print it with their line for a reason they do
+not know. The web and the CLI read no reason. A daemon older than 28.105 reads a stored
+`permission_needed` as `other`, as it reads any unknown stored reason.
+`PEER_PERMISSION_NEEDED_FEATURE` names the floor. No migration and no runtime protocol change.
+
+Unversioned, on 28.105 (peer agents X47): `PEER_HELPER_VERSION` becomes 5, so
+`RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 5` and a new runtime pins helper 5. It
+differs from helper 4 only in one fixed action line for the reason `permission_needed`, never under
+`--json`. Its requests and exit codes are unchanged. `PEER_SERVED_HELPERS` becomes
+`[1, 2, 3, 4, 5]`, so the probe lists helpers 1 to 5, and a chat that pinned an older helper keeps
+working.
+
 Application **28.104** (peer agents X46) adds a child that holds an unsent prompt. Additive:
 `PEER_ROUTE_ERRORS` in `api/peers/read.ts` gains `peer_prompt_unsent`, a 409 that
 `POST /agent-peer/chats/:id/asks` answers when the chat's latest sent ask on its current

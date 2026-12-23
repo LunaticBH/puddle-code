@@ -247,7 +247,10 @@ The daemon still serves helpers 1 and 2, which print the reason as a plain `reas
 line and no advice. Helper 4 (X46) changes the `not_acknowledged` advice to not asking that
 chat again, and prints one fixed `What to do:` line after a `peer_prompt_unsent` refusal,
 never under `--json`. The daemon serves helpers 1 to 4, and helper 3 prints that refusal with
-no advice. The helper imports only Node's own modules and reads
+no advice. Helper 5 (X47) adds one fixed line for the reason `permission_needed`: the headless
+peer needed a tool the account asks about, nobody can answer there, so do not resend, tell
+the owner or start an interactive peer. The daemon serves helpers 1 to 5, and helper 4 prints
+that reason with its line for a reason it does not know. The helper imports only Node's own modules and reads
 no environment variable. It reads one file of its own, `peer-route.json` in the runtime
 folder that holds its `helpers` folder, after checking that folder sits at
 `runtimes/<id>/helpers`, with the history script's ownership, mode and handle checks. It
@@ -3594,9 +3597,10 @@ History    GET  /agent-history/search?q=&limit=            # 28.83, local only: 
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
                 # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
                 # the work settled is written no body and no reply key
-Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2, 3, 4]} since helper 4 (X46)
+Peers      GET  /agent-peer                                 # 28.96, local only: the probe, {helpers: [1, 2, 3, 4, 5]} since helper 5 (X47)
            GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
            GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
+                                                            # X47: its --mode lines say what a headless peer cannot do
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
            GET  /agent-peer/chats                           # the caller's children, newest first, at most 100
            POST /agent-peer/chats {request_id, account, model?, effort?, effort_optional?, mode?, title?,
@@ -3610,6 +3614,7 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
            GET  /agent-peer/asks/:id?wait=N                 # 28.99 (X13): one ask, with the reply when completed; wait is a long poll
                                                             # 28.102 (X38): a failed or interrupted ask's record carries `reason`
                                                             # helper 3 (X39) prints an action line for it, the guide's "When an ask fails"
+                                                            # 28.105 (X47): the reason permission_needed, from helper 5 with its line
            POST /agent-peer/asks/:id/cancel {request_id}    # 28.99 (X13): at most one cancel → {ask_id, outcome}
            POST /agent-peer/asks/:id/ack {}                 # 28.99 (X13): a printed reply is consumed → {ask_id, acknowledged}
            GET  /agent-peer/requests/:id                    # 28.99 (X13): what a request id did: a start, an ask or a cancel
@@ -3769,9 +3774,13 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # owner_took_over. A failed ask, and an interrupted one that human input did not end, carries a reason
                 # (28.102, peer agents X38, `peers/failure-reason.ts`) beside its error code, one of prompt_replaced,
                 # input_interrupted, not_acknowledged, agent_ended, conversation_changed, control_lost, no_reply,
-                # reply_too_large, capacity, not_ready, agent_failed, cancelled and other. It is read only from Puddle's
+                # reply_too_large, capacity, not_ready, agent_failed, cancelled, permission_needed (28.105, X47) and
+                # other. It is read only from Puddle's
                 # own end texts, by exact equality with the shared texts of `agents/turn-errors.ts`, then with the child's
-                # adapter's `turnFailureReasons` (Codex declares its own), then the heads `Agent turn ` and `Agent exited
+                # adapter's `turnFailureReasons` (Codex and Claude Code declare their own: Claude Code maps the text its
+                # headless driver ends a turn with when print mode denied a tool that would ask, "Claude requires tool
+                # permission; use interactive mode or configure the account permissions", to permission_needed, since
+                # nobody can answer a question in a headless chat), then the heads `Agent turn ` and `Agent exited
                 # without a successful result` (agent_failed). Anything else is other, and no text is carried. Every
                 # other status, limited, owner_took_over and owner_answered included, has none, and its record and
                 # event leave `reason` out. The reason is

@@ -24,6 +24,8 @@ import {
   type CreateSessionRequest,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { CLAUDE_TURN_ERRORS } from '../../src/agents/claude-code/turn-errors.js';
 import { codex } from '../../src/agents/codex/index.js';
 import { CODEX_TURN_ERRORS } from '../../src/agents/codex/turn-errors.js';
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
@@ -545,6 +547,34 @@ describe('a reason with every failed ask (X38)', () => {
       reason: 'input_interrupted',
     });
     expect(settledEvents(x)[0]).toMatchObject({ status: 'failed', reason: 'input_interrupted' });
+  });
+
+  it('settles a headless Claude permission refusal failed with reason permission_needed (X47)', async () => {
+    const { x, me, kid } = setup({ turnFailureReasons: claudeCode.turnFailureReasons });
+    const token = await x.tokenOf(me);
+    const askId = await ended(x, token, kid, {
+      status: 'failed',
+      error: CLAUDE_TURN_ERRORS.permissionNeeded,
+    });
+    const read = peerAskRecordSchema.parse(
+      await json(await x.call('GET', `/asks/${askId}`, token)),
+    );
+    expect(read).toMatchObject({
+      status: 'failed',
+      error: 'turn_failed',
+      reason: 'permission_needed',
+    });
+    expect(x.row(askId)).toMatchObject({ reason: 'permission_needed' });
+    const [event] = settledEvents(x);
+    expect(event).toEqual({
+      ask_id: askId,
+      chat_id: kid.id,
+      status: 'failed',
+      reason: 'permission_needed',
+    });
+    // The code only: neither the row nor the event carries Claude's text.
+    expect(JSON.stringify(x.row(askId))).not.toContain('tool permission');
+    expect(JSON.stringify(event)).not.toContain('tool permission');
   });
 
   it("settles Codex's recorded level and model refusals with their own codes (X4)", async () => {

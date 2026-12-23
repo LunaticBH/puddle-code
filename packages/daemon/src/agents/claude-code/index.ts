@@ -2,6 +2,7 @@ import { observeClaudeJobs } from './jobs/store.js';
 import { claudeJobRuntimeProtocol } from './jobs/launch.js';
 import { prepareClaudeInteractive, refreshClaudeTurnHooks } from './control.js';
 import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
+import { CLAUDE_TURN_FAILURE_REASONS } from './turn-errors.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
 import {
@@ -204,6 +205,10 @@ export const claudeCode: AgentAdapter = {
   // last, or as one `[Pasted text #<n> +<k> lines]` line with <k> its line
   // feeds. The footer and the start-up dialogues stay provisional until XF28.
   composerScreen: CLAUDE_COMPOSER_RULES,
+  // Peer agents X47 (D37): in print mode Claude denies a tool that would ask,
+  // and the headless driver ends that turn with its own text, which a peer ask
+  // reports as permission_needed.
+  turnFailureReasons: CLAUDE_TURN_FAILURE_REASONS,
   id: 'claude-code',
   displayName: 'Claude Code',
   binary: 'claude',

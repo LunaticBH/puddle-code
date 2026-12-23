@@ -5,6 +5,7 @@ import {
   PEER_ASK_STATUSES,
   PEER_ASKS_FEATURE,
   PEER_ASK_LIMITS,
+  PEER_PERMISSION_NEEDED_FEATURE,
   PEER_PROMPT_UNSENT_FEATURE,
   PEER_ROUTE_ERROR_CODES,
   PEER_ROUTE_ERRORS,
@@ -182,7 +183,7 @@ describe('a reason with every failed ask (28.102, peer agents X38)', () => {
     );
   });
 
-  it('names the closed list of D31', () => {
+  it('names the closed list of D31, with permission_needed from X47', () => {
     expect([...PEER_ASK_REASONS]).toEqual([
       'prompt_replaced',
       'input_interrupted',
@@ -196,6 +197,7 @@ describe('a reason with every failed ask (28.102, peer agents X38)', () => {
       'not_ready',
       'agent_failed',
       'cancelled',
+      'permission_needed',
       'other',
     ]);
   });
@@ -249,7 +251,7 @@ describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => 
 
   it('arrives in application 28.104', () => {
     expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ major: 28, minor: 104 });
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 104 });
+    // The exact current number is pinned in the newest feature's test and in api.test.ts.
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PROMPT_UNSENT_FEATURE)).toBe(true);
     expect(supportsApplicationFeature({ major: 28, minor: 103 }, PEER_PROMPT_UNSENT_FEATURE)).toBe(
       false,
@@ -278,5 +280,38 @@ describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => 
   it('refuses any value of unsent_prompt but true', () => {
     for (const unsent_prompt of [false, null, 'true', 1])
       expect(peerChatSchema.safeParse({ ...chatRecord, unsent_prompt }).success).toBe(false);
+  });
+});
+
+describe('a headless permission refusal (28.105, peer agents X47)', () => {
+  it('arrives in application 28.105', () => {
+    expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ major: 28, minor: 105 });
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 105 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PERMISSION_NEEDED_FEATURE)).toBe(true);
+    expect(
+      supportsApplicationFeature({ major: 28, minor: 104 }, PEER_PERMISSION_NEEDED_FEATURE),
+    ).toBe(false);
+  });
+
+  it('reads permission_needed as a reason on a failed record', () => {
+    expect(PEER_ASK_REASONS).toContain('permission_needed');
+    expect(peerAskReasonSchema.parse('permission_needed')).toBe('permission_needed');
+    const failed = {
+      ...record,
+      status: 'failed',
+      error: 'turn_failed',
+      reason: 'permission_needed',
+    };
+    expect(peerAskRecordSchema.parse(failed)).toEqual(failed);
+  });
+
+  it("refuses Claude's own text and near spellings in place of the code", () => {
+    for (const reason of [
+      'Claude requires tool permission; use interactive mode or configure the account permissions',
+      'permission',
+      'Permission_needed',
+      'permission-needed',
+    ])
+      expect(peerAskReasonSchema.safeParse(reason).success).toBe(false);
   });
 });

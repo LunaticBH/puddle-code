@@ -519,7 +519,9 @@
 // 2026-12-22).
 // 28.104: the peer route refusal `peer_prompt_unsent` and an optional `unsent_prompt: true` on a
 // peer chat record, for a child that holds a prompt it never sent (peer agents X46, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 104 } as const;
+// 28.105: the peer ask reason `permission_needed`, for a headless child whose tool needed a
+// permission nobody can answer there (peer agents X47, 2026-12-22).
+export const PROTOCOL_VERSION = { major: 28, minor: 105 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

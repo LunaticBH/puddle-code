@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RuntimeTurnResult } from '@puddle/shared';
 import type { AgentControl } from '../../src/agents/adapter.js';
+import { claudeDriver } from '../../src/agents/claude-code/headless.js';
+import { CLAUDE_TURN_ERRORS } from '../../src/agents/claude-code/turn-errors.js';
 import { CodexControl } from '../../src/agents/codex/control.js';
 import { CODEX_TURN_ERRORS } from '../../src/agents/codex/turn-errors.js';
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
@@ -20,6 +22,7 @@ import {
 import { humanAgentInput } from '../../src/runtime/execution/agent-input.js';
 import { RuntimeTurns } from '../../src/runtime/execution/turns.js';
 import type { RuntimeJournal } from '../../src/runtime/state/journal.js';
+import { context } from '../helpers/agents/headless.js';
 
 const SHARED = {
   conversationChanged: 'Agent changed its native conversation',
@@ -57,8 +60,18 @@ const CODEX = {
   noFinalReply: 'The completed turn has no bounded final reply',
 };
 
+/**
+ * Claude Code's own text (X47, D37): the headless decoder ends a turn with it
+ * when Claude in print mode denied a tool that would have asked.
+ */
+const CLAUDE = {
+  permissionNeeded:
+    'Claude requires tool permission; use interactive mode or configure the account permissions',
+};
+
 /** The modules the package names, which end a turn with these texts. */
 const USERS = [
+  'agents/claude-code/headless.ts',
   'agents/interactive/control.ts',
   'agents/headless/control.ts',
   'agents/codex/control.ts',
@@ -112,10 +125,32 @@ describe('the texts an exact turn ends with (X38)', () => {
     expect(Object.isFrozen(CODEX_TURN_ERRORS)).toBe(true);
   });
 
+  it('keeps the Claude Code text byte for byte (X47)', () => {
+    expect({ ...CLAUDE_TURN_ERRORS }).toEqual(CLAUDE);
+    expect(Object.isFrozen(CLAUDE_TURN_ERRORS)).toBe(true);
+    expect(Buffer.from(CLAUDE_TURN_ERRORS.permissionNeeded, 'utf8').toString('hex')).toBe(
+      Buffer.from(CLAUDE.permissionNeeded, 'utf8').toString('hex'),
+    );
+  });
+
+  it('ends a headless Claude turn whose tool was denied with the Claude Code constant (X47)', () => {
+    const decode = claudeDriver(context).decoder();
+    const denied = decode({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'I need permission to run that.',
+      permission_denials: [{ tool_name: 'Bash' }],
+    });
+    expect(denied).toEqual({ error: CLAUDE_TURN_ERRORS.permissionNeeded });
+    expect(denied.error).toBe(CLAUDE.permissionNeeded);
+  });
+
   it('keeps no copy of a text in the modules that end turns with it', () => {
     const texts = [
       ...Object.values(SHARED),
       ...Object.values(CODEX),
+      ...Object.values(CLAUDE),
       AGENT_TURN_PREFIX,
       AGENT_EXITED_PREFIX,
     ];

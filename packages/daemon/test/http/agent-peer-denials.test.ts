@@ -71,7 +71,7 @@ describe('the agent peer routes in the daemon app', () => {
     const { request, token } = await daemon();
     const probe = await request('/agent-peer', { token });
     expect(probe.status).toBe(200);
-    expect(await probe.json()).toEqual({ helpers: [1, 2, 3, 4] });
+    expect(await probe.json()).toEqual({ helpers: [1, 2, 3, 4, 5] });
   });
 
   it('refuses a remote lease, a local lease and an /agent-signal nonce with the fixed 401', async () => {

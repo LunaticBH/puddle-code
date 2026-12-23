@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 
-const HELPER = 4;
+const HELPER = 5;
 const HELPER_HEADER = 'Puddle-Peer-Helper';
 const REPLY_HEADER = 'puddle-peer-reply'; // lower-cased as node:http gives it
 const ROUTE_FILE = 'peer-route.json';
@@ -116,6 +116,9 @@ const REASON_ACTIONS = Object.freeze({
     'The provider reported a failure, and Puddle withholds its text. Check list for a limit, then try once more or pick another account.',
   cancelled:
     'A deadline, a stop or your own interrupt ended it. Ask again only if you still need it.',
+  // Helper 5 (peer agents X47).
+  permission_needed:
+    'The headless peer needed a tool the account asks the owner about, and nobody can answer a question in a headless peer. Do not resend. Tell the owner, or start an interactive peer for that task.',
   other: 'Run status, and tell the owner if it repeats.',
 });
 const REASON_UNKNOWN =

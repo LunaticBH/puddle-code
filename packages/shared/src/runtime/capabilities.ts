@@ -74,7 +74,7 @@ export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSc
  * HELPER` in `puddle-peer.mjs` and the `Puddle-Peer-Helper` header the helper
  * sends. Every change to the helper's verbs, options or request shapes bumps it.
  */
-export const PEER_HELPER_VERSION = 4;
+export const PEER_HELPER_VERSION = 5;
 
 /**
  * Whether this build's owner keeps an exact ask open across the owner's

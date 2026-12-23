@@ -6,6 +6,7 @@ import { prepareHeadless } from '../headless/control.js';
 import { record, type HeadlessDriver } from '../headless/codec.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeLaunchOptionArgs } from './launch-options.js';
+import { CLAUDE_TURN_ERRORS } from './turn-errors.js';
 
 /** Flags checked against Claude Code 2.1.300; result events follow its print protocol. */
 export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
@@ -50,11 +51,9 @@ export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
           error: String(event['result'] ?? JSON.stringify(event['errors'] ?? 'Claude turn failed')),
         };
       // A denied tool is not silently reported as successful autonomous work.
+      // A peer ask reads this text as permission_needed (X47).
       if (Array.isArray(event['permission_denials']) && event['permission_denials'].length)
-        return {
-          error:
-            'Claude requires tool permission; use interactive mode or configure the account permissions',
-        };
+        return { error: CLAUDE_TURN_ERRORS.permissionNeeded };
       return {
         ref,
         complete: true,

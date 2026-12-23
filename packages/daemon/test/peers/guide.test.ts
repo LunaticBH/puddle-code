@@ -230,9 +230,9 @@ const VERB_REFUSALS = [
 describe('the static guide', () => {
   it('is pinned by digest, so any change to it is deliberate', () => {
     expect(createHash('sha256').update(PEER_GUIDE_TEMPLATE, 'utf8').digest('hex')).toBe(
-      // X46: not_acknowledged advises not to ask that chat again, and Errors
-      // names peer_prompt_unsent.
-      '95232bc6ddee31fed8864f422114ff5bfd1f2e4253c74ebb0136a992a1828e06',
+      // X47: the --mode lines say what a headless peer cannot do, and
+      // permission_needed has its advice.
+      '2ee0855f5c6e859806b414a0657fad3d44f312b68b8f44317fb0d0a9d4118ff4',
     );
   });
 
@@ -357,6 +357,37 @@ describe('the static guide', () => {
     expect(notReady).not.toMatch(/often because/);
     expect(notReady).toMatch(/A new peer may wait on a first-run or trust screen/);
     expect(notReady).toMatch(/A peer that already answered/);
+  });
+
+  it('says what a headless peer cannot do, and what permission_needed asks of the caller (X47)', () => {
+    const flat = (text: string) => text.replace(/\s+/g, ' ');
+    const start = flat(verbBlock(section(PEER_GUIDE_TEMPLATE, 'Commands'), 'start'));
+    // Interactive is the default and is a chat the owner can watch and take over.
+    expect(start).toMatch(
+      /--mode interactive, the default, opens a chat the owner can watch and take over/,
+    );
+    // Headless suits a self-contained answer that needs no tool the account would ask about.
+    expect(start).toMatch(/--mode headless/);
+    expect(start).toMatch(/self-contained answer that needs no tool the account would ask/);
+    // In a headless peer any such tool makes the ask fail, report included.
+    expect(start).toMatch(/Nobody can answer a question in a headless peer/);
+    expect(start).toMatch(/any such tool makes the ask fail, the report command included/);
+    // The guide does not yet tell callers to prefer interactive (X43 and X45 before XM21).
+    expect(flat(PEER_GUIDE_TEMPLATE)).not.toMatch(/prefer (an )?interactive|prefer --mode/i);
+    const failing = section(PEER_GUIDE_TEMPLATE, 'When an ask fails');
+    const lines = failing.split('\n');
+    const at = lines.findIndex((line) => line.startsWith('- permission_needed:'));
+    expect(at).toBeGreaterThanOrEqual(0);
+    const parts = [lines[at]!];
+    for (const line of lines.slice(at + 1)) {
+      if (!line.startsWith('  ')) break;
+      parts.push(line.trim());
+    }
+    const advice = parts.join(' ');
+    expect(advice).toMatch(/headless/);
+    expect(advice).toMatch(/Do not resend/);
+    expect(advice).toMatch(/Tell the owner/);
+    expect(advice).toMatch(/start an interactive peer/);
   });
 
   it('fills every block, and refuses a missing or unknown one', () => {

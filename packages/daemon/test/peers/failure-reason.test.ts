@@ -7,6 +7,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PEER_ASK_REASONS, type PeerAskReason } from '@puddle/shared';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import {
+  CLAUDE_TURN_ERRORS,
+  CLAUDE_TURN_FAILURE_REASONS,
+} from '../../src/agents/claude-code/turn-errors.js';
 import { codex } from '../../src/agents/codex/index.js';
 import {
   CODEX_TURN_ERRORS,
@@ -123,5 +128,32 @@ describe('the reason of a failed peer ask (X38)', () => {
     >;
     expect(peerFailureReason('Odd text', declared)).toBe('other');
     expect(peerFailureReason('Plain text', declared)).toBe('capacity');
+  });
+});
+
+describe('a headless Claude permission refusal (X47, D37)', () => {
+  it('maps the Claude Code text to permission_needed for the Claude Code adapter', () => {
+    expect(PEER_ASK_REASONS).toContain('permission_needed');
+    expect(claudeCode.turnFailureReasons).toBe(CLAUDE_TURN_FAILURE_REASONS);
+    expect(Object.keys(CLAUDE_TURN_FAILURE_REASONS)).toEqual([CLAUDE_TURN_ERRORS.permissionNeeded]);
+    expect(
+      peerFailureReason(CLAUDE_TURN_ERRORS.permissionNeeded, claudeCode.turnFailureReasons),
+    ).toBe('permission_needed');
+    // The shared texts keep their own codes for a Claude Code child.
+    expect(peerFailureReason(TURN_ERRORS.promptReplaced, claudeCode.turnFailureReasons)).toBe(
+      'prompt_replaced',
+    );
+  });
+
+  it('reads the Claude Code text as other for an adapter that does not declare it', () => {
+    expect(peerFailureReason(CLAUDE_TURN_ERRORS.permissionNeeded)).toBe('other');
+    expect(peerFailureReason(CLAUDE_TURN_ERRORS.permissionNeeded, {})).toBe('other');
+    expect(peerFailureReason(CLAUDE_TURN_ERRORS.permissionNeeded, codex.turnFailureReasons)).toBe(
+      'other',
+    );
+    // And a Codex text stays other for a Claude Code child.
+    expect(
+      peerFailureReason(CODEX_TURN_ERRORS.inputInterrupted, claudeCode.turnFailureReasons),
+    ).toBe('other');
   });
 });
