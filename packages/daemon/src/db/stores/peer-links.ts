@@ -266,6 +266,34 @@ export class PeerLinkStore {
   }
 
   /**
+   * Records that the owner took `sessionId` over (peer agents X17). Only a row
+   * with a caller and no takeover yet changes, so the first time stays.
+   * Returns whether this call set it.
+   */
+  markTakenOver(sessionId: string, at: Date): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE peer_links SET owner_took_over_at = ?
+          WHERE session_id = ? AND caller_session_id IS NOT NULL AND owner_took_over_at IS NULL`,
+        )
+        .run(at.toISOString(), sessionId).changes === 1
+    );
+  }
+
+  /** The owner handed `sessionId` back (X17). Returns whether a takeover was cleared. */
+  clearTakenOver(sessionId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE peer_links SET owner_took_over_at = NULL
+          WHERE session_id = ? AND owner_took_over_at IS NOT NULL`,
+        )
+        .run(sessionId).changes === 1
+    );
+  }
+
+  /**
    * Keeps a chat's last report for its caller (peer agents X15), replacing the
    * one before. The position columns are not touched. Returns whether a row
    * was there to take it.

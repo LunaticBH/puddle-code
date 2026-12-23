@@ -348,6 +348,7 @@ packages/daemon/test/peers/relay.test.ts
 packages/daemon/test/peers/report.test.ts
 packages/daemon/test/peers/restart.test.ts
 packages/daemon/test/peers/start.test.ts
+packages/daemon/test/peers/takeover.test.ts
 packages/daemon/test/peers/waiting-owner.test.ts
 packages/daemon/test/project-memory/service.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts

@@ -521,7 +521,9 @@
 // peer chat record, for a child that holds a prompt it never sent (peer agents X46, 2026-12-22).
 // 28.105: the peer ask reason `permission_needed`, for a headless child whose tool needed a
 // permission nobody can answer there (peer agents X47, 2026-12-22).
-export const PROTOCOL_VERSION = { major: 28, minor: 105 } as const;
+// 28.106: local/SSH `POST /api/sessions/:id/peer/hand-back` and its 409 `peer_no_caller`, which
+// clear the owner's takeover of a chat another chat started (peer agents X17, 2026-12-23).
+export const PROTOCOL_VERSION = { major: 28, minor: 106 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

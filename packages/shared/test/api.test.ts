@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.105 for a headless peer permission refusal', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 105 });
+  it('declares protocol 28.106 for the owner’s peer hand back', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 106 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

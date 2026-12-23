@@ -18,8 +18,9 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * access refuses with its default deny. X7 adds the per-chat switch
  * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
- * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`.
- * Later packages add their own routes here (X17, X31).
+ * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`,
+ * X17 `POST /api/sessions/:id/peer/hand-back`. Later packages add their own routes
+ * here (X31).
  */
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -91,6 +92,10 @@ function fixture() {
   app.post('/api/sessions/:id/peers/stop', (c) => {
     reached.push('peers-stop');
     return c.json({ chats: [] });
+  });
+  app.post('/api/sessions/:id/peer/hand-back', (c) => {
+    reached.push('hand-back');
+    return c.json({});
   });
   app.patch('/api/accounts/:id', (c) => {
     reached.push('account');
@@ -190,4 +195,22 @@ it('denies the owner’s stop of the chats a chat started to a remote lease (X14
   const local = f.authority.create().token;
   expect((await f.request('POST', path, local)).status).toBe(200);
   expect(f.reached).toEqual(['peers-stop']);
+});
+
+it('denies the owner’s hand back of a chat to a remote lease (X17)', async () => {
+  const f = fixture();
+  const path = `/api/sessions/${f.session.id}/peer/hand-back`;
+  // A remote lease of the chat's own profile, another profile's, and an unknown chat.
+  const remote = f.authority.create(f.profile.id).token;
+  const other = f.authority.create(f.second.id).token;
+  expect((await f.request('POST', path, remote)).status).toBe(403);
+  expect((await f.request('POST', path, other)).status).toBe(403);
+  expect(
+    (await f.request('POST', `/api/sessions/${randomUUID()}/peer/hand-back`, remote)).status,
+  ).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches it.
+  const local = f.authority.create().token;
+  expect((await f.request('POST', path, local)).status).toBe(200);
+  expect(f.reached).toEqual(['hand-back']);
 });

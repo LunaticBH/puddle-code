@@ -1297,6 +1297,33 @@ export class PeerAsks {
   }
 
   /**
+   * The owner took the chat over (X17, D21): its open ask settles
+   * `owner_took_over` once, in Puddle only. His own input ends the turn, so
+   * nothing more is written to the child. Returns whether an ask ended.
+   */
+  ownerTookOver(chatId: string): boolean {
+    const row = this.store.openOn(chatId);
+    if (row === null || !isOpenAsk(row.status)) return false;
+    const entry = this.active.get(row.ask_id);
+    if (entry) entry.preserve = true;
+    if (!this.settle(row.ask_id, 'owner_took_over', { error_code: 'owner_took_over' }))
+      return false;
+    entry?.controller.abort();
+    return true;
+  }
+
+  /**
+   * The owner answered a question the child waits on (X17, D21): the open sent
+   * ask keeps going and keeps the wait, so the input that may end its turn
+   * reads `owner_answered`, never a takeover. Writes nothing to the child.
+   */
+  ownerAnswered(chatId: string): void {
+    const row = this.store.openOn(chatId);
+    if (row === null || !isOpenAsk(row.status) || row.turn === null) return;
+    this.store.observe(row.ask_id, row.child_busy === 1, true);
+  }
+
+  /**
    * The profile's peer switch changed. Turned off, it ends each open ask of
    * the profile once: one exact cancel, or in Puddle only while the child
    * probably waits on its owner (3.9, 3.12).

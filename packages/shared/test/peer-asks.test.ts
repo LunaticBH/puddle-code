@@ -286,7 +286,6 @@ describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => 
 describe('a headless permission refusal (28.105, peer agents X47)', () => {
   it('arrives in application 28.105', () => {
     expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ major: 28, minor: 105 });
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 105 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PERMISSION_NEEDED_FEATURE)).toBe(true);
     expect(
       supportsApplicationFeature({ major: 28, minor: 104 }, PEER_PERMISSION_NEEDED_FEATURE),

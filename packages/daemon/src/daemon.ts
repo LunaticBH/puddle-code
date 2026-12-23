@@ -32,6 +32,7 @@ import { PeerRelays } from './peers/relay.js';
 import { PeerReports } from './peers/report.js';
 import { runtimeHasUnsettledTurn } from './db/stores/runtime-results/pending.js';
 import { PeerStarts } from './peers/start.js';
+import { PeerTakeover } from './peers/takeover.js';
 import { PeerLinkStore } from './db/stores/peer-links.js';
 import { historySkillEnabled } from './history/skill-setting.js';
 import { loadConfig, readConfig } from './config.js';
@@ -589,8 +590,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       events,
     });
     failedStartup.push(() => ownerActivity.close());
+    // The owner taking over a chat another chat started, and handing it back
+    // (peer agents X17): his free input and Resume revoke its grant at once.
+    const peerTakeover = new PeerTakeover({
+      links: peerLinks,
+      asks: peerAsks,
+      grants: peerGrants,
+      events,
+      sessions,
+      pendingPrompt: (id) => (runtimeReconciler.prompts.pending(id) ?? null) !== null,
+      runtimes,
+      unsettledTurn: (id) => runtimeHasUnsettledTurn(db, id),
+    });
     const service = new SessionService({
       ownerActivity,
+      peerTakeover,
       runtimes,
       runtimeControls,
       runtimeLauncher,

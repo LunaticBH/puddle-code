@@ -273,6 +273,8 @@ export function fixture(
     conversationActivity?: SessionServiceDeps['conversationActivity'];
     /** The owner's use of a session, which withdraws a second decision (K13); absent → none. */
     ownerActivity?: SessionServiceDeps['ownerActivity'];
+    /** The owner taking over a chat another chat started (peer agents X17); absent → none. */
+    peerTakeover?: SessionServiceDeps['peerTakeover'];
     /** Independent runtime controls (prompt answers, stops); absent → none. */
     runtimeControls?: SessionServiceDeps['runtimeControls'];
     /** The selected owner's launch snapshot, as the runtime store would read it (K23). */
@@ -381,6 +383,7 @@ export function fixture(
     ...(opts.lastTurn ? { lastTurn: opts.lastTurn } : {}),
     ...(opts.conversationActivity ? { conversationActivity: opts.conversationActivity } : {}),
     ...(opts.ownerActivity ? { ownerActivity: opts.ownerActivity } : {}),
+    ...(opts.peerTakeover ? { peerTakeover: opts.peerTakeover } : {}),
     ...(opts.runtimeControls ? { runtimeControls: opts.runtimeControls } : {}),
     ...(opts.runtimePriorRefs ? { runtimePriorRefs: opts.runtimePriorRefs } : {}),
     ...(opts.runtimeRivalSnapshot ? { runtimeRivalSnapshot: opts.runtimeRivalSnapshot } : {}),

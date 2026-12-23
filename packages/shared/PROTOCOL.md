@@ -83,6 +83,19 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.106** (peer agents X17) adds the owner's hand back of a chat another chat
+started. Additive: local/SSH `POST /api/sessions/:id/peer/hand-back`, with no body, answers
+the `Session` (`peerHandBackResponseSchema` in `api/peers/takeover.ts`). It clears the chat's
+takeover, and a chat not taken over changes nothing. It answers 404 for an unknown chat and
+409 `peer_no_caller` (`PEER_HAND_BACK_REFUSAL`) when no other chat started it. Profile access
+has no rule for it, so a remote lease gets its default deny. No existing shape changes. The
+optional `peer.owner_took_over` of a `Session` (28.98) is now set by the owner's free input to
+the chat or his Resume, and cleared by hand back. The daemon writes two new event types,
+`peer_taken_over` ({by: input | resume} with `caller_id` or `chat_id`) and `peer_returned`
+(the same ids), on the chat and on its caller. Event types are free strings, and no client
+parses these two. An older daemon answers 404 for the route. `PEER_HAND_BACK_FEATURE` names
+the floor. No migration and no runtime protocol change.
+
 Application **28.105** (peer agents X47) adds a reason for a headless permission refusal.
 Additive: `PEER_ASK_REASONS` in `api/peers/asks.ts` gains `permission_needed`, before `other`, so
 `peerAskReasonSchema` takes it on the optional `reason` of a peer ask record and in the

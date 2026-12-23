@@ -68,6 +68,7 @@ import {
   type ContinueOnSourceOptions,
 } from './migration/continue-source.js';
 import type { OwnerActivity } from './migration/owner-activity.js';
+import type { PeerTakeoverHooks } from '../peers/takeover.js';
 import { ownerTyped } from './migration/passive-input.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
@@ -111,6 +112,12 @@ export interface SessionServiceDeps {
    * agent's prompt withdraws automatic continue's second decision.
    */
   ownerActivity?: Pick<OwnerActivity, 'answered'>;
+  /**
+   * The owner taking over a chat another chat started (peer agents X17):
+   * his free input and his Resume take it over, an answer to its prompt does
+   * not, and hand back clears it. Absent: no peer chats here.
+   */
+  peerTakeover?: PeerTakeoverHooks;
   /** Windows only: reads a PowerShell's language mode (tests inject a stand-in). */
   powershellLanguage?: PowerShellLanguageProbe;
   storage?: StorageMonitor;
@@ -545,7 +552,12 @@ export class SessionService extends EventEmitter {
     if (term !== 'agent') return;
     // The owner's first own input to the chat ends its unattended mark (A7),
     // before the input is forwarded. Terminal replies are not his input.
-    if (ownerTyped(data)) this.clearUnattended(sessionId);
+    // In a chat another chat started it takes the chat over, unless it answers
+    // a question the chat waits on (peer agents X17, D21).
+    if (ownerTyped(data)) {
+      this.clearUnattended(sessionId);
+      this.peerOwner(sessionId, 'input');
+    }
     if (!/[\r\n]/.test(data)) return;
     if (this.snapshotTarget(sessionId) !== null) this.snapshotCapture.burst(sessionId);
   }
@@ -756,6 +768,43 @@ export class SessionService extends EventEmitter {
     this.deps.sessions.setPeerControl(id, value);
     this.emit('sessions-changed', { projectIds: [session.project_id] });
     return this.get(id);
+  }
+
+  /**
+   * POST /api/sessions/:id/peer/hand-back (28.106, peer agents X17): the owner
+   * hands a chat he took over back to the chat that started it. 404 for an
+   * unknown chat, 409 `peer_no_caller` when no other chat started it, and a
+   * chat not taken over changes nothing.
+   */
+  handBackPeer(id: string): Session {
+    const session = this.get(id);
+    const takeover = this.deps.peerTakeover;
+    if (!takeover) throw new ApiError(404, 'not_found', 'Peer chats are not available here');
+    if (takeover.handBack(id)) this.emit('sessions-changed', { projectIds: [session.project_id] });
+    return this.get(id);
+  }
+
+  /**
+   * The owner's free input, Resume or answer reaches the peer takeover (X17).
+   * A failed write never stops his input: only the error's name is logged.
+   */
+  private peerOwner(sessionId: string, kind: 'input' | 'resume' | 'answered'): void {
+    const takeover = this.deps.peerTakeover;
+    if (!takeover) return;
+    try {
+      let taken = false;
+      if (kind === 'input') taken = takeover.ownerInput(sessionId);
+      else if (kind === 'resume') taken = takeover.ownerResume(sessionId);
+      else takeover.ownerAnswered(sessionId);
+      if (taken)
+        this.emit('sessions-changed', {
+          projectIds: [this.deps.sessions.get(sessionId).project_id],
+        });
+    } catch (error) {
+      console.warn(
+        `peer takeover: recording the owner's ${kind} failed (${error instanceof Error ? error.name : 'unknown'})`,
+      );
+    }
   }
 
   /**
@@ -1666,7 +1715,11 @@ export class SessionService extends EventEmitter {
         throw continueChanged();
       } else this.deps.sessions.clearContinue(session.id);
       // The owner took over (A7): at the same point, so a refused Resume keeps the mark.
-      if (opts.byOwner) this.deps.sessions.clearUnattended(session.id);
+      if (opts.byOwner) {
+        this.deps.sessions.clearUnattended(session.id);
+        // His Resume takes a chat another chat started over (peer agents X17).
+        this.peerOwner(session.id, 'resume');
+      }
       settled = true;
     };
     await this.spawnAgent(
@@ -2773,6 +2826,8 @@ export class SessionService extends EventEmitter {
     this.deps.ownerActivity?.answered(id);
     // His answer is his input to the chat: it ends an unattended mark (A7).
     this.clearUnattended(id);
+    // An answer is never a peer takeover: the open ask keeps the wait (X17, D21).
+    this.peerOwner(id, 'answered');
     await this.deps.runtimeControls.answerPrompt(id, body.prompt_id, body.choice, authorised);
     return { sent: true };
   }

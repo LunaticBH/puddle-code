@@ -176,6 +176,11 @@ export function sessionRoutes(deps: {
         // Each stop checks the request's lease again at its dispatch.
         return c.json<SessionPeersStopResponse>(await control.ownerStop(id, requestAuthority(c)));
       })
+      // The owner hands a chat he took over back to the chat that started it
+      // (SPEC §6, 28.106, peer agents X17). Local/SSH only, as above.
+      .post('/:id/peer/hand-back', (c) =>
+        c.json<Session>(deps.service.handBackPeer(c.req.param('id'))),
+      )
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),
       )
