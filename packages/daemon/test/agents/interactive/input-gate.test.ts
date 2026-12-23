@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { AgentNativeTurn } from '@puddle/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentScreen } from '../../../src/agents/adapter.js';
 import { InteractiveControl } from '../../../src/agents/interactive/control.js';
@@ -20,11 +21,17 @@ function fakeScreen(initial: string) {
     rev: 1 as number | null,
     /** Hold every capture until `release`. */
     hold: false,
+    /** The next this many captures reject, as a failed read of the screen store does. */
+    failures: 0,
     captures: 0,
     listeners,
     screen: {
       capture() {
         world.captures += 1;
+        if (world.failures > 0) {
+          world.failures -= 1;
+          return Promise.reject(new Error('screen read failed'));
+        }
         const before = world.rev;
         const read = () => ({ text: world.text, revision: before });
         if (!world.hold) return Promise.resolve(read());
@@ -69,8 +76,15 @@ function rules() {
 
 const SETTLE = 750;
 
-function gated(options: { prompt?: boolean; screen?: string } = {}) {
-  const write = vi.fn<(data: string) => void>();
+function gated(
+  options: {
+    prompt?: boolean;
+    screen?: string;
+    write?: (data: string) => void;
+    reportNativeTurn?: (event: AgentNativeTurn) => void;
+  } = {},
+) {
+  const write = vi.fn<(data: string) => void>(options.write);
   const world = fakeScreen(options.screen ?? COMPOSER);
   const composer = rules();
   const reportControlReady = vi.fn();
@@ -78,7 +92,7 @@ function gated(options: { prompt?: boolean; screen?: string } = {}) {
     write,
     '\x1b',
     options.prompt ?? false,
-    undefined,
+    options.reportNativeTurn,
     undefined,
     undefined,
     { screen: world.screen, composer, reportControlReady },
@@ -115,8 +129,8 @@ function gated(options: { prompt?: boolean; screen?: string } = {}) {
 }
 
 /** A gated control whose gate has opened on a settled composer. */
-async function opened() {
-  const g = gated();
+async function opened(options: Parameters<typeof gated>[0] = {}) {
+  const g = gated(options);
   await vi.advanceTimersByTimeAsync(SETTLE);
   expect(g.control.ready).toBe(true);
   return g;
@@ -362,6 +376,106 @@ describe('the checked Enter (X42)', () => {
       expect(vi.getTimerCount()).toBe(0);
       g.control.dispose();
     });
+
+  it('fails unacknowledged after a written Enter, writes nothing more and takes a late acknowledgement as automated', async () => {
+    const reportNativeTurn = vi.fn<(event: AgentNativeTurn) => void>();
+    const g = await opened({ reportNativeTurn });
+    const asked = g.control.ask('question', new AbortController().signal);
+    const failed = expect(asked).rejects.toThrow(TURN_ERRORS.notAcknowledged);
+    await vi.advanceTimersByTimeAsync(0);
+    g.world.print(composerHolding(g.marker()));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(g.enters()).toBe(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failed;
+    g.world.print(composerHolding(g.marker()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(g.write.mock.calls.map(([data]) => data)).toEqual([g.pasted()[0]![0], '\r']);
+    // The busy latch after an unacknowledged paste is unchanged.
+    expect(g.control.ready).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    // The late acknowledgement is the ask's own turn, so it is automated.
+    const identity = g.identity();
+    g.control.signal({ ...identity, event: 'turn_start' });
+    expect(reportNativeTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'started',
+        nativeTurnId: identity.turn_id,
+        automated: true,
+      }),
+    );
+    g.control.dispose();
+  });
+
+  it('fails with the error of a failed Enter and never tries a second one', async () => {
+    const g = await opened({
+      write: (data) => {
+        if (data === '\r') throw new Error('enter failed');
+      },
+    });
+    const asked = g.control.ask('question', new AbortController().signal);
+    const failed = expect(asked).rejects.toThrow('enter failed');
+    await vi.advanceTimersByTimeAsync(0);
+    g.world.print(composerHolding(g.marker()));
+    await vi.advanceTimersByTimeAsync(0);
+    await failed;
+    g.world.print(composerHolding(g.marker()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(g.enters()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    g.control.dispose();
+  });
+});
+
+describe('the admission time before the paste (X42)', () => {
+  it('refuses with nothing written when the pre-paste capture is still held, and re-arms the gate', async () => {
+    const g = await opened();
+    g.world.hold = true;
+    const asked = g.control.ask('question', new AbortController().signal);
+    const refused = expect(asked).rejects.toThrow(TURN_ERRORS.interactiveNotReady);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await refused;
+    expect(g.control.ready).toBe(false);
+    // The late capture writes nothing for an ask that has ended.
+    g.world.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(g.write).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    expect(g.control.ready).toBe(true);
+    expect(g.reportControlReady).toHaveBeenCalledTimes(2);
+    expect(g.write).not.toHaveBeenCalled();
+    g.control.dispose();
+  });
+});
+
+describe('a failed settle capture (X42 review)', () => {
+  it('captures again after one more settle time and opens on a quiet ready composer', async () => {
+    const g = gated();
+    g.world.failures = 1;
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    expect(g.world.captures).toBe(1);
+    expect(g.control.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    expect(g.world.captures).toBe(2);
+    expect(g.control.ready).toBe(true);
+    expect(g.reportControlReady).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    g.control.dispose();
+  });
+
+  it('holds with no timer after three failed captures in a row, until the next output', async () => {
+    const g = gated();
+    g.world.failures = 10;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(g.world.captures).toBe(3);
+    expect(g.control.ready).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    g.world.failures = 0;
+    g.world.print(COMPOSER);
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    expect(g.control.ready).toBe(true);
+    g.control.dispose();
+  });
 });
 
 describe('a control without composer rules (X42)', () => {

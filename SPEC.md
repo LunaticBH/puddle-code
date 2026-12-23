@@ -3494,7 +3494,9 @@ rules call the screen ready. The recheck and the opening are one synchronous ste
 gate then calls `reportControlReady` once, and the owner publishes the quiet
 `waiting_input` that a start with no prompt gets at `session_start`, when no status
 signal came first. A dialogue or a still screen wakes nothing, and an open gate runs no
-timer. An ask first marks the control busy, then captures, and writes the paste only
+timer. A settle capture that fails, such as a failed read of the screen store, arms one
+more settle timer, at most three captures in a row, and then the gate holds until the
+next output chunk. An ask first marks the control busy, then captures, and writes the paste only
 when the revision is unchanged and the rules call the screen ready, with no await
 between the recheck and the write. Otherwise the ask fails `Agent is busy, has a draft,
 or is not ready` (reason `not_ready`) with nothing written, the control returns to its

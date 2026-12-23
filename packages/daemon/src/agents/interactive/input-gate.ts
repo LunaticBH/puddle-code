@@ -34,6 +34,8 @@ export const SUBMIT_DELAY_MS = 50;
 export const ADMISSION_MS = 15_000;
 /** Provisional until fact XF24 measures when a real composer takes a submit. */
 export const SETTLE_MS = 750;
+/** Settle captures tried in a row when each read fails, before the gate holds until output. */
+export const SETTLE_CAPTURE_ATTEMPTS = 3;
 
 export type ScreenRead = { text: string; revision: number | null };
 
@@ -50,6 +52,8 @@ export class InputGate {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Each arming, so a capture started for an earlier one opens nothing. */
   private epoch = 0;
+  /** Settle captures that failed in a row since the last arming or output. */
+  private failures = 0;
   private disposed = false;
   private readonly watchers = new Set<() => void>();
   private readonly unlisten: () => unknown;
@@ -73,6 +77,7 @@ export class InputGate {
     if (this.disposed) return;
     this.waiting = true;
     this.epoch += 1;
+    this.failures = 0;
     this.restart();
   }
 
@@ -113,6 +118,7 @@ export class InputGate {
 
   private output(): void {
     if (this.disposed) return;
+    this.failures = 0;
     if (this.waiting) this.restart();
     for (const notice of [...this.watchers]) notice();
   }
@@ -135,7 +141,16 @@ export class InputGate {
   private settle(epoch: number): void {
     void this.capture().then((read) => {
       // The recheck and the opening are one synchronous step.
-      if (this.disposed || !this.waiting || epoch !== this.epoch || !read) return;
+      if (this.disposed || !this.waiting || epoch !== this.epoch) return;
+      if (!read) {
+        // A failed read says nothing about the screen, and an idle composer
+        // prints nothing more. Try again after one more settle time, a bounded
+        // number of times in a row, then hold until the next output.
+        this.failures += 1;
+        if (this.failures < SETTLE_CAPTURE_ATTEMPTS && !this.timer) this.restart();
+        return;
+      }
+      this.failures = 0;
       if (!this.current(read.revision) || !this.composer.ready(read.text)) return;
       this.waiting = false;
       this.stop();
