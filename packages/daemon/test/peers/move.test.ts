@@ -8,6 +8,7 @@ import {
   peerMoveCancelResponseSchema,
   peerMoveRequestSchema,
   type PeerMoveRequest,
+  type PeerStopOutcome,
   type SessionStatus,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
@@ -164,7 +165,7 @@ function setup(options: SetupOptions = {}) {
     }),
   };
   const briefing = vi.fn(async () => 'BRIEFING of the earlier chat');
-  const stopSource = vi.fn(async () => {});
+  const stopSource = vi.fn(async (): Promise<PeerStopOutcome> => 'stopped');
   const moves = new PeerMoves({
     db,
     sessions,
@@ -583,6 +584,31 @@ describe('a hand over', () => {
     expect(t.stopSource).toHaveBeenCalledOnce();
     expect(t.stopSource.mock.calls[0]!.slice(0, 2)).toEqual([root, root]);
     expect(t.row(scheduled.scheduled).status).toBe('done');
+  });
+
+  it('records a refused or uncertain source stop as failed, and never sends it again', async () => {
+    for (const [outcome, code] of [
+      ['not_stopped', 'stop_refused'],
+      ['stop_sent', 'stop_uncertain'],
+    ] as const) {
+      const t = setup({ adapter: codexLike });
+      t.stopSource.mockResolvedValue(outcome);
+      const root = await t.chat();
+      const scheduled = t.move(root, { stop_source: true });
+      await t.status(root, 'waiting_input');
+      const created = t.row(scheduled.scheduled).new_session_id!;
+      await t.status(created, 'running');
+      expect(t.row(scheduled.scheduled)).toMatchObject({
+        status: 'failed',
+        error_code: code,
+        new_session_id: created,
+      });
+      expect(
+        t.f.stores.events.list(root).find((event) => event.type === 'peer_move_done')?.payload,
+      ).toMatchObject({ status: 'failed', error_code: code, new_chat_id: created });
+      await t.status(created, 'waiting_input');
+      expect(t.stopSource).toHaveBeenCalledOnce();
+    }
   });
 
   it('records a failure and never retries it', async () => {

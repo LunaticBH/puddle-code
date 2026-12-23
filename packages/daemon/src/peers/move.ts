@@ -32,6 +32,7 @@ import {
   type PeerMoveRequest,
   type PeerMoveResponse,
   type PeerObserveResponse,
+  type PeerStopOutcome,
   type SessionStatus,
 } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
@@ -87,8 +88,15 @@ export interface PeerMoveDeps extends Omit<PeerMoveRunDeps, 'moves' | 'now'> {
   service: Pick<SessionService, 'create' | 'migrate' | 'migrationPreflight'>;
   /** The caller's ask, cancel and control request ids, which share its namespace. */
   requestTaken?: (callerSessionId: string, requestId: string) => boolean;
-  /** Stops a hand over's source once, through the queued runtime stop (X14). */
-  stopSource?: (sourceId: string, moverId: string, authorised: () => boolean) => Promise<unknown>;
+  /**
+   * Stops a hand over's source once, through the queued runtime stop (X14),
+   * and answers what is known of it. It is never sent again.
+   */
+  stopSource?: (
+    sourceId: string,
+    moverId: string,
+    authorised: () => boolean,
+  ) => Promise<PeerStopOutcome>;
   now?: () => number;
 }
 
@@ -333,8 +341,17 @@ export class PeerMoves implements PeerControlRequests {
     const authorised = () =>
       !this.closed && this.store.get(move.id)?.status === 'running' && this.allowed(move) === null;
     try {
-      await this.deps.stopSource?.(move.session_id, move.session_id, authorised);
-      this.settle(move, 'running', 'done', null);
+      const outcome = await this.deps.stopSource?.(move.session_id, move.session_id, authorised);
+      // Done only on a confirmed stop. A refused stop sent nothing, and a sent
+      // stop whose exit is not confirmed is recorded so, never sent again.
+      if (outcome === 'stopped') this.settle(move, 'running', 'done', null);
+      else
+        this.settle(
+          move,
+          'running',
+          'failed',
+          outcome === 'stop_sent' ? 'stop_uncertain' : 'stop_refused',
+        );
     } catch (error) {
       this.settle(
         move,

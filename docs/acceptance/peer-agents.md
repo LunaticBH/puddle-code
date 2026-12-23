@@ -1363,6 +1363,7 @@ Not tested: no real chat has moved (XM7 Not run). The briefing ask has run only 
 An independent review of X16 found eight points. Each held against the code and is fixed in its own commit, test first.
 
 1. A pending move ran on `exited` and `interrupted`, so an owner's Stop, a kill, a failed spawn or an unarchive could resume the chat on another account or create a new chat. A move now runs only on `waiting_input`. On `exited` or `interrupted` a pending move is cancelled with `source_stopped`, and on `archived` with `source_archived`. Tests in `move.test.ts`: a pending continue and a pending hand over, each after `exited` and after `interrupted`, run no preflight, migration or creation and read `cancelled` with the code, and a later turn end runs nothing. A pending move of a chat archived through the real session service is cancelled `source_archived`, and its unarchive creates nothing. Both tests failed first, the first because the move ran, the second because the move stayed pending.
+2. A move with `stop_source` read `done` whatever `PeerControl.moveStop` answered. It now reads `done` only on `stopped`. `not_stopped` records `failed` with `stop_refused`, and `stop_sent` records `failed` with `stop_uncertain`, and neither is sent again. Test in `move.test.ts`: a stop recorder answering each outcome, the row and the `peer_move_done` event carry the code and the new chat, and a later status sends no second stop. It failed first with `done`. The recorder of the other tests now answers `stopped`.
 
 ## Not tested
 
