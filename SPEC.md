@@ -3479,6 +3479,38 @@ not end that turn's native observation);
 busy runtimes and existing drafts reject new asks. Claude/Gemini completion is a
 native hook boundary; other user hooks can request further work afterwards.
 
+Screen-checked writes (peer agents X42). The shared hook-based control
+(`agents/interactive/control.ts`, with the gate in `input-gate.ts`) takes optional
+composer rules from its adapter: `ready(screen)` says the bottom of the screen is an
+idle composer with no dialogue, and `holds(screen, line, lineFeeds)` says the composer
+holds the ask's paste, by its marker line `[puddle-turn:<id>]` or by a collapsed form the
+adapter recorded for a paste of that many line feeds. Only a control given both the
+rules and the owner's screen (X41) changes. After a launch or resume with no prompt, and
+after any change to a new conversation once no launch turn is awaited, an input gate
+holds the control not ready. One settle timer, 750 ms and provisional until XF24, runs
+while the gate holds and is re-armed by each output chunk. When it fires the control
+captures the screen, and the gate opens only when the revision is unchanged and the
+rules call the screen ready. The recheck and the opening are one synchronous step. The
+gate then calls `reportControlReady` once, and the owner publishes the quiet
+`waiting_input` that a start with no prompt gets at `session_start`, when no status
+signal came first. A dialogue or a still screen wakes nothing, and an open gate runs no
+timer. An ask first marks the control busy, then captures, and writes the paste only
+when the revision is unchanged and the rules call the screen ready, with no await
+between the recheck and the write. Otherwise the ask fails `Agent is busy, has a draft,
+or is not ready` (reason `not_ready`) with nothing written, the control returns to its
+earlier busy state and the gate holds again until a settled ready composer is seen. The
+turn store has already admitted that turn, so it ends failed and is never sent again.
+An abort before the paste writes nothing, not even the interrupt key. After the paste
+the Enter waits for the echo: once at 50 ms and on each output chunk, with one capture in
+flight at a time and one more after a chunk that arrived during it, the control writes
+`\r` once when the revision is unchanged and `holds` is true. It never writes it on a
+timer alone and never twice. If no turn starts within 15 seconds of the ask, it fails
+`not_acknowledged` as before, whether or not the Enter was written, and the control
+stays busy. A control without the rules keeps the paste and the blind Enter 50 ms later,
+byte for byte. No adapter passes rules yet, so every agent keeps today's writes. It is
+owner code that a new runtime pins, with no wire, capability or runtime protocol change,
+and an older live owner keeps its blind Enter until it is restarted.
+
 Headless mode runs the actual CLI's structured non-interactive interface inside
 a persistent transcript PTY. The adapter owns flags, account isolation and native
 JSON parsing; shared `agents/headless/` owns transport, bounds and process cleanup.

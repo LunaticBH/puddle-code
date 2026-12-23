@@ -84,6 +84,7 @@ packages/daemon/test/agents/headless/native-turns.test.ts
 packages/daemon/test/agents/headless/windows-headless.test.ts
 packages/daemon/test/agents/headless/writes.test.ts
 packages/daemon/test/agents/interactive-agents.test.ts
+packages/daemon/test/agents/interactive/input-gate.test.ts
 packages/daemon/test/agents/interactive/native-turns.test.ts
 packages/daemon/test/agents/lifecycle-version.test.ts
 packages/daemon/test/agents/login-checks.test.ts

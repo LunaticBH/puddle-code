@@ -7,6 +7,17 @@ import { schemaPrompt } from '../headless/codec.js';
 import type { RuntimeByteAllowance } from '../../runtime/resources/budget.js';
 import { RetiredInteractiveTurns } from './retired-turns.js';
 import { TURN_ERRORS } from '../turn-errors.js';
+import {
+  ADMISSION_MS,
+  InputGate,
+  SETTLE_MS,
+  SUBMIT_DELAY_MS,
+  awaitEcho,
+  type ComposerRules,
+  type InteractiveControlOptions,
+} from './input-gate.js';
+
+export type { ComposerRules, InteractiveControlOptions } from './input-gate.js';
 
 /** Match a submitted prompt to native hooks, never terminal activity/quietness. */
 export class InteractiveControl implements AgentControl {
@@ -20,6 +31,10 @@ export class InteractiveControl implements AgentControl {
   private dirty = false;
   private disposed = false;
   private readonly retired: RetiredInteractiveTurns;
+  /** The input gate, only with both a screen and composer rules (peer agents X42). */
+  private readonly gate: InputGate | null = null;
+  private readonly submitDelayMs: number;
+  private readonly admissionMs: number;
   private pending: {
     id: string;
     hash: string;
@@ -35,14 +50,35 @@ export class InteractiveControl implements AgentControl {
     private readonly reportNativeTurn?: (event: AgentNativeTurn) => void,
     private readonly reportNativeTurnGap?: (agentSessionRef: string, nativeTurnId: string) => void,
     allowance?: RuntimeByteAllowance,
+    options: InteractiveControlOptions = {},
   ) {
     this.retired = new RetiredInteractiveTurns(allowance);
+    this.submitDelayMs = options.submitDelayMs ?? SUBMIT_DELAY_MS;
+    this.admissionMs = options.admissionMs ?? ADMISSION_MS;
+    if (options.screen && options.composer) {
+      const report = options.reportControlReady;
+      this.gate = new InputGate(
+        options.screen,
+        options.composer,
+        options.settleMs ?? SETTLE_MS,
+        () => report?.(),
+      );
+      // A launch with a prompt is held by its launch turn instead.
+      if (!awaitingInitialTurn) this.gate.arm();
+    }
   }
   get nativeTurnEvents(): boolean {
     return !!this.reportNativeTurn;
   }
   get ready(): boolean {
-    return !!this.ref && !this.busy && !this.dirty && !this.pending && !this.disposed;
+    return (
+      !!this.ref &&
+      !this.busy &&
+      !this.dirty &&
+      !this.pending &&
+      !this.disposed &&
+      !this.gate?.holding
+    );
   }
 
   lifecycle(ref: string | undefined, ended: boolean): void {
@@ -54,6 +90,8 @@ export class InteractiveControl implements AgentControl {
       this.busy = ended || this.awaitingInitialTurn;
       this.dirty = false;
       this.ref = ended ? null : (ref ?? null);
+      // A new or changed conversation draws its composer again (X42).
+      if (this.gate && this.ref !== null && !this.awaitingInitialTurn) this.gate.arm();
     }
   }
   input(): void {
@@ -148,33 +186,56 @@ export class InteractiveControl implements AgentControl {
     const ref = this.ref!;
     const text = `${schemaPrompt(prompt, schema)}\n\n[puddle-turn:${id}]`;
     const hash = createHash('sha256').update(text).digest('hex');
+    const gate = this.gate;
     return new Promise((resolve, reject) => {
+      // Ready means not busy, so this is the value a refusal restores.
+      const before = this.busy;
+      // With a gate nothing is written until the checked paste.
+      let written = !gate;
+      let stopEcho: (() => void) | null = null;
       const finish = (error?: Error, reply?: string) => {
         if (this.pending?.id !== id) return;
-        if (error && !this.pending.accepted && this.reportNativeTurn)
+        if (error && written && !this.pending.accepted && this.reportNativeTurn)
           this.retired.remember({ id, ref, hash, context: this.pending.context });
         this.pending = null;
         clearTimeout(submit);
         clearTimeout(admission);
+        stopEcho?.();
         signal.removeEventListener('abort', abort);
         if (error) reject(error);
         else resolve(reply ?? '');
       };
+      // Before the paste nothing reached the agent: the ask ends, nothing is
+      // written, and the gate waits for a settled ready composer again.
+      const refuse = () => {
+        if (this.pending?.id !== id) return;
+        this.busy = before;
+        finish(new Error(TURN_ERRORS.interactiveNotReady));
+        gate?.arm();
+      };
       const abort = () => {
+        if (!written) {
+          this.busy = before;
+          finish(new Error(TURN_ERRORS.cancelled));
+          return;
+        }
         this.interruptObservation(TURN_ERRORS.cancelled);
         this.busy = true;
         this.write(this.interrupt);
         finish(new Error(TURN_ERRORS.cancelled));
       };
-      const submit = setTimeout(() => {
-        if (this.pending?.id === id) this.write('\r');
-      }, 50);
+      const submit = gate
+        ? undefined
+        : setTimeout(() => {
+            if (this.pending?.id === id) this.write('\r');
+          }, this.submitDelayMs);
       const admission = setTimeout(() => {
         if (this.pending?.id === id && !this.pending.accepted) {
+          if (!written) return refuse();
           this.busy = true;
           finish(new Error(TURN_ERRORS.notAcknowledged));
         }
-      }, 15_000);
+      }, this.admissionMs);
       this.pending = {
         id,
         hash,
@@ -184,17 +245,52 @@ export class InteractiveControl implements AgentControl {
       };
       this.busy = true;
       signal.addEventListener('abort', abort, { once: true });
-      try {
-        this.write(`\x1b[200~${text}\x1b[201~`);
-      } catch (error) {
-        finish(new Error(String(error)));
+      const paste = `\x1b[200~${text}\x1b[201~`;
+      if (!gate) {
+        try {
+          this.write(paste);
+        } catch (error) {
+          finish(new Error(String(error)));
+        }
+        return;
       }
+      // Captured once the control is busy. The recheck, the composer rule and
+      // the paste are one synchronous step (X42, D32).
+      void gate.capture().then((read) => {
+        if (this.pending?.id !== id) return;
+        if (!read || !gate.current(read.revision) || !gate.composer.ready(read.text))
+          return refuse();
+        written = true;
+        try {
+          this.write(paste);
+        } catch (error) {
+          finish(new Error(String(error)));
+          return;
+        }
+        // The Enter waits for the composer to show this paste, and is written
+        // at most once (D33). No acknowledgement within the admission time
+        // fails the ask as before, whether or not the Enter was written.
+        stopEcho = awaitEcho(gate, {
+          line: `[puddle-turn:${id}]`,
+          lineFeeds: text.split('\n').length - 1,
+          delayMs: this.submitDelayMs,
+          live: () => this.pending?.id === id,
+          enter: () => {
+            try {
+              this.write('\r');
+            } catch (error) {
+              finish(new Error(String(error)));
+            }
+          },
+        });
+      });
     });
   }
   dispose(): void {
     this.interruptObservation(TURN_ERRORS.terminalClosed);
     this.disposed = true;
     this.pending?.finish(new Error(TURN_ERRORS.terminalClosed));
+    this.gate?.dispose();
     this.retired.close();
   }
 }
@@ -203,8 +299,10 @@ export function interactiveResource(
   context: LifecycleLaunchContext,
   configDir: string,
   interrupt: string,
+  composer?: ComposerRules,
 ): LifecycleLaunchResource {
   if (!context.writeInput) throw new Error('Interactive control needs its owning terminal');
+  const report = context.reportControlReady;
   const control = new InteractiveControl(
     context.writeInput,
     interrupt,
@@ -212,6 +310,10 @@ export function interactiveResource(
     context.reportNativeTurn,
     context.reportNativeTurnGap,
     context.bufferAllowance,
+    {
+      ...(composer && context.screen ? { screen: context.screen, composer } : {}),
+      ...(report ? { reportControlReady: () => report() } : {}),
+    },
   );
   return {
     args: context.args,

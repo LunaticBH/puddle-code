@@ -658,3 +658,81 @@ describe('the checked agent screen (peer agents X41)', () => {
     expect(screen.onOutput(() => {})()).toBe(false);
   });
 });
+
+describe('the quiet wait when an input gate opens (peer agents X42)', () => {
+  /**
+   * A promptless interactive launch whose control is held by an input gate:
+   * it reports ready on its own, with no lifecycle or status signal to say so.
+   */
+  function gatedWorld(prompt?: string) {
+    const { home, launch } = prepare('interactive');
+    if (prompt !== undefined) launch.provider = { ...launch.provider!, prompt };
+    const state = vi.fn();
+    const control = { ready: false, ask: vi.fn(async () => 'answer') };
+    const contexts: LifecycleLaunchContext[] = [];
+    const adapter = {
+      ...fakeAdapter({ id: 'runtime-test' }),
+      prepareLifecycleLaunch: async (context: LifecycleLaunchContext) => {
+        contexts.push(context);
+        return { args: context.args, control, dispose: async () => {} };
+      },
+    } as ReturnType<typeof fakeAdapter>;
+    const runtime = new RuntimeAgent(home, launch, adapter, {
+      writeInput: vi.fn(),
+      lifecycle: vi.fn(),
+      collision: vi.fn(),
+      state,
+    });
+    const open = () => {
+      control.ready = true;
+      contexts[0]!.reportControlReady?.();
+    };
+    return { runtime, state, open, contexts };
+  }
+
+  it('publishes a quiet waiting_input once, when the gate opens before any status signal', async () => {
+    const { runtime, state, open } = gatedWorld();
+    try {
+      await runtime.prepare();
+      expect(runtime.state()).toMatchObject({ status: 'starting', control_ready: false });
+      const published = state.mock.calls.length;
+      open();
+      expect(state.mock.calls.length).toBe(published + 1);
+      expect(state.mock.calls.at(-1)).toEqual([
+        expect.objectContaining({ status: 'waiting_input', control_ready: true }),
+        true,
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('leaves the status to a status signal that came first', async () => {
+    const { runtime, state, open, contexts } = gatedWorld();
+    try {
+      await runtime.prepare();
+      contexts[0]!.reportStatus?.('working');
+      open();
+      expect(state.mock.calls.at(-1)).toEqual([
+        expect.objectContaining({ status: 'running', control_ready: true }),
+        false,
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('leaves a launch with a prompt to its launch turn', async () => {
+    const { runtime, state, open } = gatedWorld('launch task');
+    try {
+      await runtime.prepare();
+      open();
+      expect(state.mock.calls.at(-1)).toEqual([
+        expect.objectContaining({ status: 'starting', control_ready: true }),
+        false,
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+});

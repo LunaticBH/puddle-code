@@ -204,8 +204,11 @@ export class RuntimeAgent {
             this.nativeSync = 'fallback';
             this.publish();
           },
-          // A control that turns ready without a signal (Codex's launch turn, X36).
-          reportControlReady: () => this.publish(),
+          // A control that turns ready without a signal (Codex's launch turn,
+          // X36, or an input gate opening on a settled composer, X42).
+          reportControlReady: () => {
+            if (!this.idleIfReady()) this.publish();
+          },
           ...(headless ? {} : this.screenFor()),
           args,
           signalUrl,
@@ -469,17 +472,26 @@ export class RuntimeAgent {
    * (K15 review), and a status hook that later says the agent waits does.
    */
   private startedIdle(lifecycle: RuntimeLifecycle): void {
+    if (lifecycle.event === 'session_start') this.idleIfReady();
+  }
+
+  /**
+   * The quiet wait of `startedIdle`, also when an input gate opens after the
+   * start with no signal to say so (peer agents X42): the gate opens only on a
+   * settled ready composer, so the agent waits at its prompt. Returns whether
+   * it published.
+   */
+  private idleIfReady(): boolean {
     if (
-      lifecycle.event !== 'session_start' ||
       this.signalled ||
       this.launch.provider?.mode !== 'interactive' ||
       this.launch.provider.prompt !== undefined ||
       this.resource?.control?.ready !== true
     )
-      return;
+      return false;
     this.signalled = true;
     // A wait the screen already reported keeps whatever it raised.
-    if (this.status !== 'waiting_input') this.setStatus('waiting_input', true);
+    return this.status !== 'waiting_input' && this.setStatus('waiting_input', true);
   }
 
   private signalStatus(state: 'working' | 'waiting_input', newWork: boolean): void {
@@ -521,11 +533,13 @@ export class RuntimeAgent {
     this.limit = null;
     this.observers.limit?.(null);
   }
-  private setStatus(status: RuntimeAgentState['status'], quiet = false): void {
-    if (this.closed || (this.status === status && this.quiet === quiet)) return;
+  /** Returns whether it published. */
+  private setStatus(status: RuntimeAgentState['status'], quiet = false): boolean {
+    if (this.closed || (this.status === status && this.quiet === quiet)) return false;
     this.status = status;
     this.quiet = quiet;
     this.publish();
+    return true;
   }
   /**
    * Keeps the first fallback reason and writes it once to the owner-only
