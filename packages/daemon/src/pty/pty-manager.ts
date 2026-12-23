@@ -8,6 +8,7 @@ import type { ConptyJobs } from './conpty-jobs.js';
 import { EnvOscFilter, type EnvDelta } from './env-osc.js';
 import { TerminalScreenStateStore } from './terminal-screen-state.js';
 import { findColourQueries, QUERY_CARRY, type TerminalTheme } from './terminal-theme.js';
+import { terminalReportsOnly } from './terminal-reports.js';
 import type {
   RuntimeByteAllowance,
   RuntimeRetainedAllowance,
@@ -390,7 +391,9 @@ export class PtyManager extends EventEmitter {
   }
 
   write(stream: string, term: string, data: string, source: 'human' | 'script' = 'human'): void {
-    if (source === 'human' && data) this.emit('input', { stream, term });
+    // Terminal reports alone are not the owner typing (peer agents X50).
+    if (source === 'human' && data && !terminalReportsOnly(data))
+      this.emit('input', { stream, term });
     this.live.get(this.key(stream, term))?.proc.write(data);
   }
 

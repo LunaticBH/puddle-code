@@ -13,6 +13,7 @@ import { RuntimeConnections, runtimeBindingIdentity } from '../transport/connect
 import { readRuntimeCheckpoint } from '../state/segments.js';
 import { runtimeDirectory } from '../ownership/storage.js';
 import { isTerminalInteractionReport } from './terminals/interaction-report.js';
+import { terminalReportsOnly } from '../../pty/terminal-reports.js';
 import {
   RuntimeTerminalBuffers,
   TERMINAL_SNAPSHOT_BYTES,
@@ -450,6 +451,9 @@ export class RuntimeTerminalView {
     // including mixed report/input messages and uncertain delivery.
     const interactionReport = isTerminalInteractionReport(data);
     if (interactionReport && this.valid() && this.ready && (this.ended || !this.client)) return;
+    // What the terminal sends on its own is not the owner typing (X50). Every
+    // owner release reads `script` that way, an older one included.
+    const source = terminalReportsOnly(data) ? 'script' : 'human';
     await this.mutate(
       Buffer.byteLength(data),
       terminalInputBytes(data),
@@ -465,7 +469,7 @@ export class RuntimeTerminalView {
             term: this.address.term,
             generation: this.address.generation,
             data: bytes.subarray(offset, end).toString('utf8'),
-            source: 'human',
+            source,
           });
           offset = end;
         }

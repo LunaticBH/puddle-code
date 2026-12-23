@@ -43,7 +43,7 @@ import { RuntimeStateFile } from './state/snapshot.js';
 import { RuntimeTurns, RuntimeTurnError } from './execution/turns.js';
 import { RuntimeAgent } from './execution/agent.js';
 import { agentScreenObservers } from './execution/screen-observers.js';
-import { humanAgentInput, promptAnswerInput } from './execution/agent-input.js';
+import { agentTerminalInput, promptAnswerInput } from './execution/agent-input.js';
 import { AdapterRegistry } from '../agents/registry.js';
 import { defaultAdapters } from '../agents/defaults.js';
 import { TURN_ERRORS } from '../agents/turn-errors.js';
@@ -1051,9 +1051,11 @@ export class RuntimeHost {
           fail('invalid_request', 'Terminal input exceeds its byte limit');
           return;
         }
-        if (request.term === 'agent') this.retirePrompt();
-        if (request.term === 'agent' && request.source === 'human')
-          humanAgentInput(this.agent, this.turns);
+        // Terminal reports alone keep the prompt and the automated turn (X50).
+        if (request.term === 'agent')
+          agentTerminalInput(this.agent, this.turns, request.data, request.source, () =>
+            this.retirePrompt(),
+          );
         this.ptys.write(stream, request.term, request.data, request.source);
         break;
       case 'resize': {

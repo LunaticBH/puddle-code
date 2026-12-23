@@ -81,6 +81,20 @@ export class InteractiveControl implements AgentControl {
     );
   }
 
+  /**
+   * The agent waits at its prompt, for the owner's idle read after a start
+   * with no prompt (peer agents X50). With an input gate it is `ready` without
+   * the draft guard: the gate opened on a ready composer that stayed quiet
+   * after any keys the owner typed, so no turn of his runs, and his keys must
+   * not leave the chat reading `running` until a native turn starts. Ask
+   * admission keeps `ready`, guard included. Without a gate nothing shows that
+   * quiet composer, so it is `ready` as before (K15).
+   */
+  get readyAtPrompt(): boolean {
+    if (!this.gate) return this.ready;
+    return !!this.ref && !this.busy && !this.pending && !this.disposed && !this.gate.holding;
+  }
+
   lifecycle(ref: string | undefined, ended: boolean): void {
     if (ended && ref !== undefined && ref !== this.ref) return;
     if (ended || ref !== this.ref) {

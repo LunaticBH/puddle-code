@@ -314,6 +314,12 @@ export interface AgentControl {
   /** Exact native turn observations are delivered through reportNativeTurn. */
   readonly nativeTurnEvents?: boolean;
   readonly ready: boolean;
+  /**
+   * The agent waits at its prompt, for the owner's idle read after a start
+   * with no prompt (peer agents X50). `ready` when absent. Never used to admit
+   * an ask.
+   */
+  readonly readyAtPrompt?: boolean;
   ask(
     prompt: string,
     signal: AbortSignal,

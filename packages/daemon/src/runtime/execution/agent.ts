@@ -470,8 +470,9 @@ export class RuntimeAgent {
 
   /**
    * K15: the agent's own start of an interactive launch that carried no prompt,
-   * with its turn control ready (no turn of its own pending, no input typed),
-   * means it waits at its prompt. Until a status hook speaks only the screen
+   * with its turn control ready (no turn of its own pending, no input typed,
+   * or with an input gate a quiet composer seen after any input, X50), means
+   * it waits at its prompt. Until a status hook speaks only the screen
    * sets the status, and a resumed agent idle at its prompt fires no status
    * hook, so without this a switch that sent nothing left the session
    * `running`. Only before the first status signal, which then decides. The
@@ -493,7 +494,9 @@ export class RuntimeAgent {
       this.signalled ||
       this.launch.provider?.mode !== 'interactive' ||
       this.launch.provider.prompt !== undefined ||
-      this.resource?.control?.ready !== true
+      // The read without the draft guard (X50): only this start-of-session
+      // read drops it, and ask admission keeps it.
+      (this.resource?.control?.readyAtPrompt ?? this.resource?.control?.ready) !== true
     )
       return false;
     this.signalled = true;

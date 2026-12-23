@@ -1,6 +1,7 @@
 import { PROMPT_ANSWER_KEEPS_TURN } from '@puddle/shared';
 import type { AgentControl } from '../../agents/adapter.js';
 import { TURN_ERRORS } from '../../agents/turn-errors.js';
+import { terminalReportsOnly } from '../../pty/terminal-reports.js';
 import type { RuntimeTurns } from './turns.js';
 
 /** The owner's agent as input sees it (`RuntimeAgent`). */
@@ -19,6 +20,27 @@ type Turns = Pick<RuntimeTurns, 'interrupt'>;
 export function humanAgentInput(agent: AgentInputTarget | null, turns: Turns): void {
   agent?.humanInput();
   turns.interrupt(TURN_ERRORS.humanInput);
+}
+
+/**
+ * A viewer's message to the agent terminal, before its bytes are written
+ * (peer agents X50). A message of terminal reports only is not the owner
+ * typing, whatever source the daemon gave it, since an older daemon says
+ * `human` for every message: it retires no prompt and ends no automated turn.
+ * Any other message retires the open permission prompt (`retirePrompt`) and,
+ * when it says `human`, is human input, in that order as before. The caller
+ * writes the bytes unchanged in every case.
+ */
+export function agentTerminalInput(
+  agent: AgentInputTarget | null,
+  turns: Turns,
+  data: string,
+  source: 'human' | 'script',
+  retirePrompt: () => void,
+): void {
+  if (terminalReportsOnly(data)) return;
+  retirePrompt();
+  if (source === 'human') humanAgentInput(agent, turns);
 }
 
 /**

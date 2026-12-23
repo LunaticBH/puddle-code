@@ -387,6 +387,8 @@ packages/daemon/test/pty/shutdown.test.ts
 packages/daemon/test/pty/status-detector.test.ts
 packages/daemon/test/pty/terminal-cwd.test.ts
 packages/daemon/test/pty/terminal-mouse-state.test.ts
+packages/daemon/test/pty/terminal-report-input-event.test.ts
+packages/daemon/test/pty/terminal-reports.test.ts
 packages/daemon/test/pty/terminal-screen-state.test.ts
 packages/daemon/test/pty/terminal-theme.test.ts
 packages/daemon/test/pty/windows-foreground.test.ts
@@ -421,6 +423,7 @@ packages/daemon/test/runtime/controller/start-idle-attention.test.ts
 packages/daemon/test/runtime/controller/switch-settled.test.ts
 packages/daemon/test/runtime/controller/terminal-buffers.test.ts
 packages/daemon/test/runtime/controller/terminal-gateway.test.ts
+packages/daemon/test/runtime/controller/terminal-report-source.test.ts
 packages/daemon/test/runtime/controller/terminal-view.test.ts
 packages/daemon/test/runtime/controller/turn-idle.test.ts
 packages/daemon/test/runtime/daemon-adoption.test.ts
@@ -441,6 +444,7 @@ packages/daemon/test/runtime/execution/resume-status.test.ts
 packages/daemon/test/runtime/execution/shell-hooks.test.ts
 packages/daemon/test/runtime/execution/signals/allowance.test.ts
 packages/daemon/test/runtime/execution/signals/body.test.ts
+packages/daemon/test/runtime/execution/terminal-report-idle.test.ts
 packages/daemon/test/runtime/execution/turn-control.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
 packages/daemon/test/runtime/execution/windows-claude-owner.test.ts

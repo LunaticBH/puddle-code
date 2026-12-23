@@ -235,3 +235,58 @@ describe('an owner prompt answer during an exact ask', () => {
     expect(await f.result()).not.toHaveProperty('reply');
   });
 });
+
+/**
+ * A message that holds only what the viewer's terminal sent on its own is not
+ * the owner typing (peer agents X50). Real run 5 saw one message of exactly
+ * `ESC [ O`, a focus-out report, end an ask as human input when the terminal
+ * view was opened. The owner applies the test itself, so a daemon that still
+ * says `human` is covered too.
+ */
+describe('a terminal report during an exact ask (X50)', () => {
+  /** What the agent reads of a focus-out report: nothing under ConPTY (see below). */
+  const FOCUS_SEEN = process.platform === 'win32' ? '' : '\x1b[O';
+  const report = async (f: Awaited<ReturnType<typeof fixture>>, data: string) =>
+    f.client.request({
+      placement: placement(f.client),
+      t: 'input',
+      term: 'agent',
+      generation: terminal(f.client.state).generation,
+      source: 'human',
+      data,
+    });
+
+  it('keeps the ask and the open prompt for a lone focus-out report that says human', async () => {
+    const f = await fixture();
+    await report(f, '\x1b[O');
+    // The bytes reach the PTY unchanged. ConPTY takes a focus report as a
+    // console focus event and passes no bytes of it to the application, so
+    // on Windows the agent reads nothing more.
+    await vi.waitFor(() => expect(f.input()).toBe(`${f.data}\r${FOCUS_SEEN}`));
+    await settle();
+    expect((await f.inspect()).prompt).toMatchObject({ id: f.prompt.id, kind: 'permission' });
+    expect(await f.result()).toMatchObject({ status: 'running' });
+    await f.signal({
+      event: 'turn_complete',
+      agent_session_ref: f.ref,
+      turn_id: f.turn_id,
+      reply: 'built',
+    });
+    await vi.waitFor(async () =>
+      expect(await f.result()).toMatchObject({ status: 'completed', reply: 'built' }),
+    );
+  });
+
+  it('still ends the ask and retires the prompt for a key', async () => {
+    const f = await fixture();
+    await report(f, '\x1b[Ox');
+    await vi.waitFor(() => expect(f.input()).toBe(`${f.data}\r${FOCUS_SEEN}x`));
+    await vi.waitFor(async () =>
+      expect(await f.result()).toMatchObject({
+        status: 'interrupted',
+        error: 'Human input interrupted the automated turn',
+      }),
+    );
+    expect((await f.inspect()).prompt?.id).not.toBe(f.prompt.id);
+  });
+});
