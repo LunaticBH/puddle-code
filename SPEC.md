@@ -3740,8 +3740,9 @@ Peers      GET  /agent-peer                                 # 28.96, local only:
                 # owner_took_over, 409 account_peer_off unless the chat's account is full or start_only, 409 peer_off when
                 # the chat's peer_control is off, 409 peer_not_askable without exact turns, 409 peer_prompt_unsent
                 # (28.104, X46) when the latest sent ask on the chat's current runtime failed not_acknowledged and that
-                # runtime still publishes control_ready false (a runtime not running, not reconciled or with no
-                # published state is not refused, and Puddle never writes a key to clear the prompt), the deadline (default 30 min,
+                # runtime still publishes control_ready false with status waiting_input (a runtime not running, not
+                # reconciled, with no published state or running a native turn, as when the held text was submitted
+                # late, is not refused, and Puddle never writes a key to clear the prompt), the deadline (default 30 min,
                 # or maxAskDeadline when that is set and shorter, a longer one 400 deadline_too_long), maxOpenAsks (409
                 # asks_exceeded), maxAsksPerDay (the root's asks in 24 h, 429 budget_exhausted with Retry-After), an open
                 # ask on the chat (409 peer_busy) and a full result store (409 results_full, tried in a rolled-back

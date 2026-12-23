@@ -87,7 +87,8 @@ Application **28.104** (peer agents X46) adds a child that holds an unsent promp
 `PEER_ROUTE_ERRORS` in `api/peers/read.ts` gains `peer_prompt_unsent`, a 409 that
 `POST /agent-peer/chats/:id/asks` answers when the chat's latest sent ask on its current
 runtime failed with reason `not_acknowledged` and that runtime still publishes
-`control_ready: false`. Nothing is written for that ask. `peerChatSchema` gains an optional
+`control_ready: false` with agent status `waiting_input` (no native turn running). Nothing is
+written for that ask. `peerChatSchema` gains an optional
 `unsent_prompt: true`, sent only in that state and left out otherwise. It reaches
 `GET /agent-peer/chats/:id`, `GET /agent-peer/chats` and the owner's
 `GET /api/sessions/:id/peers`, which share that schema. The web parses none of these with a

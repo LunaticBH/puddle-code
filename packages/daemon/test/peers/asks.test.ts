@@ -1365,7 +1365,9 @@ describe('a child that holds an unsent prompt (X46, D36)', () => {
       error: TURN_ERRORS.notAcknowledged,
     });
     // The control keeps the child busy after a paste it never saw submitted.
+    // No native turn ran, so the published status is still the idle composer's.
     kid.ready = false;
+    kid.status = 'waiting_input';
     await x.settle();
     expect(x.row(askId)).toMatchObject({ status: 'failed', reason: 'not_acknowledged' });
     return askId;
@@ -1409,6 +1411,22 @@ describe('a child that holds an unsent prompt (X46, D36)', () => {
     kid.ready = true;
     expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
     expect(await listed(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+  });
+
+  it('admits an ask, waiting as before, while the held prompt runs as a native turn', async () => {
+    const { x, me, kid } = setup();
+    const token = await x.tokenOf(me);
+    await unsent(x, token, kid);
+    // The owner pressed Enter on the held paste (or the CLI submitted it late):
+    // a native turn runs, and the control stays busy until it ends.
+    kid.status = 'running';
+    expect(await chatOf(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+    expect(await listed(x, token, kid.id)).not.toHaveProperty('unsent_prompt');
+    const accepted = await post(x, token, kid.id, {});
+    expect(accepted.status).toBe(202);
+    expect(await json(accepted)).toMatchObject({ status: 'awaiting_ready' });
+    await x.settle();
+    expect(starts(x, kid.id)).toHaveLength(1);
   });
 
   it('admits an ask as before once a native turn has run and the control is ready', async () => {

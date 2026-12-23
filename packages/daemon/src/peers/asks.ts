@@ -729,12 +729,17 @@ export class PeerAsks {
    * control stays busy after such an ask until a native turn has run, and
    * Puddle writes no key to clear the composer, so a new ask could only wait
    * for `child_not_ready`. An unknown `control_ready` (not reconciled), or a
-   * new runtime of the chat, is not such a chat. Reads only, in one tick.
+   * new runtime of the chat, is not such a chat. Nor is one whose published
+   * status is not the idle composer's `waiting_input`: once the held text is
+   * submitted (by the owner, or late by the CLI) a native turn runs and the
+   * control stays busy until it ends, so the prompt was sent and an ask waits
+   * for that turn as any busy child's does (X46 review). Reads only, in one tick.
    */
   unsentPrompt(chatId: string): boolean {
     const owner = this.deps.runtimes.ownerOf(chatId);
     if (owner === null || owner.active_session_id !== chatId) return false;
     if (this.deps.turns.controlReady(owner.runtime_id) !== false) return false;
+    if (this.deps.turns.agentStatus(chatId) !== 'waiting_input') return false;
     const last = this.store.lastSentOn(owner.runtime_id, chatId);
     return last !== null && last.status === 'failed' && last.reason === 'not_acknowledged';
   }
