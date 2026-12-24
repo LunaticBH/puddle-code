@@ -1,53 +1,83 @@
 /**
  * Every task the history worker runs (memory and history M3, M4, M6, M8a, M9a and M9b). A new task is
  * added here and its contract to `contracts.ts`; the host never changes.
+ *
+ * Each task is named here and loaded when a request first names it
+ * (`LazyHistoryTask`). A worker is a fresh process at each cold start, so this
+ * module must not import a task, a contract or anything they need: the bundler
+ * keeps them in the same file and only defers evaluating them. Evaluating
+ * every task and contract at start cost about 25 ms of each cold start's first
+ * reply on Windows and about 10 ms on Linux (docs/acceptance/memory-and-history.md).
  */
 import { dropListCache } from '../../archive/list-cache.js';
-import type { HistoryTask } from '../contract.js';
-import { archiveListTask, archiveOffsetsTask } from './archive.js';
-import { archiveListContract } from './contracts.js';
-import { continueBuildTask, continueEstimateTask, continueRecordTask } from './continue.js';
-import {
-  indexArchiveSourcesTask,
-  indexCatchUpTask,
-  indexChatSourcesTask,
-  indexCloseTask,
-  indexLookupTask,
-  indexOpenTask,
-  indexSearchTask,
-} from './history-index.js';
-import { importReadTask } from './import-read.js';
-import { importTask } from './import.js';
-import { selfTestTask } from './self-test.js';
+import type { HistoryTask, LazyHistoryTask } from '../contract.js';
 
-export const HISTORY_TASKS: readonly HistoryTask[] = [
-  selfTestTask as HistoryTask,
-  importReadTask as HistoryTask,
-  importTask as HistoryTask,
-  archiveOffsetsTask as HistoryTask,
-  archiveListTask as HistoryTask,
-  indexOpenTask as HistoryTask,
-  indexChatSourcesTask as HistoryTask,
-  indexArchiveSourcesTask as HistoryTask,
-  indexCatchUpTask as HistoryTask,
-  indexSearchTask as HistoryTask,
-  indexLookupTask as HistoryTask,
-  indexCloseTask as HistoryTask,
-  continueBuildTask as HistoryTask,
-  continueEstimateTask as HistoryTask,
+function lazy(name: string, load: () => Promise<HistoryTask>): LazyHistoryTask {
+  return { name, load };
+}
+
+export const HISTORY_TASKS: readonly LazyHistoryTask[] = [
+  lazy('self-test', async () => (await import('./self-test.js')).selfTestTask as HistoryTask),
+  lazy('import-read', async () => (await import('./import-read.js')).importReadTask as HistoryTask),
+  lazy('import', async () => (await import('./import.js')).importTask as HistoryTask),
+  lazy(
+    'archive-offsets',
+    async () => (await import('./archive.js')).archiveOffsetsTask as HistoryTask,
+  ),
+  lazy('archive-list', async () => (await import('./archive.js')).archiveListTask as HistoryTask),
+  lazy(
+    'history-index-open',
+    async () => (await import('./history-index.js')).indexOpenTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-chat-sources',
+    async () => (await import('./history-index.js')).indexChatSourcesTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-archive-sources',
+    async () => (await import('./history-index.js')).indexArchiveSourcesTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-catch-up',
+    async () => (await import('./history-index.js')).indexCatchUpTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-search',
+    async () => (await import('./history-index.js')).indexSearchTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-lookup',
+    async () => (await import('./history-index.js')).indexLookupTask as HistoryTask,
+  ),
+  lazy(
+    'history-index-close',
+    async () => (await import('./history-index.js')).indexCloseTask as HistoryTask,
+  ),
+  lazy(
+    'continue-build',
+    async () => (await import('./continue.js')).continueBuildTask as HistoryTask,
+  ),
+  lazy(
+    'continue-estimate',
+    async () => (await import('./continue.js')).continueEstimateTask as HistoryTask,
+  ),
   // Not in KEEPS_LIST_CACHE: it writes the manifest, so the list's copy goes first (M16c).
-  continueRecordTask as HistoryTask,
+  lazy(
+    'continue-record',
+    async () => (await import('./continue.js')).continueRecordTask as HistoryTask,
+  ),
 ];
 
+/** By name, so the hook below loads no contract. */
 const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
-  archiveListContract.name,
-  indexOpenTask.contract.name,
-  indexChatSourcesTask.contract.name,
-  indexArchiveSourcesTask.contract.name,
-  indexCatchUpTask.contract.name,
-  indexSearchTask.contract.name,
-  indexLookupTask.contract.name,
-  indexCloseTask.contract.name,
+  'archive-list',
+  'history-index-open',
+  'history-index-chat-sources',
+  'history-index-archive-sources',
+  'history-index-catch-up',
+  'history-index-search',
+  'history-index-lookup',
+  'history-index-close',
 ]);
 
 /**

@@ -5449,7 +5449,9 @@ at any level is refused.
   folder until an upload arrives. Each history worker is a child process of the daemon, started
   hidden (`windowsHide`) and not detached, with the daemon's Node, no `NODE_OPTIONS`, a private IPC
   channel and the same limits a worker thread had (256 MiB of old space, a young generation
-  rounded to the same heap limit, and the same stack depth). It is never a thread: stopping a
+  rounded to the same heap limit, and the same stack depth). A worker loads each task's code and
+  contract only when a request first names it, so a start evaluates only what its first task
+  needs. It is never a thread: stopping a
   thread inside native code or partway through garbage collection could crash the whole daemon
   (exit 0xC0000005 on Windows) or never return, and killing a process cannot touch the daemon's
   heap. A worker that does not honour its close by the deadline is killed (`SIGKILL`,

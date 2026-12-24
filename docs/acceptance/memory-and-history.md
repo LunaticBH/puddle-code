@@ -2618,6 +2618,32 @@ The daemon's thread at a cold start (added after the review, same day). `spawn()
 
 The orphan case (also added after the review). On Windows its stand-in daemon now runs one long SQLite statement in the worker, which ignores cancellation and which a closed channel cannot reach, so only the kill-on-close job ends the worker within the 5 s wait. On POSIX it keeps the task that ends when its channel closes, and still checks exit code 0. With `detached: true` in `process.ts` the Windows case failed (1 run, worker still alive after 5 s), and passed again after `process.ts` was restored from git. The detached worker ended by itself once its statement finished.
 
+Cold start, where it goes and what was won back (2026-12-23). The worker bundle was built as `scripts/build-tarball.mjs` builds it. The machine was in normal use (about 20% CPU load) and nothing else of ours ran beside each measurement. Windows is Node 24.14.1, Linux is WSL with Node 22.23.5.
+
+Where a Windows cold start went before the change, 20 starts of the self-test through the real host, timed inside the worker by a wrapper (medians):
+
+| Step | Time |
+| --- | --- |
+| Process creation to Node's first timestamp | 131.5 ms |
+| Node's own start | 59.1 ms |
+| Loading the entry module | 32.0 ms |
+| Evaluating the bundle, `better-sqlite3` included | 178.2 ms |
+| The self-test task | 26.7 ms |
+| Whole start to reply (wrapper adds a little) | 430.1 ms |
+
+A child that only answers one IPC message, with the worker's spawn options, took 183.0 ms median (20 starts). Inside the 178 ms, fresh processes timed one import at a time (20 runs): zod 40.6 ms, `better-sqlite3` 25.2 ms, yauzl 19.7 ms, the message schemas 23.8 ms, and every task and contract module about 115 ms more. Parsing the 1.86 MB bundle is about 25 ms of it (the compile cache below removes about that much). Part of each module's cost is zod's first use, so a module evaluated later pays some of what an earlier one paid.
+
+Lazy task modules. The task registry now names each task and loads its module and contract when a request first names it (`tasks/index.ts`, `LazyHistoryTask`). A start evaluates only the runner, the message schemas and the task its first request needs. Paired starts, the old and new bundle in turn, 30 pairs each:
+
+| | Before | After | Paired difference, median |
+| --- | --- | --- | --- |
+| Windows, self-test, median | 441.1 ms | 412.5 ms | 26.9 ms |
+| Windows, `history-index-close`, median | 406.6 ms | 381.9 ms | 22.6 ms |
+| Linux, self-test, median | 135.7 ms | 127.9 ms | 10.1 ms |
+| Linux, `history-index-close`, median | 134.5 ms | 123.3 ms | 12.2 ms |
+
+Inside the worker on Windows, evaluation fell by 35 to 60 ms, and the first task grew by about 20 ms, because its own module and contract now load then. `registry.test.ts` shows that importing the registry evaluates no task or contract module, and that a request loads only its own.
+
 ## Not tested
 
 - History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. A real systemd stop, where `SIGTERM` reaches the worker too, was proved only by the test that sends `SIGTERM` to the worker. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again. The daemon thread's stall at a cold start was measured in a test process and a plain probe, never inside a running puddled. Beyond a smaller environment block, which made no difference, nothing was tried to make `spawn()` cheaper on Windows.

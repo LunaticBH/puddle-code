@@ -10,7 +10,7 @@
  */
 import { performance } from 'node:perf_hooks';
 import { HistoryError, isHistoryError } from '../errors.js';
-import type { HistoryTask, HistoryTaskContext } from './contract.js';
+import type { HistoryTask, HistoryTaskContext, HistoryTaskEntry } from './contract.js';
 import { processPort, type HistoryWorkerPort } from './port.js';
 import {
   decodePayload,
@@ -30,6 +30,23 @@ interface Running {
   cancelled: boolean;
 }
 
+/** A registered task: ready, or loaded once when a request first names it. */
+type Registered = HistoryTask | (() => Promise<HistoryTask>);
+
+function register(entry: HistoryTaskEntry): [string, Registered] {
+  if (!('load' in entry)) return [entry.contract.name, entry];
+  const { name } = entry;
+  let loaded: Promise<HistoryTask> | undefined;
+  return [
+    name,
+    () =>
+      (loaded ??= entry.load().then((task) => {
+        if (task.contract.name !== name) throw new Error('history task loaded under another name');
+        return task;
+      })),
+  ];
+}
+
 /**
  * Starts serving `tasks` on this worker process's channel. `beforeTask`
  * runs with each accepted task's name before the task does, so the entry can
@@ -39,15 +56,16 @@ interface Running {
  * profile's folder holds no open handle.
  */
 export function runHistoryWorker(
-  tasks: readonly HistoryTask[],
+  tasks: readonly HistoryTaskEntry[],
   beforeTask: (name: string) => void = () => {},
   onClose: () => void = () => {},
   port: HistoryWorkerPort = processPort(),
 ): void {
-  const registry = new Map<string, HistoryTask>();
-  for (const task of tasks) {
-    if (registry.has(task.contract.name)) throw new Error('duplicate history task');
-    registry.set(task.contract.name, task);
+  const registry = new Map<string, Registered>();
+  for (const entry of tasks) {
+    const [name, registered] = register(entry);
+    if (registry.has(name)) throw new Error('duplicate history task');
+    registry.set(name, registered);
   }
   let running: Running | null = null;
   let closing = false;
@@ -103,11 +121,11 @@ export function runHistoryWorker(
       });
       return;
     }
-    const task = registry.get(message.task);
+    const registered = registry.get(message.task);
     const current: Running = { id: message.id, cancelled: false };
     running = current;
     beforeTask(message.task);
-    void execute(task, message.payload, current, post, () => closing).then((retire) => {
+    void execute(registered, message.payload, current, post, () => closing).then((retire) => {
       running = null;
       if (retire) closing = true;
       if (closing) end();
@@ -117,12 +135,35 @@ export function runHistoryWorker(
 
 /** Runs one request and posts its reply. Resolves true when the worker must retire. */
 async function execute(
-  task: HistoryTask | undefined,
+  registered: Registered | undefined,
   payload: Uint8Array,
   current: Running,
   post: (message: FromWorker) => void,
   closing: () => boolean,
 ): Promise<boolean> {
+  const fail = (error: HistoryError, retire: boolean) => {
+    const retiring = retire || closing();
+    post({
+      v: HISTORY_WORKER_PROTOCOL,
+      type: 'failed',
+      id: current.id,
+      error: wireError(error),
+      retiring,
+    });
+    return retiring;
+  };
+  if (!registered) return fail(new HistoryError('history_worker_bad_message'), false);
+  let task: HistoryTask;
+  if (typeof registered === 'function') {
+    try {
+      task = await registered();
+    } catch {
+      // Its module could not load: no later request can trust this worker.
+      return fail(new HistoryError('history_worker_task_failed'), true);
+    }
+  } else {
+    task = registered;
+  }
   let lastProgress = -Infinity;
   const context: HistoryTaskContext<unknown> = {
     get cancelled() {
@@ -132,7 +173,6 @@ async function execute(
       if (current.cancelled) throw new HistoryError('history_worker_cancelled');
     },
     progress(value: unknown) {
-      if (!task) return;
       const now = performance.now();
       if (now - lastProgress < HISTORY_PROGRESS_INTERVAL_MS) return;
       const checked = task.contract.progress.parse(value);
@@ -145,18 +185,6 @@ async function execute(
       post({ v: HISTORY_WORKER_PROTOCOL, type: 'progress', id: current.id, payload: bytes });
     },
   };
-  const fail = (error: HistoryError, retire: boolean) => {
-    const retiring = retire || closing();
-    post({
-      v: HISTORY_WORKER_PROTOCOL,
-      type: 'failed',
-      id: current.id,
-      error: wireError(error),
-      retiring,
-    });
-    return retiring;
-  };
-  if (!task) return fail(new HistoryError('history_worker_bad_message'), false);
   let input: unknown;
   try {
     input = task.contract.input.parse(decodePayload(payload, HISTORY_MESSAGE_BYTES));

@@ -36,6 +36,20 @@ export interface HistoryTask<I = unknown, O = unknown, P = unknown> {
   run(input: I, context: HistoryTaskContext<P>): Promise<O>;
 }
 
+/**
+ * A task the worker loads when a request first names it. Each cold start is a
+ * fresh process, so what the entry evaluates is paid before the first reply:
+ * the registry names its tasks and leaves their modules, contracts and native
+ * dependencies until they are needed. `load` must give the task called `name`.
+ */
+export interface LazyHistoryTask {
+  readonly name: string;
+  load(): Promise<HistoryTask>;
+}
+
+/** What the runner serves: a task, or one it loads on first use. */
+export type HistoryTaskEntry = HistoryTask | LazyHistoryTask;
+
 export function defineContract<I, O, P>(
   contract: HistoryTaskContract<I, O, P>,
 ): HistoryTaskContract<I, O, P> {
