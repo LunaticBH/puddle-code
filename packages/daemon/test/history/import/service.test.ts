@@ -5,7 +5,15 @@
  * and the event-loop delay gate of roadmap section 4.3 while one large
  * conversation is imported.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -279,14 +287,37 @@ describe('staging is removed', () => {
   });
 });
 
-/** Descriptors this process holds open on a path under `dir`. Linux only. */
+/**
+ * Descriptors this process and its child processes (the history workers) hold
+ * open on a path under `dir`. Linux only.
+ */
 function openUnder(dir: string): number {
-  let count = 0;
-  for (const fd of readdirSync('/proc/self/fd')) {
+  const pids = ['self'];
+  for (const entry of readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
     try {
-      if (readlinkSync(`/proc/self/fd/${fd}`).startsWith(dir)) count++;
+      // The parent id is the second field after the command, which ends at the last ')'.
+      const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+      const ppid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+      if (ppid === process.pid) pids.push(entry);
     } catch {
-      // Closed while listed.
+      // Ended while listed.
+    }
+  }
+  let count = 0;
+  for (const pid of pids) {
+    let fds: string[];
+    try {
+      fds = readdirSync(`/proc/${pid}/fd`);
+    } catch {
+      continue;
+    }
+    for (const fd of fds) {
+      try {
+        if (readlinkSync(`/proc/${pid}/fd/${fd}`).startsWith(dir)) count++;
+      } catch {
+        // Closed while listed.
+      }
     }
   }
   return count;
@@ -316,14 +347,14 @@ describe('a worker that ends while a part is open (X2, F17)', () => {
       const run = await world.start(P1, chats(3));
       if (ending.fault === 'spin') {
         await vi.waitFor(() => expect(readdirSync(join(imports, run.id))).toContain('spinning'));
-        // The part is open while the thread blocks.
+        // The part is open while the worker blocks.
         if (process.platform === 'linux') expect(openUnder(imports)).toBeGreaterThan(0);
         await world.service.drain();
       }
       const end = await run.done;
       expect(end).toMatchObject({ status: 'failed', stagingRemoved: true });
       expect(world.imports(P1)).toEqual([]);
-      // A part's descriptor goes with the thread: none is left naming the staging folder.
+      // A part's descriptor goes with the worker: none is left naming the staging folder.
       if (process.platform === 'linux') expect(openUnder(imports)).toBe(0);
     });
   }

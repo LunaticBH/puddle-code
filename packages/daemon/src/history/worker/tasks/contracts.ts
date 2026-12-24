@@ -21,7 +21,9 @@ export const selfTestContract = defineContract({
       fts5: z.boolean(),
       /** `yauzl` read an empty ZIP. */
       zip: z.boolean(),
-      threadId: z.number().int(),
+      /** The id puddled gave the worker (`port.ts`), and the worker's own process id. */
+      workerId: z.number().int().positive(),
+      pid: z.number().int().positive(),
     })
     .strict(),
   progress: z.never(),

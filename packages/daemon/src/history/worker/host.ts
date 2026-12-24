@@ -1,26 +1,30 @@
 /**
- * One profile's history worker, seen from the daemon's thread (memory and
- * history M3, roadmap D17). Every piece of history work (the export reader
- * now, the index and search later) runs in a `worker_threads` worker, because
- * `better-sqlite3` cannot be interrupted and a large conversation takes seconds
- * to parse. The daemon's thread only passes messages.
+ * One profile's history worker, seen from the daemon (memory and history M3,
+ * roadmap D17). Every piece of history work (the export reader, the index,
+ * search and continue) runs in a worker process of its own (`process.ts`),
+ * because `better-sqlite3` cannot be interrupted and a large conversation
+ * takes seconds to parse. The daemon only passes messages. A process, not a
+ * thread: killing a stuck process is safe at any moment, where terminating a
+ * stuck thread could crash the daemon or never return (2026-12-23).
  *
- * - Nothing exists until the first request. The thread then serves requests one
- *   at a time from a bounded queue (`history_busy` beyond it).
- * - After `idleMs` with no work the thread is asked to close. When it has
- *   exited there is no thread, port or timer left.
- * - A thread that crashes, exits early or runs out of memory rejects its
+ * - Nothing exists until the first request. The worker then serves requests
+ *   one at a time from a bounded queue (`history_busy` beyond it).
+ * - After `idleMs` with no work the worker is asked to close. When it has
+ *   ended there is no process, channel or timer left.
+ * - A worker that crashes, exits early or runs out of memory rejects its
  *   pending requests with `history_worker_failed`. A task that throws
- *   unexpectedly fails its request and retires the thread, which is terminated
+ *   unexpectedly fails its request and retires the worker, which is killed
  *   after `drainMs` if it does not exit. The next request starts a new one.
  * - `drain()` refuses new requests, cancels the running one at its next safe
- *   boundary, closes the thread and resolves only after its `exit` event. A
- *   thread that ignores the close is terminated after `drainMs`.
- * - With `permits`, a thread starts only once the pool grants one (X2, F20).
- *   Requests wait in the queue meanwhile, and an idle thread closes at once
+ *   boundary, closes the worker and resolves only after it has ended. A
+ *   worker that ignores the close is killed after `drainMs`.
+ * - With `permits`, a worker starts only once the pool grants one (X2, F20).
+ *   Requests wait in the queue meanwhile, and an idle worker closes at once
  *   when another profile is waiting for its permit.
+ *
+ * Inside this module and the pool a live worker is still called a thread:
+ * the names are the contract the callers and tests use.
  */
-import type { ResourceLimits } from 'node:worker_threads';
 import { HistoryError } from '../errors.js';
 import type { HistoryTaskContract } from './contract.js';
 import { defaultHistoryWorkerEntry } from './entry-path.js';
@@ -32,7 +36,12 @@ import {
   HISTORY_WORKER_PROTOCOL,
   type FromWorker,
 } from './protocol.js';
-import { HISTORY_WORKER_RESOURCE_LIMITS, WorkerThread, type ThreadEnd } from './thread.js';
+import {
+  HISTORY_WORKER_RESOURCE_LIMITS,
+  WorkerProcess,
+  type HistoryWorkerLimits,
+  type WorkerEnd,
+} from './process.js';
 
 /** Requests that may wait behind the running one. */
 export const HISTORY_QUEUE_LIMIT = 8;
@@ -43,7 +52,7 @@ export const HISTORY_QUEUE_LIMIT = 8;
  * stops. The idle timer exists only while a thread exists and has no work.
  */
 export const HISTORY_WORKER_IDLE_MS = 15_000;
-/** How long a close may take before the thread is terminated, inside maintenance's 30 s drain. */
+/** How long a close may take before the worker is killed, inside maintenance's 30 s drain. */
 export const HISTORY_DRAIN_TERMINATE_MS = 20_000;
 
 /** Timers the host uses, injected so tests never wait on a real clock. */
@@ -93,9 +102,9 @@ export interface HistoryWorkerOptions {
   drainMs?: number;
   queueLimit?: number;
   clock?: HistoryClock;
-  resourceLimits?: ResourceLimits;
-  /** Called after a thread's `exit` event, with how it ended. */
-  onExit?: (end: ThreadEnd, threadId: number) => void;
+  resourceLimits?: HistoryWorkerLimits;
+  /** Called after a worker has ended, with how it ended and its id. */
+  onExit?: (end: WorkerEnd, workerId: number) => void;
   /** The pool's cap on live threads. Without it a thread starts at once. */
   permits?: ThreadPermits;
 }
@@ -119,7 +128,7 @@ interface Request {
 }
 
 export class HistoryWorker {
-  private thread: WorkerThread | null = null;
+  private thread: WorkerProcess | null = null;
   private running: Request | null = null;
   private readonly queue: Request[] = [];
   private idleTimer: unknown = null;
@@ -303,7 +312,7 @@ export class HistoryWorker {
     }
   }
 
-  private startThread(): WorkerThread | null {
+  private startThread(): WorkerProcess | null {
     const entry = this.options.entry ?? usableDefaultEntry();
     if (!entry) {
       for (const request of this.queue.splice(0)) {
@@ -311,7 +320,7 @@ export class HistoryWorker {
       }
       return null;
     }
-    const thread = new WorkerThread(
+    const thread = new WorkerProcess(
       entry,
       this.options.resourceLimits ?? HISTORY_WORKER_RESOURCE_LIMITS,
       {
@@ -324,7 +333,7 @@ export class HistoryWorker {
     return thread;
   }
 
-  private onMessage(thread: WorkerThread, message: FromWorker): void {
+  private onMessage(thread: WorkerProcess, message: FromWorker): void {
     const request = this.running;
     if (thread !== this.thread || !request || message.id !== request.id) {
       this.onInvalid(thread);
@@ -375,7 +384,7 @@ export class HistoryWorker {
   }
 
   /** A thread that posts nonsense is not trusted with more work. */
-  private onInvalid(thread: WorkerThread): void {
+  private onInvalid(thread: WorkerProcess): void {
     if (thread !== this.thread) return;
     if (this.running) {
       this.settle(this.running, new HistoryError('history_worker_bad_message'));
@@ -384,7 +393,7 @@ export class HistoryWorker {
     this.closeThread(thread);
   }
 
-  private onExit(thread: WorkerThread, end: ThreadEnd): void {
+  private onExit(thread: WorkerProcess, end: WorkerEnd): void {
     if (this.deadline !== null) this.clock.clearTimeout(this.deadline);
     this.deadline = null;
     if (thread === this.thread) {
@@ -403,20 +412,20 @@ export class HistoryWorker {
       }
     }
     try {
-      this.options.onExit?.(end, thread.threadId);
+      this.options.onExit?.(end, thread.workerId);
     } catch {
       // Observers cannot affect the worker.
     }
     if (!this.draining) this.pump();
   }
 
-  private closeThread(thread: WorkerThread): void {
+  private closeThread(thread: WorkerProcess): void {
     this.clearIdle();
     if (!thread.expectingExit) thread.close();
     if (this.deadline === null) {
       this.deadline = this.clock.setTimeout(() => {
         this.deadline = null;
-        thread.terminate();
+        thread.kill();
       }, this.options.drainMs ?? HISTORY_DRAIN_TERMINATE_MS);
     }
   }

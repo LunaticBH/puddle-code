@@ -2270,10 +2270,12 @@ The worker that exited was running `test/history/index/db.test.ts`. A JSON repor
 
 The daemon stops a stuck history worker thread the same way, so a development build on Node 24 on Windows can die like this, with no log line. Release archives carry Node 22.21.1, which has not been tried on Windows, because it is not on this machine. No code was changed. Making the test wait before it stops the thread would hide the fault. The sound product change, history work in a child process, is larger than this evidence calls for yet.
 
+Note, 2026-12-23: the exit came from `db.test.ts` stopping a history worker thread. History workers are now child processes that the daemon kills, so no thread is terminated any more (see "Stopping a history worker (2026-12-23)" in `docs/acceptance/memory-and-history.md`). After that change `db.test.ts` passed 12 of 12 runs alone on Windows, and a plain `node` driver stopped 100 stuck workers with no crash. The whole gate list was not run again.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green once, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"). No whole run was green before that: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b` were not green (see "Whole Windows daemon gate runs at `cb53ae7b` (2026-12-23)"), so no later tip is covered.
-- Whether the daemon can die when it stops a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 does.
+- Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.

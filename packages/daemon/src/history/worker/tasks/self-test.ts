@@ -1,12 +1,12 @@
 /**
  * The self-test task (memory and history M3): proves the native and bundled
- * modules the history worker needs load inside a worker thread, in every
+ * modules the history worker needs load inside a worker process, in every
  * layout (`scripts/build-tarball.mjs` runs it against the staged archive).
  */
-import { threadId } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import yauzl from 'yauzl';
 import { defineTask } from '../contract.js';
+import { historyWorkerId } from '../port.js';
 import { selfTestContract } from './contracts.js';
 
 /** The smallest ZIP: an end of central directory record and no entries. */
@@ -40,6 +40,6 @@ export const selfTestTask = defineTask({
         resolve(empty);
       });
     });
-    return { sqlite, fts5, zip, threadId };
+    return { sqlite, fts5, zip, workerId: historyWorkerId(), pid: process.pid };
   },
 });

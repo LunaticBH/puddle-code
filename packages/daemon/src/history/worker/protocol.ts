@@ -1,6 +1,7 @@
 /**
  * The history worker's private messages (memory and history M3, roadmap D17).
- * They never leave the daemon process, so they are not part of the wire
+ * They cross only the private IPC channel between puddled and its own worker
+ * process (`serialization: 'advanced'`), so they are not part of the wire
  * protocol in `packages/shared`. Each is a small envelope with a version, and
  * any task data travels as a `v8.serialize` payload whose length is checked
  * against a named bound before it is posted and again when it arrives.

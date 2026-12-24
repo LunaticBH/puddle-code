@@ -5,7 +5,6 @@
  * in one way the host must survive, or drives the export reader with a hook a
  * test needs.
  */
-import { threadId } from 'node:worker_threads';
 import { getHeapStatistics, setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -19,6 +18,7 @@ import { readExport } from '../../src/history/import/reader.js';
 import { importReadReportSchema } from '../../src/history/import/report.js';
 import { openEntry, rawName } from '../../src/history/import/zip.js';
 import { defineContract, defineTask, type HistoryTask } from '../../src/history/worker/contract.js';
+import { historyWorkerId } from '../../src/history/worker/port.js';
 import { HISTORY_PROGRESS_INTERVAL_MS } from '../../src/history/worker/protocol.js';
 import { importContract, importInputSchema } from '../../src/history/worker/tasks/contracts.js';
 import {
@@ -28,6 +28,7 @@ import {
 
 const none = z.object({}).strict();
 
+/** The worker's id, given by the host when it started the worker. */
 export const threadIdContract = defineContract({
   name: 'test-thread-id',
   input: none,
@@ -83,6 +84,38 @@ export const bigReplyContract = defineContract({
   input: z.object({ bytes: z.number().int().positive() }).strict(),
   output: z.string(),
   progress: z.never(),
+});
+
+/** Reports progress, then runs one long SQLite statement: native code no message reaches. */
+export const sqliteSpinContract = defineContract({
+  name: 'test-sqlite-spin',
+  input: z.object({ rows: z.number().int().positive().max(200_000_000) }).strict(),
+  output: z.number(),
+  progress: z.object({ stage: z.literal('started') }).strict(),
+});
+
+/** The worker's heap limit, how deep a plain recursion goes, and its process id. */
+export const limitsContract = defineContract({
+  name: 'test-limits',
+  input: none,
+  output: z.object({ heapLimit: z.number(), depth: z.number(), pid: z.number() }).strict(),
+  progress: z.never(),
+});
+
+/**
+ * Reports progress, ignores cancellation for `waitMs`, then returns `bytes`
+ * characters: a reply that is posted just before a draining worker ends.
+ */
+export const lateBigReplyContract = defineContract({
+  name: 'test-late-big-reply',
+  input: z
+    .object({
+      bytes: z.number().int().positive(),
+      waitMs: z.number().int().nonnegative().max(10_000),
+    })
+    .strict(),
+  output: z.string(),
+  progress: z.object({ stage: z.literal('started') }).strict(),
 });
 
 /** Reports `started`, then waits at safe boundaries until it is cancelled. */
@@ -321,7 +354,51 @@ export const TEST_TASKS: readonly HistoryTask[] = [
       });
     },
   }),
-  defineTask({ contract: threadIdContract, run: async () => threadId }),
+  defineTask({ contract: threadIdContract, run: async () => historyWorkerId() }),
+  defineTask({
+    contract: sqliteSpinContract,
+    run: async ({ rows }, context) => {
+      const { default: Database } = await import('better-sqlite3');
+      const db = new Database(':memory:');
+      try {
+        context.progress({ stage: 'started' });
+        // Let the progress leave before the statement holds the thread.
+        await sleep(20);
+        const row = db
+          .prepare(
+            'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c',
+          )
+          .get(rows) as { n: number };
+        return row.n;
+      } finally {
+        db.close();
+      }
+    },
+  }),
+  defineTask({
+    contract: limitsContract,
+    run: async () => {
+      let depth = 0;
+      const down = (): void => {
+        depth++;
+        down();
+      };
+      try {
+        down();
+      } catch {
+        // RangeError: the stack is full.
+      }
+      return { heapLimit: getHeapStatistics().heap_size_limit, depth, pid: process.pid };
+    },
+  }),
+  defineTask({
+    contract: lateBigReplyContract,
+    run: async ({ bytes, waitMs }, context) => {
+      context.progress({ stage: 'started' });
+      await sleep(waitMs);
+      return 'x'.repeat(bytes);
+    },
+  }),
   defineTask({ contract: echoContract, run: async ({ text }) => text }),
   defineTask({
     contract: throwContract,

@@ -5446,19 +5446,33 @@ at any level is refused.
   import that finds it does this before writing any chat, and one that meets it later ends with
   `history_path_unsafe` at that chat. The daemon builds its history
   workers and import coordinator once at startup and starts nothing then: no thread, timer or
-  folder until an upload arrives. At most two history worker threads live at once across every
-  profile (`HISTORY_WORKER_THREADS`): another profile's request waits for one inside its bounded
-  queue and the read's two second wait, and an idle thread of another profile closes early to
-  make room. A running task is never ended for it. An import may hold at most one of the two
-  threads, so another profile's list or page always finds one: while one profile imports, a second
-  profile's import waits for a thread and shows phase `reading`. One import per profile runs at a time. A host maintenance pause
+  folder until an upload arrives. Each history worker is a child process of the daemon, started
+  hidden (`windowsHide`) and not detached, with the daemon's Node, no `NODE_OPTIONS`, a private IPC
+  channel and the same limits a worker thread had (256 MiB of old space, a young generation
+  rounded to the same heap limit, and the same stack depth). It is never a thread: stopping a
+  thread inside native code or partway through garbage collection could crash the whole daemon
+  (exit 0xC0000005 on Windows) or never return, and killing a process cannot touch the daemon's
+  heap. A worker that does not honour its close by the deadline is killed (`SIGKILL`,
+  TerminateProcess on Windows), even inside a SQLite statement. The worker treats a lost channel,
+  `SIGTERM` and `SIGINT` as a close: its task stops at the next safe boundary and its index is
+  closed. On Windows a worker sits in libuv's kill-on-close job and ends with the daemon. On POSIX
+  a worker that is not stuck ends when its channel closes, and systemd and launchd end a stuck one
+  when they stop the service. Left as a limit: on a `nohup` host, a worker stuck in one statement
+  when puddled alone is killed runs on until that statement ends. A worker over its heap limit
+  aborts, which on Linux can write a core dump where the host keeps them. Its stderr is kept as
+  a 4 KiB tail to tell that end apart and is never logged. At most two history workers live at
+  once across every profile (`HISTORY_WORKER_THREADS`): another profile's request waits for one
+  inside its bounded queue and the read's two second wait, and an idle worker of another profile
+  closes early to make room. A running task is never ended for it. An import may hold at most one
+  of the two workers, so another profile's list or page always finds one: while one profile
+  imports, a second profile's import waits for a worker and shows phase `reading`. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next message or
   write, and waits for their staging to go, in the first pause phase beside request admission.
   A cancel, a pause, shutdown and profile deletion all stop an import inside the chat being
   written: the chat's temp file is removed and the chat is not written, so the next import writes
   it. The worst case is one message read and one render write, then the temp file and staging
   removal (a pause inside a 200 MiB chat settled in about 0.3 seconds in the test). Profile deletion
-  starts the worker's drain with the cancel, so a worker that does not stop is terminated at the
+  starts the worker's drain with the cancel, so a worker that does not stop is killed at the
   20 second deadline, the last resort.
   Only the update pause includes imports: release collection's pause leaves them running.
   Shutdown starts closing imports and every history worker as it closes request admission, and
@@ -5491,7 +5505,10 @@ at any level is refused.
   the end of the import or the next import's start puts back. The next import writes the chat's
   artifacts again even when the chat is unchanged.
 - **Search index (M8b).** A cache of the transcripts' and the archive's text in
-  `profiles/<id>/history/index/index.sqlite`, kept by the profile's history worker. It is built only
+  `profiles/<id>/history/index/index.sqlite`, kept by the profile's history worker. A worker
+  killed mid-slice leaves its rollback journal: SQLite rolls back a hot one at the next open, and
+  that open removes one whose header is still zero under SQLite's exclusive lock, so a slice that
+  did not commit never shows and a closed index leaves only its file. It is built only
   inside a demand window: a demand (the search of M9) opens one for 120 seconds, or moves the end
   of the open one, and nothing else starts index work. The daemon builds the index service at
   startup and starts nothing then: no thread, timer or folder until the first demand, and none for
@@ -5506,13 +5523,13 @@ at any level is refused.
   only when no pass runs or waits and the last began at least 60 seconds before. The work goes one slice at a
   time (at most 4,096 lines or 8 MiB), the next sent only after the last settled, so a read queued
   for the same worker waits for at most the slice already running, and another profile's read
-  finds a thread within one slice. A slice queued behind a running import waits without failing.
-  When the window closes, the running slice finishes, the index is closed and the thread given
+  finds a worker within one slice. A slice queued behind a running import waits without failing.
+  When the window closes, the running slice finishes, the index is closed and the worker given
   up, so nothing is left: a later window resumes each source where it stopped. Its coverage is
   counts and fixed words only (sources known and caught up, whether it is building, and why it
   stopped: caught up, window closed, index full at 2 GiB, storage floor, paused). A host update
   pause cancels the running slice, after the imports in the same pause phase. Its drain then waits
-  for each thread that may hold the index to finish its other work (an import the pause cancels, a
+  for each worker that may hold the index to finish its other work (an import the pause cancels, a
   read the pause awaits) and end, which closes the file, so no index file is open through the
   pause. The drain's deadline bounds that wait, and the release starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
   window beside the imports' close, and waits for it just before admission drains.

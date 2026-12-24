@@ -1,16 +1,17 @@
 /**
- * The worker thread's side of the history worker (memory and history M3,
+ * The worker process's side of the history worker (memory and history M3,
  * roadmap D17). It runs one task at a time, as the host sends them, and ends
- * the thread by closing its port when the host asks or when a task failed in
+ * the worker by closing its channel when the host asks, when the channel is
+ * lost or the worker is asked to stop (`port.ts`), or when a task failed in
  * an unexpected way (its state can no longer be trusted, so the next request
- * gets a fresh thread).
+ * gets a fresh worker).
  *
  * Expected failures (`HistoryError`, cancellation) leave the worker running.
  */
-import { parentPort } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
 import { HistoryError, isHistoryError } from '../errors.js';
 import type { HistoryTask, HistoryTaskContext } from './contract.js';
+import { processPort, type HistoryWorkerPort } from './port.js';
 import {
   decodePayload,
   encodePayload,
@@ -30,10 +31,10 @@ interface Running {
 }
 
 /**
- * Starts serving `tasks` on this worker thread's parent port. `beforeTask`
+ * Starts serving `tasks` on this worker process's channel. `beforeTask`
  * runs with each accepted task's name before the task does, so the entry can
  * drop state one task keeps that another must not share memory with.
- * `onClose` runs just before the thread ends, after its last task: the
+ * `onClose` runs just before the worker ends, after its last task: the
  * entry closes files a task kept open (M8a: the history index), so a drained
  * profile's folder holds no open handle.
  */
@@ -41,9 +42,8 @@ export function runHistoryWorker(
   tasks: readonly HistoryTask[],
   beforeTask: (name: string) => void = () => {},
   onClose: () => void = () => {},
+  port: HistoryWorkerPort = processPort(),
 ): void {
-  const port = parentPort;
-  if (!port) throw new Error('the history worker runs only inside a worker thread');
   const registry = new Map<string, HistoryTask>();
   for (const task of tasks) {
     if (registry.has(task.contract.name)) throw new Error('duplicate history task');
@@ -51,12 +51,15 @@ export function runHistoryWorker(
   }
   let running: Running | null = null;
   let closing = false;
+  let ended = false;
 
   const post = (message: FromWorker) => {
     // A worker-side check too, so a bug here can never post an unbounded shape.
-    port.postMessage(fromWorkerSchema.parse(message));
+    port.post(fromWorkerSchema.parse(message));
   };
   const end = () => {
+    if (ended) return;
+    ended = true;
     try {
       onClose();
     } finally {
@@ -67,8 +70,14 @@ export function runHistoryWorker(
     closing = true;
     if (!running) end();
   };
+  // The running task stops at its next safe boundary, then the worker ends.
+  const stop = () => {
+    if (running) running.cancelled = true;
+    close();
+  };
+  port.onLost(stop);
 
-  port.on('message', (raw: unknown) => {
+  port.onMessage((raw: unknown) => {
     const parsed = toWorkerSchema.safeParse(raw);
     if (!parsed.success) {
       // Nothing can be answered without a valid id. Retire: the host sees the exit.
@@ -77,8 +86,7 @@ export function runHistoryWorker(
     }
     const message = parsed.data;
     if (message.type === 'close') {
-      if (running) running.cancelled = true;
-      close();
+      stop();
       return;
     }
     if (message.type === 'cancel') {

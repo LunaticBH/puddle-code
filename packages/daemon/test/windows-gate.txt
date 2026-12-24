@@ -191,6 +191,8 @@ packages/daemon/test/history/search-service.test.ts
 packages/daemon/test/history/skill-setting.test.ts
 packages/daemon/test/history/special-files.test.ts
 packages/daemon/test/history/worker/list-cache.test.ts
+packages/daemon/test/history/worker/process.test.ts
+packages/daemon/test/history/worker/stop.test.ts
 packages/daemon/test/history/worker/worker.test.ts
 packages/daemon/test/host/execution-stops.test.ts
 packages/daemon/test/host/installation/boot.test.ts

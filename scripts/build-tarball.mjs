@@ -26,7 +26,7 @@
  *       ├── puddled.mjs    # esbuild bundle (daemon + shared + hono + ws + zod + yazl)
  *       ├── puddler.mjs    # independent runtime owner, from the same bundle configuration
  *       ├── host-update.mjs # bounded one-shot updater, using the canonical installer
- *       ├── history-worker.mjs # history worker thread entry, a sibling of puddled.mjs
+ *       ├── history-worker.mjs # history worker process entry, a sibling of puddled.mjs
  *       ├── install.sh     # the same embedded host installer used by CLI/desktop
  *       ├── host-control.mjs # private control relay and host-only legacy inspection
  *       └── node_modules/  # pruned node-pty, better-sqlite3, bindings, file-uri-to-path
@@ -150,7 +150,7 @@ async function bundleHostProcesses() {
       puddled: join(repoRoot, 'packages/daemon/src/index.ts'),
       puddler: join(repoRoot, 'packages/daemon/src/runtime/index.ts'),
       'host-update': join(repoRoot, 'packages/daemon/src/updates/worker/index.ts'),
-      // Started by puddled as a worker thread, found beside its bundle
+      // Started by puddled as a worker process, found beside its bundle
       // (packages/daemon/src/history/worker/entry-path.ts).
       'history-worker': join(repoRoot, 'packages/daemon/src/history/worker/entry.ts'),
       // The resident supervisor the logon task starts: Windows only.

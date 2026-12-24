@@ -2573,8 +2573,43 @@ Gates:
 - Browser, headless in WSL: with `PAST_CHATS_SCREENS=,` the script printed `FAILED unknown screen or none named` and the runner reported it failed. The full run printed `screens: 28 of 28` and `console errors: 0`, in 71 s by the script's clock and 1 min 25 s wall time by `time` around the runner (preview start included). `perf-popups.mjs` passed with medians (mount/settle in ms): Settings 57/104, New agent 29/100, Layouts 14/98, host menu 21/97. The pictures were written to a folder in the WSL home, not committed, and removed after the run. One was looked at (continue dialog, dark, 390) and matches the M20 findings.
 - Afterwards no Vite, Chromium or Node process of the runs was left in WSL, and no process naming the worktree or the shots folder was left on Windows.
 
+### Stopping a history worker (2026-12-23)
+
+History workers are child processes now, not threads (roadmap D17 and its Deviations note of this date). Windows 11 with Node 24.14.1, Linux in WSL with Node 22.23.5. Every command ran alone, in the foreground.
+
+Before the change:
+
+- A plain `node` driver on the real pool, the test worker entry and the index hold task (index one chat, hold a write, drain with a 200 ms deadline): 3 runs of 20 on Windows. All 3 died with exit 0xC0000005, after 15, 5 and 3 stops.
+- The stress driver (heap churn, then a spin): 100 stops, no crash.
+- `worker.terminate()` on a thread inside one long SQLite statement, Windows: 3 of 3 had no exit after 30 s and were stopped by their own handle. A child process killed in the same statement closed after 7 and 8 ms (2 runs).
+- The new `stop.test.ts`, once on each system. Windows: the drain took 33.7 s, and the process, thread and import checks failed. Linux: the drain took 15.5 s, the same checks failed, and the SIGTERM case then stopped the test process itself, because a thread has the daemon's pid.
+- `db.test.ts` alone on Windows: 2 of 2 whole-file runs crashed the test worker.
+
+After the change:
+
+- The same driver: 5 runs of 20, 100 stops, no crash. Every drain took 215 to 238 ms. The uncommitted marker never showed, the 2 committed rows stayed, the journal a kill left was gone after the next open, and only `index.sqlite` was left after a clean close in all 100.
+- The stress driver: 200 stops, no crash.
+- `db.test.ts` alone on Windows: 12 of 12 runs passed, 13 of 13 tests each.
+- `stop.test.ts`: 4 runs on each system, all passed (the SIGTERM case is POSIX only). A drain of a worker inside a SQLite statement took 213 ms on Windows and 206 to 208 ms on Linux. A worker's heap limit is 304 MiB and its recursion depth 49,816 on Windows and 49,728 on Linux, as a thread's was.
+- A 3 MiB reply posted while a drain closes the worker arrives in full. With a port that disconnects at once it failed with `history_worker_failed`, which is why the port waits for its last write.
+- Every test file under `packages/daemon/test/history` plus the HTTP history files and `agents/continue-neutral.test.ts`: 72 files on each system, all passed. On Linux `import/service.test.ts` first failed: it counted the part's descriptor in its own process. It now counts the worker processes too.
+- Typecheck, lint and build on both systems. The dist entry self-tests on both. The Windows development archive was rebuilt and its smoke line passed. `e2e/windows-local.test.ts` passed once.
+
+Cold start to the first reply, Windows, the plain driver with 20 starts each, thread and process bundles run in turn twice:
+
+| | Thread | Process |
+| --- | --- | --- |
+| Cold start, median | 274.5 and 251.4 ms | 427.2 and 393.1 ms |
+| Cold start, p90 | 297.3 and 277.6 ms | 458.1 and 430.2 ms |
+| Warm reply, median | 2.3 and 2.1 ms | 2.3 and 2.3 ms |
+| 4 MiB reply, median | 9.8 and 8.7 ms | 11.1 and 11.6 ms |
+| Daemon growth with one live worker | 44.4 and 44.6 MiB | 3.2 and 3.0 MiB |
+
+The machine was slower than when the design was measured (a thread then took 122.5 ms), so the design's absolute limits of 230 ms cold and 2 ms warm were passed by both. The process adds about 145 ms once per worker start, the first history request or one after 15 s with no history work. Warm requests did not change. On Linux, a vitest case measured a median cold start of 143.3 and 147.5 ms for a process, out of 5 starts each. No thread figure was taken there.
+
 ## Not tested
 
+- History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. A real systemd stop, where `SIGTERM` reaches the worker too, was proved only by the test that sends `SIGTERM` to the worker. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again.
 - `continue-check.mjs` ran only on synthetic projects and transcripts, never on a real continued project or a real Claude transcript.
 - The M20 pictures are of the UI-only preview with synthetic data, at two sizes and two themes, in headless Chromium in WSL only, never in Electron or against a running `puddled`.
 - F3's launcher ran only through Git Bash, dash as `/bin/sh` and bash in tests, never with a real Claude, so whether manual mode asks before it is not known. Its zsh tests exist but were skipped on both systems, because no zsh was present. (Amended 2026-12-20: a real Claude ran it through the Bash tool on native Windows in manual mode. A typed `/puddle-history` ran `search` and `context` with no question, and a later turn that ran `context` without loading the skill asked. The PowerShell tool, macOS, Linux and any answer to a question were not tested. See F3 recheck with a real Claude.)

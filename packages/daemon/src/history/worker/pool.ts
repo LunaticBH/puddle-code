@@ -12,6 +12,9 @@
  * task is never ended for it. Long tasks (imports) hold at most all threads
  * but one, so two profiles importing at once never stop a third profile's
  * archive reads: the second import waits for the first to end (X2 review).
+ *
+ * A "thread" in these names and comments is a live worker process since
+ * 2026-12-23 (D17, `process.ts`). The names stay: they are the contract.
  */
 import { HistoryError } from '../errors.js';
 import type { HistoryTaskContract } from './contract.js';

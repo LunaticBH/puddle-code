@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 /**
  * Starts the staged history worker bundle with the staged Node and its
  * `--self-test` flag (memory and history M3). The bundle starts itself as a
- * worker thread through the real host, opens better-sqlite3 and yauzl there,
+ * hidden worker process through the real host, opens better-sqlite3 and yauzl there,
  * drains and exits. Passing means the process printed its one line and exited
  * by itself with status 0 inside the timeout: a worker or handle left behind
  * keeps the process alive, and the timeout then fails the check.

@@ -452,6 +452,8 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
     (stage 4). The detached frontend and the detached test owners
     keep `detached`: a child that is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
     to a baseline that only goes down (`scripts/lib/windows-hide/test-baseline.json`).
+    History workers are hidden child processes of the daemon, not detached, so they sit in that job
+    and end with it. They have no console window and start no process of their own.
 
 ## Shut down
 

@@ -1,4 +1,3 @@
-import { threadId } from 'node:worker_threads';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -36,10 +35,10 @@ async function rejection(promise: Promise<unknown>): Promise<HistoryError> {
 
 /**
  * Active handles and requests by type, without the test runner's own timers,
- * pipes and pending pipe writes, which come and go during a run. A worker thread and its port do
- * not appear in this list at all (checked on Node 24), so a thread's end is
- * shown by its `exit` event and the host's own count, and this list shows no
- * file, socket or request was left behind.
+ * pipes and pending pipe writes, which come and go during a run. A worker
+ * process shows as `ProcessWrap` while it lives (its channel and stderr are
+ * pipes), so after its end this list shows no process, file, socket or
+ * request was left behind.
  */
 function resources(): string[] {
   return process
@@ -70,7 +69,8 @@ describe('history worker', () => {
     expect(result.sqlite).toMatch(/^3\.\d+\.\d+$/);
     expect(result.fts5).toBe(true);
     expect(result.zip).toBe(true);
-    expect(result.threadId).not.toBe(threadId);
+    expect(result.pid).not.toBe(process.pid);
+    expect(result.workerId).toBeGreaterThan(0);
   });
 
   it('passes the archive smoke check: the bundle self-tests and its process exits by itself', () => {

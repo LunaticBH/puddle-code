@@ -2,8 +2,9 @@
  * A history worker entry for tests: the product's tasks plus the test tasks,
  * served by the product's runner. Bundled by `history-worker.ts`.
  */
-import { isMainThread } from 'node:worker_threads';
+import { writeFileSync } from 'node:fs';
 import { closeOpenIndex } from '../../src/history/index/handle.js';
+import { isHistoryWorkerProcess } from '../../src/history/worker/port.js';
 import { runHistoryWorker } from '../../src/history/worker/runner.js';
 import { listCache } from '../../src/history/archive/list-cache.js';
 import { beforeHistoryTask, HISTORY_TASKS } from '../../src/history/worker/tasks/index.js';
@@ -27,8 +28,12 @@ const STANDS_IN: Readonly<Record<string, string>> = {
 };
 import { listCacheLog, TEST_TASKS } from './history-worker-tasks.js';
 
+// A test that must see how the worker ended names a file for its exit code.
+const exitFile = process.env['PUDDLE_TEST_HISTORY_EXIT_FILE'];
+
 // The product's hook, with whether the list cache was held before and after it.
-if (!isMainThread) {
+if (isHistoryWorkerProcess()) {
+  if (exitFile) process.on('exit', (code) => writeFileSync(exitFile, String(code)));
   runHistoryWorker(
     [...HISTORY_TASKS, ...TEST_TASKS, ...INDEX_TEST_TASKS],
     (name) => {

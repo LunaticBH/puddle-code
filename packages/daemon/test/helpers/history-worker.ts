@@ -17,14 +17,24 @@ import type { HistoryClock } from '../../src/history/worker/host.js';
 const daemon = fileURLToPath(new URL('../../', import.meta.url));
 const shared = join(daemon, '../shared/src');
 
+/** How the worker bundles resolve the protocol package, as the archive build does. */
+export const HISTORY_BUILD_ALIAS: Readonly<Record<string, string>> = {
+  '@puddle/shared/node/platform': join(shared, 'node/platform.ts'),
+  '@puddle/shared/node/host-control': join(shared, 'node/host-control.ts'),
+  '@puddle/shared/node': join(shared, 'node/security.ts'),
+  '@puddle/shared': join(shared, 'index.ts'),
+};
+
 export async function buildHistoryWorkerEntries(dir: string): Promise<{
   product: string;
   test: string;
+  orphan: string;
 }> {
   await build({
     entryPoints: {
       'history-worker': join(daemon, 'src/history/worker/entry.ts'),
       'history-worker-test': join(daemon, 'test/helpers/history-worker-entry.ts'),
+      'history-worker-orphan': join(daemon, 'test/helpers/history-worker-orphan.ts'),
     },
     outdir: dir,
     outExtension: { '.js': '.mjs' },
@@ -33,24 +43,23 @@ export async function buildHistoryWorkerEntries(dir: string): Promise<{
     target: 'node22',
     format: 'esm',
     external: ['better-sqlite3'],
-    alias: {
-      '@puddle/shared/node/platform': join(shared, 'node/platform.ts'),
-      '@puddle/shared/node/host-control': join(shared, 'node/host-control.ts'),
-      '@puddle/shared/node': join(shared, 'node/security.ts'),
-      '@puddle/shared': join(shared, 'index.ts'),
-    },
+    alias: HISTORY_BUILD_ALIAS,
     banner: {
       js: "import { createRequire as __puddleCreateRequire } from 'node:module';\nconst require = __puddleCreateRequire(import.meta.url);",
     },
     logLevel: 'warning',
   });
-  return { product: join(dir, 'history-worker.mjs'), test: join(dir, 'history-worker-test.mjs') };
+  return {
+    product: join(dir, 'history-worker.mjs'),
+    test: join(dir, 'history-worker-test.mjs'),
+    orphan: join(dir, 'history-worker-orphan.mjs'),
+  };
 }
 
 /** Builds both entries once per file and drains every pool a test made. */
 export function historyWorkerHarness() {
   let dir: string | undefined;
-  let entries: { product: string; test: string } | undefined;
+  let entries: { product: string; test: string; orphan: string } | undefined;
   const pools: HistoryWorkers[] = [];
   beforeAll(async () => {
     dir = mkdtempSync(join(daemon, 'node_modules/.history-worker-test-'));
@@ -68,6 +77,10 @@ export function historyWorkerHarness() {
     },
     get test(): string {
       return entries!.test;
+    },
+    /** A stand-in daemon that starts one worker and waits (`history-worker-orphan.ts`). */
+    get orphan(): string {
+      return entries!.orphan;
     },
     /** A pool on the test entry unless `entry` is given. Drained after each test. */
     pool(options: HistoryWorkersOptions = {}): HistoryWorkers {
