@@ -100,6 +100,22 @@ describe('a history worker process', () => {
     }
   });
 
+  it('points Node compile cache at the folder it is given, and nowhere without one', () => {
+    const previous = process.env['NODE_COMPILE_CACHE'];
+    delete process.env['NODE_COMPILE_CACHE'];
+    try {
+      const fake = fakeSpawn();
+      new WorkerProcess('/e.mjs', {}, events, { spawn: fake.spawn });
+      new WorkerProcess('/e.mjs', {}, events, { spawn: fake.spawn, compileCache: '/home/cc/a1' });
+      expect(fake.calls[0]!.options.env?.['NODE_COMPILE_CACHE']).toBeUndefined();
+      expect(fake.calls[1]!.options.env?.['NODE_COMPILE_CACHE']).toBe('/home/cc/a1');
+      // Only the environment differs: the flags and the entry stay as they were.
+      expect(fake.calls[1]!.args.slice(0, -1)).toEqual(fake.calls[0]!.args.slice(0, -1));
+    } finally {
+      if (previous !== undefined) process.env['NODE_COMPILE_CACHE'] = previous;
+    }
+  });
+
   it('gives each worker a new id', () => {
     const fake = fakeSpawn();
     const a = new WorkerProcess('/e.mjs', {}, events, { spawn: fake.spawn });

@@ -74,6 +74,7 @@ Non-goals (v1):
 │                      /branch-<slug>/  # shared worktrees for separate_branch = false sessions (§4)
 ├── logs/<session-id>/<term>.log        # append-only PTY output, one file per terminal (agent.log, shell-1.log, …)
 ├── logs/<session-id>/<term>.terminal.json # atomic headless-xterm screen + scrollback snapshot for attach (§6), never for login terminals
+├── cache/history-worker/<key>/          # Node's compile cache for history workers, one daemon build. Others are removed at daemon start
 ├── cockpits/<target>.json               # CLIENT side: frontend registry; legacy on-disk namespace (§10 puddle list/kill)
 └── logs/frontend-<target>.log           # CLIENT side: a background frontend's own output
 ```
@@ -5451,7 +5452,11 @@ at any level is refused.
   channel and the same limits a worker thread had (256 MiB of old space, a young generation
   rounded to the same heap limit, and the same stack depth). A worker loads each task's code and
   contract only when a request first names it, so a start evaluates only what its first task
-  needs. It is never a thread: stopping a
+  needs. Its environment sets `NODE_COMPILE_CACHE` to `cache/history-worker/<key>` under the
+  home, where the key names the worker entry and the Node binary, so a later start reuses the
+  compiled bundle. Node checks that cache against the source, and a worker writes it when it
+  ends. A folder that cannot be written only loses the cache. The daemon removes the other
+  builds' folders in the background when it starts. A worker is never a thread: stopping a
   thread inside native code or partway through garbage collection could crash the whole daemon
   (exit 0xC0000005 on Windows) or never return, and killing a process cannot touch the daemon's
   heap. A worker that does not honour its close by the deadline is killed (`SIGKILL`,

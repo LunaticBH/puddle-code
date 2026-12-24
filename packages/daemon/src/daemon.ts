@@ -118,6 +118,10 @@ import {
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
+import {
+  defaultHistoryCompileCache,
+  pruneHistoryCompileCaches,
+} from './history/worker/compile-cache.js';
 import { HistoryWorkers } from './history/worker/pool.js';
 import { HistoryArchive } from './history/archive/service.js';
 import { continuedProjectsOf } from './history/archive/continued-projects.js';
@@ -1042,7 +1046,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     );
     // Claude app export imports (28.77). Nothing starts here: the worker thread,
     // its timer and the history folders appear only when an import starts.
-    const historyWorkers = new HistoryWorkers();
+    // Workers keep Node's compiled code in this build's cache folder, and older
+    // builds' folders are removed in the background (compile-cache.ts).
+    const historyCompileCache = defaultHistoryCompileCache(paths.home);
+    const historyWorkers = new HistoryWorkers(
+      historyCompileCache === undefined ? {} : { compileCache: historyCompileCache },
+    );
+    if (historyCompileCache !== undefined) void pruneHistoryCompileCaches(historyCompileCache);
     // Built after the archive below; an upload reads it only when it runs.
     let historyContinues: HistoryContinues | undefined = undefined;
     const historyImports = new HistoryImports({

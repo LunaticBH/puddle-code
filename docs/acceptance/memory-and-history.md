@@ -2644,9 +2644,24 @@ Lazy task modules. The task registry now names each task and loads its module an
 
 Inside the worker on Windows, evaluation fell by 35 to 60 ms, and the first task grew by about 20 ms, because its own module and contract now load then. `registry.test.ts` shows that importing the registry evaluates no task or contract module, and that a request loads only its own.
 
+Compile cache. Each worker now starts with `NODE_COMPILE_CACHE` set to `cache/history-worker/<key>` under the Puddle home, and the daemon removes the other builds' folders when it starts (`compile-cache.ts`). Paired starts, 30 pairs each, the cache filled by the first start:
+
+| | Without | With | Paired difference, median |
+| --- | --- | --- | --- |
+| Windows, `history-index-close`, median | 394.6 ms | 368.1 ms | 21.6 ms |
+| Windows, self-test, median | 397.8 ms | 356.1 ms | 36.9 ms |
+| Linux, `history-index-close`, median | 127.3 ms | 105.0 ms | 20.1 ms |
+
+Inside the worker on Windows, evaluation fell from 157 to 163 ms to 132 to 134 ms (medians of two runs of 20 each). A start that finds an empty folder took 369 to 443 ms in 6 runs, as long as one without a cache, and the worker writes about 470 KB when it ends. A folder that cannot be written is ignored by Node with no output and exit 0: a path under a regular file on Windows and Linux, and a read-only folder on Linux, were each tried once. Eight workers started together on an empty folder, 5 rounds of two passes, gave 80 of 80 whole replies on each system. On Windows that left six stray temporary copies of the cache file, which Node could not rename over the one already written. Two workers, the pool's limit, left none in 8 rounds. Linux left none. Strays stay until the next build's daemon removes the folder.
+
+Both changes together, paired against the old bundle, 30 pairs each: Windows `history-index-close` 412.2 ms before and 349.9 ms after, a paired median of 60.0 ms. Linux 131.0 ms before and 103.5 ms after, a paired median of 29.1 ms. Against the 145 ms the process added on Windows, that wins back about 60 ms. No thread bundle was timed again.
+
+Checks after both changes. Every file under `packages/daemon/test/history`: Linux 67 files, 728 tests, all passed. Windows 65 of 67 files passed. `import/drain.test.ts` failed its 1 s wait for the spinning import in 3 of 3 runs, and `import/service.test.ts` failed the same wait once and passed in 2 more runs. With the old registry put back by hand, the drain case failed 2 of 2 runs too and reached the spin after 1,142 to 1,186 ms, so it is the machine's speed today, not this change. The history HTTP route files passed on both systems. Typecheck, lint, build and the dist entry's `--self-test` passed on both. The Windows development archive was rebuilt and its history worker smoke test passed.
+
 ## Not tested
 
 - History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. A real systemd stop, where `SIGTERM` reaches the worker too, was proved only by the test that sends `SIGTERM` to the worker. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again. The daemon thread's stall at a cold start was measured in a test process and a plain probe, never inside a running puddled. Beyond a smaller environment block, which made no difference, nothing was tried to make `spawn()` cheaper on Windows.
+- The cold start changes of 2026-12-23: measured with a plain driver on the real host and bundle, never inside a running puddled. The daemon's removal of old cache folders ran only in unit tests, never at a real daemon start or across a real upgrade. macOS and Node 22.21.1 were not run. The machine was in normal use, so single starts vary by up to about 100 ms, and only paired medians are reported.
 - `continue-check.mjs` ran only on synthetic projects and transcripts, never on a real continued project or a real Claude transcript.
 - The M20 pictures are of the UI-only preview with synthetic data, at two sizes and two themes, in headless Chromium in WSL only, never in Electron or against a running `puddled`.
 - F3's launcher ran only through Git Bash, dash as `/bin/sh` and bash in tests, never with a real Claude, so whether manual mode asks before it is not known. Its zsh tests exist but were skipped on both systems, because no zsh was present. (Amended 2026-12-20: a real Claude ran it through the Bash tool on native Windows in manual mode. A typed `/puddle-history` ran `search` and `context` with no question, and a later turn that ran `context` without loading the skill asked. The PowerShell tool, macOS, Linux and any answer to a question were not tested. See F3 recheck with a real Claude.)

@@ -107,6 +107,8 @@ export interface HistoryWorkerOptions {
   onExit?: (end: WorkerEnd, workerId: number) => void;
   /** The pool's cap on live threads. Without it a thread starts at once. */
   permits?: ThreadPermits;
+  /** Node's compile cache folder for each worker (`compile-cache.ts`). None by default. */
+  compileCache?: string;
 }
 
 export interface HistoryRunOptions<P> {
@@ -327,6 +329,7 @@ export class HistoryWorker {
         message: (message) => this.onMessage(thread, message),
         invalid: () => this.onInvalid(thread),
       },
+      this.options.compileCache === undefined ? {} : { compileCache: this.options.compileCache },
     );
     this.thread = thread;
     void thread.ended.then((end) => this.onExit(thread, end));

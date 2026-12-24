@@ -190,6 +190,7 @@ packages/daemon/test/history/route-file.test.ts
 packages/daemon/test/history/search-service.test.ts
 packages/daemon/test/history/skill-setting.test.ts
 packages/daemon/test/history/special-files.test.ts
+packages/daemon/test/history/worker/compile-cache.test.ts
 packages/daemon/test/history/worker/list-cache.test.ts
 packages/daemon/test/history/worker/process.test.ts
 packages/daemon/test/history/worker/registry.test.ts

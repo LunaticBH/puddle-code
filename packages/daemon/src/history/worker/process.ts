@@ -99,10 +99,18 @@ export interface WorkerEvents {
 
 export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
-/** The environment a worker starts with: the daemon's, without `NODE_OPTIONS`. */
-export function workerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/**
+ * The environment a worker starts with: the daemon's, without `NODE_OPTIONS`,
+ * and with Node's compile cache in `compileCache` when one is given
+ * (`compile-cache.ts`).
+ */
+export function workerEnvironment(
+  env: NodeJS.ProcessEnv,
+  compileCache?: string,
+): NodeJS.ProcessEnv {
   const copy = { ...env };
   delete copy['NODE_OPTIONS'];
+  if (compileCache !== undefined) copy['NODE_COMPILE_CACHE'] = compileCache;
   return copy;
 }
 
@@ -122,7 +130,7 @@ export class WorkerProcess {
     entry: string,
     limits: HistoryWorkerLimits,
     events: WorkerEvents,
-    options: { spawn?: SpawnFn } = {},
+    options: { spawn?: SpawnFn; compileCache?: string } = {},
   ) {
     this.workerId = ++lastWorkerId;
     let resolve!: (end: WorkerEnd) => void;
@@ -141,7 +149,7 @@ export class WorkerProcess {
         serialization: 'advanced',
         windowsHide: true,
         detached: false,
-        env: workerEnvironment(process.env),
+        env: workerEnvironment(process.env, options.compileCache),
       },
     );
     this.child.on('message', (raw: unknown) => {
