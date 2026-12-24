@@ -124,12 +124,17 @@ describe('profile deletion during an import that ignores cancellation', () => {
       await exportZip(zipPath, { conversations: [chat(1), chat(2)] });
       const reply = await world.post(multipart('3', [['a.zip', readFileSync(zipPath)]]));
       expect(reply.status).toBe(202);
-      await vi.waitFor(() => {
-        const [id] = world.staging();
-        expect(id && readdirSync(join(historyPaths(world.profilesDir, P1).imports, id))).toContain(
-          'spinning',
-        );
-      });
+      // Only a precondition. A cold worker process start plus reading the zip can take longer
+      // than vitest's default second on Windows. The drain bound below stays as strict.
+      await vi.waitFor(
+        () => {
+          const [id] = world.staging();
+          expect(
+            id && readdirSync(join(historyPaths(world.profilesDir, P1).imports, id)),
+          ).toContain('spinning');
+        },
+        { timeout: 10_000, interval: 10 },
+      );
       const steps: string[] = [];
       const release = await world.imports.endProfile(P1, (step) => steps.push(step));
       expect(steps).toEqual(['import-ended', 'worker-drained']);

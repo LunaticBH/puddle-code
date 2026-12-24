@@ -236,10 +236,11 @@ describe('stopping a history worker', () => {
     // spawn() is synchronous, so a cold start holds the daemon's thread once.
     // With so few samples its p99 is that one stall. On Linux it measured about
     // 2 ms, well inside section 4.3's gate, and a start 20 ms heavier fails it.
-    // On Windows spawn() alone took 8 to 57 ms, and this case measured 31 to
-    // 71 ms less the timer floor (2026-12-23), so section 4.3's 50 ms maximum
-    // would fail most runs there. The Windows limit is 100 ms: a start 70 ms
-    // heavier failed it every time. The acceptance record has the numbers.
+    // On Windows spawn() alone took 8 to 57 ms, and this case measured 29 to
+    // 80 ms less the timer floor (2026-12-23), so section 4.3's 50 ms maximum
+    // would fail most runs there. The Windows limit is 100 ms. Run alone, a
+    // start 70 to 80 ms heavier failed it every time. Beside other files,
+    // growth up to about 80 ms can pass. The acceptance record has the numbers.
     const gate = process.platform === 'win32' ? { p99Ms: 100, maxMs: 100 } : LOOP_DELAY_GATE;
     const pool = harness.pool({ entry: harness.product });
     const { result, verdict } = await gateLoopDelay(

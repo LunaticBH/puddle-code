@@ -346,7 +346,11 @@ describe('a worker that ends while a part is open (X2, F17)', () => {
       const imports = historyPaths(world.profilesDir, P1).imports;
       const run = await world.start(P1, chats(3));
       if (ending.fault === 'spin') {
-        await vi.waitFor(() => expect(readdirSync(join(imports, run.id))).toContain('spinning'));
+        // Only a precondition: a cold worker process start can outlast the default second.
+        await vi.waitFor(() => expect(readdirSync(join(imports, run.id))).toContain('spinning'), {
+          timeout: 10_000,
+          interval: 10,
+        });
         // The part is open while the worker blocks.
         if (process.platform === 'linux') expect(openUnder(imports)).toBeGreaterThan(0);
         await world.service.drain();

@@ -5451,8 +5451,8 @@ at any level is refused.
   hidden (`windowsHide`) and not detached, with the daemon's Node, no `NODE_OPTIONS`, a private IPC
   channel and the same limits a worker thread had (256 MiB of old space, a young generation
   rounded to the same heap limit, and the same stack depth). A worker loads each task's code and
-  contract only when a request first names it, so a start evaluates only what its first task
-  needs. Its environment sets `NODE_COMPILE_CACHE` to `cache/history-worker/<key>` under the
+  contract only when a request first names it. `better-sqlite3` and the entry's own imports
+  still load at every start. Its environment sets `NODE_COMPILE_CACHE` to `cache/history-worker/<key>` under the
   home, where the key names the worker entry and the Node binary, so a later start reuses the
   compiled bundle. Node checks that cache against the source, and a worker writes it when it
   ends. A folder that cannot be written only loses the cache. The daemon removes the other
