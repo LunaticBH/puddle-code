@@ -36,7 +36,16 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export const LOOP_DELAY_GATE = Object.freeze({ p99Ms: 16, maxMs: 50 });
+export interface LoopDelayGate {
+  p99Ms: number;
+  maxMs: number;
+}
+
+/**
+ * Section 4.3's gate, for work that runs a while. A case may pass its own
+ * gate for one short event, with its reason written beside it.
+ */
+export const LOOP_DELAY_GATE: Readonly<LoopDelayGate> = Object.freeze({ p99Ms: 16, maxMs: 50 });
 /** How often the monitor samples. Fine enough to see a 16 ms stall. */
 const RESOLUTION_MS = 5;
 const BASELINE_MS = 500;
@@ -90,10 +99,12 @@ export async function measureLoopDelay<T>(
 }
 
 /** Whether `delay`, less `floorMs` of timer granularity, meets the gate. */
-export function meetsGate(delay: LoopDelay, floorMs = 0): boolean {
-  return (
-    delay.p99Ms - floorMs < LOOP_DELAY_GATE.p99Ms && delay.maxMs - floorMs < LOOP_DELAY_GATE.maxMs
-  );
+export function meetsGate(
+  delay: LoopDelay,
+  floorMs = 0,
+  gate: Readonly<LoopDelayGate> = LOOP_DELAY_GATE,
+): boolean {
+  return delay.p99Ms - floorMs < gate.p99Ms && delay.maxMs - floorMs < gate.maxMs;
 }
 
 /** The verdict for three measurements, by the rule above. */
@@ -101,17 +112,18 @@ export function judgeLoopDelay(
   before: LoopDelay,
   during: LoopDelay,
   after: LoopDelay,
+  gate: Readonly<LoopDelayGate> = LOOP_DELAY_GATE,
 ): LoopDelayVerdict {
   const floorMs = Math.min(before.p50Ms, after.p50Ms);
-  const status = meetsGate(during, floorMs)
+  const status = meetsGate(during, floorMs, gate)
     ? 'pass'
-    : meetsGate(before, floorMs) && meetsGate(after, floorMs)
+    : meetsGate(before, floorMs, gate) && meetsGate(after, floorMs, gate)
       ? 'fail'
       : 'inconclusive';
   const show = (name: string, d: LoopDelay) =>
     `${name} p99 ${d.p99Ms.toFixed(1)} ms max ${d.maxMs.toFixed(1)} ms p50 ${d.p50Ms.toFixed(1)} ms (${d.samples} samples)`;
   const summary = [
-    `gate p99 < ${LOOP_DELAY_GATE.p99Ms} ms and max < ${LOOP_DELAY_GATE.maxMs} ms after a timer floor of ${floorMs.toFixed(1)} ms`,
+    `gate p99 < ${gate.p99Ms} ms and max < ${gate.maxMs} ms after a timer floor of ${floorMs.toFixed(1)} ms`,
     show('idle before', before),
     show('during', during),
     show('idle after', after),
@@ -122,11 +134,12 @@ export function judgeLoopDelay(
 /** Measures an idle baseline, the work, and a second baseline, then applies the rule above. */
 export async function gateLoopDelay<T>(
   work: () => Promise<T>,
+  gate: Readonly<LoopDelayGate> = LOOP_DELAY_GATE,
 ): Promise<{ result: T; verdict: LoopDelayVerdict }> {
   const before = (await measureLoopDelay(() => sleep(BASELINE_MS))).delay;
   const { result, delay: during } = await measureLoopDelay(work);
   const after = (await measureLoopDelay(() => sleep(BASELINE_MS))).delay;
-  return { result, verdict: judgeLoopDelay(before, during, after) };
+  return { result, verdict: judgeLoopDelay(before, during, after, gate) };
 }
 
 /**

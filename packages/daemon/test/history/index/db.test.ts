@@ -311,7 +311,7 @@ describe('the index file', () => {
         () => 'ended',
       );
     await expect.poll(() => held, { interval: 10, timeout: 10_000 }).toBe(true);
-    // The thread spins: the drain's close is ignored and it is terminated.
+    // The worker spins: it ignores the drain's close, and the host kills its process.
     await pool.drainProfile(w.profile);
     expect(await hold).toBe('ended');
     expect((await w.query('uncommittedmarker')).rows).toEqual([]);

@@ -238,7 +238,7 @@ export const testIndexLayoutContract = defineContract({
   progress: z.never(),
 });
 
-/** Writes uncommitted rows in a transaction and spins until the thread is terminated. */
+/** Writes uncommitted rows in a transaction and spins until the worker is killed. */
 export const testIndexHoldWriteContract = defineContract({
   name: 'test-index-hold-write',
   input: z.object({ ...profileInput, text: z.string().max(200) }).strict(),
@@ -365,9 +365,9 @@ const testIndexHoldWriteTask = defineTask({
       .get(source.id) as { id: number };
     db.prepare(`INSERT INTO message_text (rowid, text) VALUES (?, ?)`).run(row.id, input.text);
     context.progress({ at: 1 });
-    // The progress is already queued on the port. Never return: the host must terminate the thread.
+    // The progress is already queued on the port. Never return: the host must kill the worker.
     for (;;) {
-      // A busy loop: a thread stuck mid-slice, as a crash or a hang would leave it.
+      // A busy loop: a worker stuck mid-slice, as a crash or a hang would leave it.
     }
   },
 });
