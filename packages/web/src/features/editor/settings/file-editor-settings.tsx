@@ -33,7 +33,7 @@ export function useFileEditorSettings() {
   return {
     ...defaults,
     editorFontSize: file?.overrides.fontSize ?? defaults.editorFontSize,
-    editorTabSize: file?.overrides.tabSize ?? defaults.editorTabSize,
+    editorTabSizeOverride: file?.overrides.tabSize,
     editorWordWrap: file?.overrides.wordWrap ?? defaults.editorWordWrap,
     editorLanguage: file?.overrides.language,
     fileSettingsKey: file?.key,

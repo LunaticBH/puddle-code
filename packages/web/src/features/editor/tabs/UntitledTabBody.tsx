@@ -15,7 +15,7 @@ import {
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { registerEditorKeybindings } from '../monaco/editor-keybindings';
 import { THEME_NAME, monaco } from '../monaco/monaco-setup';
-import { editorIndentationOptions } from '../monaco/monaco-options';
+import { useEditorIndentation } from '../monaco/monaco-options';
 import { publishUntitledContent, requestUntitledSave } from '../buffers/untitled-save-store';
 import { useCodeViewState } from '../monaco/monaco-view-state';
 import { UNTITLED_SESSION } from '@puddle/shared';
@@ -37,6 +37,7 @@ const PERSIST_DEBOUNCE_MS = 800;
  */
 export function UntitledTabBody({ name }: { name: string }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const profileId = useCurrentProfileId();
   const restoreView = useCodeViewState([profileId, name]);
   const file = useUntitledFile(profileId, name);
@@ -104,6 +105,7 @@ export function UntitledTabBody({ name }: { name: string }) {
           saveViewState={false}
           loading={<div className="p-3 text-xs text-fg-muted">…</div>}
           onMount={(editor) => {
+            bindIndentation(editor);
             restoreView(editor);
             editorRef.current = editor;
             const unregister = windowContent?.registerBuffer(identity, () => {
@@ -131,7 +133,6 @@ export function UntitledTabBody({ name }: { name: string }) {
             automaticLayout: true,
             fontFamily: appearanceFont(settings.editorFont, true),
             fontSize: settings.editorFontSize,
-            ...editorIndentationOptions(settings.editorTabSize),
             minimap: { enabled: false },
             fixedOverflowWidgets: true,
             scrollBeyondLastLine: false,

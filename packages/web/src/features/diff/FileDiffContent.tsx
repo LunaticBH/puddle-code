@@ -10,7 +10,7 @@ import { CodeEditor } from '../editor/monaco/CodeEditor';
 import { ConflictSurface } from '../editor/conflicts/ConflictSurface';
 import { bufferKey, releaseModel, retainModel } from '../editor/buffers/buffer-store';
 import { monaco, THEME_NAME } from '../editor/monaco/monaco-setup';
-import { editorIndentationOptions } from '../editor/monaco/monaco-options';
+import { useEditorIndentation } from '../editor/monaco/monaco-options';
 import { useEditorBuffer } from '../editor/buffers/use-editor-buffer';
 import { useCodeViewState, useDiffViewState } from '../editor/monaco/monaco-view-state';
 
@@ -85,6 +85,7 @@ export function ReadOnlyView({
   content: string;
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const restoreView = useCodeViewState([session, refName, path]);
   return (
     <Editor
@@ -93,14 +94,16 @@ export function ReadOnlyView({
       defaultValue={content}
       theme={THEME_NAME}
       saveViewState={false}
-      onMount={restoreView}
+      onMount={(editor) => {
+        bindIndentation(editor);
+        restoreView(editor);
+      }}
       loading={<Note>…</Note>}
       options={{
         readOnly: true,
         automaticLayout: true,
         fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
-        ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
         minimap: { enabled: false },
         fixedOverflowWidgets: true,
@@ -171,6 +174,7 @@ function ModifiedContent({
   focused?: boolean;
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const restoreView = useDiffViewState([session, root, against, indexBase, path]);
   // NB: when the same file is also open as an editor tab, its useEditorBuffer
   // instance and this one BOTH persist a draft per keystroke. The writes are
@@ -236,6 +240,7 @@ function ModifiedContent({
       keepCurrentModifiedModel
       loading={<Note>…</Note>}
       onMount={(diffEditor) => {
+        bindIndentation(diffEditor);
         restoreView(diffEditor);
         diffEditorRef.current = diffEditor;
         // If the widget somehow disposes before our cleanup (it shouldn't —
@@ -255,7 +260,6 @@ function ModifiedContent({
         automaticLayout: true,
         fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
-        ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
         minimap: { enabled: false },
         fixedOverflowWidgets: true,
@@ -278,6 +282,7 @@ function StagedContent({
   root?: string;
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const restoreView = useDiffViewState([session, root, against, 'staged', entry.path]);
   const basePath = entry.old_path ?? entry.path;
   const base = useFileAt(session, against, basePath, {
@@ -316,7 +321,10 @@ function StagedContent({
       original={base.data.content ?? ''}
       modified={indexed.data.content ?? ''}
       language={settings.editorLanguage ?? languageForPath(entry.path)}
-      onMount={restoreView}
+      onMount={(editor) => {
+        bindIndentation(editor);
+        restoreView(editor);
+      }}
       theme={THEME_NAME}
       loading={<Note>…</Note>}
       options={{
@@ -326,7 +334,6 @@ function StagedContent({
         automaticLayout: true,
         fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
-        ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
         minimap: { enabled: false },
         fixedOverflowWidgets: true,

@@ -9,7 +9,7 @@ import { downloadPath } from '../../../lib/queries/worktree-queries';
 import { ConflictSurface } from '../conflicts/ConflictSurface';
 import { THEME_NAME } from './monaco-setup';
 import { monaco } from './monaco-setup';
-import { editorIndentationOptions } from './monaco-options';
+import { useEditorIndentation } from './monaco-options';
 import { bindMonacoPreviewScroll } from '../previews/monaco-preview-scroll';
 import { useCompilationDiagnostics } from '../compilation/compilation-diagnostics-store';
 import { useEditorBuffer } from '../buffers/use-editor-buffer';
@@ -82,6 +82,7 @@ export function CodeEditor({
   scrollChannel?: string;
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const restoreView = useCodeViewState([session, root, path]);
   const buffer = useEditorBuffer(session, path, reveal, root, { focused });
   const compilationDiagnostics = useCompilationDiagnostics(session, path, root);
@@ -223,6 +224,7 @@ export function CodeEditor({
             keepCurrentModel
             saveViewState={false}
             onMount={(editor) => {
+              bindIndentation(editor);
               restoreView(editor);
               buffer.onMount(editor);
               mountDirtyDiff(editor);
@@ -236,7 +238,6 @@ export function CodeEditor({
               automaticLayout: true,
               fontFamily: appearanceFont(settings.editorFont, true),
               fontSize: settings.editorFontSize,
-              ...editorIndentationOptions(settings.editorTabSize),
               wordWrap: settings.editorWordWrap ? 'on' : 'off',
               minimap: { enabled: false },
               glyphMargin: false,

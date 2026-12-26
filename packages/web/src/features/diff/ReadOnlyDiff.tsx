@@ -4,7 +4,7 @@ import { DiffEditor } from '@monaco-editor/react';
 import { languageForPath } from '../editor/monaco/languages';
 import { useFileEditorSettings } from '../editor/settings/file-editor-settings';
 import { monaco, THEME_NAME } from '../editor/monaco/monaco-setup';
-import { editorIndentationOptions } from '../editor/monaco/monaco-options';
+import { useEditorIndentation } from '../editor/monaco/monaco-options';
 import { useDiffViewState } from '../editor/monaco/monaco-view-state';
 import { Note, viewerUri } from './FileDiffContent';
 
@@ -40,6 +40,7 @@ export function ReadOnlyDiff({
 }) {
   const instance = useId();
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const restoreView = useDiffViewState([
     session,
     root,
@@ -85,6 +86,7 @@ export function ReadOnlyDiff({
       keepCurrentModifiedModel
       loading={<Note>…</Note>}
       onMount={(editor) => {
+        bindIndentation(editor);
         restoreView(editor);
         editorRef.current = editor;
         // Cheap insurance mirroring ModifiedContent — see that file's comment.
@@ -99,7 +101,6 @@ export function ReadOnlyDiff({
         automaticLayout: true,
         fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
-        ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
         minimap: { enabled: false },
         fixedOverflowWidgets: true,

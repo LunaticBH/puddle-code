@@ -14,6 +14,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Set a window-local font size for individual files from the Editor settings menu.
+- Detect indentation from file contents and use the global tab size when a width cannot be inferred.
 
 #### Fixed
 

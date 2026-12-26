@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { useFileEditorSettings } from '../settings/file-editor-settings';
 import { monaco, THEME_NAME } from '../monaco/monaco-setup';
-import { editorIndentationOptions } from '../monaco/monaco-options';
+import { useEditorIndentation } from '../monaco/monaco-options';
 import type { ComparedDiskConflict } from './conflict-store';
 import { useDiffViewState } from '../monaco/monaco-view-state';
 import { ConflictSources } from '../../huddle/documents/source/ConflictSources';
@@ -46,6 +46,7 @@ export function ConflictView({
   onReady?(revision: number): void;
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const [takingDisk, setTakingDisk] = useState(false);
   const restoreView = useDiffViewState(['conflict', model.uri.toString()]);
   const instanceId = useId();
@@ -129,6 +130,7 @@ export function ConflictView({
           keepCurrentModifiedModel
           loading={<div className="p-3 text-xs text-fg-muted">…</div>}
           onMount={(diffEditor) => {
+            bindIndentation(diffEditor);
             restoreView(diffEditor);
             diffRef.current = diffEditor;
             diffEditor.onDidDispose(() => {
@@ -149,7 +151,6 @@ export function ConflictView({
             automaticLayout: true,
             fontFamily: appearanceFont(settings.editorFont, true),
             fontSize: settings.editorFontSize,
-            ...editorIndentationOptions(settings.editorTabSize),
             wordWrap: settings.editorWordWrap ? 'on' : 'off',
             minimap: { enabled: false },
             fixedOverflowWidgets: true,

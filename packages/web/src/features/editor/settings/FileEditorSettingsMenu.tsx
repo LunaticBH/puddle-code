@@ -96,10 +96,10 @@ export function FileEditorSettingsMenu({
         <div className="space-y-1">
           <p>Tab size</p>
           <Select
-            value={overrides.tabSize?.toString() ?? 'default'}
+            value={overrides.tabSize?.toString() ?? 'automatic'}
             onValueChange={(value) =>
               fileSettingsStore.update(key, {
-                tabSize: value === 'default' ? undefined : Number(value),
+                tabSize: value === 'automatic' ? undefined : Number(value),
               })
             }
           >
@@ -107,7 +107,9 @@ export function FileEditorSettingsMenu({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="default">Default ({defaults.editorTabSize})</SelectItem>
+              <SelectItem value="automatic">
+                Automatic (fallback {defaults.editorTabSize})
+              </SelectItem>
               {Array.from({ length: 8 }, (_, index) => index + 1).map((size) => (
                 <SelectItem key={size} value={String(size)}>
                   {size}

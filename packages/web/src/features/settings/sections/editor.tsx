@@ -16,7 +16,11 @@ export function EditorSection() {
   return (
     <div>
       <SectionTitle>Editor</SectionTitle>
-      <SettingRow label="Tab size" description="Spaces per indent level." htmlFor="tab-size">
+      <SettingRow
+        label="Tab size"
+        description="Spaces per indent level when file contents give no clear size."
+        htmlFor="tab-size"
+      >
         <NumberField
           id="tab-size"
           min={1}
