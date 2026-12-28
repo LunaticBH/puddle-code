@@ -75,9 +75,10 @@ export class ReplayHistory {
     return { data: page.style + this.data.slice(page.start), before: this.before };
   }
 
-  take(id: string) {
+  take(id: string, count = 1) {
     if (id !== this.before || this.pages.length < 2) return null;
     const end = this.pages.pop()!.start;
+    this.pages.length = Math.max(1, this.pages.length - count + 1);
     const page = this.pages.at(-1)!;
     this.before = randomUUID();
     return {

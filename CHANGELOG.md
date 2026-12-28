@@ -19,6 +19,7 @@ Past releases: see docs/changelogs/.
 #### Changed
 
 - Show the current terminal and sessions first on slow SSH connections, fetch older scrollback on demand, and let sidebar and media transfers adapt as the link speeds up or slows down.
+- Prefetch older terminal lines during fast scrolling and preview recently visited fullscreen rows while waiting for SSH.
 
 #### Fixed
 

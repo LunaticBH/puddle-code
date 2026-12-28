@@ -391,7 +391,8 @@
 // 28.37: profile and account command flags for agent launches.
 // 28.38: session responses carry an optional last observed prompt timestamp.
 // 28.39: optional terminal history pages, SSH redraw encoding and ranged media previews.
-export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
+// 28.40: predictive terminal scrollback.
+export const PROTOCOL_VERSION = { major: 28, minor: 40 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

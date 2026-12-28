@@ -162,10 +162,10 @@ export class WsManager {
     });
   }
 
-  history(session: string, term: string, before: string) {
+  history(session: string, term: string, before: string, pages = 1) {
     if (!this.open || !this.terminals.has(key(session, term))) return;
     sshTraffic.interaction();
-    this.send({ t: 'history', session, term, before });
+    this.send({ t: 'history', session, term, before, ...(pages > 1 ? { pages } : {}) });
   }
 
   detach(session: string, term: string): void {

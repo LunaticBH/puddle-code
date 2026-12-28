@@ -45,6 +45,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
     session: z.string(),
     term: termId,
     before: z.string().uuid(),
+    pages: z.number().int().min(1).max(4).optional(),
   }),
   z.object({ t: z.literal('stdin'), session: z.string(), term: termId, data: z.string() }),
   z.object({ t: z.literal('resize'), session: z.string(), term: termId, ...dims }),

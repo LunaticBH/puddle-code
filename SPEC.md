@@ -2977,6 +2977,8 @@ the first SGR wheel report immediately, then batches subsequent reports in order
 for up to 100 ms, flushing before other input. Reconnect drops unsent reports.
 See `packages/shared/PROTOCOL.md` for compatibility and bounds.
 
+On slower SSH links the terminal estimates scroll velocity, requests up to four consecutive pages per round trip and keeps six recent detached emulators warm. In a fullscreen TUI an exact match to a previously observed vertical scroll can temporarily preview the cached DOM rows while waiting for the real wheel report. Only the live emulator handles input. The next paint or a 450 ms timeout removes the preview.
+
 CLI and desktop check an idle SSH forward's local port binding without opening a forwarded channel each second. Startup and reconnection still require an end-to-end readiness probe. The SSH master carries both private control traffic and application forwards, so Puddle negotiates compression per payload and leaves OpenSSH compression to the host configuration. On SSH hosts with gzip, the embedded bootstrap installer also travels compressed and is fully decompressed before execution. Release tarballs already travel compressed.
 For SSH JSON GETs the browser gateway keeps the client's content negotiation by default. A completed gzip JSON transfer of at least 128 KiB averaging at least 100 Mbit/s from request start permits one identity-encoded JSON read within ten seconds on the same authority generation. Subsequent qualifying compressed transfers can renew the allowance. Slower bulk reads clear it. Application proxies, file transfers, terminal traffic and explicit encoding preferences keep their own negotiation. Measurements use existing traffic.
 

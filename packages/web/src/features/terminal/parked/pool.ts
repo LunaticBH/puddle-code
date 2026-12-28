@@ -1,3 +1,5 @@
+import { overSsh } from '../../../lib/transport/ssh-traffic';
+import { requestTiming } from '../../../lib/transport/request-timing';
 interface Entry {
   park(): Promise<boolean>;
   parkedAt: number | null;
@@ -12,7 +14,7 @@ export class ParkedTerminalPool {
   private nextCaptureAt = 0;
 
   constructor(
-    private readonly warmCount = 3,
+    private readonly warmCount: number | (() => number) = 3,
     private readonly idleMs = 60_000,
   ) {}
 
@@ -37,9 +39,8 @@ export class ParkedTerminalPool {
     const parked = [...this.entries]
       .filter((entry) => entry.parkedAt !== null)
       .sort((a, b) => a.parkedAt! - b.parkedAt!);
-    return parked
-      .slice(0, Math.max(0, parked.length - this.warmCount))
-      .filter((entry) => !entry.attempted);
+    const count = typeof this.warmCount === 'function' ? this.warmCount() : this.warmCount;
+    return parked.slice(0, Math.max(0, parked.length - count)).filter((entry) => !entry.attempted);
   }
 
   private schedule(): void {
@@ -73,4 +74,6 @@ export class ParkedTerminalPool {
   }
 }
 
-export const parkedTerminalPool = new ParkedTerminalPool();
+export const parkedTerminalPool = new ParkedTerminalPool(() =>
+  overSsh() && requestTiming.link() !== 'fast' ? 6 : 3,
+);

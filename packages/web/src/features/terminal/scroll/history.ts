@@ -26,9 +26,33 @@ export class TerminalHistory {
   private searching = false;
   private epoch = 0;
   private restoreDistance = 0;
+  private lastScroll?: { at: number; distance: number };
+  private lead = 0;
+  private demand = 1;
 
   get partial() {
     return !!this.before && !this.marker?.isDisposed;
+  }
+
+  // Use distance from the live end so prepending a page cannot look like
+  // a fast downward gesture. Look ahead by one high-latency round trip.
+  scrolled() {
+    const b = this.terminal.buffer.active;
+    const now = performance.now();
+    const distance = b.baseY - b.viewportY;
+    const previous = this.lastScroll;
+    this.lastScroll = { at: now, distance };
+    if (!previous || now - previous.at > 500 || distance < previous.distance) {
+      this.lead = 0;
+      this.demand = 1;
+    } else if (distance > previous.distance) {
+      this.lead = Math.min(
+        6 * this.terminal.rows,
+        Math.ceil(((distance - previous.distance) * 400) / Math.max(16, now - previous.at)),
+      );
+      this.demand = Math.min(4, 1 + Math.floor(this.lead / (this.terminal.rows * 2)));
+    }
+    if (distance) this.more();
   }
 
   gesture() {
@@ -38,12 +62,15 @@ export class TerminalHistory {
 
   constructor(
     private readonly terminal: Terminal,
-    private readonly request: (before: string) => void,
+    private readonly request: (before: string, pages: number) => void,
     private readonly refreshSearch: () => void,
   ) {}
 
   reset(before?: string) {
     this.epoch++;
+    this.lastScroll = undefined;
+    this.lead = 0;
+    this.demand = 1;
     this.restoreDistance = 0;
     this.marker?.dispose();
     this.marker = undefined;
@@ -70,12 +97,12 @@ export class TerminalHistory {
       buffer.type !== 'normal' ||
       (!this.searching &&
         !this.restoreDistance &&
-        (buffer.viewportY >= buffer.baseY || buffer.viewportY > this.terminal.rows))
+        (buffer.viewportY >= buffer.baseY || buffer.viewportY > this.terminal.rows + this.lead))
     )
       return;
     if (buffer.baseY >= (this.terminal.options.scrollback ?? 0)) return;
     this.pending = true;
-    this.request(this.before);
+    this.request(this.before, this.searching || this.restoreDistance ? 4 : this.demand);
   }
 
   async receive(id: string, data: string, before?: string) {

@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.40** adds optional `pages` (1–4) on a history request. The host may return multiple adjacent logical pages in one response with one next cursor. Older hosts ignore the hint.
+
 Application **28.39** adds two independent, optional terminal attach flags.
 With `paged: true`, a `replay` may include a `before` UUID. The snapshot still
 restores the visible screen, cursor and modes. The client can request older

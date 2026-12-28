@@ -259,7 +259,7 @@ export class WsGateway {
             if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
             const key = this.key(msg.session, msg.term);
             const history = this.histories.get(ws)?.get(key);
-            const page = history?.take(msg.before);
+            const page = history?.take(msg.before, msg.pages);
             if (!page) break; // stale attachment or duplicate request
             if (!page.before) this.dropHistory(ws, key);
             this.send(ws, { t: 'history', session: msg.session, term: msg.term, ...page });

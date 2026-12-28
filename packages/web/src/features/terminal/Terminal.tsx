@@ -61,6 +61,9 @@ import {
 } from './input/input';
 import { useRippleBoundary } from './ripple/preferences';
 import { RIPPLE_RESERVED_ROWS } from './ripple/view';
+import { overSsh } from '../../lib/transport/ssh-traffic';
+import { requestTiming } from '../../lib/transport/request-timing';
+import { ScrollPreview } from './scroll/preview';
 import { TerminalHistory } from './scroll/history';
 import { preserveXtermScrollUp } from './scroll/xterm-scrollback';
 import { preserveXtermSynchronisedDirtyRows } from './xterm-synchronised-output';
@@ -266,7 +269,10 @@ function TerminalView({
   const visible = useDocumentVisible();
   const activeRef = useRef(!paused && visible);
   activeRef.current = !paused && visible;
-  const attached = useLingeringTrue(!paused && visible, DETACH_LINGER_MS);
+  const attached = useLingeringTrue(
+    !paused && visible,
+    overSsh() && requestTiming.link() !== 'fast' ? 120 : DETACH_LINGER_MS,
+  );
   // Both the mount and attach effects key on this: xterm must not exist —
   // let alone measure glyphs — before the webfont it measures is loaded.
   const fontReady = useTerminalFontReady();
@@ -496,7 +502,7 @@ function TerminalView({
       // an overlay replace the normal transcript's saved scroll position.
       if (buffer.type === 'normal') {
         terminalScrollStore.set(stream, term, viewportY, buffer.baseY, historyRef.current?.partial);
-        if (viewportY < buffer.baseY) historyRef.current?.more();
+        historyRef.current?.scrolled();
       }
     });
 
@@ -552,6 +558,7 @@ function TerminalView({
       () => xterm.focus(),
       () => xterm.modes.applicationCursorKeysMode,
     );
+    const preview = overSsh() ? new ScrollPreview(xterm) : undefined;
     const stdin = xterm.onData((data) => {
       if (capturedPaste) {
         capturedPaste.push(data);
@@ -566,6 +573,7 @@ function TerminalView({
       // synchronously inside the replay write, so the gate drops exactly
       // them — at worst also a keystroke typed mid-repaint.
       if (replayingRef.current) return;
+      preview?.input(data, activeRef.current && requestTiming.link() !== 'fast');
       clipboard.input(data);
       wsManager.write(stream, term, consumeTerminalModifiers(stream, term, data));
     });
@@ -700,6 +708,7 @@ function TerminalView({
       urlLinks.dispose();
       fileLinks?.dispose();
       unregisterInput();
+      preview?.dispose();
       stdin.dispose();
       xterm.dispose();
       setRichTerminal(null);
@@ -775,7 +784,7 @@ function TerminalView({
     };
     const history = new TerminalHistory(
       xterm,
-      (before) => wsManager.history(stream, term, before),
+      (before, pages) => wsManager.history(stream, term, before, pages),
       () => {
         searchRef.current?.clearDecorations();
         find.refresh();
