@@ -27,6 +27,7 @@ import type {
 import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
+import { WorktreeWatch } from './worktree-watch.js';
 import { TerminalPacing } from './pacing.js';
 import { RedrawEncoder } from './redraw.js';
 import { ReplayHistory } from './history.js';
@@ -208,6 +209,7 @@ export class WsGateway {
     const attached = new Set<string>();
     const redraw = new RedrawEncoder();
     const pacing = new TerminalPacing();
+    let watch: WorktreeWatch | undefined;
 
     const onMessage = (evt: { data: unknown }, ws: WSContext): void => {
       const parsed = wsClientMessageSchema.safeParse(this.decode(evt.data));
@@ -261,6 +263,15 @@ export class WsGateway {
             : this.admission;
         if (msg.t !== 'detach' && msg.t !== 'subscribe-status') admission.assertOpen();
         switch (msg.t) {
+          case 'watch-worktrees': {
+            if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
+            watch ??= new WorktreeWatch(
+              (id) => this.deps.service.get(id).worktree_path,
+              (session) => this.send(ws, { t: 'worktree-changed', session }),
+            );
+            this.send(ws, { t: 'worktrees-watched', sessions: watch.set(msg.sessions) });
+            break;
+          }
           case 'history': {
             if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
             const key = this.key(msg.session, msg.term);
@@ -489,6 +500,7 @@ export class WsGateway {
     };
 
     const onClose = (_evt: unknown, ws: WSContext): void => {
+      watch?.dispose();
       resource?.release();
       this.resources.delete(ws);
       for (const key of attached) this.dropViewer(key, ws);

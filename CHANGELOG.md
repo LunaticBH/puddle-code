@@ -23,6 +23,7 @@ Past releases: see docs/changelogs/.
 - Pace terminal redraws using SSH delivery feedback and transfer only changed regions of repeated screens.
 - Resume recently visited SSH terminals from their last parsed screen after tab switches and brief disconnects.
 - Combine project startup reads and compact SSH session lists, leaving native conversation details on demand.
+- Refresh active SSH worktrees on filesystem changes and reuse recent sidebar data when switching workspaces.
 
 #### Fixed
 

@@ -55,6 +55,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
     before: z.string().uuid(),
     pages: z.number().int().min(1).max(4).optional(),
   }),
+  z.object({ t: z.literal('watch-worktrees'), sessions: z.array(z.string().uuid()).max(8) }),
   z.object({ t: z.literal('received'), frame: z.number().int().positive() }),
   z.object({ t: z.literal('stdin'), session: z.string(), term: termId, data: z.string() }),
   z.object({ t: z.literal('resize'), session: z.string(), term: termId, ...dims }),
@@ -85,6 +86,8 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('host-updates-changed') }),
   agentNotificationSchema,
   z.object({ t: z.literal('authenticated') }),
+  z.object({ t: z.literal('worktrees-watched'), sessions: z.array(z.string().uuid()).max(8) }),
+  z.object({ t: z.literal('worktree-changed'), session: z.string().uuid() }),
   z.object({ t: z.literal('shell-spawned'), session: z.string(), term: z.string() }),
   z.object({
     t: z.literal('replay'),

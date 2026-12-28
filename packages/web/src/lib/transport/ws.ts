@@ -81,6 +81,9 @@ interface Registration {
   pendingResize: boolean;
 }
 
+type WorktreeListener = (
+  message: Extract<WsServerMessage, { t: 'worktree-changed' | 'worktrees-watched' }>,
+) => void;
 type ConnectionListener = (connected: boolean) => void;
 
 const INITIAL_BACKOFF_MS = 500;
@@ -110,6 +113,7 @@ export class WsManager {
   private readonly accountListeners = new Set<(e: AccountEvent) => void>();
   private readonly switchListeners = new Set<(e: SessionSwitchEvent) => void>();
   private readonly sessionsChangedListeners = new Set<(e: SessionsChangedEvent) => void>();
+  private readonly worktreeListeners = new Set<WorktreeListener>();
   private readonly hostUpdatesListeners = new Set<() => void>();
   private readonly connectionListeners = new Set<ConnectionListener>();
   private readonly shellWaiters = new Map<
@@ -268,6 +272,17 @@ export class WsManager {
     return () => this.connectionListeners.delete(listener);
   }
 
+  onWorktreeEvent(listener: WorktreeListener) {
+    this.worktreeListeners.add(listener);
+    return () => {
+      this.worktreeListeners.delete(listener);
+    };
+  }
+
+  watchWorktrees(sessions: string[]) {
+    if (overSsh()) this.send({ t: 'watch-worktrees', sessions });
+  }
+
   onHostUpdatesChanged(listener: () => void): () => void {
     this.hostUpdatesListeners.add(listener);
     this.ensureConnected();
@@ -401,6 +416,10 @@ export class WsManager {
 
   private handle(msg: WsServerMessage): void {
     switch (msg.t) {
+      case 'worktree-changed':
+      case 'worktrees-watched':
+        for (const listener of this.worktreeListeners) listener(msg);
+        break;
       case 'agent-notification':
         for (const listener of this.notificationListeners) listener(msg);
         break;

@@ -1,3 +1,5 @@
+import { watchSidebar } from '../../lib/queries/worktree-updates';
+import { supportsApplicationFeature } from '@puddle/shared';
 import { useWallpaperInk } from '../host/background/chrome-contrast';
 import { LandscapeWallpaper } from '../host/background/LandscapeWallpaper';
 import { useBackgroundUrl, useHostBackground } from '../host/background/preferences';
@@ -76,6 +78,11 @@ const SettingsDialog = lazy(() =>
 /** Patches live status and rename broadcasts into every cached session list. */
 function useStatusCacheSync() {
   const qc = useQueryClient();
+  const watches = supportsApplicationFeature(useDaemonVersion().data?.protocol, {
+    major: 28,
+    minor: 44,
+  });
+  useEffect(() => (watches ? watchSidebar(qc) : undefined), [qc, watches]);
   useEffect(() => {
     let catalogueTimer: ReturnType<typeof setTimeout> | undefined;
     const statuses = new Map<string, string>();

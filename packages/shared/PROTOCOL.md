@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.44** adds a local/SSH `watch-worktrees` subscription replacing up to eight session ids per socket. `worktrees-watched` reports the admitted subset. Coalesced `worktree-changed` messages identify a session only. No file names or contents are sent. Older hosts retain polling.
+
 Application **28.43** adds optional local/SSH `?overview=list` on session lists and project detail. Column names travel once per list. Native references, conversation ids, shell cwd and git details stay on the existing detail endpoints. `?overview=open` on project detail also includes the profile’s project list and settings. Older hosts return ordinary records and the relay keeps its existing projection.
 
 Application **28.42** adds optional `attach.resume` for independent terminal viewers. An empty object requests support. `replay.checkpoint` is a random, single-use identifier. A later attach can present its `id`, the UTF-16 `offset` of parsed live output since that replay and the remaining `before` history cursor. Only `replay.continued: true` appends missing bytes to the same emulator. All other replays replace it. Older hosts ignore resume.
