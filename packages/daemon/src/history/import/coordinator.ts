@@ -40,6 +40,7 @@ import {
 } from './service.js';
 import { StorageGuard, type StorageProbe } from './storage.js';
 import { receiveExportUpload, type UploadLimits } from './upload.js';
+import type { ArchiveCounts } from '../archive/report.js';
 import type { ArchiveAccount } from '../archive/store.js';
 
 export type HistoryEvent =
@@ -254,13 +255,7 @@ export class HistoryImports {
         account_id: null,
         state: report.state,
         phase: null,
-        done:
-          report.counts.new +
-          report.counts.unchanged +
-          report.counts.rerendered +
-          report.counts.replaced +
-          report.counts.superseded +
-          report.counts.skipped,
+        done: handled(report.counts),
         total: null,
         bytes: report.bytes_written,
         error: report.error,
@@ -413,11 +408,13 @@ export class HistoryImports {
         end.summary.counts.replaced +
         end.summary.counts.superseded >
         0;
+    // The worker's last progress event may be dropped, so its summary gives
+    // the final count, as `get` does from the report.
     this.settle(profile, current, {
       ...current.state,
       state: end.status,
       phase: null,
-      ...(end.summary ? { bytes: end.summary.bytes } : {}),
+      ...(end.summary ? { done: handled(end.summary.counts), bytes: end.summary.bytes } : {}),
       error: publicError(end.error),
     });
     if (changed) this.options.emit({ t: 'history-changed', profile_id: profile });
@@ -443,6 +440,18 @@ export class HistoryImports {
     this.events.final(state.id, state);
     current.finish();
   }
+}
+
+/** Conversations an import handled, whatever became of each. */
+function handled(counts: ArchiveCounts): number {
+  return (
+    counts.new +
+    counts.unchanged +
+    counts.rerendered +
+    counts.replaced +
+    counts.superseded +
+    counts.skipped
+  );
 }
 
 /** Bytes an upload stages between two free-space probes, at most (X2). */

@@ -4017,7 +4017,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # daemon, a local process with a credential can keep one request's body slow for as long as it
                                              # likes. On the frontend gateway and Vite, which run on the client machine, any local process can,
                                              # with or without a credential.
-           GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
+           GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended.
+                                             # An import that ended with a worker reply takes its final `done` from that reply's counts,
+                                             # never from the last progress event, which may be dropped. A report read after a restart counts the same way.
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
                                              # running. Its `members` says what the reader met: conversations read in all, members cut part-way

@@ -172,6 +172,7 @@ packages/daemon/test/history/continue/source.test.ts
 packages/daemon/test/history/continue/timing.test.ts
 packages/daemon/test/history/import/drain.test.ts
 packages/daemon/test/history/import/events.test.ts
+packages/daemon/test/history/import/final-count.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts

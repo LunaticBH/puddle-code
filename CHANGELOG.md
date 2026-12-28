@@ -371,6 +371,7 @@ Past releases: see docs/changelogs/.
 - Start an interactive Claude Code, Gemini CLI or OpenCode chat that another chat started with the profile's concurrency note as its launch prompt again, so the first ask waits until that turn has run instead of failing with `not_acknowledged` on Windows. Codex chats and headless chats still start with no launch prompt (peer agents X40).
 - Send what a viewer's terminal sends on its own, such as the focus report the browser terminal sends when its pane loses focus or a pointer report from a click or scroll, to a runtime owner as not typed by you. Opening a child's terminal view during a peer ask no longer ends the ask as `owner_took_over`, and an account switch with the chat's page open no longer leaves the chat reading `running`. The bytes still reach the agent unchanged (peer agents X50).
 - End a peer ask as `owner_took_over` only when you took the chat over. A bare cursor key you press in a child's terminal still ends its turn but takes nothing over, so the ask now ends `interrupted` with reason `input_interrupted` and the caller may ask again (peer agents X50).
+- Count a finished history import from the worker's own summary, so a completed import no longer reads a few chats short of its total when its last progress message was dropped.
 
 ### Runtime
 
