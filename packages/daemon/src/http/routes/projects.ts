@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { requestAuthority } from '../../security/middleware.js';
 import {
+  compactSessions,
+  type WorkspaceOverview,
   archiveRequestSchema,
   createProjectRequestSchema,
   patchProjectRequestSchema,
@@ -54,10 +56,24 @@ export function projectRoutes(deps: ProjectRouteDeps): Hono {
       void deps.worktrees
         .fetchRepo(repo)
         .catch((e) => console.warn(`open-fetch failed for ${repo.path}: ${(e as Error).message}`));
-      return c.json<ProjectDetail>({
-        project,
-        sessions: deps.service.list({ project_id: project.id }),
-      });
+      const sessions = deps.service.list({ project_id: project.id });
+      const mode = c.req.query('overview');
+      if (
+        (mode === 'open' || mode === 'list') &&
+        !(c.var as { remoteProfile?: string }).remoteProfile
+      ) {
+        return c.json<WorkspaceOverview>({
+          project,
+          overview: compactSessions(sessions),
+          ...(mode === 'open'
+            ? {
+                settings: deps.profiles.getSettings(project.profile_id),
+                projects: deps.projects.list(project.profile_id),
+              }
+            : {}),
+        });
+      }
+      return c.json<ProjectDetail>({ project, sessions });
     })
     .post('/:id/conversations/refresh', (c) => {
       const project = deps.projects.get(hexIdParam(c));

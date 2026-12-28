@@ -2,6 +2,7 @@ import { requestAuthority } from '../../security/middleware.js';
 import { existsSync } from 'node:fs';
 import { Hono } from 'hono';
 import {
+  compactSessions,
   createSessionRequestSchema,
   handoffSessionRequestSchema,
   migrateSessionRequestSchema,
@@ -31,12 +32,15 @@ export function sessionRoutes(deps: { service: SessionService; scanner: PortScan
         if (status && !status.success) {
           throw ApiError.badRequest('invalid_status', `unknown status '${statusRaw}'`);
         }
+        const sessions = deps.service.list({
+          project_id: project,
+          profile_id: profile,
+          status: status?.data,
+        });
         return c.json(
-          deps.service.list({
-            project_id: project,
-            profile_id: profile,
-            status: status?.data,
-          }),
+          c.req.query('overview') === 'list' && !(c.var as { remoteProfile?: string }).remoteProfile
+            ? compactSessions(sessions)
+            : sessions,
         );
       })
       .post('/', async (c) => {

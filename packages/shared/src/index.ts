@@ -58,6 +58,7 @@ export * from './huddle/validation/bindings.js';
 export { agentPromptSource } from './huddle/templates/prompts/source.js';
 export { formatPrompt as formatHuddleInputPrompt } from './huddle/templates/prompts/format.js';
 export * from './api/workspace/projects.js';
+export * from './api/workspace/overview.js';
 export * from './api/workspace/scratchpad.js';
 export * from './api/workspace/layouts.js';
 export * from './api/workspace/window-arrangement.js';

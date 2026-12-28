@@ -167,3 +167,20 @@ describe('compact project catalogue', () => {
     expect(value.project_order[other.id]).toBeUndefined();
   });
 });
+
+it('bundles profile navigation and settings once and leaves ordinary project detail unchanged', async () => {
+  const { workspaceOverviewSchema, expandSessions } = await import('@puddle/shared');
+  const url = '/api/projects/' + fx.ids.project;
+  const open = workspaceOverviewSchema.parse(
+    await (await app.request(url + '?overview=open')).json(),
+  );
+  expect(open.projects?.some((p) => p.id === fx.ids.project)).toBe(true);
+  expect(open.settings).toBeDefined();
+  const list = workspaceOverviewSchema.parse(
+    await (await app.request(url + '?overview=list')).json(),
+  );
+  expect(list.projects).toBeUndefined();
+  expect(list.settings).toBeUndefined();
+  expect(expandSessions(list.overview)).toEqual(expandSessions(open.overview));
+  expect(await (await app.request(url)).json()).toHaveProperty('sessions');
+});

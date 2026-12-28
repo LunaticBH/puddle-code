@@ -22,6 +22,7 @@ Past releases: see docs/changelogs/.
 - Prefetch older terminal lines during fast scrolling and preview recently visited fullscreen rows while waiting for SSH.
 - Pace terminal redraws using SSH delivery feedback and transfer only changed regions of repeated screens.
 - Resume recently visited SSH terminals from their last parsed screen after tab switches and brief disconnects.
+- Combine project startup reads and compact SSH session lists, leaving native conversation details on demand.
 
 #### Fixed
 

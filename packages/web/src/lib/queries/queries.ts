@@ -33,6 +33,8 @@ import type {
   VersionResponse,
 } from '@puddle/shared';
 import { api } from '../transport/api';
+import { overSsh } from '../transport/ssh-traffic';
+import { expandSessions, type WorkspaceOverview, type SessionOverview } from '@puddle/shared';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
 import { projectCacheScope } from './project-scope';
@@ -114,10 +116,38 @@ export function useProjects(profileId: string | undefined, enabled = true) {
  * data for the project in the URL; `Workspace` does.
  */
 export function useProjectDetail(projectId: string | undefined) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ['project', projectId],
-    queryFn: ({ signal }) =>
-      api<ProjectDetail>('GET', `/api/projects/${projectId}`, undefined, signal),
+    queryFn: async ({ signal, queryKey }) => {
+      const mode = !overSsh()
+        ? ''
+        : client.getQueryData(queryKey)
+          ? '?overview=list'
+          : '?overview=open';
+      const result = await api<ProjectDetail | WorkspaceOverview>(
+        'GET',
+        `/api/projects/${projectId}${mode}`,
+        undefined,
+        signal,
+      );
+      if (!('overview' in result)) return result;
+      const sessions = expandSessions(result.overview);
+      const profile = result.project.profile_id;
+      if (!signal.aborted && result.project.id === projectId && overSsh()) {
+        const seed = (key: string[], data: unknown) => {
+          if (
+            data &&
+            client.getQueryData(key) === undefined &&
+            !client.isFetching({ queryKey: key })
+          )
+            client.setQueryData(key, data);
+        };
+        seed(['profile-settings', profile], result.settings);
+        seed(['projects', profile, projectCacheScope()], result.projects);
+      }
+      return { project: result.project, sessions };
+    },
     enabled: projectId !== undefined,
     placeholderData: (previous) => previous,
   });
@@ -146,8 +176,15 @@ export function useSessions(projectId: string | undefined, enabled = true) {
  */
 const allSessionsQuery = {
   queryKey: ['sessions', 'all'],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    api<Session[]>('GET', '/api/sessions', undefined, signal),
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const result = await api<Session[] | SessionOverview>(
+      'GET',
+      overSsh() ? '/api/sessions?overview=list' : '/api/sessions',
+      undefined,
+      signal,
+    );
+    return Array.isArray(result) ? result : expandSessions(result);
+  },
 };
 
 export function useAllSessions(enabled = true) {

@@ -394,7 +394,8 @@
 // 28.40: predictive terminal scrollback.
 // 28.41: adaptive SSH output pacing.
 // 28.42: incremental terminal reattachment.
-export const PROTOCOL_VERSION = { major: 28, minor: 42 } as const;
+// 28.43: compact workspace overviews.
+export const PROTOCOL_VERSION = { major: 28, minor: 43 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
