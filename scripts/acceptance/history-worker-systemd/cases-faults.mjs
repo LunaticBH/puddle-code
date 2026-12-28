@@ -47,8 +47,7 @@ async function busyWorker(state, label) {
 }
 
 /** Case 3: a worker frozen by SIGSTOP, standing in for a stuck one. */
-export async function caseFrozen(state, options) {
-  const runs = [];
+export async function caseFrozen(state, options, runs) {
   for (let i = 0; i < options.runs; i++) {
     // (a) systemctl stop with the worker stopped once.
     let { main, busy, frozen } = await frozenWorker(state, `frozen-once-${i + 1}`);
@@ -106,12 +105,10 @@ export async function caseFrozen(state, options) {
       },
     });
   }
-  return runs;
 }
 
 /** Case 4: `systemctl restart` in the middle of an import. */
-export async function caseRestart(state, options) {
-  const runs = [];
+export async function caseRestart(state, options, runs) {
   for (let i = 0; i < options.runs; i++) {
     const { main, busy } = await busyWorker(state, `restart-${i + 1}`);
     const restart = await stopWatched(state, 'restart');
@@ -119,9 +116,11 @@ export async function caseRestart(state, options) {
     const frontend = await openFrontend(state);
     let search;
     let interrupted;
+    let archiveChats;
     try {
       search = await frontend.timed(searchRoute(busy.profile));
       interrupted = await importStateOrError(frontend, busy.profile, busy.importId);
+      archiveChats = await archiveTotal(frontend, busy.profile);
     } finally {
       await closeFrontend(state);
     }
@@ -134,15 +133,15 @@ export async function caseRestart(state, options) {
       oldWorkersAlive: restart.workersBefore.filter((pid) => procInfo(pid) !== null),
       search,
       interrupted,
+      archiveChats,
+      files: historyFiles(state, busy.profile),
       otherProcesses: strays(state.home).filter((proc) => !live.has(proc.pid)),
     });
   }
-  return runs;
 }
 
 /** Case 5: SIGKILL to the daemon's main process in the middle of an import. */
-export async function caseKill(state, options) {
-  const runs = [];
+export async function caseKill(state, options, runs) {
   for (let i = 0; i < options.runs; i++) {
     const { main, busy } = await busyWorker(state, `kill-${i + 1}`);
     const restartsBefore = Number(showUnit(state.name, ['NRestarts']).NRestarts);
@@ -187,5 +186,4 @@ export async function caseKill(state, options) {
       log,
     });
   }
-  return runs;
 }

@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { SEARCH_WORD } from './export.mjs';
 import { now, plainEnv, ROOT, round, sleep, until } from './host.mjs';
-import { workers } from './processes.mjs';
+import { ended, waitEndedSync, workers } from './processes.mjs';
 
 export const CLI = path.join(ROOT, 'packages', 'cli', 'dist', 'index.js');
 
@@ -41,10 +41,20 @@ export async function openFrontend(state) {
   child.stdout.on('data', (chunk) => (output += String(chunk)));
   child.stderr.on('data', (chunk) => (output += String(chunk)));
   const exited = new Promise((resolve) => child.once('exit', resolve));
+  const running = () => child.exitCode === null && child.signalCode === null && !ended(child.pid);
   const frontend = {
+    pid: child.pid,
     close: async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       await exited;
+    },
+    /** The signal handlers' stop: no event loop, so it waits on /proc. Returns whether it ended. */
+    closeSync: () => {
+      if (!running()) return true;
+      child.kill('SIGTERM');
+      if (waitEndedSync(child.pid, 5000)) return true;
+      child.kill('SIGKILL');
+      return waitEndedSync(child.pid, 2000);
     },
   };
   state.frontend = frontend;
@@ -73,8 +83,11 @@ export async function openFrontend(state) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const text = await response.text();
-      if (!response.ok)
-        throw new Error(`${method} ${route}: ${response.status} ${text.slice(0, 300)}`);
+      if (!response.ok) {
+        const error = new Error(`${method} ${route}: ${response.status} ${text.slice(0, 300)}`);
+        error.status = response.status;
+        throw error;
+      }
       return text ? JSON.parse(text) : null;
     },
     async timed(route) {
@@ -218,13 +231,27 @@ export async function busyImport(state, frontend, label) {
   };
 }
 
-export function waitImportEnd(frontend, profile, id, timeout = 600_000) {
-  return until(
-    () => importState(frontend, profile, id),
-    (value) => value.state !== 'running',
+/**
+ * Polls an import until it ends. A 503 (such as host_maintenance) is recorded
+ * in `transient` and polled through. Any other refusal ends the wait.
+ */
+export async function waitImportEnd(frontend, profile, id, timeout = 600_000) {
+  const transient = [];
+  const settled = await until(
+    async () => {
+      try {
+        return await importState(frontend, profile, id);
+      } catch (error) {
+        if (error.status !== 503) throw error;
+        transient.push(String(error.message).slice(0, 200));
+        return null;
+      }
+    },
+    (value) => value !== null && value.state !== 'running',
     timeout,
     250,
   );
+  return { ended: settled, transient };
 }
 
 /** What a profile's history folder holds: the index files, staging and chat files. */

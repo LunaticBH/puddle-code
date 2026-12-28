@@ -27,10 +27,16 @@
 //   isolated e2e tests do. Synthetic data only: no agent CLI runs and no
 //   account signs in. It signals only processes of its own unit.
 // - At the end it stops and unlinks the unit, removes the temporary home and
-//   checks that no test unit and no process naming the home is left.
+//   checks that no test unit and no process naming the home is left. A
+//   SIGINT, SIGTERM or SIGHUP runs the same cleanup before it exits, and puts
+//   the report so far on stderr.
+//
+// It then judges each case's record against what SPEC describes
+// (./history-worker-systemd/verdicts.mjs) and exits 1 when any check fails.
 //
 // Nothing here reads or changes ~/.puddle, ~/.config or a unit named puddled.
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { caseFrozen, caseKill, caseRestart } from './history-worker-systemd/cases-faults.mjs';
@@ -50,15 +56,19 @@ import {
   unlinkUnit,
 } from './history-worker-systemd/host.mjs';
 import { strays } from './history-worker-systemd/processes.mjs';
+import { verdict } from './history-worker-systemd/verdicts.mjs';
 
+/** Each case and its record: case 1 fills one object, the others push one entry per run. */
 const CASES = {
-  inside: caseInside,
-  'stop-idle': caseStopIdle,
-  'stop-busy': caseStopBusy,
-  frozen: caseFrozen,
-  restart: caseRestart,
-  kill: caseKill,
+  inside: { run: caseInside, record: () => ({}) },
+  'stop-idle': { run: caseStopIdle, record: () => [] },
+  'stop-busy': { run: caseStopBusy, record: () => [] },
+  frozen: { run: caseFrozen, record: () => [] },
+  restart: { run: caseRestart, record: () => [] },
+  kill: { run: caseKill, record: () => [] },
 };
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 function parseArgs(argv) {
   const options = {
@@ -99,12 +109,23 @@ function parseArgs(argv) {
 }
 
 async function cleanup(state, options) {
-  const report = {};
   await closeFrontend(state).catch(() => undefined);
+  return cleanupSync(state, options);
+}
+
+/**
+ * Every cleanup step that needs no event loop, so a signal handler can run it
+ * before it exits: the frontend by its handle, the unit, then the home.
+ */
+function cleanupSync(state, options) {
+  const report = {};
+  if (state.frontend && !state.frontend.closeSync()) report.frontendLeft = state.frontend.pid;
   if (state.linked) report.unitLoadState = unlinkUnit(state);
   const units = systemctl('list-units', '--all', '--no-legend', '--plain', `${UNIT_PREFIX}*`);
   report.testUnitsLeft = units.stdout.trim() ? units.stdout.trim().split('\n') : [];
   report.processesLeft = state.home ? strays(state.home) : [];
+  if (report.frontendLeft)
+    report.processesLeft.push({ pid: report.frontendLeft, cmdline: 'frontend' });
   // A process left behind keeps its home, so it can be looked at; nothing here signals it.
   if (state.home && !options.keep && report.processesLeft.length === 0) {
     rmSync(state.home, { recursive: true, force: true });
@@ -125,6 +146,15 @@ async function main() {
   }
   const state = { name: `${UNIT_PREFIX}${Math.random().toString(16).slice(2, 8)}.service` };
   const report = { started: new Date().toISOString(), unit: state.name, cases: {} };
+  const onSignal = (signal) => {
+    report.interrupted = signal;
+    report.cleanup = cleanupSync(state, options);
+    const text = JSON.stringify(report, null, 2);
+    if (options.report) writeFileSync(options.report, text + '\n');
+    process.stderr.write(`interrupted by ${signal}, cleaned up:\n${text}\n`);
+    process.exit(128 + os.constants.signals[signal]);
+  };
+  for (const signal of SIGNALS) process.once(signal, onSignal);
   try {
     Object.assign(state, makeHome(options.tarball));
     report.installer = state.installer;
@@ -143,7 +173,10 @@ async function main() {
     for (const name of options.cases) {
       console.error(`case ${name}...`);
       const started = now();
-      report.cases[name] = await CASES[name](state, options);
+      // In the report before it runs, so a failure part-way keeps the runs that ended.
+      const record = CASES[name].record();
+      report.cases[name] = record;
+      await CASES[name].run(state, options, record);
       console.error(`case ${name} done in ${round((now() - started) / 1000)} s`);
     }
   } catch (error) {
@@ -151,11 +184,26 @@ async function main() {
   } finally {
     report.cleanup = await cleanup(state, options);
   }
+  report.verdict = verdict(report.cases, options);
+  for (const signal of SIGNALS) process.removeListener(signal, onSignal);
   const text = JSON.stringify(report, null, 2);
   if (options.report) writeFileSync(options.report, text + '\n');
   console.log(text);
   const { testUnitsLeft, processesLeft } = report.cleanup;
-  if (report.error || testUnitsLeft.length || processesLeft.length) process.exit(1);
+  for (const failure of report.verdict.failed) {
+    console.error(
+      `failed: ${failure.case}${failure.run ? ` run ${failure.run}` : ''}: ${failure.check}`,
+    );
+  }
+  console.error(`${report.verdict.checked} checks, ${report.verdict.failed.length} failed`);
+  if (
+    report.error ||
+    report.verdict.failed.length ||
+    testUnitsLeft.length ||
+    processesLeft.length
+  ) {
+    process.exit(1);
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

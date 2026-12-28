@@ -26,9 +26,12 @@ import {
   workerSummary,
 } from './processes.mjs';
 
-/** Case 1: the worker's life inside the running daemon, its latency and the pause probe. */
-export async function caseInside(state, options) {
-  const result = { cold: [], warm: [], gone: [], probes: [], worker: [] };
+/**
+ * Case 1: the worker's life inside the running daemon, its latency and the
+ * pause probe. `result` is already in the report, so a failure keeps what ran.
+ */
+export async function caseInside(state, options, result) {
+  Object.assign(result, { cold: [], warm: [], gone: [], probes: [], worker: [] });
   const { main } = await ensureUp(state);
   result.workersBeforeFirstRequest = workers(state).length;
   const frontend = await openFrontend(state);
@@ -65,12 +68,10 @@ export async function caseInside(state, options) {
   } finally {
     await closeFrontend(state);
   }
-  return result;
 }
 
-/** Case 2a: `systemctl stop` while a worker is alive and idle. */
-export async function caseStopIdle(state, options) {
-  const runs = [];
+/** Case 2a: `systemctl stop` while a worker is alive and idle. Each run is pushed to `runs` as it ends. */
+export async function caseStopIdle(state, options, runs) {
   for (let i = 0; i < options.runs; i++) {
     const { main } = await ensureUp(state);
     const frontend = await openFrontend(state);
@@ -88,12 +89,10 @@ export async function caseStopIdle(state, options) {
     const stop = await stopWatched(state);
     runs.push({ worker, stop, after: leftovers(state) });
   }
-  return runs;
 }
 
 /** Case 2b: `systemctl stop` in the middle of an import, then a start and what it left. */
-export async function caseStopBusy(state, options) {
-  const runs = [];
+export async function caseStopBusy(state, options, runs) {
   for (let i = 0; i < options.runs; i++) {
     const { main } = await ensureUp(state);
     const frontend = await openFrontend(state);
@@ -114,7 +113,6 @@ export async function caseStopBusy(state, options) {
       restart,
     });
   }
-  return runs;
 }
 
 /** Starts the unit again and reads what the interrupted import left. */
@@ -141,11 +139,12 @@ async function afterRestart(state, busy, reimport) {
       // SPEC: a stopped import does not write the chat it was in, so the next import writes it.
       const sent = now();
       const again = await upload(frontend, busy.profile, state.exportFile);
-      const ended = await waitImportEnd(frontend, busy.profile, again.id);
+      const { ended, transient } = await waitImportEnd(frontend, busy.profile, again.id);
       out.reimport = {
         state: ended?.state,
         done: ended?.done,
         total: ended?.total,
+        transient,
         ms: round(now() - sent),
         archiveChats: await archiveTotal(frontend, busy.profile),
       };

@@ -31,6 +31,20 @@ export function procInfo(pid) {
   }
 }
 
+/** Whether `pid` has ended: gone from /proc, or a zombie its parent has not reaped yet. */
+export function ended(pid) {
+  const state = procInfo(pid)?.state;
+  return state === undefined || state === 'Z';
+}
+
+/** Waits up to `ms` without the event loop, for the signal handlers' cleanup. */
+export function waitEndedSync(pid, ms) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const end = Date.now() + ms;
+  while (!ended(pid) && Date.now() < end) Atomics.wait(pause, 0, 0, 20);
+  return ended(pid);
+}
+
 export function cgroupPids(state) {
   if (!state.cgroup) return [];
   try {
