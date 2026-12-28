@@ -1,3 +1,4 @@
+import type { SshBandwidth } from './ssh-bandwidth.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { proxyExchangeSchema } from '@puddle/shared';
 import type { ConnectionAuthority } from '../auth/connection-authority.js';
@@ -17,6 +18,8 @@ export async function handleProxy(
   browsers: BrowserAuthority,
   authority: ConnectionAuthority,
   target: ProxyTarget,
+  bulk?: () => ProxyTarget,
+  bandwidth?: SshBandwidth,
 ): Promise<void> {
   if (!exactOrigin(req, origin, !['GET', 'HEAD'].includes(req.method ?? '')))
     return fail(res, 403, 'forbidden_origin');
@@ -67,5 +70,11 @@ fetch('./exchange', {method:'POST',headers:{'content-type':'application/json'},b
   if (!browser)
     return fail(res, 401, 'browser_rejected', 'Open this forwarding link from Puddle again.');
   if (authority.state !== 'ready') return fail(res, 503, authority.state);
-  proxyRequest(req, res, target, { authority, browsers, browser }, { application: true });
+  proxyRequest(
+    req,
+    res,
+    bulk?.() ?? target,
+    { authority, browsers, browser },
+    { application: true, bandwidth, bulk: true },
+  );
 }

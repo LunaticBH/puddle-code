@@ -25,6 +25,7 @@ Past releases: see docs/changelogs/.
 - Combine project startup reads and compact SSH session lists, leaving native conversation details on demand.
 - Refresh active SSH worktrees on filesystem changes and reuse recent sidebar data when switching workspaces.
 - Show optional thumbnails of large images, videos and PDFs while SSH transfers finish.
+- Isolate bulk SSH transfers and forwarded apps from terminal traffic when a second noninteractive connection is available.
 
 #### Fixed
 

@@ -22,3 +22,19 @@ it('permits one faster read only after a fresh large, fast gzip transfer on the 
   now += 10_000;
   expect(link.takeFastRead('one')).toBe(false);
 });
+
+it('leaves fast transfers alone and reserves shared capacity while the terminal is active', () => {
+  let now = 0;
+  const link = new SshBandwidth(() => now);
+  now = 1000;
+  link.delivery(8192, 0);
+  expect(link.wait(1024)).toBe(0);
+  link.interactive();
+  expect(link.wait(1024)).toBe(250);
+  expect(link.wait(1024)).toBe(450);
+  now += 451;
+  expect(link.wait(1024)).toBe(0);
+  link.delivery(65536, now - 10);
+  link.interactive();
+  expect(link.wait(65536)).toBe(0);
+});

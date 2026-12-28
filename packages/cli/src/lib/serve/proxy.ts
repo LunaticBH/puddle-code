@@ -1,5 +1,5 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
-import { Transform, type Duplex } from 'node:stream';
+import { Transform, type Duplex, type TransformCallback } from 'node:stream';
 import type { SshBandwidth } from './ssh-bandwidth.js';
 import { openAccess, type GatewayAccess } from './access.js';
 
@@ -10,6 +10,7 @@ import { openAccess, type GatewayAccess } from './access.js';
  * the UI server.
  */
 export interface ProxyTarget {
+  socketPath?: string;
   host: string;
   port: number;
 }
@@ -53,6 +54,26 @@ function forwardHeaders(req: IncomingMessage): Record<string, string | string[]>
   return out;
 }
 
+// Validate again after waiting. A revoked upload must never complete with a
+// silently omitted chunk, and an expired response cannot reach its consumer.
+function deliver(
+  chunk: Buffer,
+  cb: TransformCallback,
+  valid: () => boolean,
+  close: () => void,
+  delay = 0,
+) {
+  const send = () => {
+    if (valid()) cb(null, chunk);
+    else {
+      close();
+      cb();
+    }
+  };
+  if (delay) setTimeout(send, delay);
+  else send();
+}
+
 /**
  * Verbatim HTTP forward to the target: `req.url` is the raw path + query,
  * never decoded or re-encoded; bodies stream both ways (SSE/chunked-safe).
@@ -64,7 +85,7 @@ export function proxyRequest(
   res: ServerResponse,
   target: ProxyTarget,
   access: GatewayAccess,
-  options: { application?: boolean; bandwidth?: SshBandwidth } = {},
+  options: { application?: boolean; bandwidth?: SshBandwidth; bulk?: boolean } = {},
 ): void {
   const resource = openAccess(access, () => res.destroy());
   const headers = forwardHeaders(req);
@@ -73,7 +94,7 @@ export function proxyRequest(
   headers['x-puddle-resource'] = resource.id;
   const generation = access.authority.generation;
   const bandwidth =
-    req.method === 'GET' && req.headers.accept === 'application/json'
+    !options.application && req.method === 'GET' && req.headers.accept === 'application/json'
       ? options.bandwidth
       : undefined;
   const started = performance.now();
@@ -89,6 +110,7 @@ export function proxyRequest(
   if (options.application && applicationAuthorization(req.headers.authorization))
     headers['x-puddle-application-authorization'] = req.headers.authorization!;
   const upstream = httpRequest({
+    socketPath: target.socketPath,
     host: target.host,
     port: target.port,
     method: req.method,
@@ -116,7 +138,19 @@ export function proxyRequest(
       upstreamRes.headers['content-type']?.startsWith('application/json')
         ? bandwidth
         : undefined;
+    const bulk = options.bulk && options.bandwidth;
+    let delayed = false;
     let bytes = 0;
+    if (bulk)
+      upstreamRes.once('end', () => {
+        if (
+          !delayed &&
+          upstreamRes.complete &&
+          resource.valid() &&
+          access.authority.generation === generation
+        )
+          bulk.delivery(bytes, started);
+      });
     if (sample)
       upstreamRes.once('end', () => {
         if (upstreamRes.complete && resource.valid() && access.authority.generation === generation)
@@ -131,12 +165,10 @@ export function proxyRequest(
       .pipe(
         new Transform({
           transform(chunk, _encoding, cb) {
-            if (sample) bytes += chunk.length;
-            if (resource.valid()) cb(null, chunk);
-            else {
-              res.destroy();
-              cb();
-            }
+            bytes += chunk.length;
+            const delay = bulk && bulk.wait(chunk.length);
+            if (delay) delayed = true;
+            deliver(chunk, cb, resource.valid, () => res.destroy(), delay || 0);
           },
         }),
       )
@@ -165,11 +197,8 @@ export function proxyRequest(
     .pipe(
       new Transform({
         transform(chunk, _encoding, cb) {
-          if (resource.valid()) cb(null, chunk);
-          else {
-            res.destroy();
-            cb();
-          }
+          const delay = options.bulk && options.bandwidth?.wait(chunk.length);
+          deliver(chunk, cb, resource.valid, () => res.destroy(), delay || 0);
         },
       }),
     )
@@ -214,6 +243,7 @@ export function proxyUpgrade(
   target: ProxyTarget,
   tracker: ProxySocketTracker,
   access: GatewayAccess,
+  bandwidth?: SshBandwidth,
 ): void {
   const resource = openAccess(access, () => socket.destroy());
   socket.once('close', resource.release);
@@ -231,6 +261,7 @@ export function proxyUpgrade(
   if (cookie) headers.cookie = cookie;
   else delete headers.cookie;
   const upstreamReq = httpRequest({
+    socketPath: target.socketPath,
     host: target.host,
     port: target.port,
     method: req.method,
@@ -262,11 +293,8 @@ export function proxyUpgrade(
     const gate = () =>
       new Transform({
         transform(chunk, _encoding, cb) {
-          if (resource.valid()) cb(null, chunk);
-          else {
-            teardown();
-            cb();
-          }
+          const delay = bandwidth?.wait(chunk.length);
+          deliver(chunk, cb, resource.valid, () => teardown(), delay || 0);
         },
       });
     socket.pipe(gate()).pipe(upstreamSocket);

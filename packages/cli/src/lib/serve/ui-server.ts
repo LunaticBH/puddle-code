@@ -37,6 +37,7 @@ export interface UiServerOptions {
   strictPort?: boolean;
   avoidPort?: number;
   target: ProxyTarget;
+  bulkTarget?: (primary: ProxyTarget) => ProxyTarget;
   authority: ConnectionAuthority;
   /** Stable target identity, independent of tunnel/local port changes. */
   identity: string;
@@ -65,6 +66,7 @@ const MAX_PORT_PROBES = 50;
 export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const target = { ...opts.target };
   const authority = opts.authority;
+  const bulk = () => opts.bulkTarget?.(target) ?? target;
   const tracker = new ProxySocketTracker();
   const bandwidth = opts.identity === 'local' ? undefined : new SshBandwidth();
   const serveStatic = createStaticHandler(opts.assetsDir);
@@ -86,7 +88,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
     void (async () => {
       if (!browsers) return fail(res, 503, 'upstream_unavailable');
       if (req.headers.host === new URL(proxyOrigin).host)
-        return handleProxy(req, res, proxyOrigin, browsers, authority, target);
+        return handleProxy(req, res, proxyOrigin, browsers, authority, target, bulk, bandwidth);
       if (!exactOrigin(req, origin, !['GET', 'HEAD'].includes(req.method ?? '')))
         return fail(res, 403, 'forbidden_origin');
       const url = new URL(req.url ?? '/', origin);
@@ -186,7 +188,22 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
       }
       if (!url.pathname.startsWith('/api/')) return fail(res, 404, 'not_found');
       if (authority.state !== 'ready') return fail(res, 503, authority.state);
-      proxyRequest(req, res, target, { authority, browsers, browser }, { bandwidth });
+      // Warm a separate connection in parallel with project restore. The first
+      // request never waits for authentication, and no request is replayed.
+      if (url.pathname.startsWith('/api/projects/')) bulk();
+      const background =
+        (req.method === 'GET' || url.pathname.endsWith('/upload')) &&
+        /^\/api\/worktrees\/[^/]+\/(media|download|upload|diff|git-status|git-repositories|file|search|log|show|git-original)$/.test(
+          url.pathname,
+        );
+      const destination = background ? bulk() : target;
+      proxyRequest(
+        req,
+        res,
+        destination,
+        { authority, browsers, browser },
+        { bandwidth, bulk: background },
+      );
     })().catch(() => {
       if (!res.headersSent) fail(res, 400, 'bad_request');
       else res.destroy();
@@ -201,7 +218,15 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
       if (!browser) return refuse(socket, 401, 'Unauthorized');
       if (authority.state !== 'ready') return refuse(socket, 503, 'Unavailable');
       try {
-        proxyUpgrade(req, socket, head, target, tracker, { authority, browsers, browser });
+        proxyUpgrade(
+          req,
+          socket,
+          head,
+          bulk(),
+          tracker,
+          { authority, browsers, browser },
+          bandwidth,
+        );
       } catch {
         refuse(socket, 503, 'Unavailable');
       }
@@ -226,7 +251,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
     server.close();
     throw err;
   }
-  const bridge = new WsBridge(browsers, authority, target, opts.identity !== 'local');
+  const bridge = new WsBridge(browsers, authority, target, opts.identity !== 'local', bandwidth);
   const createInvitation = () =>
     `${origin}/${opts.identity === 'local' ? '' : `?host=${encodeURIComponent(opts.identity)}`}#invite=${browsers.invite()}`;
   const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation);

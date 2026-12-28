@@ -32,8 +32,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.45 for optional media thumbnails', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 45 });
+  it('declares protocol 28.46 for independent SSH bulk forwards', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

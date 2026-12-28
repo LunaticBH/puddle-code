@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.46** adds an ephemeral per-daemon `X-Puddle-Instance` marker to rejected, originless `HEAD /api/version` requests with `X-Puddle-Forward-Probe: 1`. These credential-free probes still return 401, carry no host data and grant no access. The CLI checks that two trusted SSH paths reach the same process before using a separate bulk forward.
+
 Application **28.45** advertises optional JPEG previews with `X-Puddle-Thumbnail: jpeg` on the first range of eligible large media. A separate `?thumbnail=1` GET with the exact source ETag in If-Match returns a JPEG or 204 if unavailable. Ordinary and legacy media reads are unchanged.
 
 Application **28.44** adds a local/SSH `watch-worktrees` subscription replacing up to eight session ids per socket. `worktrees-watched` reports the admitted subset. Coalesced `worktree-changed` messages identify a session only. No file names or contents are sent. Older hosts retain polling.

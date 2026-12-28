@@ -41,7 +41,7 @@ for (let i = 0; i < args.length; i += 1) {
 if (positionals.some((p) => p.startsWith('-O:'))) process.exit(0);
 
 const forward = positionals.find((p) => p.startsWith('-L:'));
-if (positionals.includes('-N') && forward !== undefined) {
+if ((positionals.includes('-N') || positionals.includes('cat')) && forward !== undefined) {
   const [lp, , rp] = forward.slice(3).split(':');
   const server = createServer((client) => {
     const upstream = connect({ host: '127.0.0.1', port: Number(rp) });
@@ -54,7 +54,8 @@ if (positionals.includes('-N') && forward !== undefined) {
     client.pipe(upstream);
     upstream.pipe(client);
   });
-  server.listen(Number(lp), '127.0.0.1');
+  if (lp.startsWith('/')) server.listen(lp);
+  else server.listen(Number(lp), '127.0.0.1');
   const killFile = process.env.FAKE_SSH_KILL;
   if (killFile) {
     setInterval(() => {

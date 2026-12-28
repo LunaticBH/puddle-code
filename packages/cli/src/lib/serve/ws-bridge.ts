@@ -1,3 +1,4 @@
+import type { SshBandwidth } from './ssh-bandwidth.js';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -17,6 +18,7 @@ export class WsBridge {
     private readonly authority: ConnectionAuthority,
     private readonly target: ProxyTarget,
     private readonly ssh: boolean,
+    private readonly bandwidth?: SshBandwidth,
   ) {}
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     this.server.handleUpgrade(req, socket, head, (browser) => {
@@ -59,6 +61,12 @@ export class WsBridge {
         const message = parsed.data;
         // Only the bridge negotiates the upstream encoding. It is invisible
         // to the browser and an older daemon simply ignores the opt-in.
+        if (
+          ready &&
+          resource?.valid() &&
+          ['stdin', 'attach', 'history', 'resize'].includes(message.t)
+        )
+          this.bandwidth?.interactive();
         if (message.t === 'received') return; // acknowledgements belong to this bridge
         if (message.t === 'attach') {
           message.pace = this.ssh ? true : undefined;
