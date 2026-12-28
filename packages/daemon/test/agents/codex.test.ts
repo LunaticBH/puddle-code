@@ -338,6 +338,22 @@ describe('codex adapter — rollout discovery', () => {
     expect(rows?.map((row) => row.ref)).toEqual([UUID_A]);
   });
 
+  it('catalogues the latest user message time instead of newer assistant output', async () => {
+    const config = mkdtempSync(join(tmpdir(), 'codex-prompt-'));
+    const timestamp = '2026-07-01T10:00:05.000Z';
+    writeRollout(config, UUID_A, '/wt', [
+      { type: 'event_msg', timestamp, payload: { type: 'user_message', message: 'Prompt' } },
+      {
+        type: 'event_msg',
+        timestamp: '2026-07-01T10:05:00.000Z',
+        payload: { type: 'agent_message', message: 'Reply' },
+      },
+    ]);
+    expect(await codex.conversationDiscovery!.discover(account(config))).toEqual([
+      expect.objectContaining({ ref: UUID_A, lastPromptAt: timestamp }),
+    ]);
+  });
+
   it('recovers the rollout born with the puddle session, not the newest cwd match', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'codex-cfg-'));
     writeRollout(cfg, UUID_A, '/wt', [], '01', { timestamp: '2026-07-01T10:00:05.000Z' });

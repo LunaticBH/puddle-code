@@ -10,12 +10,13 @@ export interface OpenCodeSession {
   parentRef?: string | null;
   createdAt: number | null;
   updatedAt: number;
+  lastPromptAt?: string;
 }
 
 /** Read metadata only; native writers must never impose a SQLite busy wait. */
 export async function openCodeDatabaseSessions(
   configDir: string,
-  filter: { ref?: string; directory?: string } = {},
+  filter: { ref?: string; directory?: string; includeLastPrompt?: boolean } = {},
 ): Promise<OpenCodeSession[] | null> {
   const file = join(configDir, 'data', 'opencode', 'opencode.db');
   try {
@@ -62,6 +63,25 @@ export async function openCodeDatabaseSessions(
       time_created as createdAt, time_updated as updatedAt from ${table}
       where id > ? ${filter.ref ? 'and id = ?' : ''}
       ${filter.directory ? 'and directory = ?' : ''} order by id limit 256`);
+    const messages = table === 'session_v2' ? 'message_v2' : 'message';
+    const messageColumns =
+      filter.includeLastPrompt && tables.has(messages)
+        ? (db.prepare(`pragma table_info(${messages})`).all() as { name: string }[])
+        : [];
+    const readPrompt = ['session_id', 'time_created', 'data'].every((name) =>
+      messageColumns.some((column) => column.name === name),
+    )
+      ? db
+          .prepare(
+            `SELECT time_created FROM (
+             SELECT time_created, data FROM ${messages} WHERE session_id = ?
+             ORDER BY time_created DESC LIMIT 128
+           ) WHERE CASE WHEN length(data) <= 131072 AND json_valid(data)
+             THEN COALESCE(json_extract(data, '$.role'), json_extract(data, '$.type')) = 'user'
+             ELSE 0 END ORDER BY time_created DESC LIMIT 1`,
+          )
+          .pluck()
+      : undefined;
     const found: OpenCodeSession[] = [];
     let after = '';
     for (;;) {
@@ -78,6 +98,15 @@ export async function openCodeDatabaseSessions(
           !Number.isFinite(row.updatedAt)
         )
           throw new Error('OpenCode native catalogue contains invalid metadata');
+        if (row.parentID === null && readPrompt) {
+          try {
+            const time = readPrompt.get(row.id);
+            if (typeof time === 'number' && Number.isFinite(time))
+              row.lastPromptAt = new Date(time).toISOString();
+          } catch {
+            // An unavailable message table leaves the session metadata usable.
+          }
+        }
         found.push(row);
       }
       if (rows.length < 256) return found;

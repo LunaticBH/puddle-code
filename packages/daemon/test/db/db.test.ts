@@ -67,6 +67,33 @@ function seedSession(s: ReturnType<typeof stores>) {
 }
 
 describe('openDatabase', () => {
+  it('projects a native prompt time only when the placement has no recorded prompt', () => {
+    const s = stores();
+    try {
+      const { profile, account, session } = seedSession(s);
+      const lastPromptAt = '2026-08-02T00:00:00.000Z';
+      const native = { ref: 'saved', cwd: session.worktree_path, lastPromptAt };
+      const conversation = s.conversations.upsert(
+        profile.id,
+        account.agent_type,
+        account.id,
+        native,
+      );
+      s.db
+        .prepare('UPDATE sessions SET conversation_id = ? WHERE id = ?')
+        .run(conversation.id, session.id);
+      s.conversations.upsert(profile.id, account.agent_type, account.id, {
+        ...native,
+        lastPromptAt: '2026-08-01T00:00:00.000Z',
+      });
+      expect(s.sessions.get(session.id).last_prompt_at).toBe(lastPromptAt);
+      s.sessions.recordPrompt(session.id, '2026-08-01T12:00:00.000Z');
+      expect(s.sessions.get(session.id).last_prompt_at).toBe('2026-08-01T12:00:00.000Z');
+    } finally {
+      s.db.close();
+    }
+  });
+
   it('refuses a newer database before changing its journal mode or application data', () => {
     const file = freshDbFile();
     const future = new Database(file);

@@ -22,7 +22,7 @@ import { createCodeProviders } from './code/provider.js';
 import { createCodeTerminalLauncher } from './code/terminal.js';
 import { CompilationService } from './compilation/service.js';
 import { openDatabase } from './db/db.js';
-import { requireNoHostRemoval } from '@puddle/shared/node/host-control';
+import { readHostBootIdentity, requireNoHostRemoval } from '@puddle/shared/node/host-control';
 import { AccountStore } from './db/stores/accounts.js';
 import { EventStore } from './db/stores/events.js';
 import { ProfileStore } from './db/stores/profiles.js';
@@ -233,8 +233,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const events = new EventStore(db);
     // The last frontend report seeds new owners and converges adopted ones.
     const terminalTheme = new TerminalTheme(() => runtimeReconciler.refreshThemes());
+    const hostBootId = await readHostBootIdentity();
     const runtimeReconciler = new RuntimeReconciler({
       home: paths.home,
+      bootId: hostBootId,
       db,
       runtimes,
       sessions,
@@ -753,13 +755,22 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     bootSwitches.length = 0;
     for (const fork of bootForks) attachFork(fork);
     bootForks.length = 0;
-    if (config.autoResume) {
-      for (const id of new Set([...reconciled.interrupted, ...runtimeReconciler.autoResumeIds()])) {
-        // A consumed orchestrator action must not become a fresh boot-time launch.
-        if (runtimes.unstartedHuddleSessions().has(id)) continue;
+    const resumeAtBoot = async (id: string) => {
+      // A consumed orchestrator action must not become a fresh boot-time launch.
+      if (!runtimes.unstartedHuddleSessions().has(id))
         await service
           .resume(id)
           .catch((e) => console.warn(`auto-resume ${id} failed: ${e.message}`));
+    };
+    if (hostBootId) {
+      for (const runtimeId of runtimes.rebootResumeCandidates(hostBootId)) {
+        const id = runtimes.takeRebootResume(runtimeId, hostBootId, config.autoResume);
+        if (id) await resumeAtBoot(id);
+      }
+    }
+    if (config.autoResume) {
+      for (const id of new Set([...reconciled.interrupted, ...runtimeReconciler.autoResumeIds()])) {
+        await resumeAtBoot(id);
       }
     }
 

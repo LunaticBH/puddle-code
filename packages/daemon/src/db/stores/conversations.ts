@@ -11,6 +11,7 @@ export interface AgentConversation {
   preferred_account_id: number | null;
   native_created_at: string | null;
   native_updated_at: string | null;
+  native_last_prompt_at: string | null;
   last_seen_at: string;
   missing_scan_count: number;
   missing: boolean;
@@ -28,6 +29,7 @@ export interface NativeConversationMetadata {
   parentRef?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
+  lastPromptAt?: string;
 }
 
 function toConversation(row: Row): AgentConversation {
@@ -141,8 +143,8 @@ export class ConversationStore {
           `INSERT INTO agent_conversations (
              profile_id, agent_type, agent_session_ref, native_cwd, native_title,
              parent_conversation_id, preferred_account_id, native_created_at,
-             native_updated_at, last_seen_at, missing_scan_count, missing
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+             native_updated_at, native_last_prompt_at, last_seen_at, missing_scan_count, missing
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
         )
         .run(
           profileId,
@@ -154,6 +156,7 @@ export class ConversationStore {
           accountId,
           metadata.createdAt ?? null,
           metadata.updatedAt ?? null,
+          metadata.lastPromptAt ?? null,
           seenAt,
         );
       return this.get(Number(info.lastInsertRowid))!;
@@ -164,6 +167,12 @@ export class ConversationStore {
       metadata.createdAt === undefined ? existing.native_created_at : metadata.createdAt;
     const updatedAt =
       metadata.updatedAt === undefined ? existing.native_updated_at : metadata.updatedAt;
+    // Later bounded reads can miss earlier messages. Keep the newest timestamp observed.
+    const lastPromptAt =
+      [existing.native_last_prompt_at, metadata.lastPromptAt]
+        .filter((at): at is string => !!at)
+        .sort()
+        .at(-1) ?? null;
     const preferredAccount = existing.preferred_account_id ?? accountId;
     const lastSeenAt = existing.last_seen_at > seenAt ? existing.last_seen_at : seenAt;
     if (
@@ -172,7 +181,8 @@ export class ConversationStore {
       existing.parent_conversation_id === parentConversationId &&
       existing.preferred_account_id === preferredAccount &&
       existing.native_created_at === createdAt &&
-      existing.native_updated_at === updatedAt
+      existing.native_updated_at === updatedAt &&
+      existing.native_last_prompt_at === lastPromptAt
     ) {
       // Presence is a separate observation, not a native metadata rewrite.
       if (
@@ -198,6 +208,7 @@ export class ConversationStore {
            preferred_account_id = COALESCE(preferred_account_id, ?),
            native_created_at = ?,
            native_updated_at = ?,
+           native_last_prompt_at = ?,
            last_seen_at = ?,
            missing_scan_count = 0,
            missing = 0
@@ -210,6 +221,7 @@ export class ConversationStore {
         accountId,
         createdAt,
         updatedAt,
+        lastPromptAt,
         lastSeenAt,
         existing.id,
       );

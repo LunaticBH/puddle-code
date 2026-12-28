@@ -16,7 +16,11 @@ import { RuntimeReconciler } from '../../src/runtime/controller/reconcile.js';
 import { ensureHome, resolvePaths } from '../../src/paths.js';
 import { prepare } from './runtime-fixture.js';
 
-export function runtimeDatabase(mode?: 'interactive' | 'headless', agentType = 'runtime-test') {
+export function runtimeDatabase(
+  mode?: 'interactive' | 'headless',
+  agentType = 'runtime-test',
+  bootId?: string,
+) {
   const fixture = prepare(mode);
   const { home, launch, directory } = fixture;
   const paths = resolvePaths(home);
@@ -77,7 +81,15 @@ export function runtimeDatabase(mode?: 'interactive' | 'headless', agentType = '
     protocol: RUNTIME_PROTOCOL_VERSION,
     releasePath: directory,
   });
-  const reconciler = new RuntimeReconciler({ home, db, runtimes, sessions, conversations, events });
+  const reconciler = new RuntimeReconciler({
+    home,
+    db,
+    runtimes,
+    sessions,
+    conversations,
+    events,
+    bootId,
+  });
   return {
     ...fixture,
     db,

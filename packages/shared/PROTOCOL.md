@@ -3,9 +3,11 @@
 Application **28.38** adds optional `last_prompt_at` to session responses,
 stored by SQLite migration 054. The timestamp records an explicit launch
 prompt or a submission observed at the main interactive terminal. It is
-independent of process output and holds no prompt content. Null means no
-submission was recorded. Older clients ignore the field and older hosts omit
-it. The existing sessions-changed event refreshes the list.
+independent of process output and holds no prompt content. With migration 055,
+the daemon can supply the timestamp of the latest user message observed in a
+native transcript when the placement has no recorded timestamp. Null means
+neither timestamp is available. Older clients ignore the field and older hosts
+omit it. The existing sessions-changed event refreshes the list.
 
 Private interactive provider launches can opt into detached forks with `detached_forks: 1`.
 A supporting owner can attach `forked_agent_session_ref` to a retained lifecycle

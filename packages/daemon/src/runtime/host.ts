@@ -50,6 +50,7 @@ import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
 import { prepareRuntimeLifetime } from './lifecycle/lifetime.js';
+import { recordSignalShutdown } from './ownership/shutdown-observation.js';
 
 /** One process owns one runtime. No application database or public HTTP server. */
 export class RuntimeHost {
@@ -973,6 +974,28 @@ export class RuntimeHost {
         return;
     }
     this.reply(socket, { t: 'ok', id: request.id });
+  }
+
+  stopForSignal(signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+    const main = this.terminals.get('agent');
+    if (
+      signal === 'SIGTERM' &&
+      this.launch.boot_id &&
+      !this.stopPromise &&
+      !this.expectedExit &&
+      main?.pid != null
+    ) {
+      try {
+        recordSignalShutdown(
+          this.directory,
+          this.launch.identity,
+          this.segments.state().current.id,
+        );
+      } catch {
+        // Shutdown must still proceed if evidence cannot be written.
+      }
+    }
+    return this.stop();
   }
 
   stop(expected = true): Promise<void> {

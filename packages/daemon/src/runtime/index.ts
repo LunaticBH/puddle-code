@@ -45,8 +45,7 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
     : await RuntimeHost.start(args[1]!, args[3]!, version);
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
-      void host
-        .stop()
+      void (host instanceof RuntimeHost ? host.stopForSignal(signal) : host.stop())
         .then(() => process.exit(0))
         .catch((error: unknown) => {
           // Unknown child termination must retain the owner claim for explicit recovery.

@@ -45,13 +45,13 @@ describe('orderSessions', () => {
     expect(orderSessions([prompted, b, background], []).map((s) => s.id)).toEqual(['a', 'c', 'b']);
   });
 
-  it('uses compatible activity dates on older hosts and leaves unknown dates blank', () => {
+  it('falls back to creation time for both older hosts and sessions without a prompt', () => {
     expect(
-      sessionPromptTime({ ...a, last_prompt_at: undefined, last_activity_at: a.created_at }),
+      sessionPromptTime({ ...a, last_prompt_at: undefined, last_activity_at: c.created_at }),
     ).toBe(a.created_at);
-    expect(
-      sessionPromptTime({ ...a, last_prompt_at: null, last_activity_at: a.created_at }),
-    ).toBeNull();
+    expect(sessionPromptTime({ ...a, last_prompt_at: null, last_activity_at: c.created_at })).toBe(
+      a.created_at,
+    );
     expect(orderSessions([{ ...a, last_prompt_at: null }, b], []).map((s) => s.id)).toEqual([
       'b',
       'a',

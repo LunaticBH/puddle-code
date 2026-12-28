@@ -26,7 +26,7 @@ import { installStatusLine, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
-import { lastJsonlOutput } from '../notification-output.js';
+import { lastJsonlOutput, lastJsonlValue, transcriptTimestamp } from '../notification-output.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -519,6 +519,7 @@ async function discoverClaudeConversations(
       parentRef: job.parentRef,
       createdAt: job.createdAt,
       updatedAt: transcript?.updatedAt ?? job.updatedAt,
+      lastPromptAt: transcript?.lastPromptAt,
       background: job.backend === 'daemon' && job.parentRef !== null,
     });
   }
@@ -593,6 +594,19 @@ async function readClaudeMetadata(
       const tailBuffer = Buffer.allocUnsafe(Math.min(TITLE_WINDOW, Math.max(1, stats.size)));
       const tailRead = await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
       const tail = tailBuffer.toString('utf8', 0, tailRead.bytesRead);
+      const lines = tail.split('\n');
+      if (tailStart) lines.shift();
+      const lastPromptAt = lastJsonlValue(lines, (record) => {
+        if (record.type !== 'user' || record.isMeta || record.isSidechain) return;
+        const message = record.message as { content?: unknown } | undefined;
+        const content = message?.content;
+        if (
+          (typeof content === 'string' && content.trim()) ||
+          (Array.isArray(content) &&
+            content.some((item) => item?.type === 'text' && typeof item.text === 'string'))
+        )
+          return transcriptTimestamp(record.timestamp);
+      });
       const conversation = {
         ref: path.split('/').pop()!.slice(0, -'.jsonl'.length),
         cwd,
@@ -600,6 +614,7 @@ async function readClaudeMetadata(
         parentRef: null,
         createdAt: stats.birthtime.toISOString(),
         updatedAt: stats.mtime.toISOString(),
+        lastPromptAt: lastPromptAt ?? undefined,
       } satisfies import('../adapter.js').NativeConversation;
       claudeCatalogueCache.set(path, { size: stats.size, mtimeMs: stats.mtimeMs, conversation });
       return conversation;

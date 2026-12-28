@@ -35,14 +35,13 @@ export function orderByDrag<T extends { id: string; created_at: string }>(
   return [...unknown, ...known];
 }
 
-/** Older hosts only report general activity. Never display a creation date as a prompt. */
-export function sessionPromptTime(session: Session): string | null {
-  return session.last_prompt_at === undefined ? session.last_activity_at : session.last_prompt_at;
+/** The daemon can fill a missing prompt from its native transcript catalogue. */
+export function sessionPromptTime(session: Session): string {
+  return session.last_prompt_at ?? session.created_at;
 }
 
 function promptRecency(session: Session): number {
-  const prompt = sessionPromptTime(session);
-  return prompt ? Date.parse(prompt) || 0 : 0;
+  return Date.parse(sessionPromptTime(session)) || 0;
 }
 
 /** Orders sessions by prompt recency, with saved manual order where present. */

@@ -10,6 +10,7 @@ import {
   cachedRolloutPath,
   renderRollout,
   rolloutForRef,
+  rolloutLastPrompt,
   rolloutsFor,
 } from './rollout.js';
 import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
@@ -345,9 +346,9 @@ export const codex: AgentAdapter = {
           rows
             .slice(offset, offset + 32)
             .map(async (thread): Promise<NativeConversation | null> => {
-              let updatedAt: string;
+              let stats;
               try {
-                updatedAt = (await stat(thread.rolloutPath)).mtime.toISOString();
+                stats = await stat(thread.rolloutPath);
               } catch (error) {
                 // thread/start can allocate an id and index row before Codex
                 // materialises a rollout. That is not yet saved history.
@@ -362,7 +363,8 @@ export const codex: AgentAdapter = {
                 ...(parentById.has(thread.id) ? { parentRef: parentById.get(thread.id) } : {}),
                 createdAt:
                   thread.createdAt === null ? null : new Date(thread.createdAt).toISOString(),
-                updatedAt,
+                updatedAt: stats.mtime.toISOString(),
+                lastPromptAt: await rolloutLastPrompt(thread.rolloutPath, stats),
               };
             }),
         );

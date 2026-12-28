@@ -207,6 +207,51 @@ export class RuntimeStore {
       .get(id, id);
   }
 
+  recordRebootResume(id: string, bootId: string): void {
+    this.db
+      .prepare('UPDATE runtime_bindings SET reboot_resume_boot_id = ? WHERE runtime_id = ?')
+      .run(bootId, id);
+  }
+
+  rebootResumeCandidates(bootId: string): string[] {
+    return this.db
+      .prepare(
+        'SELECT runtime_id FROM runtime_bindings WHERE reboot_resume_boot_id <> ? ORDER BY ended_at, runtime_id',
+      )
+      .pluck()
+      .all(bootId) as string[];
+  }
+
+  /** Consume one old-boot observation before dispatch. An uncertain resume is never replayed. */
+  takeRebootResume(id: string, bootId: string, enabled: boolean): string | null {
+    return this.db.transaction(() => {
+      const consumed = this.db
+        .prepare(
+          'UPDATE runtime_bindings SET reboot_resume_boot_id = NULL WHERE runtime_id = ? AND reboot_resume_boot_id <> ?',
+        )
+        .run(id, bootId);
+      if (!consumed.changes || !enabled || this.stopRequested(id)) return null;
+      const placement = this.db
+        .prepare(
+          `SELECT s.id FROM runtime_bindings r JOIN sessions s ON s.id = r.active_session_id
+           JOIN projects p ON p.id = s.project_id
+           WHERE r.runtime_id = ? AND r.role = 'session'
+           AND s.status IN ('exited', 'interrupted') AND p.archived = 0
+           AND NOT EXISTS (
+             SELECT 1 FROM runtime_bindings newer
+             WHERE newer.rowid > r.rowid AND (
+               newer.launch_session_id = s.id OR newer.active_session_id = s.id OR
+               newer.conversation_id = r.conversation_id
+             )
+           )`,
+        )
+        .get(id) as { id: string } | undefined;
+      if (!placement) return null;
+      this.db.prepare("UPDATE sessions SET status = 'interrupted' WHERE id = ?").run(placement.id);
+      return placement.id;
+    })();
+  }
+
   /** Returns true only for a newly consumed exact Stop, never after a lost reply. */
   requestHuddleStop(id: string, sessionId: string): boolean {
     return this.db.transaction(() => {

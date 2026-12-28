@@ -208,7 +208,7 @@ export const opencode: AgentAdapter = {
         : [join(root, 'storage', 'session'), root];
     },
     discover: async (account) =>
-      (await allSessions(account.config_dir))
+      (await allSessions(account.config_dir, true))
         .filter((session) => session.parentID === null)
         .map((session) => ({
           ref: session.id,
@@ -217,6 +217,7 @@ export const opencode: AgentAdapter = {
           parentRef: session.parentRef ?? null,
           createdAt: session.createdAt === null ? null : new Date(session.createdAt).toISOString(),
           updatedAt: new Date(session.updatedAt).toISOString(),
+          lastPromptAt: session.lastPromptAt,
         })),
   },
   lifecycleSignals: true,
@@ -288,6 +289,7 @@ interface StoredSession {
   parentRef?: string | null;
   createdAt: number | null;
   updatedAt: number;
+  lastPromptAt?: string;
 }
 
 interface CachedSession {
@@ -315,24 +317,29 @@ async function sessionsFor(configDir: string, worktreePath?: string): Promise<St
     : all.filter((session) => session.directory === worktreePath);
 }
 
-async function allSessions(configDir: string): Promise<StoredSession[]> {
-  const active = activeSessionScans.get(configDir);
+async function allSessions(configDir: string, includeLastPrompt = false): Promise<StoredSession[]> {
+  const key = JSON.stringify([configDir, includeLastPrompt]);
+  const active = activeSessionScans.get(key);
   if (active) return active;
-  const scan = scanSessions(configDir).finally(() => {
-    if (activeSessionScans.get(configDir) === scan) activeSessionScans.delete(configDir);
+  const scan = scanSessions(configDir, includeLastPrompt).finally(() => {
+    if (activeSessionScans.get(key) === scan) activeSessionScans.delete(key);
   });
-  activeSessionScans.set(configDir, scan);
+  activeSessionScans.set(key, scan);
   return scan;
 }
 
-async function scanSessions(configDir: string): Promise<StoredSession[]> {
+async function scanSessions(
+  configDir: string,
+  includeLastPrompt: boolean,
+): Promise<StoredSession[]> {
   // Keep the snapshot genuinely behind the create response, not merely behind
   // a promise microtask that would still run before socket I/O gets a turn.
   await new Promise<void>((resolve) => setImmediate(resolve));
   const root = join(dataDir(configDir), 'storage', 'session');
   const cached = sessionCache.get(configDir) ?? new Map<string, CachedSession>();
   sessionCache.set(configDir, cached);
-  const found: StoredSession[] = (await openCodeDatabaseSessions(configDir)) ?? [];
+  const found: StoredSession[] =
+    (await openCodeDatabaseSessions(configDir, { includeLastPrompt })) ?? [];
   const known = new Set(found.map((session) => session.id));
   const files = await walkJson(root, 3);
   const live = new Set(files);

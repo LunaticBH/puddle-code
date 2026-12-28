@@ -38,6 +38,7 @@ interface Row {
   joined_conversation_id: number | null;
   joined_agent_session_ref: string | null;
   joined_agent_title: string | null;
+  joined_native_last_prompt_at: string | null;
   joined_parent_conversation_id: number | null;
   joined_conversation_missing: number | null;
 }
@@ -80,6 +81,8 @@ function toSession(r: Row): Session {
     joined_conversation_id,
     joined_agent_session_ref,
     joined_agent_title,
+    joined_native_last_prompt_at,
+    last_prompt_at,
     joined_parent_conversation_id,
     joined_conversation_missing,
     huddle_id,
@@ -92,6 +95,7 @@ function toSession(r: Row): Session {
     ...(r.kind === 'huddle' ? {} : { agent_mode }),
     agent_session_ref: joined_agent_session_ref,
     agent_title: joined_agent_title,
+    last_prompt_at: last_prompt_at ?? joined_native_last_prompt_at,
     conversation_id: joined_conversation_id,
     parent_conversation_id: joined_parent_conversation_id,
     ...(joined_conversation_missing === 1 ? { conversation_missing: true } : {}),
@@ -107,6 +111,7 @@ const SESSION_SELECT = `
     c.id AS joined_conversation_id,
     c.agent_session_ref AS joined_agent_session_ref,
     c.native_title AS joined_agent_title,
+    c.native_last_prompt_at AS joined_native_last_prompt_at,
     c.parent_conversation_id AS joined_parent_conversation_id,
     c.missing AS joined_conversation_missing
   FROM sessions s

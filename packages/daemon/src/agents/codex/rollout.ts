@@ -2,6 +2,8 @@ import { createReadStream } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import type { Stats } from 'node:fs';
+import { lastJsonlOutput, transcriptTimestamp } from '../notification-output.js';
 
 /**
  * Reading Codex's rollout files — the JSONL transcripts it writes per session.
@@ -50,6 +52,24 @@ const READ_CONCURRENCY = 32;
 const metadataCache = new Map<string, Map<string, RolloutMeta>>();
 const rolloutPathCache = new Map<string, Map<string, string>>();
 const activeScans = new Map<string, Promise<RolloutEntry[]>>();
+const promptCache = new Map<string, { signature: string; timestamp: string | undefined }>();
+
+/** Codex user events carry a timestamp independent of later tool/assistant output. */
+export async function rolloutLastPrompt(path: string, stats: Stats): Promise<string | undefined> {
+  if (!stats.isFile()) return;
+  const signature = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+  const cached = promptCache.get(path);
+  if (cached?.signature === signature) return cached.timestamp;
+  const timestamp = await lastJsonlOutput(path, (record) => {
+    const payload = record.payload as { type?: unknown } | undefined;
+    if (record.type === 'event_msg' && payload?.type === 'user_message')
+      return transcriptTimestamp(record.timestamp);
+  }).catch(() => null);
+  promptCache.delete(path);
+  promptCache.set(path, { signature, timestamp: timestamp ?? undefined });
+  if (promptCache.size > 4096) promptCache.delete(promptCache.keys().next().value!);
+  return timestamp ?? undefined;
+}
 
 /** Every rollout file under the account's config dir, newest filename first. */
 export async function rolloutFiles(configDir: string): Promise<string[]> {
