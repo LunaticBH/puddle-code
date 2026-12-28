@@ -391,3 +391,36 @@ it('resumes the exact parsed screen from pending and detached output, then retir
     await f.close();
   }
 });
+
+it('falls back to a canonical replay for a shared grid and an unconfirmed output offset', async () => {
+  const f = fixture();
+  try {
+    f.view.dispose();
+    const open = (resume: { id?: string; offset?: number }) =>
+      f.terminals.open(f.session.id, 'agent', {
+        resume,
+        valid: () => true,
+        send: f.send,
+        reconnect: f.reconnect,
+      });
+    f.finish();
+    const initial = open({});
+    await initial.start(80, 24);
+    const first = f.send.mock.calls.at(-1)![0].checkpoint;
+    initial.dispose(true);
+    const missed = open({ id: first, offset: 1 });
+    await missed.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0].continued).toBeUndefined();
+    const id = f.send.mock.calls.at(-1)![0].checkpoint;
+    const other = open({});
+    await other.start(100, 30);
+    missed.dispose(true);
+    other.dispose();
+    const next = open({ id, offset: 0 });
+    await next.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0].continued).toBeUndefined();
+    next.dispose();
+  } finally {
+    await f.close();
+  }
+});

@@ -2886,8 +2886,10 @@ WebSocket at `/ws`, message envelope `{t: string, ...}`:
 
 ```
 client → server:
-  {t:'attach',  session, term, cols, rows, paged?, redraw?}  # optional SSH optimisations (28.39)
-  {t:'history', session, term, before}         # one-use cursor from replay or history
+  {t:'attach',  session, term, cols, rows, paged?, redraw?, pace?, resume?}  # optional SSH optimisations (28.39)
+  {t:'history', session, term, before, pages?} # one-use cursor from replay or history
+  {t:'received', frame}                       # SSH bridge only
+  {t:'watch-worktrees', sessions}               # local/SSH session ids
   {t:'stdin',   session, term, data}
   {t:'resize',  session, term, cols, rows}
   {t:'detach',  session, term}
@@ -2899,10 +2901,12 @@ client → server:
 
 server → client:
   {t:'shell-spawned', session, term}           # id for a spawn-shell request
-  {t:'replay',  session, term, data, before?}  # self-contained ANSI screen and available scrollback
+  {t:'replay',  session, term, data, before?, checkpoint?, continued?}  # self-contained ANSI screen and available scrollback
   {t:'history', session, term, id, data, before?}  # prepend older normal-buffer lines
-  {t:'redraw',  session, term, delta, data}    # opt-in SSH bridge only, decoded to output
-  {t:'output',  session, term, data}
+  {t:'redraw',  session, term, delta, data, frame?, splice?}    # opt-in SSH bridge only, decoded to output
+  {t:'output',  session, term, data, frame?}
+  {t:'worktrees-watched', sessions}
+  {t:'worktree-changed', session}
   {t:'status',  session, status, last_activity_at}
   {t:'renamed', session, title}                # title changed (UI rename or agent self-naming)
   {t:'session-switched', source_session, target_session, target_project, cause, outcome}
@@ -2981,7 +2985,7 @@ On slower SSH links the terminal estimates scroll velocity, requests up to four 
 
 The SSH bridge reports delivery of sampled output frames. Independent runtime viewers adjust batching between 16 and 300 ms. Eight outstanding samples defer further flushes, with bounded buffers and canonical recovery on overflow. Sparse redraws can send only their changed region. The bridge reconstructs all terminal bytes before forwarding them.
 
-SSH windows retain the last screen locally while reattaching. For up to one minute the controller observes missing output for 32 detached views, each up to 64 Ki UTF-16 units, using the existing event stream. Exact runtime connection, generation, segment, placement, geometry, output offset and history cursor must match after fresh admission. Reattachment transfers the remaining immutable history to the new socket. Missing evidence, expiry or overflow falls back to canonical replay. No input or viewer authority survives detachment.
+SSH windows retain the last screen locally while reattaching. For up to one minute the controller observes missing output for 32 detached views, each up to 64 Ki UTF-16 units, using the existing event stream. Exact runtime connection, generation, segment, placement, geometry, output offset and history cursor must match after fresh admission. Reattachment transfers the remaining immutable history to the new socket. Missing evidence, expiry or overflow falls back to canonical replay. Concurrent viewers use canonical replay. The browser marks the old history origin before applying a continuation so a clear while detached cannot revive stale lines. No input or viewer authority survives detachment.
 
 SSH initial project detail includes profile navigation and settings, seeding empty query entries without replacing newer data. Project and host-wide session lists use a compact columnar view and keep provider metadata on the ordinary session detail endpoint. Session records remain in memory only.
 

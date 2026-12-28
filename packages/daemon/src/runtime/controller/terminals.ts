@@ -98,6 +98,20 @@ export class RuntimeTerminals {
     return view;
   }
 
+  // Only one viewer can own an exact grid. On overlap reattach canonically
+  // and let the usual last-resizer policy choose the PTY geometry.
+  shared(view: RuntimeTerminalView): boolean {
+    for (const other of this.views) {
+      if (
+        other !== view &&
+        other.client === view.client &&
+        other.address.term === view.address.term
+      )
+        return true;
+    }
+    return false;
+  }
+
   remove(view: RuntimeTerminalView): void {
     this.views.delete(view);
   }
@@ -196,7 +210,7 @@ export class RuntimeTerminalView {
     this.cols = cols;
     this.rows = rows;
     const cached =
-      this.viewer.resume && this.client && !this.ended
+      this.viewer.resume && this.client && !this.ended && !this.owner.shared(this)
         ? this.owner.continuations.take(this.viewer.resume, this.client, this.address, cols, rows)
         : undefined;
     if (cached) {
@@ -544,6 +558,7 @@ export class RuntimeTerminalView {
       this.ready &&
       !this.ended &&
       !this.pendingMutations &&
+      !this.owner.shared(this) &&
       this.owner.connections.get(this.address.runtime_id) === this.client
     ) {
       this.owner.continuations.keep(

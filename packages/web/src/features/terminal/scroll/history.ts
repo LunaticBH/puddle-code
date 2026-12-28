@@ -37,6 +37,10 @@ export class TerminalHistory {
     return this.pending;
   }
 
+  get invalidated() {
+    return !!this.before && !!this.marker?.isDisposed;
+  }
+
   get partial() {
     return !!this.before && !this.marker?.isDisposed;
   }
@@ -44,6 +48,7 @@ export class TerminalHistory {
   // Use distance from the live end so prepending a page cannot look like
   // a fast downward gesture. Look ahead by one high-latency round trip.
   scrolled() {
+    if (!this.partial) return;
     const b = this.terminal.buffer.active;
     const now = performance.now();
     const distance = b.baseY - b.viewportY;
@@ -85,9 +90,13 @@ export class TerminalHistory {
     this.before = before;
   }
 
+  markOrigin() {
+    if (this.before) this.marker ??= normal(this.terminal).addMarker(0);
+  }
+
   ready(distance = 0) {
     if (!this.before) return;
-    this.marker = normal(this.terminal).addMarker(0);
+    this.markOrigin();
     this.restoreDistance = distance > this.terminal.buffer.normal.baseY ? distance : 0;
     if (this.searching || this.restoreDistance) this.more();
   }

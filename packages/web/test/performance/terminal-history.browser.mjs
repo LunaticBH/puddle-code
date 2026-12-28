@@ -15,6 +15,7 @@ const bundle = await build({
     contents: `
       import { Terminal } from '@xterm/xterm';
       import { SerializeAddon } from '@xterm/addon-serialize';
+      import { ScrollPreview } from './src/features/terminal/scroll/preview';
       import { TerminalHistory } from './src/features/terminal/scroll/history';
       const write = (terminal, text) => new Promise(resolve => terminal.write(text, resolve));
       const create = () => {
@@ -62,6 +63,29 @@ const bundle = await build({
           history.search(true);
           return requests.shift();
         },
+        async localScroll() {
+          const {terminal:t}=create();
+          t.element.scrollIntoView();
+          const preview=new ScrollPreview(t);
+          const paint = async start => {
+            const screen = Array.from({length:12}, (_,i)=>'line '+(i+start)).join('\\r\\n');
+            await write(t,'\\x1b[H\\x1b[2J'+screen);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          };
+          await write(t,'\\x1b[?1049h\\x1b[?25l');
+          await paint(10);
+          preview.input('\\x1b[<64;10;8M',true);
+          await paint(9);
+          preview.input('\\x1b[<65;10;8M',true);
+          const rows = () => t.element.querySelectorAll('.xterm-rows');
+          const hint=rows()[1];
+          if (!hint || hint.firstChild.textContent.trim() !== 'line 10' ||
+              t.buffer.active.getLine(0).translateToString(true) !== 'line 9') throw new Error('Missing display-only scroll hint '+JSON.stringify({size:preview.known.size,rows:rows().length,text:hint?.firstChild?.textContent,line:t.buffer.active.getLine(0).translateToString(true),real:rows()[0]?.firstChild?.textContent}));
+          await paint(11);
+          if (rows().length!==1 || rows()[0].firstChild.textContent.trim() !== 'line 11') throw new Error('Stale scroll hint');
+          preview.dispose();
+          t.dispose();
+        },
         async alternate() {
           await write(full.terminal, '\\x1b[?1049h\\x1b[Hfullscreen\\x1b[7;11Hcursor\\x1b[?1002h\\x1b[?1006h');
           return full.codec.serialize();
@@ -85,6 +109,15 @@ const bundle = await build({
           terminal.scrollToTop();
           history.gesture();
           return requests.shift();
+        },
+        async clearWhileDetached() {
+          history.reset('old-page');
+          await write(terminal, 'a\\r\\nb\\r\\n'.repeat(80));
+          history.markOrigin();
+          await write(terminal, '\\x1b[3J');
+          history.ready();
+          history.search(true);
+          if (!history.invalidated || requests.length) throw new Error('Cleared history was revived');
         },
         async detached({id, data, before}) {
           const pending = history.receive(id, data, before);
@@ -134,6 +167,7 @@ try {
   }
   assert.ok(pages > 5);
   assert.equal(await page.evaluate(() => window.compare()), true);
+  await page.evaluate(() => window.localScroll());
   const alternate = ReplayHistory.create(
     await page.evaluate(() => window.alternate()),
     24,
@@ -146,6 +180,7 @@ try {
   const stalePage = alternate.take(altRequest);
   assert.ok(stalePage);
   assert.equal(await page.evaluate((value) => window.detached(value), stalePage), 'new session');
+  await page.evaluate(() => window.clearWhileDetached());
   console.log({ canonical: canonical.length, initial: initial.data.length, pages });
 } finally {
   await browser.close();

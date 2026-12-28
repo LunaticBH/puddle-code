@@ -806,7 +806,13 @@ function TerminalView({
     const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, {
       resume: () => {
         const state = checkpoint.current;
-        if (state?.terminal !== xterm || history.busy || replayingRef.current) return {};
+        if (
+          state?.terminal !== xterm ||
+          history.busy ||
+          replayingRef.current ||
+          (historyRef.current === history && history.invalidated)
+        )
+          return {};
         return { id: state.id, offset: state.offset, before: state.before };
       },
       pageHistory: () => {
@@ -843,18 +849,21 @@ function TerminalView({
           const guard = resizeScrollGuardRef.current;
           guard.beginManagedScroll();
           if (!continued) xterm.reset();
+          // A detached application can clear its screen and history. Track the
+          // old origin before parsing the continuation, so it cannot reappear.
+          else history.markOrigin();
           xterm.write(data, () => {
             try {
               if (xtermRef.current !== xterm) return;
               replayingRef.current = false;
               hasReplayRef.current = true;
-              history.ready(savedScroll?.fromBottom);
+              history.ready(continued ? 0 : savedScroll?.fromBottom);
               // A large replay after this terminal has been parked can update
               // the buffer while the renderer keeps some rows marked clean. Selection
               // dirties those cells and reveals the text, but the replay itself
               // is the right boundary to repaint the whole restored viewport.
               xterm.refresh(0, xterm.rows - 1);
-              if (savedScroll) {
+              if (savedScroll && !continued) {
                 xterm.scrollToLine(terminalScrollLine(savedScroll, xterm.buffer.active.baseY));
                 // The daemon resizes the PTY after this snapshot boundary. A
                 // scrolled restored viewer therefore needs a guard before the
@@ -875,7 +884,7 @@ function TerminalView({
     return () => {
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
       clipboardRef.current?.reset();
-      if (history.busy || replayingRef.current) checkpoint.current = null;
+      if (history.busy || history.invalidated || replayingRef.current) checkpoint.current = null;
       history.reset();
       historyRef.current = null;
       detach();
