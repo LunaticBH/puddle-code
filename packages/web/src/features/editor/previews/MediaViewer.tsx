@@ -139,10 +139,11 @@ function useMediaAsset(
 
   useEffect(() => {
     let objectUrl: string | null = null;
+    const controller = new AbortController();
     let cancelled = false;
     setAsset(null);
     setError(null);
-    fetchPreviewAsset(session, path, root)
+    fetchPreviewAsset(session, path, root, controller.signal)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -154,6 +155,7 @@ function useMediaAsset(
       });
     return () => {
       cancelled = true;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [session, path, root, refreshRevision, refreshKey]);

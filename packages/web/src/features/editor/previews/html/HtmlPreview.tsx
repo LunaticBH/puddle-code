@@ -42,6 +42,16 @@ export function HtmlPreview({
   // document without re-fetching every asset.
   const assets = useRef(new Map<string, Promise<string | null>>());
   const { editorFontSize: fontSize } = useFileEditorSettings();
+  const assetController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    assetController.current = controller;
+    const cache = assets.current;
+    return () => {
+      controller.abort();
+      cache.clear();
+    };
+  }, [session, root, path]);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [bridgeChannel] = useState(createHtmlPreviewScrollChannel);
   const [findChannel] = useState(createHtmlPreviewScrollChannel);
@@ -75,6 +85,7 @@ export function HtmlPreview({
       root,
       bridgeChannel,
       findChannel,
+      assetController.current?.signal,
     ).then((html) => {
       if (!cancelled) setDoc(html);
     });

@@ -12,6 +12,7 @@ const interactionReports = [
   '\x1b[<32;11;6M', // drag
   '\x1b[<64;11;6M', // wheel
   '\x1b[<65;100;96M', // pixel coordinates
+  '\x1b[<64;11;6M\x1b[<65;10;5M', // batched wheel input
   '\x1b[M !!', // default mouse encoding
 ];
 

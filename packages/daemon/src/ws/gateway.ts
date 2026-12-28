@@ -27,6 +27,9 @@ import type {
 import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
+import { RedrawEncoder } from './redraw.js';
+import { ReplayHistory } from './history.js';
+import { RuntimeBufferBudget } from '../runtime/resources/budget.js';
 import { isTerminalSubmission } from '../pty/submission.js';
 
 export interface WsGatewayDeps {
@@ -89,6 +92,8 @@ export class WsGateway {
   private readonly admission: HostAdmission;
   private readonly terminalIO: HostAdmission;
   private readonly externalViews = new Map<string, Map<WSContext, RuntimeTerminalView>>();
+  private readonly historyBudget = new RuntimeBufferBudget({ bytes: 32 * 1024 * 1024, count: 128 });
+  private readonly histories = new WeakMap<WSContext, Map<string, ReplayHistory>>();
   private readonly resources = new Map<WSContext, AuthorityResource>();
   private readonly viewers = new Map<string, Set<WSContext>>();
   private readonly statusSubs = new Set<WSContext>();
@@ -200,6 +205,7 @@ export class WsGateway {
   connection(): WsEventHandlers {
     let resource: AuthorityResource | null = null;
     const attached = new Set<string>();
+    const redraw = new RedrawEncoder();
 
     const onMessage = (evt: { data: unknown }, ws: WSContext): void => {
       const parsed = wsClientMessageSchema.safeParse(this.decode(evt.data));
@@ -240,11 +246,25 @@ export class WsGateway {
             'This session is outside the registered profile',
           );
         const admission =
-          msg.t === 'attach' || msg.t === 'stdin' || msg.t === 'resize' || msg.t === 'theme'
+          msg.t === 'attach' ||
+          msg.t === 'history' ||
+          msg.t === 'stdin' ||
+          msg.t === 'resize' ||
+          msg.t === 'theme'
             ? this.terminalIO
             : this.admission;
         if (msg.t !== 'detach' && msg.t !== 'subscribe-status') admission.assertOpen();
         switch (msg.t) {
+          case 'history': {
+            if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
+            const key = this.key(msg.session, msg.term);
+            const history = this.histories.get(ws)?.get(key);
+            const page = history?.take(msg.before);
+            if (!page) break; // stale attachment or duplicate request
+            if (!page.before) this.dropHistory(ws, key);
+            this.send(ws, { t: 'history', session: msg.session, term: msg.term, ...page });
+            break;
+          }
           case 'attach': {
             const external = this.deps.runtimeTerminals?.hasSession(msg.session) ?? false;
             if (external) this.deps.service.get(msg.session);
@@ -255,6 +275,22 @@ export class WsGateway {
             // this new viewer would receive it once in the snapshot and once
             // as live output.
             this.flushOutput(key);
+            this.dropHistory(ws, key);
+            const paged = msg.paged && !resource.profile;
+            const viewer = msg.redraw && !resource.profile ? Symbol() : null;
+            const send = (message: WsServerMessage) => {
+              if (paged && message.t === 'replay') {
+                const history = ReplayHistory.create(message.data, msg.rows, this.historyBudget);
+                if (history) {
+                  let histories = this.histories.get(ws);
+                  if (!histories) this.histories.set(ws, (histories = new Map()));
+                  histories.set(key, history);
+                  message = { ...message, ...history.initial() };
+                }
+              }
+              if (viewer && message.t === 'output') message = redraw.encode(viewer, message);
+              this.send(ws, message);
+            };
             let set = this.viewers.get(key);
             if (!set) this.viewers.set(key, (set = new Set()));
             set.add(ws);
@@ -273,7 +309,7 @@ export class WsGateway {
                     !!this.resources.get(ws)?.valid() &&
                     (!resource?.profile ||
                       !!this.deps.profileAccess?.session(resource.profile, msg.session)),
-                  send: (message) => this.send(ws, message),
+                  send,
                   reconnect: () => ws.close(1012, 'runtime_terminal_changed'),
                 });
               } catch (error) {
@@ -315,6 +351,7 @@ export class WsGateway {
                   ws,
                   pending,
                   attached,
+                  send,
                 ),
               )
               .catch(() => {
@@ -507,6 +544,7 @@ export class WsGateway {
    * every output chunk of a stream nobody watches, forever.
    */
   private dropViewer(key: string, ws: WSContext): void {
+    this.dropHistory(ws, key);
     const external = this.externalViews.get(key);
     external?.get(ws)?.dispose();
     external?.delete(ws);
@@ -530,6 +568,12 @@ export class WsGateway {
       for (const viewer of set) last = viewer;
       if (last) this.responders.set(key, last);
     }
+  }
+
+  private dropHistory(ws: WSContext, key: string): void {
+    const histories = this.histories.get(ws);
+    histories?.get(key)?.release();
+    histories?.delete(key);
   }
 
   private broadcast(key: string, msg: WsServerMessage): void {
@@ -560,13 +604,14 @@ export class WsGateway {
     ws: WSContext,
     pending: PendingAttach,
     attached: Set<string>,
+    send: (message: WsServerMessage) => void,
   ): Promise<void> {
     try {
       const snapshot = await this.deps.ptys.snapshot(stream, term, cols, rows);
       if (this.pendingAttaches.get(key)?.get(ws) !== pending) return;
       if (!this.viewers.get(key)?.has(ws) || !this.resources.get(ws)?.valid()) return;
       this.assertStream(stream);
-      this.send(ws, { t: 'replay', session: stream, term, data: snapshot });
+      send({ t: 'replay', session: stream, term, data: snapshot });
       this.pendingAttaches.get(key)?.delete(ws);
       if (this.pendingAttaches.get(key)?.size === 0) this.pendingAttaches.delete(key);
       for (const message of pending.messages) this.send(ws, message);

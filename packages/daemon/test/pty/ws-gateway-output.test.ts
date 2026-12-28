@@ -308,3 +308,32 @@ describe('WebSocket terminal output batching', () => {
     ]);
   });
 });
+
+it('pages an immutable replay only for the requesting attachment and leaves live output flowing', async () => {
+  const data = Array.from({ length: 3000 }, (_, i) => `line ${i}\r\n`).join('');
+  const { receive, send, attached, ptys } = fixture(Promise.resolve(data));
+  await attached;
+  expect(messages(send)[0]?.data).toBe(data);
+  send.mockClear();
+  const address = { session: 'session-1', term: 'agent' };
+  receive({ t: 'attach', ...address, cols: 80, rows: 24, paged: true });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const replay = JSON.parse(send.mock.calls[0]![0]);
+  expect(replay.data).toContain('line 2999');
+  expect(replay.data).not.toContain('line 1000');
+  expect(replay.before).toBeTruthy();
+  send.mockClear();
+  ptys.emit('data', { stream: address.session, term: address.term, data: 'live' });
+  await vi.waitFor(() => expect(messages(send)[0]?.data).toBe('live'));
+  const request = { t: 'history', ...address, before: replay.before };
+  receive(request);
+  receive(request);
+  expect(send).toHaveBeenCalledTimes(2);
+  const previous = JSON.parse(send.mock.calls[1]![0]);
+  expect(previous.t).toBe('history');
+  expect(data.endsWith(previous.data + replay.data)).toBe(true);
+  expect(previous.before).toBeTruthy();
+  receive({ t: 'detach', ...address });
+  receive({ ...request, before: previous.before });
+  expect(send).toHaveBeenCalledTimes(2);
+});

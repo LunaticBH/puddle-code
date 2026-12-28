@@ -1,3 +1,6 @@
+import { overSsh, sshTraffic } from './ssh-traffic';
+import { requestTiming } from './request-timing';
+import { WheelBatch } from './wheel';
 import { toast } from 'sonner';
 import type {
   AgentNotification,
@@ -51,7 +54,9 @@ export interface SessionsChangedEvent {
 
 export interface TerminalHandlers {
   /** Called for both the initial replay chunk and live output. */
-  onData(data: string, kind: 'replay' | 'output'): void;
+  onData(data: string, kind: 'replay' | 'output', before?: string): void;
+  pageHistory?(): boolean;
+  onHistory?(id: string, data: string, before?: string): void;
   onExit?(code: number): void;
 }
 
@@ -61,6 +66,9 @@ interface Registration {
   cols: number;
   rows: number;
   handlers: TerminalHandlers;
+  wheel: WheelBatch;
+  release?: () => void;
+  observed?: () => void;
   ready: boolean;
   live: boolean;
   pendingResize: boolean;
@@ -116,17 +124,54 @@ export class WsManager {
       cols,
       rows,
       handlers,
+      wheel: new WheelBatch((data) => this.send({ t: 'stdin', session, term, data })),
       ready: false,
       live: false,
       pendingResize: false,
     };
+    const prior = this.terminals.get(key(session, term));
+    prior?.wheel.cancel();
+    if (!this.open && overSsh()) registration.release = sshTraffic.attachingTerminal();
     this.terminals.set(key(session, term), registration);
     this.ensureConnected();
-    if (this.open) this.send({ t: 'attach', session, term, cols, rows });
-    return () => this.detach(session, term);
+    if (this.open) this.attachViewer(registration);
+    prior?.release?.();
+    return () => {
+      if (this.terminals.get(key(session, term)) === registration) this.detach(session, term);
+    };
+  }
+
+  private attachViewer(view: Registration) {
+    const { session, term, cols, rows } = view;
+    view.ready = false;
+    view.pendingResize = false;
+    view.wheel.cancel();
+    const ssh = overSsh();
+    const release = view.release;
+    view.release = ssh ? sshTraffic.attachingTerminal() : undefined;
+    release?.();
+    view.observed = ssh ? requestTiming.start() : undefined;
+    const paged = ssh && requestTiming.link() !== 'fast' && view.handlers.pageHistory?.();
+    this.send({
+      t: 'attach',
+      session,
+      term,
+      cols,
+      rows,
+      ...(paged ? { paged: true as const } : {}),
+    });
+  }
+
+  history(session: string, term: string, before: string) {
+    if (!this.open || !this.terminals.has(key(session, term))) return;
+    sshTraffic.interaction();
+    this.send({ t: 'history', session, term, before });
   }
 
   detach(session: string, term: string): void {
+    const view = this.terminals.get(key(session, term));
+    view?.wheel.cancel();
+    view?.release?.();
     if (this.terminals.delete(key(session, term)) && this.open) {
       this.send({ t: 'detach', session, term });
     }
@@ -135,8 +180,12 @@ export class WsManager {
   write(session: string, term: string, data: string): void {
     // Never queue keystrokes across a process replacement or send them to an
     // attachment whose canonical screen has not arrived yet.
-    if (this.open && this.terminals.get(key(session, term))?.ready)
-      this.send({ t: 'stdin', session, term, data });
+    const view = this.terminals.get(key(session, term));
+    if (!this.open || !view?.ready) return;
+    const ssh = overSsh();
+    if (ssh) sshTraffic.interaction();
+    const link = requestTiming.link();
+    view.wheel.write(data, !ssh || link === 'fast' ? 0 : link === 'slow' ? 100 : 48);
   }
 
   resize(session: string, term: string, cols: number, rows: number): void {
@@ -144,6 +193,7 @@ export class WsManager {
     // Fits also run before attachment and while a snapshot is in flight. Keep
     // only the latest geometry until the runtime has restored this viewer.
     if (!registration) return;
+    registration.wheel.flush();
     registration.cols = cols;
     registration.rows = rows;
     if (this.open && registration.ready) this.send({ t: 'resize', session, term, cols, rows });
@@ -239,12 +289,21 @@ export class WsManager {
     this.open = false;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    this.releaseViewers();
     this.terminals.clear();
     for (const waiters of this.shellWaiters.values())
       for (const waiter of waiters) waiter.reject(new Error('Host changed'));
     this.shellWaiters.clear();
     socket?.close();
     for (const listener of this.connectionListeners) listener(false);
+  }
+
+  private releaseViewers() {
+    for (const view of this.terminals.values()) {
+      view.wheel.cancel();
+      view.release?.();
+      view.ready = false;
+    }
   }
 
   private ensureConnected(): void {
@@ -284,10 +343,7 @@ export class WsManager {
         this.send({ t: 'subscribe-status' });
         if (this.theme) this.send({ t: 'theme', ...this.theme });
         for (const registration of this.terminals.values()) {
-          registration.ready = false;
-          registration.pendingResize = false;
-          const { session, term, cols, rows } = registration;
-          this.send({ t: 'attach', session, term, cols, rows });
+          this.attachViewer(registration);
         }
         for (const listener of this.connectionListeners) listener(true);
       } else if (this.open) this.handle(message);
@@ -295,6 +351,7 @@ export class WsManager {
     ws.addEventListener('close', (event) => {
       if (this.ws !== ws) return;
       const wasOpen = this.open;
+      this.releaseViewers();
       this.open = false;
       this.ws = null;
       for (const waiters of this.shellWaiters.values())
@@ -342,15 +399,23 @@ export class WsManager {
       case 'replay': {
         const registration = this.terminals.get(key(msg.session, msg.term));
         if (!registration) break;
+        registration.wheel.cancel();
+        registration.observed?.();
+        registration.release?.();
         registration.ready = true;
         if (registration.pendingResize) {
           registration.pendingResize = false;
           const { session, term, cols, rows } = registration;
           this.send({ t: 'resize', session, term, cols, rows });
         }
-        registration.handlers.onData(msg.data, msg.t);
+        registration.handlers.onData(msg.data, msg.t, msg.before);
         break;
       }
+      case 'history':
+        this.terminals
+          .get(key(msg.session, msg.term))
+          ?.handlers.onHistory?.(msg.id, msg.data, msg.before);
+        break;
       case 'output':
         this.terminals.get(key(msg.session, msg.term))?.handlers.onData(msg.data, msg.t);
         break;
@@ -358,6 +423,8 @@ export class WsManager {
         const registration = this.terminals.get(key(msg.session, msg.term));
         if (registration) {
           registration.ready = false;
+          registration.wheel.cancel();
+          registration.release?.();
           registration.handlers.onExit?.(msg.code);
         }
         // An agent exit can precede (or be coalesced out of) the status feed.
@@ -374,10 +441,7 @@ export class WsManager {
           if (live && !registration.live) {
             // Independent owners pin attachments to one terminal generation.
             // A resume must resolve a new attachment, even on the same socket.
-            registration.ready = false;
-            registration.pendingResize = false;
-            const { session, term, cols, rows } = registration;
-            this.send({ t: 'attach', session, term, cols, rows });
+            this.attachViewer(registration);
           }
           registration.live = live;
         }

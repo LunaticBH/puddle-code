@@ -151,6 +151,15 @@ describe('remote surface', () => {
   ])('denies %s', (path) => {
     expect(() => request('GET', path)).toThrow();
   });
+  it('keeps SSH replay and compression extensions off the encrypted relay', () => {
+    const attach = { t: 'attach', session: id, term: 'agent', rows: 20, cols: 80 };
+    expect(permittedTerminal(attach)).toEqual(attach);
+    expect(() => permittedTerminal({ ...attach, paged: true })).toThrow();
+    expect(() => permittedTerminal({ ...attach, redraw: true })).toThrow();
+    expect(() =>
+      permittedTerminal({ t: 'history', session: id, term: 'agent', before: crypto.randomUUID() }),
+    ).toThrow();
+  });
   it('denies writes and credential substitution', () => {
     expect(() => request('POST', `/api/worktrees/${id}/git-push`)).toThrow();
     expect(() => permittedTerminal({ t: 'auth', token: 'attacker' })).toThrow();

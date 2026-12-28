@@ -353,3 +353,64 @@ describe('WsManager', () => {
     expect(FakeWebSocket.instances).toHaveLength(0);
   });
 });
+
+it('keeps SSH input ordered, batches wheel reports, and never resends a pending burst after reconnect', async () => {
+  localStorage.setItem('puddle.host', 'ssh-host');
+  const ws = await manager();
+  const target = { session: 'session-1', term: 'agent' };
+  const onHistory = vi.fn();
+  ws.attach(target.session, target.term, 80, 24, {
+    onData: vi.fn(),
+    pageHistory: () => true,
+    onHistory,
+  });
+  const socket = FakeWebSocket.instances[0]!;
+  const receive = (message: unknown) => socket.emit('message', { data: JSON.stringify(message) });
+  socket.emit('open', {});
+  receive({ t: 'authenticated' });
+  expect(socket.messages.at(-1)).toMatchObject({ t: 'attach', paged: true });
+  receive({ t: 'replay', ...target, data: 'screen', before: 'page' });
+  ws.history(target.session, target.term, 'page');
+  expect(socket.messages.at(-1)).toEqual({ t: 'history', ...target, before: 'page' });
+  receive({ t: 'history', ...target, id: 'page', data: 'older' });
+  expect(onHistory).toHaveBeenCalledWith('page', 'older', undefined);
+  const up = '\x1b[<64;11;6M';
+  const down = '\x1b[<65;12;7M';
+  const write = (data: string) => ws.write(target.session, target.term, data);
+  const input = () => socket.messages.filter((m) => m.t === 'stdin').map((m) => m.data);
+  for (const report of [up, up, down, up]) write(report);
+  expect(input()).toEqual([up]);
+  write('x');
+  expect(input()).toEqual([up, up + down + up, 'x']);
+  write(up);
+  write(down);
+  socket.close();
+  vi.advanceTimersByTime(600);
+  const second = FakeWebSocket.instances[1]!;
+  second.emit('open', {});
+  second.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+  vi.advanceTimersByTime(1000);
+  expect(input()).toEqual([up, up + down + up, 'x', up]);
+  expect(second.messages.some((m) => m.t === 'stdin')).toBe(false);
+});
+
+it('leaves wheel reports immediate on local and fast SSH links', async () => {
+  const ws = await manager();
+  const { requestTiming } = await import('../../../src/lib/transport/request-timing');
+  const target = { session: 'session-1', term: 'agent' };
+  ws.attach(target.session, target.term, 80, 24, { onData: vi.fn(), pageHistory: () => true });
+  const socket = FakeWebSocket.instances[0]!;
+  socket.emit('open', {});
+  socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+  socket.emit('message', { data: JSON.stringify({ t: 'replay', ...target, data: 'screen' }) });
+  for (const ssh of [false, true]) {
+    if (ssh) {
+      localStorage.setItem('puddle.host', 'ssh-host');
+      const done = requestTiming.start();
+      vi.advanceTimersByTime(20);
+      done(65536);
+    }
+    for (let i = 0; i < 3; i++) ws.write(target.session, target.term, '\x1b[<65;5;7M');
+  }
+  expect(socket.messages.filter((m) => m.t === 'stdin')).toHaveLength(6);
+});

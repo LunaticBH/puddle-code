@@ -226,7 +226,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
     server.close();
     throw err;
   }
-  const bridge = new WsBridge(browsers, authority, target);
+  const bridge = new WsBridge(browsers, authority, target, opts.identity !== 'local');
   const createInvitation = () =>
     `${origin}/${opts.identity === 'local' ? '' : `?host=${encodeURIComponent(opts.identity)}`}#invite=${browsers.invite()}`;
   const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation);

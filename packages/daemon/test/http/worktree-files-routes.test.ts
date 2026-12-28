@@ -520,6 +520,26 @@ describe('GET /api/worktrees/:sid/media', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
   });
 
+  it('serves bounded ranges and refuses to stitch different file revisions', async () => {
+    const path = join(worktree, 'sample.mp4');
+    writeFileSync(path, '0123456789');
+    const read = (range: string, tag?: string) =>
+      app.request(`/api/worktrees/${sessionId}/media?path=sample.mp4`, {
+        headers: { range, ...(tag ? { 'if-match': tag } : {}) },
+      });
+    const first = await read('bytes=0-3');
+    expect(first.status).toBe(206);
+    expect(first.headers.get('content-range')).toBe('bytes 0-3/10');
+    expect(first.headers.get('content-length')).toBe('4');
+    expect(await first.text()).toBe('0123');
+    const tag = first.headers.get('etag')!;
+    expect(tag).toBeTruthy();
+    expect(await (await read('bytes=4-99', tag)).text()).toBe('456789');
+    expect((await read('bytes=10-20')).status).toBe(416);
+    writeFileSync(path, 'other file contents');
+    expect((await read('bytes=4-9', tag)).status).toBe(412);
+  });
+
   it('falls back to octet-stream for an unknown extension', async () => {
     writeFileSync(join(worktree, 'thing.xyz'), 'data');
     const res = await media(sessionId, 'thing.xyz');

@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
-import { wsClientMessageSchema } from '@puddle/shared';
+import { RedrawDecoder } from './redraw.js';
+import { wsClientMessageSchema, wsServerMessageSchema } from '@puddle/shared';
 import type { ConnectionAuthority } from '../auth/connection-authority.js';
 import type { BrowserAuthority, BrowserRecord } from './browser-authority.js';
 import { openAccess } from './access.js';
@@ -15,12 +16,14 @@ export class WsBridge {
     private readonly browsers: BrowserAuthority,
     private readonly authority: ConnectionAuthority,
     private readonly target: ProxyTarget,
+    private readonly ssh: boolean,
   ) {}
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     this.server.handleUpgrade(req, socket, head, (browser) => {
       let upstream: WebSocket | null = null;
       let resource: ReturnType<typeof openAccess> | null = null;
       let ready = false;
+      const redraw = new RedrawDecoder();
       let authorisation: BrowserRecord | null = null;
       const timer = setTimeout(
         () =>
@@ -54,6 +57,12 @@ export class WsBridge {
           return;
         }
         const message = parsed.data;
+        // Only the bridge negotiates the upstream encoding. It is invisible
+        // to the browser and an older daemon simply ignores the opt-in.
+        if (message.t === 'attach') {
+          if (this.ssh) message.redraw = true;
+          else delete message.redraw;
+        }
         if (message.t === 'auth') {
           if (resource) {
             browser.close(4401, 'browser_rejected');
@@ -96,20 +105,23 @@ export class WsBridge {
               close();
               return;
             }
-            if (!ready) {
+            let output: typeof data | string = data;
+            if (!ready || this.ssh) {
               try {
-                if ((JSON.parse(String(data)) as { t?: string }).t !== 'authenticated') {
-                  close();
-                  return;
+                const message = JSON.parse(String(data)) as { t?: string };
+                if (!ready) {
+                  if (message.t !== 'authenticated') return close();
+                  clearTimeout(timer);
+                  ready = true;
+                } else if (message.t === 'redraw') {
+                  output = JSON.stringify(redraw.decode(wsServerMessageSchema.parse(message)));
                 }
               } catch {
                 close();
                 return;
               }
-              clearTimeout(timer);
-              ready = true;
             }
-            forwardWsMessage(upstream!, browser, data, () => captured.valid(), close);
+            forwardWsMessage(upstream!, browser, output, () => captured.valid(), close);
           });
         } else {
           if (!ready || !resource?.valid() || upstream?.readyState !== WebSocket.OPEN) {

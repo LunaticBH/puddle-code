@@ -32,8 +32,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.38 for session prompt timestamps', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 38 });
+  it('declares protocol 28.39 for paged terminal history', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 39 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

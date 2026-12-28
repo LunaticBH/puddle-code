@@ -390,7 +390,8 @@
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
 // 28.37: profile and account command flags for agent launches.
 // 28.38: session responses carry an optional last observed prompt timestamp.
-export const PROTOCOL_VERSION = { major: 28, minor: 38 } as const;
+// 28.39: optional terminal history pages, SSH redraw encoding and ranged media previews.
+export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

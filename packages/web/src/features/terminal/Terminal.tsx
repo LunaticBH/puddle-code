@@ -61,6 +61,7 @@ import {
 } from './input/input';
 import { useRippleBoundary } from './ripple/preferences';
 import { RIPPLE_RESERVED_ROWS } from './ripple/view';
+import { TerminalHistory } from './scroll/history';
 import { preserveXtermScrollUp } from './scroll/xterm-scrollback';
 import { preserveXtermSynchronisedDirtyRows } from './xterm-synchronised-output';
 import { attachTerminalTouchScroll } from './scroll/touch-scroll';
@@ -222,6 +223,7 @@ function TerminalView({
   // An empty held cell still offers Paste; null means the touch menu is closed.
   const [touchSelection, setTouchSelection] = useState<string | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const historyRef = useRef<TerminalHistory | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const resizeScrollGuardRef = useRef(new TerminalResizeScrollGuard());
   // True while the buffer is replaying history: OSC side effects (clipboard
@@ -311,13 +313,25 @@ function TerminalView({
     onCloseFocus: () => xtermRef.current?.focus(),
   });
 
+  const searching = useRef(false);
+  useEffect(() => {
+    searching.current = find.open && !!find.query;
+    historyRef.current?.search(searching.current);
+  }, [find.open, find.query]);
+
   const restoreResizeScroll = useCallback(
     (xterm: XTerm) => {
       if (!hasReplayRef.current || replayingRef.current) return;
       resizeScrollGuardRef.current.restore(xterm);
       const buffer = xterm.buffer.active;
       if (buffer.type === 'normal') {
-        terminalScrollStore.set(stream, term, buffer.viewportY, buffer.baseY);
+        terminalScrollStore.set(
+          stream,
+          term,
+          buffer.viewportY,
+          buffer.baseY,
+          historyRef.current?.partial,
+        );
       }
     },
     [stream, term],
@@ -481,7 +495,8 @@ function TerminalView({
       // Alternate-screen applications own their viewport. Do not let opening
       // an overlay replace the normal transcript's saved scroll position.
       if (buffer.type === 'normal') {
-        terminalScrollStore.set(stream, term, viewportY, buffer.baseY);
+        terminalScrollStore.set(stream, term, viewportY, buffer.baseY, historyRef.current?.partial);
+        if (viewportY < buffer.baseY) historyRef.current?.more();
       }
     });
 
@@ -621,7 +636,10 @@ function TerminalView({
     // Usually the resulting onScroll cancels the guard. Cancel at the gesture
     // boundary too so a wheel event that lands while output is being parsed is
     // never mistaken for part of the application redraw.
-    const onWheel = () => resizeScrollGuardRef.current.release();
+    const onWheel = () => {
+      resizeScrollGuardRef.current.release();
+      historyRef.current?.gesture();
+    };
     container.addEventListener('wheel', onWheel, { capture: true, passive: true });
     const detachTouchScroll = attachTerminalTouchScroll(
       xterm,
@@ -755,9 +773,25 @@ function TerminalView({
         outputFrame = requestAnimationFrame(flushOutput);
       }
     };
+    const history = new TerminalHistory(
+      xterm,
+      (before) => wsManager.history(stream, term, before),
+      () => {
+        searchRef.current?.clearDecorations();
+        find.refresh();
+      },
+    );
+    historyRef.current = history;
+    history.search(searching.current);
     const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, {
-      onData: (data, kind) => {
+      pageHistory: () => {
+        const saved = terminalScrollStore.get(stream, term);
+        return !saved || saved.atBottom || saved.fromBottom !== undefined;
+      },
+      onHistory: (id, data, before) => void history.receive(id, data, before),
+      onData: (data, kind, before) => {
         if (kind === 'replay') {
+          history.reset(before);
           // A replay is the complete daemon snapshot at the attach boundary;
           // discard an old attachment's unpainted frame rather than duplicate it.
           if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
@@ -783,6 +817,7 @@ function TerminalView({
               if (xtermRef.current !== xterm) return;
               replayingRef.current = false;
               hasReplayRef.current = true;
+              history.ready(savedScroll?.fromBottom);
               // A large replay after this terminal has been parked can update
               // the buffer while the renderer keeps some rows marked clean. Selection
               // dirties those cells and reveals the text, but the replay itself
@@ -793,7 +828,7 @@ function TerminalView({
                 // The daemon resizes the PTY after this snapshot boundary. A
                 // scrolled restored viewer therefore needs a guard before the
                 // application's resulting redraw arrives.
-                guard.capture(xterm);
+                if (!savedScroll.fromBottom) guard.capture(xterm);
               }
               restoreResizeScroll(xterm);
             } finally {
@@ -809,6 +844,8 @@ function TerminalView({
     return () => {
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
       clipboardRef.current?.reset();
+      history.reset();
+      historyRef.current = null;
       detach();
     };
     // `fontReady` because the attach reads xtermRef, a REF: when the font gate
@@ -822,6 +859,7 @@ function TerminalView({
     daemonAnswersColours,
     fitPreservingScroll,
     restoreResizeScroll,
+    find.refresh,
     localReplayReady,
   ]);
 

@@ -16,6 +16,10 @@ Past releases: see docs/changelogs/.
 - Set a window-local font size for individual files from the Editor settings menu.
 - Detect indentation from file contents and use the global tab size when a width cannot be inferred.
 
+#### Changed
+
+- Show the current terminal and sessions first on slow SSH connections, fetch older scrollback on demand, and let sidebar and media transfers adapt as the link speeds up or slows down.
+
 #### Fixed
 
 - Recognise more Unicode and stacked maths in terminal output, and make inline formulas easier to read.

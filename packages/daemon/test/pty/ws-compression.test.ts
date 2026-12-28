@@ -3,6 +3,10 @@ import { connect, createServer, type Socket } from 'node:net';
 import { Transform } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import { expect, it } from 'vitest';
+import { RedrawDecoder } from '../../../cli/src/lib/serve/redraw.js';
+import { RedrawEncoder } from '../../src/ws/redraw.js';
+import { ReplayHistory } from '../../src/ws/history.js';
+import { RuntimeBufferBudget } from '../../src/runtime/resources/budget.js';
 import { terminalCompression } from '../../src/ws/compression.js';
 
 // Deterministic ANSI redraws, including Unicode and changing source lines.
@@ -13,7 +17,7 @@ const redraw = Array.from(
 ).join('');
 const payload = JSON.stringify({ t: 'output', session: 'fixture', term: 'agent', data: redraw });
 
-async function transfer(compression: boolean, bitsPerSecond?: number) {
+async function transfer(compression: boolean, bitsPerSecond?: number, frames = [payload]) {
   const server = new WebSocketServer({
     port: 0,
     host: '127.0.0.1',
@@ -58,11 +62,13 @@ async function transfer(compression: boolean, bitsPerSecond?: number) {
     const [peer, request] = (await connected) as [WebSocket, { socket: Socket }];
     await once(client, 'open');
     const before = request.socket.bytesWritten;
-    const received = once(client, 'message');
     const started = performance.now();
-    peer.send(payload);
-    const [data] = (await received) as [Buffer];
-    expect(data.toString()).toBe(payload);
+    for (const frame of frames) {
+      const received = once(client, 'message');
+      peer.send(frame);
+      const [data] = (await received) as [Buffer];
+      expect(data.toString()).toBe(frame);
+    }
     return {
       bytes: request.socket.bytesWritten - before,
       extension: client.extensions,
@@ -98,3 +104,51 @@ it.each([64_000, 512_000, 10_000_000])(
     );
   },
 );
+
+it('reduces actual tunnel bytes while preserving every scrolling redraw at 64 kbit/s', async () => {
+  const encoder = new RedrawEncoder();
+  const decoder = new RedrawDecoder();
+  const viewer = Symbol();
+  const lines = redraw.split('\r\n');
+  const source = Array.from({ length: 18 }, (_, i) => ({
+    t: 'output' as const,
+    session: 'fixture',
+    term: 'agent',
+    data: '\x1b[H' + lines.slice(i, i + 40).join('\r\n'),
+  }));
+  const encoded = source.map((frame) => encoder.encode(viewer, frame));
+  expect(encoded.map((frame) => decoder.decode(frame))).toEqual(source);
+  expect(encoder.encode(Symbol(), source[0]!)).toMatchObject({ delta: false });
+  expect(() => new RedrawDecoder().decode(encoded[1]!)).toThrow();
+  const baseline = await transfer(
+    true,
+    64_000,
+    source.map((frame) => JSON.stringify(frame)),
+  );
+  const adaptive = await transfer(
+    true,
+    64_000,
+    encoded.map((frame) => JSON.stringify(frame)),
+  );
+  console.info('Scrolling 18 frames, 64 kbit/s', { baseline, adaptive });
+  expect(adaptive.bytes).toBeLessThan(baseline.bytes * 0.6);
+  expect(adaptive.ms).toBeLessThan(baseline.ms * 0.8);
+}, 15_000);
+
+it('makes the recent screen interactive before bulk history at 64 kbit/s', async () => {
+  const data =
+    Array.from({ length: 3000 }, (_, i) => `line ${i} with value ${i * 7919}\r\n`).join('') + '$ ';
+  const history = ReplayHistory.create(
+    data,
+    30,
+    new RuntimeBufferBudget({ bytes: 1024 * 1024, count: 1 }),
+  )!;
+  const replay = { t: 'replay', session: 'fixture', term: 'agent', data };
+  const baseline = await transfer(true, 64_000, [JSON.stringify(replay)]);
+  const adaptive = await transfer(true, 64_000, [
+    JSON.stringify({ ...replay, ...history.initial() }),
+  ]);
+  console.info('Initial replay, 64 kbit/s', { baseline, adaptive });
+  expect(adaptive.bytes).toBeLessThan(baseline.bytes / 10);
+  expect(adaptive.ms).toBeLessThan(baseline.ms / 5);
+}, 15_000);

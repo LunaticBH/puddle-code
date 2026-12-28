@@ -23,7 +23,13 @@ import { useEffect } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Account } from '@puddle/shared';
-import { applySessionStatus, applySessionRename } from '../../lib/queries/session-events';
+import { overSsh } from '../../lib/transport/ssh-traffic';
+import { requestTiming } from '../../lib/transport/request-timing';
+import {
+  applySessionStatus,
+  applySessionRename,
+  sessionRefreshes,
+} from '../../lib/queries/session-events';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { InlineLabelEdit } from '../../components/inline-label-edit';
 import { openCommandPalette } from '../../lib/navigation/command-palette';
@@ -106,21 +112,20 @@ function useStatusCacheSync() {
         }
       }
     });
-    const invalidateSessions = (projectIds: string[]) => {
+    const refreshes = sessionRefreshes(qc);
+    const invalidateSessions = (projectIds: string[], switched = false) => {
       refreshCatalogue();
-      void qc.invalidateQueries({ queryKey: ['sessions'] });
-      for (const projectId of projectIds) {
-        void qc.invalidateQueries({ queryKey: ['project', projectId] });
-      }
+      refreshes.invalidate(projectIds, !switched && overSsh() && requestTiming.link() !== 'fast');
     };
     const offSessionsChanged = wsManager.onSessionsChanged((event) =>
       invalidateSessions(event.project_ids),
     );
     const offSwitched = wsManager.onSessionSwitched((event) =>
-      invalidateSessions([event.target_project]),
+      invalidateSessions([event.target_project], true),
     );
     return () => {
       clearTimeout(catalogueTimer);
+      refreshes.dispose();
       offStatus();
       offRenamed();
       offAccount();

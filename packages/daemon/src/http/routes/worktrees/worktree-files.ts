@@ -164,15 +164,32 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       const rel = c.req.query('path') ?? '';
       const target = containedPath(root, rel);
       if (!existsSync(target)) throw ApiError.notFound('path', rel);
-      const st = statSync(target);
+      const st = statSync(target, { bigint: true });
       if (!st.isFile()) throw ApiError.badRequest('not_a_file', `${rel} is not a file`);
       const name = basename(target);
-      const stream = webFileStream(createReadStream(target));
+      const size = Number(st.size);
+      const tag = `"${st.dev}-${st.ino}-${st.size}-${st.mtimeNs}-${st.ctimeNs}"`;
+      const match = c.req.header('if-match');
+      if (match && match !== '*' && match !== tag) return new Response(null, { status: 412 });
+      // SSH previews yield between bounded ranges. Ignore unsupported multi-range
+      // requests and retain the ordinary complete response for older clients.
+      const range = /^bytes=(\d+)-(\d+)$/.exec(c.req.header('range') ?? '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (size && range && (start > end || start >= size))
+        return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+      const partial = !!range && size > 0;
+      const stream = webFileStream(createReadStream(target, partial ? { start, end } : {}));
       return new Response(stream, {
+        status: partial ? 206 : 200,
         headers: {
           'content-type': mediaMime(name) ?? 'application/octet-stream',
-          'content-length': String(st.size),
+          'content-length': String(end - start + 1),
           'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
+          'accept-ranges': 'bytes',
+          'cache-control': 'private, no-store',
+          etag: tag,
+          ...(partial ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
         },
       });
     })

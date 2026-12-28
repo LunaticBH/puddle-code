@@ -36,7 +36,12 @@ describe('forwarded application browser hand-off', () => {
     expect(open).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledExactlyOnceWith('/frontend/proxy-grant', {
       method: 'POST',
-      headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${credential}`,
+        'content-type': 'application/json',
+      },
+      signal: undefined,
       body: JSON.stringify({ session, port: 3000, path: '/app?x=1#section' }),
     });
     resolve(new Response(JSON.stringify({ url: invitation })));

@@ -2886,7 +2886,8 @@ WebSocket at `/ws`, message envelope `{t: string, ...}`:
 
 ```
 client → server:
-  {t:'attach',  session, term, cols, rows}     # term: 'agent' or a shell id ('shell-1', …)
+  {t:'attach',  session, term, cols, rows, paged?, redraw?}  # optional SSH optimisations (28.39)
+  {t:'history', session, term, before}         # one-use cursor from replay or history
   {t:'stdin',   session, term, data}
   {t:'resize',  session, term, cols, rows}
   {t:'detach',  session, term}
@@ -2898,7 +2899,9 @@ client → server:
 
 server → client:
   {t:'shell-spawned', session, term}           # id for a spawn-shell request
-  {t:'replay',  session, term, data}           # self-contained ANSI screen + scrollback snapshot on attach
+  {t:'replay',  session, term, data, before?}  # self-contained ANSI screen and available scrollback
+  {t:'history', session, term, id, data, before?}  # prepend older normal-buffer lines
+  {t:'redraw',  session, term, delta, data}    # opt-in SSH bridge only, decoded to output
   {t:'output',  session, term, data}
   {t:'status',  session, status, last_activity_at}
   {t:'renamed', session, title}                # title changed (UI rename or agent self-naming)
@@ -2943,6 +2946,36 @@ older clients retain ordinary uncompressed messages. JSON API responses of at le
 applications. The browser bridge propagates socket backpressure independently in
 each direction at 256 KiB/64 KiB high/low water marks. No terminal bytes or uncertain
 input are discarded or replayed by these optimisations.
+
+On SSH connections the browser estimates link quality from existing reads and
+terminal attach times. A new or slow link prioritises workspace restoration and
+terminal replay, then session lists and sidebar reads, then preview assets.
+Background work yields briefly during input and history requests. Waiting reads
+and previews eventually get a turn even during continuous interaction. Two
+background reads and one media range can run concurrently, increasing to six
+reads and four media requests on fast links. Media ranges target roughly 400 ms
+of observed delivery time, bounded between 4 KiB and 1 MiB. Each range re-enters
+the queue and checks the same file validator. Leaving a preview cancels queued
+and in-progress work. Session-list changes coalesce behind in-flight reads.
+Explicit writes, lease participation and file downloads stay outside this queue.
+
+Application 28.39 lets the SSH viewer request the visible terminal plus recent
+scrollback first. The daemon splits the pinned xterm serialisation only at
+logical line boundaries, carries SGR attributes forward and keeps the entire
+alternate screen. The immutable remainder shares a 32 MiB, 128-attachment
+budget. Unsplittable, small or over-budget snapshots use ordinary full replay.
+Scrolling near the oldest loaded line, restoring a partial viewport or searching
+requests older pages serially. A separate parser builds rows for insertion into
+the normal buffer, preserving the live cursor, selection and visible text.
+Detach and replacement invalidate the snapshot. Fast links retain full replay.
+
+An SSH bridge can also negotiate a per-socket dictionary for repeated live
+redraws from one independent terminal attachment. Only output from that
+attachment contributes to a delta. The bridge checks and expands it before
+delivering normal output to the browser. On slower links the browser forwards
+the first SGR wheel report immediately, then batches subsequent reports in order
+for up to 100 ms, flushing before other input. Reconnect drops unsent reports.
+See `packages/shared/PROTOCOL.md` for compatibility and bounds.
 
 CLI and desktop check an idle SSH forward's local port binding without opening a forwarded channel each second. Startup and reconnection still require an end-to-end readiness probe. The SSH master carries both private control traffic and application forwards, so Puddle negotiates compression per payload and leaves OpenSSH compression to the host configuration. On SSH hosts with gzip, the embedded bootstrap installer also travels compressed and is fully decompressed before execution. Release tarballs already travel compressed.
 For SSH JSON GETs the browser gateway keeps the client's content negotiation by default. A completed gzip JSON transfer of at least 128 KiB averaging at least 100 Mbit/s from request start permits one identity-encoded JSON read within ten seconds on the same authority generation. Subsequent qualifying compressed transfers can renew the allowance. Slower bulk reads clear it. Application proxies, file transfers, terminal traffic and explicit encoding preferences keep their own negotiation. Measurements use existing traffic.
@@ -3012,7 +3045,9 @@ actual WebSocket bytes and exact output through throttled loopback links at 64 k
 512 kbit/s and 10 Mbit/s. This is controlled transport evidence, not a guarantee for
 all workloads: large initial snapshots, sustained output beyond link capacity,
 concurrent file transfers and lossy/high-latency SSH links still require real-host
-acceptance. There is no browser acknowledgement window or terminal delta replay.
+acceptance. The headless `web/test/performance/terminal-history.browser.mjs`
+check compares paged and complete xterm buffers after live output and verifies
+viewport and selection stability while older pages arrive.
 
 ### Connection authority (protocol 18.0)
 

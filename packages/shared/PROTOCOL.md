@@ -1,5 +1,29 @@
 # The puddle communication protocol
 
+Application **28.39** adds two independent, optional terminal attach flags.
+With `paged: true`, a `replay` may include a `before` UUID. The snapshot still
+restores the visible screen, cursor and modes. The client can request older
+normal-buffer rows with `{t:'history',session,term,before}`. The response has
+the same stream, `id` equal to that one-use UUID, ANSI `data` ending at a
+logical line boundary, and an optional next `before`. Each page precedes the
+previous one. Tokens belong to one socket and attachment, and expire on
+replacement or detach. Without a token the replay or history is complete.
+Older clients omit the flag and older hosts ignore it.
+
+Only the SSH frontend bridge asks for `redraw: true`. For live output a
+`redraw` message with `delta: false` supplies ordinary output and seeds a
+dictionary. With `delta: true`, `data` holds base64 zlib data. The input to
+zlib is the UTF-8 JSON string encoding of the output text, capped at 64 KiB.
+Its dictionary is the final 32 KiB of the preceding decoded redraw's JSON
+string on that socket, always from the same attachment. Ordinary messages
+leave the dictionary unchanged. The bridge emits ordinary `output` locally
+and disconnects on invalid data. Profile leases cannot use either extension.
+No runtime or encrypted relay protocol change is required.
+
+Worktree media GETs accept an optional single closed byte range and return
+206 with Content-Range and ETag. Subsequent ranges can send If-Match to
+reject a changed file with 412. A full initial 200 remains supported.
+
 Application **28.38** adds optional `last_prompt_at` to session responses,
 stored by SQLite migration 054. The timestamp records an explicit launch
 prompt or a submission observed at the main interactive terminal. It is
