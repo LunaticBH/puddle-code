@@ -54,7 +54,14 @@ export interface SessionsChangedEvent {
 
 export interface TerminalHandlers {
   /** Called for both the initial replay chunk and live output. */
-  onData(data: string, kind: 'replay' | 'output', before?: string): void;
+  onData(
+    data: string,
+    kind: 'replay' | 'output',
+    before?: string,
+    checkpoint?: string,
+    continued?: boolean,
+  ): void;
+  resume?(): Extract<WsClientMessage, { t: 'attach' }>['resume'];
   pageHistory?(): boolean;
   onHistory?(id: string, data: string, before?: string): void;
   onExit?(code: number): void;
@@ -159,6 +166,7 @@ export class WsManager {
       cols,
       rows,
       ...(paged ? { paged: true as const } : {}),
+      ...(ssh && view.handlers.resume ? { resume: view.handlers.resume() } : {}),
     });
   }
 
@@ -408,7 +416,9 @@ export class WsManager {
           const { session, term, cols, rows } = registration;
           this.send({ t: 'resize', session, term, cols, rows });
         }
-        registration.handlers.onData(msg.data, msg.t, msg.before);
+        if (msg.checkpoint)
+          registration.handlers.onData(msg.data, msg.t, msg.before, msg.checkpoint, msg.continued);
+        else registration.handlers.onData(msg.data, msg.t, msg.before);
         break;
       }
       case 'history':

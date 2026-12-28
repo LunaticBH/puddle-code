@@ -70,6 +70,10 @@ export class ReplayHistory {
     return new ReplayHistory(data, pages, release);
   }
 
+  get cursor() {
+    return this.before;
+  }
+
   initial() {
     const page = this.pages.at(-1)!;
     return { data: page.style + this.data.slice(page.start), before: this.before };

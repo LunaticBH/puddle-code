@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { TerminalContinuations, type ResumeRequest } from './terminals/continuations.js';
+import type { ReplayHistory } from '../../ws/history.js';
 import { RUNTIME_LIMITS, type RuntimeEvent, type WsServerMessage } from '@puddle/shared';
 import type { RuntimeStore, RuntimeSegmentBinding } from '../../db/stores/runtimes.js';
 import type { RuntimeObservationStore } from '../../db/stores/runtime-observations.js';
@@ -16,6 +19,9 @@ import {
 
 type Address = RuntimeSegmentBinding & { generation: string; term: string };
 interface Viewer {
+  resume?: ResumeRequest;
+  takeHistory?(): ReplayHistory | undefined;
+  restoreHistory?(history: ReplayHistory): void;
   pacing?: { interval(): number; blocked(): boolean };
   valid(): boolean;
   send(message: WsServerMessage): void;
@@ -29,6 +35,7 @@ const unavailable = () =>
 
 /** Multiplex private owner events; viewers retain exact immutable addresses. */
 export class RuntimeTerminals {
+  readonly continuations = new TerminalContinuations();
   private readonly views = new Set<RuntimeTerminalView>();
   constructor(
     private readonly home: string,
@@ -39,11 +46,15 @@ export class RuntimeTerminals {
   ) {
     connections.on('connected', (id: string, client: RuntimeClient) => {
       const listen = (event: RuntimeEvent) => {
+        this.continuations.observe(client, event);
         for (const view of this.views)
           if (view.address.runtime_id === id && view.client === client) view.event(event);
       };
       client.on('event', listen);
-      client.once('disconnected', () => client.off('event', listen));
+      client.once('disconnected', () => {
+        this.continuations.invalidate(client);
+        client.off('event', listen);
+      });
     });
     connections.on('disconnected', (id: string) => {
       for (const view of [...this.views])
@@ -135,6 +146,10 @@ export class RuntimeTerminalView {
   private pendingMutations = 0;
   private inputBytes = 0;
   private through = -1;
+  private checkpoint?: string;
+  private offset = 0;
+  private cols = 0;
+  private rows = 0;
   private queued: Array<{
     event: Extract<RuntimeEvent, { t: 'output' | 'exit' }>;
     release(): void;
@@ -178,6 +193,28 @@ export class RuntimeTerminalView {
     }
     if (this.started) return;
     this.started = true;
+    this.cols = cols;
+    this.rows = rows;
+    const cached =
+      this.viewer.resume && this.client && !this.ended
+        ? this.owner.continuations.take(this.viewer.resume, this.client, this.address, cols, rows)
+        : undefined;
+    if (cached) {
+      this.through = cached.through;
+      if (cached.history) this.viewer.restoreHistory!(cached.history);
+      this.checkpoint = randomUUID();
+      this.viewer.send({
+        t: 'replay',
+        session: this.address.session_id,
+        term: this.address.term,
+        continued: true,
+        checkpoint: this.checkpoint,
+        before: cached.history?.cursor,
+        data: cached.data,
+      });
+      this.ready = true;
+      return;
+    }
     const release = this.owner.buffers.snapshots.reserve(TERMINAL_SNAPSHOT_BYTES);
     if (!release) {
       this.invalidate();
@@ -231,8 +268,10 @@ export class RuntimeTerminalView {
       this.dispose();
       return;
     }
+    if (this.viewer.resume && this.client && !this.ended) this.checkpoint = randomUUID();
     this.viewer.send({
       t: 'replay',
+      ...(this.checkpoint ? { checkpoint: this.checkpoint } : {}),
       session: this.address.session_id,
       term: this.address.term,
       data,
@@ -346,6 +385,7 @@ export class RuntimeTerminalView {
     try {
       if (output.length && this.valid()) {
         this.lastFlush = performance.now();
+        for (const item of output) this.offset += item.data.length;
         this.viewer.send({
           t: 'output',
           session: this.address.session_id,
@@ -453,6 +493,9 @@ export class RuntimeTerminalView {
     // Recorded/ended terminals remain readable and their browser pane can fit
     // locally. There is no live PTY whose geometry should be changed.
     if (this.valid() && (this.ended || !this.client)) return;
+    if (this.client) this.owner.continuations.invalidate(this.client, this.address.term);
+    this.cols = cols;
+    this.rows = rows;
     await this.mutate(
       0,
       256,
@@ -492,7 +535,29 @@ export class RuntimeTerminalView {
     this.viewer.reconnect();
   }
 
-  dispose(): void {
+  dispose(park = false): void {
+    if (this.closed) return;
+    if (
+      park &&
+      this.checkpoint &&
+      this.client &&
+      this.ready &&
+      !this.ended &&
+      !this.pendingMutations &&
+      this.owner.connections.get(this.address.runtime_id) === this.client
+    ) {
+      this.owner.continuations.keep(
+        this.checkpoint,
+        this.client,
+        this.address,
+        this.cols,
+        this.rows,
+        this.offset,
+        this.through,
+        this.output.map((item) => item.data).join(''),
+        this.viewer.takeHistory?.(),
+      );
+    }
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

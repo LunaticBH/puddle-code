@@ -30,6 +30,13 @@ export class TerminalHistory {
   private lead = 0;
   private demand = 1;
 
+  get cursor() {
+    return this.partial ? this.before : undefined;
+  }
+  get busy() {
+    return this.pending;
+  }
+
   get partial() {
     return !!this.before && !this.marker?.isDisposed;
   }

@@ -32,8 +32,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.41 for adaptive SSH output pacing', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 41 });
+  it('declares protocol 28.42 for incremental terminal reattachment', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 42 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

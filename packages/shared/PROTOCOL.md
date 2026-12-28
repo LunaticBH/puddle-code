@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.42** adds optional `attach.resume` for independent terminal viewers. An empty object requests support. `replay.checkpoint` is a random, single-use identifier. A later attach can present its `id`, the UTF-16 `offset` of parsed live output since that replay and the remaining `before` history cursor. Only `replay.continued: true` appends missing bytes to the same emulator. All other replays replace it. Older hosts ignore resume.
+
 Application **28.41** adds SSH bridge opt-in `attach.pace` with `redraw`. A sampled output or redraw carries `frame`, acknowledged by the bridge with cumulative `received.frame`. A delta redraw may carry `splice: [prefix, suffix]` in UTF-16 units copied from the same attachment’s previous redraw around the new `data`. Older bridges retain the zlib path. Neither operation is available to profile leases.
 
 Application **28.40** adds optional `pages` (1–4) on a history request. The host may return multiple adjacent logical pages in one response with one next cursor. Older hosts ignore the hint.

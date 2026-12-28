@@ -21,6 +21,7 @@ Past releases: see docs/changelogs/.
 - Show the current terminal and sessions first on slow SSH connections, fetch older scrollback on demand, and let sidebar and media transfers adapt as the link speeds up or slows down.
 - Prefetch older terminal lines during fast scrolling and preview recently visited fullscreen rows while waiting for SSH.
 - Pace terminal redraws using SSH delivery feedback and transfer only changed regions of repeated screens.
+- Resume recently visited SSH terminals from their last parsed screen after tab switches and brief disconnects.
 
 #### Fixed
 

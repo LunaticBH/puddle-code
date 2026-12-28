@@ -226,6 +226,14 @@ function TerminalView({
   // An empty held cell still offers Paste; null means the touch menu is closed.
   const [touchSelection, setTouchSelection] = useState<string | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  // Only the same live emulator can consume incremental output. Advance the
+  // cursor after xterm parses a write, never on receipt or animation scheduling.
+  const checkpoint = useRef<{
+    terminal: XTerm;
+    id: string;
+    offset: number;
+    before?: string;
+  } | null>(null);
   const historyRef = useRef<TerminalHistory | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const resizeScrollGuardRef = useRef(new TerminalResizeScrollGuard());
@@ -710,6 +718,7 @@ function TerminalView({
       unregisterInput();
       preview?.dispose();
       stdin.dispose();
+      checkpoint.current = null;
       xterm.dispose();
       setRichTerminal(null);
       xtermRef.current = null;
@@ -761,8 +770,10 @@ function TerminalView({
       outputChars = 0;
       const guard = resizeScrollGuardRef.current;
       guard.beginManagedScroll();
+      const base = checkpoint.current;
       xterm.write(data, () => {
         try {
+          if (base && checkpoint.current === base) base.offset += data.length;
           // Most applications merely repaint the visible screen and leave the
           // marker intact. A TUI that purges and replays its transcript after
           // SIGWINCH disposes it; restore proportional progress after every
@@ -793,13 +804,25 @@ function TerminalView({
     historyRef.current = history;
     history.search(searching.current);
     const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, {
+      resume: () => {
+        const state = checkpoint.current;
+        if (state?.terminal !== xterm || history.busy || replayingRef.current) return {};
+        return { id: state.id, offset: state.offset, before: state.before };
+      },
       pageHistory: () => {
         const saved = terminalScrollStore.get(stream, term);
         return !saved || saved.atBottom || saved.fromBottom !== undefined;
       },
-      onHistory: (id, data, before) => void history.receive(id, data, before),
-      onData: (data, kind, before) => {
+      onHistory: (id, data, before) => {
+        const base = checkpoint.current;
+        void history.receive(id, data, before).then(() => {
+          if (base && checkpoint.current === base && historyRef.current === history)
+            base.before = history.cursor;
+        });
+      },
+      onData: (data, kind, before, id, continued) => {
         if (kind === 'replay') {
+          checkpoint.current = id ? { terminal: xterm, id, offset: 0, before } : null;
           history.reset(before);
           // A replay is the complete daemon snapshot at the attach boundary;
           // discard an old attachment's unpainted frame rather than duplicate it.
@@ -814,13 +837,12 @@ function TerminalView({
             stream,
             term,
           );
-          // Start from a clean screen: the self-contained snapshot restores
-          // the buffer rather than appending to what it already shows.
+          // Only a matched continuation appends to the retained emulator.
           clipboardRef.current?.reset();
           replayingRef.current = true;
           const guard = resizeScrollGuardRef.current;
           guard.beginManagedScroll();
-          xterm.reset();
+          if (!continued) xterm.reset();
           xterm.write(data, () => {
             try {
               if (xtermRef.current !== xterm) return;
@@ -853,6 +875,7 @@ function TerminalView({
     return () => {
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
       clipboardRef.current?.reset();
+      if (history.busy || replayingRef.current) checkpoint.current = null;
       history.reset();
       historyRef.current = null;
       detach();

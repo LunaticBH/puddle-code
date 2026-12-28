@@ -40,6 +40,13 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
     paged: z.literal(true).optional(),
     redraw: z.literal(true).optional(),
     pace: z.literal(true).optional(),
+    resume: z
+      .object({
+        id: z.string().uuid().optional(),
+        offset: z.number().int().nonnegative().optional(),
+        before: z.string().uuid().optional(),
+      })
+      .optional(),
   }),
   z.object({
     t: z.literal('history'),
@@ -81,6 +88,8 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('shell-spawned'), session: z.string(), term: z.string() }),
   z.object({
     t: z.literal('replay'),
+    checkpoint: z.string().uuid().optional(),
+    continued: z.literal(true).optional(),
     session: z.string(),
     term: z.string(),
     data: z.string(),

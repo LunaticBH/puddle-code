@@ -286,7 +286,7 @@ export class WsGateway {
             const viewer = msg.redraw && !resource.profile ? Symbol() : null;
             const paced = !!viewer && !!msg.pace;
             const send = (message: WsServerMessage) => {
-              if (paged && message.t === 'replay') {
+              if (paged && message.t === 'replay' && !message.continued) {
                 const history = ReplayHistory.create(message.data, msg.rows, this.historyBudget);
                 if (history) {
                   let histories = this.histories.get(ws);
@@ -323,6 +323,18 @@ export class WsGateway {
                       !!this.deps.profileAccess?.session(resource.profile, msg.session)),
                   send,
                   pacing: paced ? pacing : undefined,
+                  resume: resource.profile ? undefined : msg.resume,
+                  takeHistory: () => {
+                    const histories = this.histories.get(ws);
+                    const history = histories?.get(key);
+                    histories?.delete(key);
+                    return history;
+                  },
+                  restoreHistory: (history) => {
+                    let histories = this.histories.get(ws);
+                    if (!histories) this.histories.set(ws, (histories = new Map()));
+                    histories.set(key, history);
+                  },
                   reconnect: () => ws.close(1012, 'runtime_terminal_changed'),
                 });
               } catch (error) {
@@ -557,9 +569,9 @@ export class WsGateway {
    * every output chunk of a stream nobody watches, forever.
    */
   private dropViewer(key: string, ws: WSContext): void {
-    this.dropHistory(ws, key);
     const external = this.externalViews.get(key);
-    external?.get(ws)?.dispose();
+    external?.get(ws)?.dispose(true);
+    this.dropHistory(ws, key);
     external?.delete(ws);
     if (external?.size === 0) this.externalViews.delete(key);
     const pendingForKey = this.pendingAttaches.get(key);
