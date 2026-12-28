@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.41** adds SSH bridge opt-in `attach.pace` with `redraw`. A sampled output or redraw carries `frame`, acknowledged by the bridge with cumulative `received.frame`. A delta redraw may carry `splice: [prefix, suffix]` in UTF-16 units copied from the same attachment’s previous redraw around the new `data`. Older bridges retain the zlib path. Neither operation is available to profile leases.
+
 Application **28.40** adds optional `pages` (1–4) on a history request. The host may return multiple adjacent logical pages in one response with one next cursor. Older hosts ignore the hint.
 
 Application **28.39** adds two independent, optional terminal attach flags.

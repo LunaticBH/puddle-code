@@ -16,6 +16,7 @@ import {
 
 type Address = RuntimeSegmentBinding & { generation: string; term: string };
 interface Viewer {
+  pacing?: { interval(): number; blocked(): boolean };
   valid(): boolean;
   send(message: WsServerMessage): void;
   reconnect(): void;
@@ -141,6 +142,7 @@ export class RuntimeTerminalView {
   private queuedBytes = 0;
   private output: Array<{ data: string; release(): void }> = [];
   private outputChars = 0;
+  private lastFlush = -Infinity;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -313,9 +315,24 @@ export class RuntimeTerminalView {
     }
     this.output.push({ data: event.data, release });
     this.outputChars += event.data.length;
-    if (this.outputChars >= 64 * 1024) this.flush();
-    else if (!this.timer) {
-      this.timer = setTimeout(() => this.flush(), 16);
+    if (this.outputChars > 256 * 1024 && this.viewer.pacing?.blocked()) {
+      // The next attach obtains the runtime's current canonical screen.
+      this.invalidate();
+      return;
+    }
+    const echo =
+      this.viewer.pacing && this.outputChars <= 128 && performance.now() - this.lastFlush > 350;
+    if ((echo || this.outputChars >= 64 * 1024) && !this.viewer.pacing?.blocked()) this.flush();
+    else this.scheduleOutput();
+  }
+
+  private scheduleOutput() {
+    if (!this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        if (this.viewer.pacing?.blocked()) this.scheduleOutput();
+        else this.flush();
+      }, this.viewer.pacing?.interval() ?? 16);
       this.timer.unref();
     }
   }
@@ -327,13 +344,15 @@ export class RuntimeTerminalView {
     this.output = [];
     this.outputChars = 0;
     try {
-      if (output.length && this.valid())
+      if (output.length && this.valid()) {
+        this.lastFlush = performance.now();
         this.viewer.send({
           t: 'output',
           session: this.address.session_id,
           term: this.address.term,
           data: output.map((item) => item.data).join(''),
         });
+      }
     } catch {
       this.invalidate();
     } finally {

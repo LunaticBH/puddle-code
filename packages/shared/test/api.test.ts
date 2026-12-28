@@ -32,8 +32,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.40 for predictive terminal scrollback', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 40 });
+  it('declares protocol 28.41 for adaptive SSH output pacing', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 41 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

@@ -59,7 +59,9 @@ export class WsBridge {
         const message = parsed.data;
         // Only the bridge negotiates the upstream encoding. It is invisible
         // to the browser and an older daemon simply ignores the opt-in.
+        if (message.t === 'received') return; // acknowledgements belong to this bridge
         if (message.t === 'attach') {
+          message.pace = this.ssh ? true : undefined;
           if (this.ssh) message.redraw = true;
           else delete message.redraw;
         }
@@ -113,8 +115,14 @@ export class WsBridge {
                   if (message.t !== 'authenticated') return close();
                   clearTimeout(timer);
                   ready = true;
-                } else if (message.t === 'redraw') {
-                  output = JSON.stringify(redraw.decode(wsServerMessageSchema.parse(message)));
+                } else if (message.t === 'redraw' || message.t === 'output') {
+                  const parsed = wsServerMessageSchema.parse(message);
+                  if (parsed.t !== 'redraw' && parsed.t !== 'output') return close();
+                  if (parsed.frame) {
+                    upstream!.send(JSON.stringify({ t: 'received', frame: parsed.frame }));
+                    delete parsed.frame;
+                  }
+                  output = JSON.stringify(redraw.decode(parsed));
                 }
               } catch {
                 close();

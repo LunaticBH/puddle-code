@@ -136,7 +136,7 @@ export function permittedTerminal(value: unknown): WsClientMessage {
   const message = wsClientMessageSchema.parse(value);
   switch (message.t) {
     case 'attach':
-      if (message.paged || message.redraw)
+      if (message.paged || message.redraw || message.pace)
         throw new Error('SSH terminal extensions are not available remotely');
       break;
     case 'stdin':

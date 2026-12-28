@@ -39,6 +39,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
     ...dims,
     paged: z.literal(true).optional(),
     redraw: z.literal(true).optional(),
+    pace: z.literal(true).optional(),
   }),
   z.object({
     t: z.literal('history'),
@@ -47,6 +48,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
     before: z.string().uuid(),
     pages: z.number().int().min(1).max(4).optional(),
   }),
+  z.object({ t: z.literal('received'), frame: z.number().int().positive() }),
   z.object({ t: z.literal('stdin'), session: z.string(), term: termId, data: z.string() }),
   z.object({ t: z.literal('resize'), session: z.string(), term: termId, ...dims }),
   z.object({ t: z.literal('detach'), session: z.string(), term: termId }),
@@ -97,9 +99,19 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     session: z.string(),
     term: termId,
     delta: z.boolean(),
+    frame: z.number().int().positive().optional(),
+    splice: z
+      .tuple([z.number().int().min(0).max(65536), z.number().int().min(0).max(65536)])
+      .optional(),
     data: z.string().max(65536),
   }),
-  z.object({ t: z.literal('output'), session: z.string(), term: z.string(), data: z.string() }),
+  z.object({
+    t: z.literal('output'),
+    session: z.string(),
+    term: z.string(),
+    data: z.string(),
+    frame: z.number().int().positive().optional(),
+  }),
   z.object({
     t: z.literal('status'),
     session: z.string(),

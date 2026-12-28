@@ -27,6 +27,7 @@ import type {
 import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
+import { TerminalPacing } from './pacing.js';
 import { RedrawEncoder } from './redraw.js';
 import { ReplayHistory } from './history.js';
 import { RuntimeBufferBudget } from '../runtime/resources/budget.js';
@@ -206,6 +207,7 @@ export class WsGateway {
     let resource: AuthorityResource | null = null;
     const attached = new Set<string>();
     const redraw = new RedrawEncoder();
+    const pacing = new TerminalPacing();
 
     const onMessage = (evt: { data: unknown }, ws: WSContext): void => {
       const parsed = wsClientMessageSchema.safeParse(this.decode(evt.data));
@@ -245,6 +247,10 @@ export class WsGateway {
             'profile_scope',
             'This session is outside the registered profile',
           );
+        if (msg.t === 'received') {
+          if (!resource.profile) pacing.received(msg.frame);
+          return;
+        }
         const admission =
           msg.t === 'attach' ||
           msg.t === 'history' ||
@@ -278,6 +284,7 @@ export class WsGateway {
             this.dropHistory(ws, key);
             const paged = msg.paged && !resource.profile;
             const viewer = msg.redraw && !resource.profile ? Symbol() : null;
+            const paced = !!viewer && !!msg.pace;
             const send = (message: WsServerMessage) => {
               if (paged && message.t === 'replay') {
                 const history = ReplayHistory.create(message.data, msg.rows, this.historyBudget);
@@ -288,7 +295,12 @@ export class WsGateway {
                   message = { ...message, ...history.initial() };
                 }
               }
-              if (viewer && message.t === 'output') message = redraw.encode(viewer, message);
+              if (viewer && message.t === 'output') {
+                message = redraw.encode(viewer, message, paced);
+                const frame = paced && pacing.sample();
+                if (frame && (message.t === 'redraw' || message.t === 'output'))
+                  message = { ...message, frame };
+              }
               this.send(ws, message);
             };
             let set = this.viewers.get(key);
@@ -310,6 +322,7 @@ export class WsGateway {
                     (!resource?.profile ||
                       !!this.deps.profileAccess?.session(resource.profile, msg.session)),
                   send,
+                  pacing: paced ? pacing : undefined,
                   reconnect: () => ws.close(1012, 'runtime_terminal_changed'),
                 });
               } catch (error) {
