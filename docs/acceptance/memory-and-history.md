@@ -2712,9 +2712,51 @@ Interrupts, once each: SIGINT to the script's process group 30 s in, during case
 
 Mutation, once: on a scratch copy of the archive with the worker's `SIGTERM` and `SIGINT` handlers commented out, case 2b exited 1. 4 of 24 checks failed: the interrupted import answered 404 instead of `cancelled`, so its count did not match, and a `.puddle-tmp-` file stayed in the archive after the stop and once idle. The busy stop took 131.8 ms. Its cleanup left nothing, and the scratch copy was removed.
 
+### History workers through a real daemon process (2026-12-28)
+
+Two end-to-end files serve history work through a real daemon process and the CLI's own gateway, with a browser credential, as a browser does. They close the gap the earlier records named: history routes had only run through in-process tests.
+
+- `packages/cli/e2e/history-workers.test.ts` is for POSIX, on the harness of `connection.test.ts`: the built daemon as the test's own child, the built CLI's frontend, a temporary home and a sanitised environment.
+- `packages/cli/e2e/windows-history-workers.test.ts` is for Windows, on the harness of `windows-local.test.ts`: the development zip, the job host, the session supervision seam and the detached supervisor. Each worker there runs the shipped `history-worker.mjs`. The file is in `packages/cli/e2e/windows-gate.txt`.
+- Both use `packages/cli/e2e/helpers/history-workers.ts`. The data is a synthetic export of 1,500 chats of 8 messages, 1.35 MB zipped. No agent CLI runs and no account signs in.
+
+Each file has three cases.
+
+- Five cold starts of one profile's worker. No worker process exists before the first request or after a profile is made. Each worker is a child of the daemon and carries `--max-old-space-size=256 --max-semi-space-size=11 --stack-size=3904`. It is gone more than 10 s after the last reply. On Windows the first worker and the console host Windows gives it have no visible top-level window: the main window handle of each is 0.
+- A daemon stop beside an idle worker. Afterwards no worker is left and the index folder holds only `index.sqlite`. After a start a search answers 200.
+- A daemon stop in the middle of an import. Afterwards no worker is left, the index folder holds only `index.sqlite` and some chats are written. After a start the import reads `cancelled`, its `done` equals the chat files on disk and the archive total, and once the index has caught up a search finds a chat.
+
+The stop is each harness's own: on POSIX `SIGTERM` to the daemon by its handle, on Windows the supervisor's `stop-daemon` verb. So these files cover the daemon's own drain. They send no signal to a worker, which the systemd script above covers. Latencies are printed and never asserted. When `PUDDLE_HISTORY_E2E_REPORT` names a file, each run appends its measurements there as one JSON line.
+
+Runs. A review ran the files before the import count fix above: Windows 5 of 5, Linux 3 of 3. After that fix the Windows archive was rebuilt and both files ran again: Windows 2 of 2, Linux 2 of 2. A Windows run takes about 138 s and a Linux run about 106 s.
+
+Windows, the development zip with Node 24.14.1, 7 runs and 35 cold starts:
+
+- The first cold search of a run took 557.6 to 588.2 ms and the later ones 367.7 to 449.6 ms. Warm searches took 7.7 to 22.2 ms.
+- The worker was gone 15.04 to 15.88 s after the last reply. The listing is read every 250 ms.
+- A probe pinged `GET /api/profiles` back to back, first alone for 1.5 s and then across one cold search. In 34 cold starts its worst ping across the start was 13.8 to 26 ms, against 12 to 23.1 ms alone. In one, both were high: 41.3 ms across the start and 33.5 ms alone. Medians were 5.7 to 8.3 ms in both. So the synchronous `spawn()` does not show as a stall inside a running puddled on Windows. The 30 to 80 ms that `stop.test.ts` measures is on the test runner's own thread.
+- An idle stop took 127 to 142 ms. A busy stop took 627 to 810 ms with 46 to 57 chats written, and each time the import read `cancelled` with that same count, which the archive total matched.
+
+Linux, WSL Ubuntu 24.04 with Node 22.23.5, 5 runs and 25 cold starts:
+
+- The first cold search of a run took 490.2 to 559.1 ms and the later ones 356.2 to 411.8 ms. Warm searches took 2.8 to 18.5 ms.
+- The worker was gone 15.01 to 15.13 s after the last reply. The listing is read every 100 ms.
+- The probe's worst ping across a cold start was 8.7 to 17.2 ms, against 7.7 to 21.9 ms alone. Medians were 1.3 to 3.7 ms in both.
+- An idle stop took 86 to 103 ms. A busy stop took 379 to 413 ms with 5 to 7 chats written, and each time the import read `cancelled` with that same count, which the archive total matched.
+
+Whether the cases can pass without a worker process was judged from the code, not by a mutation. The cold start loop throws unless exactly one worker process is listed after the warm searches, and both stop cases assert a listed worker that is a child of the daemon before the stop. Removing `windowsHide` was not tried, because it could show a window on the desktop. The spawn options are asserted by `packages/daemon/test/history/worker/process.test.ts` and guarded by `scripts/check-windows-hide.mjs`.
+
+The same day the history routes were also read by hand in the real app on Windows, from a page in a browser pane. The home had been installed at 0.5.23 and was upgraded in place to an accept build 0.5.24 of the branch, with Node 24.14.1 and the daemon under its resident supervisor. No chat was started.
+
+- Before the first history request the daemon had no worker child. After it there was one: a child of the daemon, with the limit flags, window handle 0 and a working set of 154 MiB. About 17 s after the last request there was none.
+- A cold search took 609, 554, 582, 528 and 534 ms and a warm one 134 and 171 ms, through the frontend. The archive list took 16 ms warm.
+- A probe pinged `GET /api/version` about every 13 ms. Its worst ping across the cold start was 25.0, 26.9, 10.5, 12.1 and 14.4 ms, against 17.1, 22.4, 14.9, 26.8 and 15.8 ms in the 1.5 s before.
+- The compile cache folder under `cache/history-worker/` held one file of 487 KB. The daemon log held no worker error.
+- The app's own stop, about 8 s after a history request, left no worker, no process naming the home and no listener. Whether the worker was still alive at that instant was not read.
+
 ## Not tested
 
-- History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. `systemctl stop` with an idle, busy or frozen worker, and `systemctl restart` and `kill -9` with a busy worker, now run by hand in WSL with systemd 255 (see History workers under a real systemd). A restart or `kill -9` with an idle or frozen worker was not run. They used a development archive with Node 22.21.1, never a published release archive, a system-level unit or a non-WSL Linux host. macOS launchd was not run. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked: WSL hands cores to its own crash capture, and no worker was pushed over its heap limit. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again. The daemon thread at a cold start was also measured inside a running puddled under systemd on Linux, through the gateway, and showed no stall. It was never measured inside a running puddled on Windows, where `spawn()` is slower. Beyond a smaller environment block, which made no difference, nothing was tried to make `spawn()` cheaper on Windows.
+- History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. `systemctl stop` with an idle, busy or frozen worker, and `systemctl restart` and `kill -9` with a busy worker, now run by hand in WSL with systemd 255 (see History workers under a real systemd). A restart or `kill -9` with an idle or frozen worker was not run. They used a development archive with Node 22.21.1, never a published release archive, a system-level unit or a non-WSL Linux host. macOS launchd was not run. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked: WSL hands cores to its own crash capture, and no worker was pushed over its heap limit. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again. The daemon thread at a cold start was also measured inside a running puddled under systemd on Linux, through the gateway, and showed no stall. It was measured the same way inside a running puddled on Windows, where `spawn()` is slower, and showed none there either (see History workers through a real daemon process). On Windows the daemon was stopped beside an idle and a busy worker through the supervisor. A worker stuck in a statement was never tried inside a running puddled on Windows, where only `stop.test.ts` covers the kill. Beyond a smaller environment block, which made no difference, nothing was tried to make `spawn()` cheaper on Windows.
 - The cold start changes of 2026-12-23: paired medians were measured only with a plain driver on the real host and bundle. Inside a running puddled under systemd on Linux, with Node 22.21.1, cold searches and the compile cache folder were seen, but nothing was paired against the old bundle. The daemon's removal of old cache folders ran only in unit tests, never at a real daemon start or across a real upgrade. macOS and Node 22.21.1 on Windows were not run. The machine was in normal use, so single starts vary by up to about 100 ms, and only paired medians are reported.
 - `continue-check.mjs` ran only on synthetic projects and transcripts, never on a real continued project or a real Claude transcript.
 - The M20 pictures are of the UI-only preview with synthetic data, at two sizes and two themes, in headless Chromium in WSL only, never in Electron or against a running `puddled`.
