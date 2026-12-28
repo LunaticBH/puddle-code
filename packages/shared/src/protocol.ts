@@ -396,7 +396,8 @@
 // 28.42: incremental terminal reattachment.
 // 28.43: compact workspace overviews.
 // 28.44: SSH worktree invalidations.
-export const PROTOCOL_VERSION = { major: 28, minor: 44 } as const;
+// 28.45: optional media thumbnails.
+export const PROTOCOL_VERSION = { major: 28, minor: 45 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

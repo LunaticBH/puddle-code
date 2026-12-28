@@ -1,3 +1,4 @@
+import { canPreview, thumbnail } from './files/thumbnail.js';
 import { mediaMime } from './media-mime.js';
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
@@ -155,7 +156,7 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       return c.json<UploadResponse>(await uploadFiles(c.req.raw, root, rel), 201);
     })
 
-    .get('/:sid/media', (c) => {
+    .get('/:sid/media', async (c) => {
       // Serve a file's raw bytes for INLINE rendering (image/video/audio/pdf) —
       // the real content-type + `inline` disposition, unlike `/download`'s
       // always-`attachment` octet-stream. The web viewer fetches this through
@@ -171,6 +172,16 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       const tag = `"${st.dev}-${st.ino}-${st.size}-${st.mtimeNs}-${st.ctimeNs}"`;
       const match = c.req.header('if-match');
       if (match && match !== '*' && match !== tag) return new Response(null, { status: 412 });
+      const mime = mediaMime(name);
+      const preview = canPreview(mime, size);
+      if (c.req.query('thumbnail') === '1') {
+        const bytes =
+          preview && match === tag ? await thumbnail(target, mime!, c.req.raw.signal) : null;
+        if (!bytes) return new Response(null, { status: 204 });
+        return new Response(bytes, {
+          headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' },
+        });
+      }
       // SSH previews yield between bounded ranges. Ignore unsupported multi-range
       // requests and retain the ordinary complete response for older clients.
       const range = /^bytes=(\d+)-(\d+)$/.exec(c.req.header('range') ?? '');
@@ -187,6 +198,7 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
           'content-length': String(end - start + 1),
           'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
           'accept-ranges': 'bytes',
+          ...(partial && !start && preview ? { 'x-puddle-thumbnail': 'jpeg' } : {}),
           'cache-control': 'private, no-store',
           etag: tag,
           ...(partial ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),

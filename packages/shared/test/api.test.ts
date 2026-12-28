@@ -32,8 +32,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.44 for SSH worktree invalidations', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 44 });
+  it('declares protocol 28.45 for optional media thumbnails', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 45 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

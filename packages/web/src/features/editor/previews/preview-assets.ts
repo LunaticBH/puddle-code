@@ -12,12 +12,13 @@ export async function fetchPreviewAsset(
   path: string,
   root?: string,
   signal?: AbortSignal,
+  onPreview?: (blob: Blob) => void,
 ): Promise<Blob> {
   const query = `path=${encodeURIComponent(path)}${rootParam(root)}`;
   const transport = browserTransport();
   if (!transport) {
     const url = `/api/worktrees/${session}/media?${query}`;
-    if (overSsh()) return sshAsset(url, signal);
+    if (overSsh()) return sshAsset(url, signal, onPreview);
     return (await apiFetchRaw('GET', url, { signal })).blob();
   }
   return queuedAsset(transport, async () => {
@@ -55,15 +56,36 @@ async function queuedAsset(transport: BrowserTransport, read: () => Promise<Blob
 
 // Re-enter scheduling after each chunk so a large video cannot fill the
 // tunnel ahead of a new terminal. Older servers ignore Range and send 200.
-async function sshAsset(url: string, signal?: AbortSignal): Promise<Blob> {
+async function sshAsset(
+  url: string,
+  signal?: AbortSignal,
+  onPreview?: (blob: Blob) => void,
+): Promise<Blob> {
   const token = tokenStore.get();
   const parts: Blob[] = [];
   let offset = 0;
   let total: number | undefined;
   let tag: string | null = null;
+  let preview = false;
   do {
     await sshTraffic.run('media', signal, async () => {
       if (browserTransport() || tokenStore.get() !== token) throw new Error('Preview host changed');
+      if (preview && tag && onPreview) {
+        preview = false;
+        try {
+          const response = await apiFetchRaw('GET', url + '&thumbnail=1', {
+            signal,
+            headers: { 'if-match': tag, range: 'bytes=0-24575' },
+          });
+          if (response.status === 200 && response.headers.get('content-type') === 'image/jpeg') {
+            const hint = await response.blob();
+            if (hint.size && hint.size <= 24576 && !signal?.aborted) onPreview(hint);
+          } else await response.body?.cancel();
+        } catch {
+          signal?.throwIfAborted();
+        }
+        return;
+      }
       const end = offset + requestTiming.mediaBytes() - 1;
       const observed = requestTiming.start();
       const response = await apiFetchRaw('GET', url, {
@@ -92,6 +114,11 @@ async function sshAsset(url: string, signal?: AbortSignal): Promise<Blob> {
           (total !== undefined && total !== Number(range[3]))
         )
           throw new Error('Media changed while loading');
+        preview =
+          !offset &&
+          !!onPreview &&
+          requestTiming.link() !== 'fast' &&
+          response.headers.get('x-puddle-thumbnail') === 'jpeg';
         tag = current;
         total = Number(range[3]);
       }

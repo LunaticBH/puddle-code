@@ -1,5 +1,7 @@
 # The puddle communication protocol
 
+Application **28.45** advertises optional JPEG previews with `X-Puddle-Thumbnail: jpeg` on the first range of eligible large media. A separate `?thumbnail=1` GET with the exact source ETag in If-Match returns a JPEG or 204 if unavailable. Ordinary and legacy media reads are unchanged.
+
 Application **28.44** adds a local/SSH `watch-worktrees` subscription replacing up to eight session ids per socket. `worktrees-watched` reports the admitted subset. Coalesced `worktree-changed` messages identify a session only. No file names or contents are sent. Older hosts retain polling.
 
 Application **28.43** adds optional local/SSH `?overview=list` on session lists and project detail. Column names travel once per list. Native references, conversation ids, shell cwd and git details stay on the existing detail endpoints. `?overview=open` on project detail also includes the profile’s project list and settings. Older hosts return ordinary records and the relay keeps its existing projection.

@@ -24,6 +24,7 @@ Past releases: see docs/changelogs/.
 - Resume recently visited SSH terminals from their last parsed screen after tab switches and brief disconnects.
 - Combine project startup reads and compact SSH session lists, leaving native conversation details on demand.
 - Refresh active SSH worktrees on filesystem changes and reuse recent sidebar data when switching workspaces.
+- Show optional thumbnails of large images, videos and PDFs while SSH transfers finish.
 
 #### Fixed
 

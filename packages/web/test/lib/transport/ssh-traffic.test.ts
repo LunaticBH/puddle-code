@@ -159,3 +159,29 @@ it('accepts an older host’s full preview and rejects a changed file between ra
   await vi.runAllTimersAsync();
   await rejected;
 });
+
+it('displays an optional preview before completing ranges and never mixes it into the original', async () => {
+  const preview = vi.fn();
+  const headers = { 'content-type': 'image/png', etag: '"1"' };
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response('abc', {
+        status: 206,
+        headers: { ...headers, 'content-range': 'bytes 0-2/6', 'x-puddle-thumbnail': 'jpeg' },
+      }),
+    )
+    .mockResolvedValueOnce(new Response('hint', { headers: { 'content-type': 'image/jpeg' } }))
+    .mockImplementationOnce(async () => {
+      expect(preview).toHaveBeenCalledOnce();
+      return new Response('def', {
+        status: 206,
+        headers: { ...headers, 'content-range': 'bytes 3-5/6' },
+      });
+    });
+  vi.stubGlobal('fetch', fetcher);
+  const data = fetchPreviewAsset('s', 'file.png', undefined, undefined, preview);
+  await vi.runAllTimersAsync();
+  expect(await (await data).text()).toBe('abcdef');
+  expect(fetcher.mock.calls[1]![0]).toContain('&thumbnail=1');
+});

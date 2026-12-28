@@ -41,7 +41,7 @@ export function MediaViewer({
   onRevealSource?: (target: LatexSynctexResponse) => void;
 }) {
   const refreshRevision = useMediaRefresh(session, path, root);
-  const { asset, error } = useMediaAsset(session, path, root, refreshRevision, refreshKey);
+  const { asset, error, preview } = useMediaAsset(session, path, root, refreshRevision, refreshKey);
 
   if (error) {
     return (
@@ -51,6 +51,12 @@ export function MediaViewer({
       </Centre>
     );
   }
+  if (!asset && preview)
+    return (
+      <Centre>
+        <img src={preview} alt="" className="max-h-full max-w-full" />
+      </Centre>
+    );
   if (!asset) {
     return (
       <Centre>
@@ -133,7 +139,8 @@ function useMediaAsset(
   root?: string,
   refreshRevision = 0,
   refreshKey?: string | number,
-): { asset: { url: string; blob: Blob } | null; error: string | null } {
+): { asset: { url: string; blob: Blob } | null; error: string | null; preview: string | null } {
+  const [preview, setPreview] = useState<string | null>(null);
   const [asset, setAsset] = useState<{ url: string; blob: Blob } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -141,11 +148,20 @@ function useMediaAsset(
     let objectUrl: string | null = null;
     const controller = new AbortController();
     let cancelled = false;
+    let thumbnail: string | null = null;
+    setPreview(null);
     setAsset(null);
     setError(null);
-    fetchPreviewAsset(session, path, root, controller.signal)
+    fetchPreviewAsset(session, path, root, controller.signal, (blob) => {
+      if (cancelled) return;
+      thumbnail = URL.createObjectURL(blob);
+      setPreview(thumbnail);
+    })
       .then((blob) => {
         if (cancelled) return;
+        if (thumbnail) URL.revokeObjectURL(thumbnail);
+        thumbnail = null;
+        setPreview(null);
         objectUrl = URL.createObjectURL(blob);
         setAsset({ url: objectUrl, blob });
       })
@@ -157,10 +173,11 @@ function useMediaAsset(
       cancelled = true;
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (thumbnail) URL.revokeObjectURL(thumbnail);
     };
   }, [session, path, root, refreshRevision, refreshKey]);
 
-  return { asset, error };
+  return { asset, error, preview };
 }
 
 function startDownload(session: string, path: string, root?: string): Promise<void> {

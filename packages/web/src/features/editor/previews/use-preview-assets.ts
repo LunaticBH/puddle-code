@@ -21,9 +21,25 @@ export function usePreviewAssets(
     let cancelled = false;
     const urls: string[] = [];
 
-    const objectUrlFor = async (resolved: string): Promise<string | null> => {
+    const objectUrlFor = async (
+      resolved: string,
+      preview?: HTMLImageElement,
+    ): Promise<string | null> => {
       try {
-        const blob = await fetchPreviewAsset(session, resolved, root, controller.signal);
+        const blob = await fetchPreviewAsset(
+          session,
+          resolved,
+          root,
+          controller.signal,
+          preview
+            ? (hint) => {
+                if (cancelled) return;
+                const url = URL.createObjectURL(hint);
+                urls.push(url);
+                preview.src = url;
+              }
+            : undefined,
+        );
         if (cancelled) return null;
         const url = URL.createObjectURL(blob);
         urls.push(url);
@@ -37,9 +53,11 @@ export function usePreviewAssets(
       const resolved = resolvePreviewAsset(path, element.getAttribute('src') ?? '');
       if (!resolved) continue;
       element.removeAttribute('src'); // never let the browser chase the raw relative URL
-      void objectUrlFor(resolved).then((url) => {
-        if (!cancelled && url) element.setAttribute('src', url);
-      });
+      void objectUrlFor(resolved, element instanceof HTMLImageElement ? element : undefined).then(
+        (url) => {
+          if (!cancelled && url) element.setAttribute('src', url);
+        },
+      );
     }
 
     for (const element of container.querySelectorAll('img[srcset], source[srcset]')) {
