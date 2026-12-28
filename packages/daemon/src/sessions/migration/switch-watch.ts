@@ -65,6 +65,11 @@ export interface SwitchWatchDeps {
   runtimes?: Pick<RuntimeStore, 'selectedOwner' | 'get' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
   /**
+   * Runs the failure's writes in one SQLite transaction (`EventStore`). Absent
+   * in unit tests with no database: the writes then run one by one.
+   */
+  atomic?: <T>(work: () => T) => T;
+  /**
    * Whether the session's conversation gained a record at or after `since`
    * (`activity.ts`). Without it nothing is known, so no message is kept.
    */
@@ -95,6 +100,8 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * inside `SWITCH_WATCH_WINDOW_MS`, is a failed switch: one warning naming the
  * session and both accounts, the `switch_failed` event, and the caller's
  * `failed` (automatic continue records `failed`). Nothing is launched again.
+ * The event, the kept message below and the caller's record commit in one
+ * SQLite transaction, and the warning follows the commit.
  *
  * The switch's continue message is kept once on the session for the next
  * explicit Resume (`keepContinue`) only when the conversation's transcript
@@ -392,8 +399,6 @@ export class SwitchWatch {
     const names = this.names(id, watch, row);
     if (!names) return settle(watch, 'none');
     const kept = unchanged && watch.prompt !== undefined && activity === 'none';
-    // Kept before anything is said, so a Resume after the notice finds it.
-    if (kept) this.deps.sessions.keepContinue(id, watch.prompt!);
     const retried = watch.relaunched
       ? ' It also ended when tried again without its stored model and effort, which are now cleared.'
       : '';
@@ -474,23 +479,32 @@ export class SwitchWatch {
     kept: boolean,
     notice: { title: string; detail: string } | null,
   ): void {
-    this.deps.events.record(id, 'switch_failed', {
-      reason,
-      from_account: watch.from,
-      to_account: watch.to,
-      kept_message: kept,
-      // The chat then shows the switch's marker without its continue digest,
-      // so a message the target wrote shows as the owner's own (K4).
-      ...(watch.marker === undefined ? {} : { migrated: watch.marker }),
+    // One commit: the kept message, the event and the caller's own record
+    // (automatic continue's attempt), so no reader on another connection, and
+    // no daemon that stops between them, sees the failure half recorded.
+    const atomic = this.deps.atomic ?? (<T>(work: () => T) => work());
+    atomic(() => {
+      // Kept before anything is said, so a Resume after the notice finds it.
+      if (kept && watch.prompt !== undefined) this.deps.sessions.keepContinue(id, watch.prompt);
+      this.deps.events.record(id, 'switch_failed', {
+        reason,
+        from_account: watch.from,
+        to_account: watch.to,
+        kept_message: kept,
+        // The chat then shows the switch's marker without its continue digest,
+        // so a message the target wrote shows as the owner's own (K4).
+        ...(watch.marker === undefined ? {} : { migrated: watch.marker }),
+      });
+      try {
+        watch.failed?.();
+      } catch (error) {
+        console.warn(
+          `switch watch: recording the failed switch of ${id} failed (${errorName(error)})`,
+        );
+      }
     });
+    // Said once the failure is committed.
     if (notice) this.deps.notice({ level: 'warning', ...notice, session: id });
-    try {
-      watch.failed?.();
-    } catch (error) {
-      console.warn(
-        `switch watch: recording the failed switch of ${id} failed (${errorName(error)})`,
-      );
-    }
     settle(watch, 'failed');
   }
 

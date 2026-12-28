@@ -1,13 +1,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex, type LastTurnState } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
+import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import type { AccountSwitchEvent, NoticeEvent } from '../../../src/sessions/service.js';
 import { SWITCH_WATCH_WINDOW_MS } from '../../../src/sessions/migration/switch-watch.js';
 import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
-import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
+import { fakeAdapter, fixture, fixtureDatabase } from '../../helpers/daemon-fixtures.js';
 
 /**
  * K2 (F3 of the continuity fixes) through the session service: a switch's
@@ -133,6 +135,64 @@ describe('a switch whose target does not start', () => {
     expect(launch).toHaveBeenCalledOnce();
     // The kept message is not on the session's wire shape.
     expect(JSON.stringify(f.service.get(session.id))).not.toContain('Continue.');
+  });
+
+  // A reader of the database outside the daemon's turn (another connection,
+  // as the owner tests and offline inspection read it) never sees the failure
+  // half recorded: the `switch_failed` event, the kept message and the
+  // caller's own record (automatic continue's attempt) commit together, and
+  // the notice follows them. Observed at the event's record and at the notice.
+  it('records the failure, its kept message and the caller record in one commit', async () => {
+    const { f, session, target } = await setup();
+    const db = fixtureDatabase(f);
+    // Automatic continue's claim, already settled as switched: its migration
+    // returned before the target's agent ended.
+    const row = { runtimeId: 'runtime-source', limitId: 'limit-1' };
+    db.prepare(
+      `INSERT INTO auto_continue_attempts
+        (runtime_id, limit_id, session_id, target_account_id, outcome, decided_at)
+       VALUES (?, ?, ?, ?, 'switched', ?)`,
+    ).run(row.runtimeId, row.limitId, session.id, target.id, new Date().toISOString());
+    const attempts = new AutoContinueStore(db);
+    const reader = new Database(f.paths.dbFile, { readonly: true, fileMustExist: true });
+    try {
+      const seen: Array<{ at: string; event: boolean; outcome: string; kept: string | null }> = [];
+      const look = (at: string) => {
+        const event = reader
+          .prepare(`SELECT 1 FROM events WHERE session_id = ? AND type = 'switch_failed'`)
+          .get(session.id);
+        const attempt = reader
+          .prepare(`SELECT outcome FROM auto_continue_attempts WHERE runtime_id = ?`)
+          .get(row.runtimeId) as { outcome: string };
+        const kept = reader
+          .prepare(`SELECT continue_pending FROM sessions WHERE id = ?`)
+          .get(session.id) as { continue_pending: string | null };
+        seen.push({ at, event: !!event, outcome: attempt.outcome, kept: kept.continue_pending });
+      };
+      f.stores.events.onRecord((id, type) => {
+        if (id === session.id && type === 'switch_failed') look('record');
+      });
+      f.service.on('notice', () => look('notice'));
+      await f.service.migrate(session.id, target.id, () => true, {
+        prompt: 'Continue.',
+        failed: () => attempts.fail(row),
+      });
+      f.stores.sessions.setStatus(session.id, 'exited');
+      f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+      await settled();
+      expect(seen.map(({ at }) => at)).toEqual(['record', 'notice']);
+      // Each look saw the whole failure or none of it.
+      for (const view of seen)
+        expect(view, view.at).toEqual(
+          view.event
+            ? { at: view.at, event: true, outcome: 'failed', kept: 'Continue.' }
+            : { at: view.at, event: false, outcome: 'switched', kept: null },
+        );
+      // The notice comes after the commit.
+      expect(seen.at(-1)).toMatchObject({ at: 'notice', event: true });
+    } finally {
+      reader.close();
+    }
   });
 
   it('is quiet when the target was ready first', async () => {

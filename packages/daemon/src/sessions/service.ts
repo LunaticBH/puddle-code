@@ -458,6 +458,8 @@ export class SessionService extends EventEmitter {
       accounts: deps.accounts,
       ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
       events: deps.events,
+      // A failure's event, kept message and caller record commit together.
+      atomic: (work) => deps.events.transaction(work),
       ...(deps.conversationActivity ? { activitySince: deps.conversationActivity } : {}),
       notice: (event) => this.emit('notice', event),
     });

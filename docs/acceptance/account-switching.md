@@ -524,6 +524,16 @@ Each package adds its test files, the harness and the result here.
 - Fix: `parseProcessTable` reads an elapsed time of a century or more as zero. The new parser case failed first with the literal value and passes now. `preflight.test.ts` passes 25 of 25 and `preflight-owner.test.ts` passed 20 of 20 runs alone.
 - Not checked: macOS `ps`, and any other Linux `ps` build.
 
+### A failed switch recorded in one commit (2026-12-28)
+
+- `sessions/migration/auto-continue-owner.test.ts`, case "keeps no message a target that ended at once may already have received", failed now and then on native Windows with Node 24. It saw the `switch_failed` event, then read the attempt as `switched` where `failed` was expected.
+- Counts before the fix, the case alone: Windows 1 failed of 45 (and earlier 2 of 15 at older tips), Linux in WSL 0 failed of 16.
+- Cause: `SwitchWatch.fail` wrote the kept message, the `switch_failed` event and automatic continue's `failed` attempt as three separate commits, with the warning notice between the event and the attempt. Inside the daemon nothing could read between them, since it is one synchronous turn. The test reads the same database on its own connection, so it could find the event committed while the attempt still read `switched`. A daemon that stopped between the writes would have left them so.
+- Proof: a new case in `failed-switch.test.ts` reads the database on a second connection when the event is recorded and when the notice is raised. Before the fix it failed every time, 5 of 5 on Windows and 3 of 3 on Linux, with the event visible beside `switched`.
+- Fix: the three writes run in one SQLite transaction (`EventStore.transaction`), and the notice follows the commit. What a user saw: nothing in the app, since the API is served by the same daemon. Only a daemon stopped in that instant could have kept the disagreement.
+- Counts after the fix: the new case passed 8 of 8 runs on Windows (5 alone) and 4 of 4 on Linux (3 alone). The original case passed 45 of 45 on Windows and 15 of 15 on Linux, alone. Every file under `sessions/migration/` passed on Windows (34 files, 576 tests) and on Linux with `transcript/continuity`, `transcript/service` and `unstarted-resume` (37 files, 622 tests, 5 skipped). `pnpm typecheck` and `pnpm lint` exit 0 on Windows.
+- Not checked: macOS, and a daemon really stopped between the writes.
+
 ## Manual script
 
 For the parts that need real logins. It runs last, on the `integration` branch, in WSL or natively on Windows (roadmap D11). The owner does every login and runs every command. No step reads a credential file. Record structure only: key names, file and folder names, states and the exact limit and error texts. Never record conversation text. Each step says which account must be signed in and which facts from "Still to confirm" it settles.

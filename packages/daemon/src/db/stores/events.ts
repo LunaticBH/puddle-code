@@ -38,6 +38,14 @@ export class EventStore {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Runs `work` in one SQLite transaction, so an event and the records it
+   * reports commit together: a reader on another connection sees all or none.
+   */
+  transaction<T>(work: () => T): T {
+    return this.db.transaction(work)();
+  }
+
   /** Records one event and returns its row id. */
   record(sessionId: string, type: string, payload?: unknown): number {
     const { lastInsertRowid } = this.db
