@@ -13,6 +13,7 @@ import { promptAnswers } from './prompts/prompt-card';
 import { chatAttachments } from './attachments/attachments';
 import { chatAgentSettings } from './header/agent-settings';
 import { browserTransport } from '../../lib/transport/browser-transport';
+import { chatPeerFlags, peerRemote, type ChatPeerFlags } from '../peers/peer-view';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
@@ -34,6 +35,8 @@ export interface TerminalViews {
   attachments: boolean;
   /** The chat header reads and changes the model and effort (28.54, local transport only, C29). */
   agentSettings: boolean;
+  /** What the chat shows of peer agents (28.98 to 28.108, local and SSH only, X22). */
+  peers: ChatPeerFlags;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;
 }
@@ -60,6 +63,7 @@ export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
         protocol,
         browserTransport() !== null && import.meta.env.MODE !== 'ui-preview',
       ),
+      peers: chatPeerFlags(protocol, peerRemote()),
       availability,
       viewOf: (ref) => resolveTerminalView(ref, availability(ref.session), defaultView),
     };

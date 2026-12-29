@@ -13,6 +13,14 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
+- Add "Let chats use other accounts" to Settings → Sessions, with its optional limits (each empty, which means no limit), "Never skip permission questions in chats a peer started" and "Stop all peer chats", local and SSH only (peer agents X22).
+- Add each account's peer access select and note for peers to Settings → Accounts, prefilled with the stored values (peer agents X22).
+- Show a link glyph on a sidebar row of a chat another chat started, with who started it, how and with what access, and let the session filter match the caller's title (peer agents X22).
+- Add "Chats this chat started (n)" at the top of a caller's chat view, read only when opened, with Stop for each chat and Stop all, and the same list in the session menu (peer agents X22).
+- Add "Turn peers off for this chat" and "Stop chats this chat started (n)" to the session menu, shown only when they apply (peer agents X22).
+- Show peer starts and moves as chat markers: a move names both accounts, says whether this chat stops, offers Cancel until it runs and opens its note on request (peer agents X22).
+- Show a line above the input of a chat another chat started that says typing takes it over, and "Hand back" once you took it over (peer agents X22).
+- Say in the description of "Continue on another account at a usage limit" that a chat another agent started waits for that agent instead (peer agents X22).
 - Add a Memory view to the chat project home and to a code project's menu: it lists every folder holding the project's Claude Code memory, reads its files and saves an existing file while nothing could be using it (local and SSH only).
 - Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.
 - Add "Share agent config between accounts" to Settings → Sessions, which turns on one shared CLAUDE.md, set of agents, output styles, skills, settings and per-repository memory for every Claude account of the profile and syncs between machines. It appears only for hosts on application 28.38 or later.

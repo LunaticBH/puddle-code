@@ -15,6 +15,7 @@ import { ChatDisclosure, CutLine } from './ChatDisclosure';
 import { markerDetailCut } from './item-details';
 import { LazyAssistantText } from './lazy-assistant-text';
 import { markerTitle, markerView, type MarkerGlyph } from './marker-view';
+import { PeerMoveMarker } from './PeerMoveMarker';
 
 /**
  * The chat's markers (chat-mode C12, roadmap 3.4): where the conversation was
@@ -47,6 +48,9 @@ export function MarkerTurn({ turn }: { turn: ChatTurn }) {
       {turn.items.map((item) => {
         const view = markerView(item);
         if (!view) return null;
+        // A move (28.107, peer agents X22) has its own line, with Cancel and its note.
+        if (item.kind === 'event' && item.event.marker === 'peer_move')
+          return <PeerMoveMarker key={item.id} itemId={item.id} event={item.event} view={view} />;
         const Glyph = GLYPHS[view.glyph];
         // A compaction summary opens to its text (C13), as Claude's prose.
         const summary =

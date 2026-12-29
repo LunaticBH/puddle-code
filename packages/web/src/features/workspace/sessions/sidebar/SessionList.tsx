@@ -16,7 +16,8 @@ import {
   appearanceColourStyle,
 } from '../../../../lib/appearance/appearance-colours';
 import { useHotkeyLabel } from '../../../../lib/navigation/hotkeys';
-import { usePatchProject } from '../../../../lib/queries/queries';
+import { usePassiveSessionsSelect, usePatchProject } from '../../../../lib/queries/queries';
+import { peerFilterText, peerTooltip } from '../../../peers/peer-view';
 import { toastError } from '../../../../lib/transport/errors';
 import { cn } from '../../../../lib/utils';
 import { relativeTime } from '../../../history/history-logic';
@@ -32,6 +33,19 @@ import { PROJECT_MIME, ProjectMenuBody } from './project-controls';
 import { SessionRow } from './SessionRow';
 import type { ProjectHeaderActions, SessionGroup, SidebarSessionSelection } from './types';
 import { beginProjectWindowDrag, canDragProjectWindow } from '../../../windows/drag/project-drag';
+
+/**
+ * The chats that started another chat, by id, from the list the window already
+ * holds (peer agents X22). Module scope, so the select is stable, and its
+ * result keeps its identity while no caller changes.
+ */
+function selectCallers(sessions: Session[]): Record<string, Session> {
+  const ids = new Set<string>();
+  for (const s of sessions) if (s.peer?.caller_session_id) ids.add(s.peer.caller_session_id);
+  const callers: Record<string, Session> = {};
+  for (const s of sessions) if (ids.has(s.id)) callers[s.id] = s;
+  return callers;
+}
 
 /** The session-list body (extracted so the sidebar shell can swap in Scratchpad). */
 export function SessionListBody({
@@ -82,6 +96,20 @@ export function SessionListBody({
   const paletteKey = useHotkeyLabel('palette.toggle');
   const accountLabel = new Map(accounts.map((a) => [a.id, a.label]));
   const renderTitle = useSessionTitleRenderer();
+  const callers = usePassiveSessionsSelect(selectCallers).data;
+  const callerTitle = (id: string) => {
+    const caller = callers?.[id];
+    return caller === undefined ? null : renderTitle(caller);
+  };
+  const tooltipOf = (session: Session) =>
+    session.peer
+      ? peerTooltip(
+          session.peer,
+          session.peer.caller_session_id === null
+            ? null
+            : callerTitle(session.peer.caller_session_id),
+        )
+      : undefined;
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const filterGroups = (source: SessionGroup[], isArchived = false) => {
     if (terms.length === 0) return source;
@@ -92,6 +120,8 @@ export function SessionListBody({
           const details = [
             group.name,
             renderTitle(session),
+            // A chat another chat started is found by its caller's title too (X22).
+            peerFilterText(session, callerTitle),
             session.branch,
             session.kind === 'agent' ? (session.agent_type ?? 'agent') : session.kind,
             isArchived
@@ -300,6 +330,7 @@ export function SessionListBody({
                         selectedIds={selectedIds}
                         selection={selection}
                         ellipsis
+                        peerTooltip={tooltipOf(session)}
                       />
                     </li>
                   ))}
@@ -394,6 +425,7 @@ export function SessionListBody({
                               onArchived={onArchived}
                               ellipsis
                               lastActive
+                              peerTooltip={tooltipOf(session)}
                             />
                           </li>
                         ))}

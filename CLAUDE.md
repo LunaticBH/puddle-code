@@ -84,6 +84,10 @@ packages/
 │   │                      # composer/ (shared draft, fail-closed send gate, pending messages, ChatComposer),
 │   │                      # prompts/ (permission prompt card: answers sent once, never retried),
 │   │                      # attachments/ (files into uploads/, paths into the draft, never sent)
+│   ├── src/features/peers/ # the owner's peer agents view (X22): peer-view.ts (every string and rule, gates),
+│   │                       # peer-api.ts (owner routes, read only when opened); the surfaces sit beside the
+│   │                       # features they serve (settings/sections/peer-*, chat/Peer*, chat/TakeoverLine,
+│   │                       # workspace/sessions/PeerMenuItems), preview fixtures in src/dev/preview/peers.ts
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   ├── src/features/project-memory/ # the memory view shared by the chat home and a code project's menu
 │   ├── src/features/past-chats/archive/ # /archive list, import dialog and read-only chat viewer

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import type {
   Account,
   AccountUsage,
+  PeerAccess,
   AgentType,
   CreateSessionRequest,
   DaemonConfig,
@@ -200,6 +201,15 @@ export function useAllSessions(enabled = true) {
  */
 export function useAllSessionsSelect<T>(select: (sessions: Session[]) => T, enabled = true) {
   return useQuery({ ...allSessionsQuery, enabled, select });
+}
+
+/**
+ * The same derived value for a view that must not read on mount (peer agents X22): it takes
+ * the list the window already holds and follows its pushed status patches. Only an empty cache
+ * reads, once. Pass a stable `select`.
+ */
+export function usePassiveSessionsSelect<T>(select: (sessions: Session[]) => T, enabled = true) {
+  return useQuery({ ...allSessionsQuery, enabled, select, refetchOnMount: false });
 }
 
 /**
@@ -420,6 +430,10 @@ export function usePatchAccount() {
       id: number;
       label?: string;
       skip_permissions_default?: boolean;
+      /** 28.95, local/SSH (peer agents X22). */
+      peer_access?: PeerAccess;
+      /** 28.95, local/SSH. Null clears the note. */
+      peer_note?: string | null;
     }) => api<Account>('PATCH', `/api/accounts/${id}`, patch),
     onSuccess: (account) => {
       void invalidateEverywhere(qc, ['accounts', account.profile_id]);

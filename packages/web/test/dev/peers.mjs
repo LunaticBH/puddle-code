@@ -1,0 +1,343 @@
+/* global window, document, requestAnimationFrame, sessionStorage */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
+
+// Peer agents in the UI-only preview (peer agents X22), with synthetic chats from
+// src/dev/preview/peers.ts. It checks the settings row ("this computer only", the ceiling,
+// each limit empty and meaning no limit, a set limit saved and shown, then cleared), the
+// account select and note prefilled with the real values and no suggested text, the caller's
+// disclosure (open within one frame, read once on open and never on a timer), the takeover line
+// and Hand back, the move marker with its note read on open and a Cancel answered "already
+// cancelled" with no error, the sidebar glyph and the session menu items. An older host shows
+// none of it. Set SCREENSHOT_DIR to keep one picture of each surface.
+const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+const shots = process.env.SCREENSHOT_DIR;
+const browser = await chromium.launch({ headless: true });
+const PROJECT = '0000000002';
+const ID = {
+  caller: '00000000-0000-4000-8000-00000000e601',
+  child: '00000000-0000-4000-8000-00000000e602',
+  takenOver: '00000000-0000-4000-8000-00000000e603',
+  mover: '00000000-0000-4000-8000-00000000e604',
+};
+const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
+const CEILING =
+  'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
+
+async function open(scenario, at = `project/${PROJECT}`) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(
+    (name) => sessionStorage.setItem('puddle-preview-peers', name),
+    scenario,
+  );
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(15000);
+  await page.goto(new URL(at, base).href);
+  await closeReleaseNotes(page);
+  return { context, page, errors };
+}
+
+const record = (page) =>
+  page.evaluate(
+    () => window.__previewPeers ?? { listReads: {}, noteReads: 0, writes: [], cancels: 0 },
+  );
+const requests = (page) => page.evaluate(() => [...(window.__previewRequestLog ?? [])]);
+const peerRequests = async (page) =>
+  (await requests(page)).filter((entry) => /\/peers|\/peer\/|peer-control/.test(entry));
+const shot = async (page, name) => {
+  if (shots) await page.screenshot({ path: join(shots, `peers-${name}.png`) });
+};
+
+/** Clicks a summary and reports whether its content, hidden before, shows one frame later. */
+const opensInOneFrame = (page, summary, content) =>
+  page.evaluate(
+    ([s, c]) =>
+      new Promise((resolve) => {
+        const shown = () => document.querySelector(c)?.checkVisibility() === true;
+        // Hidden while closed, shown in the next frame after the click.
+        if (shown()) return resolve(false);
+        document.querySelector(s).click();
+        requestAnimationFrame(() => resolve(shown()));
+      }),
+    [summary, content],
+  );
+
+const failures = [];
+async function check(name, run) {
+  try {
+    await run();
+    console.log(`ok - ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.error(`not ok - ${name}\n${error.stack}`);
+  }
+}
+
+try {
+  await check('settings row: copy, limits empty, a set limit saved and cleared', async () => {
+    const { context, page, errors } = await open('on');
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('button', { name: 'Sessions', exact: true }).click();
+    const label = settings.getByText('Let chats use other accounts', { exact: true });
+    await label.waitFor();
+    await label.scrollIntoViewIfNeeded();
+    const row = settings.locator('label[for="peer-control"]');
+    const text = await row.textContent();
+    assert.ok(text.includes('This setting applies to this computer only.'), text);
+    assert.ok(text.includes(CEILING), text);
+    assert.equal(await settings.locator('#peer-control').getAttribute('data-state'), 'checked');
+    // Nothing read for peers while the row shows.
+    assert.deepEqual(await peerRequests(page), []);
+    // The limits open within one frame, every field empty with "No limit".
+    assert.equal(
+      await opensInOneFrame(page, '[data-peer-limits] > summary', '[data-peer-limit]'),
+      true,
+      'the limits are there one frame after the click',
+    );
+    const fields = settings.locator('[data-peer-limit]');
+    assert.equal(await fields.count(), 9);
+    for (const field of await fields.all()) {
+      assert.equal(await field.inputValue(), '');
+      assert.equal(await field.getAttribute('placeholder'), 'No limit');
+    }
+    assert.equal(
+      await settings.getByText('Never skip permission questions in chats a peer started').count(),
+      1,
+    );
+    assert.equal(
+      await settings.locator('[data-peer-never-skip]').getAttribute('data-state'),
+      'unchecked',
+    );
+    await shot(page, 'settings');
+    // A set value is saved and shown.
+    const depth = settings.locator('[data-peer-limit="maxDepth"]');
+    await depth.fill('3');
+    await depth.press('Enter');
+    await page.waitForFunction(() =>
+      (window.__previewPeers?.writes ?? []).includes('settings {"peerLimits":{"maxDepth":3}}'),
+    );
+    await page.waitForTimeout(200);
+    assert.equal(await depth.inputValue(), '3');
+    // Emptied, it is cleared: no limit again.
+    await depth.fill('');
+    await depth.press('Enter');
+    await page.waitForFunction(() =>
+      (window.__previewPeers?.writes ?? []).includes('settings {"peerLimits":{"maxDepth":null}}'),
+    );
+    assert.equal(await depth.inputValue(), '');
+    // A refused value says why and saves nothing.
+    const before = (await record(page)).writes.length;
+    await depth.fill('0');
+    await depth.press('Enter');
+    await settings.getByText('A limit is a whole number of 1 or more.').waitFor();
+    assert.equal((await record(page)).writes.length, before);
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await check('account select and note hold the real values, with no suggested text', async () => {
+    const { context, page, errors } = await open('on');
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('button', { name: 'Accounts', exact: true }).click();
+    const work = settings.locator('[data-peer-account="1"]');
+    const home = settings.locator('[data-peer-account="2"]');
+    await work.waitFor();
+    assert.equal(
+      await work.locator('[data-peer-access-select]').textContent(),
+      'Call and be started',
+    );
+    assert.equal(await home.locator('[data-peer-access-select]').textContent(), 'Only call');
+    assert.equal(
+      await work.locator('[data-peer-note]').inputValue(),
+      'Long reviews and release planning',
+    );
+    assert.equal(await home.locator('[data-peer-note]').inputValue(), '');
+    assert.equal(await home.locator('[data-peer-note]').getAttribute('placeholder'), '');
+    await shot(page, 'accounts');
+    // Choosing saves at once.
+    await home.locator('[data-peer-access-select]').click();
+    await page.locator('[data-peer-access="off"]').click();
+    await page.waitForFunction(() =>
+      (window.__previewPeers?.writes ?? []).includes('account 2 {"peer_access":"off"}'),
+    );
+    // A note saves on Enter, trimmed.
+    await home.locator('[data-peer-note]').fill('  Quick fixes ');
+    await home.locator('[data-peer-note]').press('Enter');
+    await page.waitForFunction(() =>
+      (window.__previewPeers?.writes ?? []).includes('account 2 {"peer_note":"Quick fixes"}'),
+    );
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await check(
+    'disclosure: opens within one frame, read once on open, never on a timer',
+    async () => {
+      const { context, page, errors } = await open('on', `project/${PROJECT}/session/${ID.caller}`);
+      await page.locator(`[data-chat-pane="${ID.caller}"][data-chat-status="ready"]`).waitFor();
+      const summary = page.locator(`[data-peer-chats="${ID.caller}"] > summary`);
+      await summary.waitFor();
+      assert.equal(await summary.textContent(), 'Chats this chat started (2)');
+      await page.waitForTimeout(1500);
+      assert.equal(
+        (await record(page)).listReads[ID.caller],
+        undefined,
+        'nothing read before open',
+      );
+      assert.equal(
+        await opensInOneFrame(
+          page,
+          `[data-peer-chats="${ID.caller}"] > summary`,
+          '[data-peer-chats-list]',
+        ),
+        true,
+        'the list is there one frame after the click',
+      );
+      await page.locator('[data-peer-chat]').nth(1).waitFor();
+      assert.equal(await page.locator('[data-peer-chat]').count(), 2);
+      assert.equal((await record(page)).listReads[ID.caller], 1);
+      const first = await page.locator(`[data-peer-chat="${ID.child}"]`).textContent();
+      assert.ok(first.includes('Peer of "Plan the release" on Home'), first);
+      assert.ok(first.includes('claude-opus-5-5 · high'), first);
+      assert.ok(first.includes('Stop'), first);
+      await shot(page, 'disclosure');
+      // No timer: still one read after five more seconds.
+      await page.waitForTimeout(5000);
+      assert.equal((await record(page)).listReads[ID.caller], 1);
+      // Closed and opened again with nothing changed: no new read.
+      await summary.click();
+      await summary.click();
+      await page.waitForTimeout(500);
+      assert.equal((await record(page)).listReads[ID.caller], 1);
+      await context.close();
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  await check('takeover line, and Hand back', async () => {
+    const { context, page, errors } = await open(
+      'on',
+      `project/${PROJECT}/session/${ID.takenOver}`,
+    );
+    const took = page.locator('[data-peer-takeover="took"]');
+    await took.waitFor();
+    assert.ok((await took.textContent()).includes('You took over this chat.'));
+    const handBack = took.locator('[data-peer-hand-back]');
+    assert.equal(await handBack.textContent(), 'Hand back to Plan the release');
+    await shot(page, 'took-over');
+    await handBack.click();
+    const using = page.locator('[data-peer-takeover="using"]');
+    await using.waitFor();
+    const text = await using.textContent();
+    assert.ok(
+      text.includes(
+        'Another chat is using this chat. Typing here takes it over. Answering its questions does not.',
+      ),
+      text,
+    );
+    assert.ok(
+      text.includes(
+        'The chat box keeps what you type until this chat is free. The terminal view sends keys at once.',
+      ),
+      text,
+    );
+    assert.ok((await record(page)).writes.includes(`hand-back ${ID.takenOver}`));
+    // A chat no other chat started has no line.
+    await page.goto(new URL(`project/${PROJECT}/session/${ID.mover}`, base).href);
+    await page.locator(`[data-chat-pane="${ID.mover}"][data-chat-status="ready"]`).waitFor();
+    assert.equal(await page.locator('[data-peer-takeover]').count(), 0);
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await check('move marker: both accounts, its note on open, Cancel already done', async () => {
+    const { context, page, errors } = await open('on', `project/${PROJECT}/session/${ID.mover}`);
+    const pending = page.locator('[data-peer-move="pending"]');
+    await pending.waitFor();
+    assert.equal(
+      await pending.textContent(),
+      'Moving from Work to Home after this turn. This chat stops here and goes on there',
+    );
+    assert.equal((await record(page)).noteReads, 0, 'the note is not read before it opens');
+    await page.locator('[data-peer-move-note] > summary').click();
+    await page.getByText(NOTE).waitFor();
+    assert.equal((await record(page)).noteReads, 1);
+    await shot(page, 'move');
+    // Another window cancelled it first: this Cancel answers the same, with no error.
+    await page.evaluate(() => {
+      window.__previewPeers.cancels = 1;
+    });
+    await page.locator('[data-peer-move-cancel]').click();
+    await page.locator('[data-peer-move="cancelled"]').waitFor();
+    assert.equal(
+      await page.locator('[data-peer-move="cancelled"]').textContent(),
+      'The move from Work to Home was cancelled',
+    );
+    assert.equal(
+      await page.locator('[data-peer-move="pending"]').textContent(),
+      'Asked to move from Work to Home after its turn',
+    );
+    assert.equal(await page.locator('[data-peer-move-cancel]').count(), 0);
+    assert.equal(await page.locator('[data-peer-move-answer]').count(), 0);
+    assert.equal(await page.locator('[data-sonner-toast]').count(), 0, 'no error toast');
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await check('sidebar glyph and session menu items', async () => {
+    const { context, page, errors } = await open('on');
+    const glyph = page.locator('[data-session-peer]').first();
+    await glyph.waitFor();
+    assert.equal(
+      await page
+        .locator(`[aria-label="Started by Plan the release, consult, read (requested)"]`)
+        .count(),
+      1,
+    );
+    assert.equal(
+      await page.locator(`[aria-label="Started by Plan the release, delegate, write"]`).count(),
+      1,
+    );
+    const row = page.locator(`a[href$="/session/${ID.caller}"]`).first();
+    await row.click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await menu.getByText('Turn peers off for this chat').waitFor();
+    await menu.getByText('Stop chats this chat started (2)').waitFor();
+    await shot(page, 'menu');
+    assert.deepEqual(await peerRequests(page), [], 'the menu sends nothing on open');
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await check('an older host shows no peer control', async () => {
+    const { context, page, errors } = await open(
+      'old-host',
+      `project/${PROJECT}/session/${ID.takenOver}`,
+    );
+    await page.locator(`[data-chat-pane="${ID.takenOver}"][data-chat-status="ready"]`).waitFor();
+    await page.waitForTimeout(1000);
+    assert.equal(await page.locator('[data-peer-takeover]').count(), 0);
+    assert.equal(await page.locator('[data-peer-chats]').count(), 0);
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await settings.getByText('Continue on another account at a usage limit').waitFor();
+    assert.equal(await settings.getByText('Let chats use other accounts').count(), 0);
+    assert.deepEqual(await peerRequests(page), []);
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+} finally {
+  await browser.close();
+}
+if (failures.length > 0) {
+  console.error(`${failures.length} failed: ${failures.join(', ')}`);
+  process.exit(1);
+}
+console.log('peers: all checks passed');

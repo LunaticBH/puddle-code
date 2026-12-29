@@ -1,5 +1,13 @@
 import type { Session } from '@puddle/shared';
-import { FolderX, Gauge, GitBranch, MessageCircleX, ShieldOff, TriangleAlert } from 'lucide-react';
+import {
+  FolderX,
+  Gauge,
+  GitBranch,
+  Link2,
+  MessageCircleX,
+  ShieldOff,
+  TriangleAlert,
+} from 'lucide-react';
 import { Link } from 'react-router';
 import { HoverMarquee } from '../../../../components/hover-marquee';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../../components/ui/tooltip';
@@ -25,6 +33,7 @@ export function SessionRow({
   selection,
   ellipsis,
   lastActive = false,
+  peerTooltip,
 }: {
   session: Session;
   activeSessionId: string | null;
@@ -42,6 +51,11 @@ export function SessionRow({
    * only thing that orders a long list (nothing is running to have a status).
    */
   lastActive?: boolean;
+  /**
+   * The link glyph's tooltip, for a chat another chat started (peer agents
+   * X22): "Started by {caller title}, {pattern}, {access}". Absent for others.
+   */
+  peerTooltip?: string;
 }) {
   const renderTitle = useSessionTitleRenderer();
   const selected = selection?.ids.has(session.id) ?? false;
@@ -118,6 +132,19 @@ export function SessionRow({
               <HoverMarquee text={`${kindLabel}${suffix}`} hoverClass={ROW_MARQUEE} />
             </span>
           </span>
+          {peerTooltip !== undefined && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link2
+                  role="img"
+                  aria-label={peerTooltip}
+                  data-session-peer
+                  className="size-3.5 shrink-0 text-fg-muted"
+                />
+              </TooltipTrigger>
+              <TooltipContent>{peerTooltip}</TooltipContent>
+            </Tooltip>
+          )}
           {session.skip_permissions && (
             <Tooltip>
               <TooltipTrigger asChild>

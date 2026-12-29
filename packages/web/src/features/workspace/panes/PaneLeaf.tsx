@@ -434,6 +434,7 @@ export function PaneLeaf({
                 promptAnswers={terminalViews.promptAnswers}
                 attachments={terminalViews.attachments}
                 agentSettings={terminalViews.agentSettings}
+                peers={terminalViews.peers}
                 onShowTerminal={() => {
                   if (activeRef?.type !== 'terminal') return;
                   requestViewFocus(leaf.id);

@@ -18,6 +18,7 @@ import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
 import { pastChats } from './past-chats';
+import { peerSessions, peerVersion, previewPeersAnswer } from './peers';
 import { previewContinueAnswer, previewContinueVersion } from './history-continue';
 import { chatLinksAnswer } from './chat-links';
 import { previewMemoryAnswer, previewMemoryVersion } from './project-memory';
@@ -86,6 +87,8 @@ export async function previewRequest(
   const patch = typeof body === 'object' && body !== null ? body : {};
   const shutdown = await previewShutdown(method, url, body);
   if (shutdown) return shutdown;
+  const peers = previewPeersAnswer(method, url, body);
+  if (peers) return peers;
   const collection = previewCollection(method, route, patch);
   if (collection) return collection;
   const links = await chatLinksAnswer(method, url);
@@ -224,12 +227,14 @@ export async function previewRequest(
           ...sessions,
           ...shutdownSessions().filter((s) => s.project_id === project.id),
           ...chatRevealSessions(),
+          ...peerSessions(),
         ],
       });
     case '/api/repos':
       return json([repo, ...continuedChatRepos(), ...artifactRepos()]);
     case '/api/version':
       return (
+        peerVersion(version) ??
         previewMemoryVersion() ??
         previewContinuedChatVersion() ??
         previewContinueVersion() ??
@@ -250,6 +255,7 @@ export async function previewRequest(
           ...sessions,
           ...shutdownSessions(),
           ...chatRevealSessions(),
+          ...peerSessions(),
           ...continuedChatSessions(),
           ...artifactSessions(),
         ].filter((s) => !scope || s.project_id === scope),

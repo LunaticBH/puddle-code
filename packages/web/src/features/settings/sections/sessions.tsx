@@ -45,6 +45,8 @@ import { supportsAutoContinue } from './auto-continue';
 import { supportsSharedAgentConfig } from './shared-agent-config';
 import { historySkillRemote } from './history-skill';
 import { HistorySkillRow } from './history-skill-row';
+import { PeerControlRow } from './peer-control-row';
+import { AUTO_CONTINUE_PEER_CLAUSE, peerRemote } from '../../peers/peer-view';
 
 /**
  * The daemon's agent-search PATH (host-wide, config.json): colon-separated dirs
@@ -477,12 +479,17 @@ export function SessionsSection() {
         protocol={version.data?.protocol}
         remote={historySkillRemote()}
       />
+      <PeerControlRow
+        profileId={profileId ?? undefined}
+        protocol={version.data?.protocol}
+        remote={peerRemote()}
+      />
       {canAutoContinue && (
         <SettingRow
           label="Continue on another account at a usage limit"
           description={
             settings.data?.autoContinue === true
-              ? 'When a session reaches its usage limit and its turn has ended, it moves to the account of this profile with the most capacity left and receives the continue message below. It never switches while background commands are running. This host only.'
+              ? `When a session reaches its usage limit and its turn has ended, it moves to the account of this profile with the most capacity left and receives the continue message below. It never switches while background commands are running. ${AUTO_CONTINUE_PEER_CLAUSE} This host only.`
               : 'A session that reaches its usage limit waits for you. This host only.'
           }
           htmlFor="auto-continue"

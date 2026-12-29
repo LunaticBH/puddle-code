@@ -1,5 +1,6 @@
 import type { TranscriptEvent } from '@puddle/shared';
 import type { ChatItem, ChatTurn } from './state/turns';
+import { moveMarkerText } from '../peers/peer-view';
 
 /**
  * What the chat's markers say (chat-mode C12, roadmap 3.4). Pure, so the
@@ -55,35 +56,11 @@ export function eventText(event: TranscriptEvent): string {
     }
     case 'peer_started_by':
       return `Started by ${event.caller_title ?? 'another chat'}`;
-    // A move (28.107, X16), sent only to a page that asks with `peers=2`,
-    // which no page asks yet. X22 owns its final wording and its Cancel.
+    // A move (28.107, X16), sent only to a page that asks with `peers=2`.
+    // Its wording is X22's (`peers/peer-view.ts`). With no chat around it
+    // the line names only the target. `PeerMoveMarker` adds the source.
     case 'peer_move':
-      return moveText(event);
-  }
-}
-
-const MOVE_ENDED = {
-  failed: 'failed',
-  dropped: 'was dropped',
-  cancelled: 'was cancelled',
-} as const;
-
-function moveText(event: Extract<TranscriptEvent, { marker: 'peer_move' }>): string {
-  const to = event.account ?? 'another account';
-  const continues = event.move_kind === 'continue';
-  switch (event.status) {
-    case 'pending':
-    case 'running':
-    case 'stopping_source':
-      return continues
-        ? `Moving to ${to} after this turn. This chat stops and resumes there`
-        : `Handing over to ${to} after this turn${event.stops_source ? ', then this chat stops' : ''}`;
-    case 'done':
-      return continues
-        ? `Moved to ${to}`
-        : `Handed over to ${event.new_chat_title ?? 'a new chat'} on ${to}`;
-    default:
-      return `The move to ${to} ${MOVE_ENDED[event.status]}`;
+      return moveMarkerText(event, { source: null, current: true });
   }
 }
 

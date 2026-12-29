@@ -318,10 +318,22 @@ export function previewTranscriptReply(
 ): Response {
   const keys = [...search.keys()];
   if (
-    keys.some((key) => !['before', 'after', 'limit'].includes(key)) ||
+    keys.some((key) => !['before', 'after', 'limit', 'peers'].includes(key)) ||
     new Set(keys).size !== keys.length
   )
     return errorReply(400, 'transcript_invalid_request', 'Unknown transcript query');
+  // `peers` (28.98, 28.107) adds peer markers, as the daemon does: 1 starts, 2 moves too.
+  const peers = search.get('peers');
+  if (peers !== null && peers !== '1' && peers !== '2')
+    return errorReply(400, 'transcript_invalid_request', 'Invalid transcript query');
+  const level = peers === null ? 0 : Number(peers);
+  const asked = events.filter((event) =>
+    event.marker === 'peer_move'
+      ? level >= 2
+      : event.marker === 'peer_started' || event.marker === 'peer_started_by'
+        ? level >= 1
+        : true,
+  );
   const before = search.get('before');
   const after = search.get('after');
   const limitText = search.get('limit');
@@ -372,8 +384,8 @@ export function previewTranscriptReply(
   // newest events whatever its lines, since one may be older than they are.
   const windowed =
     after !== null && end
-      ? events.slice(-PREVIEW_PAGE_EVENTS)
-      : events.filter((event) => first === null || from === 0 || event.at >= first);
+      ? asked.slice(-PREVIEW_PAGE_EVENTS)
+      : asked.filter((event) => first === null || from === 0 || event.at >= first);
   return Response.json(
     transcriptPage(page, {
       older: from > 0 ? lineCursor(lineAt(from)) : null,

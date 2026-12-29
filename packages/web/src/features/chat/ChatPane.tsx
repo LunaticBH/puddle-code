@@ -33,6 +33,10 @@ import { useSentPromptId } from './prompts/use-prompt-answer';
 import { ChatReader, type ChatReaderHandle } from './ChatReader';
 import { PastChatLinksProvider } from '../past-chats/links/provider';
 import { EmptyContinuedChat } from '../past-chats/continue/EmptyContinuedChat';
+import { NO_CHAT_PEERS, type ChatPeerFlags } from '../peers/peer-view';
+import { PeerChats } from './PeerChats';
+import { latestMoveMarkers, PeerMarkerContext, type PeerMarkerScope } from './PeerMoveMarker';
+import { TakeoverLine } from './TakeoverLine';
 import './chat.css';
 
 /**
@@ -58,6 +62,7 @@ export function ChatPane({
   promptAnswers = false,
   attachments = false,
   agentSettings = false,
+  peers = NO_CHAT_PEERS,
   onShowTerminal,
 }: {
   session: Session;
@@ -71,6 +76,8 @@ export function ChatPane({
   attachments?: boolean;
   /** The header reads and changes the model and effort (28.54, local transport, C29). */
   agentSettings?: boolean;
+  /** What the chat shows of peer agents (28.98 to 28.108, local and SSH only, X22). */
+  peers?: ChatPeerFlags;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
@@ -82,6 +89,7 @@ export function ChatPane({
     session,
     hints,
     restoring?.cursor ?? null,
+    peers.transcript,
   );
   // Messages sent from this window never fold into a continue marker (K5, K6).
   const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries, snapshot.events);
@@ -104,6 +112,19 @@ export function ChatPane({
       onShowTerminal,
     }),
     [session.id, subagents, snapshot.newer, onShowTerminal],
+  );
+  // What a move marker needs from this chat (X22).
+  const latestMoves = useMemo(() => latestMoveMarkers(snapshot.events), [snapshot.events]);
+  const peerMarkers = useMemo<PeerMarkerScope>(
+    () => ({
+      sessionId: session.id,
+      accountId: session.account_id,
+      latest: latestMoves,
+      cancel: peers.cancel && !readOnly,
+      note: peers.note,
+      pullNewer: () => void store?.pullNewer(),
+    }),
+    [session.id, session.account_id, latestMoves, peers.cancel, peers.note, readOnly, store],
   );
   const readerHandle = useRef<ChatReaderHandle | null>(null);
   // Back to the newest message after a message was sent. Stable, because
@@ -170,8 +191,15 @@ export function ChatPane({
   const hasComposer = composer.gate.composer !== 'hidden';
   // Files dropped anywhere on the pane attach through the composer (C27).
   const drop = useAttachmentDrop(composer.attachments, hasComposer);
+  // A chat another chat started has the takeover line above its input (X22).
+  const takeover =
+    peers.chats && session.peer?.caller_session_id != null && session.status !== 'archived';
   const hasFooter =
-    hasComposer || activity.line !== null || activity.attention !== null || activity.limit !== null;
+    hasComposer ||
+    takeover ||
+    activity.line !== null ||
+    activity.attention !== null ||
+    activity.limit !== null;
   useLayoutEffect(() => {
     const root = rootRef.current;
     const band = composerRef.current;
@@ -190,7 +218,10 @@ export function ChatPane({
   // The model and effort band over the top of the list (C29). It renders
   // nothing until the host says the agent has a catalogue, so its height is
   // measured, never assumed.
-  const showsHeader = agentSettings && !readOnly;
+  const showsSettings = agentSettings && !readOnly;
+  // The chats this chat started sit in the same band, read only when opened (X22).
+  const showsPeerChats = peers.chats && session.kind === 'agent';
+  const showsHeader = showsSettings || showsPeerChats;
   const headerRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -218,27 +249,29 @@ export function ChatPane({
       {...drop.props}
     >
       <PastChatLinksProvider home={`/project/${session.project_id}/session/${session.id}`}>
-        <ChatReader
-          store={store}
-          snapshot={snapshot}
-          viewKey={viewKey}
-          restoring={restoring}
-          turns={turns}
-          subagentScope={subagentScope}
-          onShowTerminal={onShowTerminal}
-          paneId={session.id}
-          readOnly={readOnly}
-          after={
-            <>
-              <EmptyContinuedChat session={session} snapshot={snapshot} readOnly={readOnly} />
-              <PendingMessages composer={composer} />
-            </>
-          }
-          paneRef={rootRef}
-          handle={readerHandle}
-          ownReveal={revealId}
-          revealFloor={revealFloor}
-        />
+        <PeerMarkerContext.Provider value={peerMarkers}>
+          <ChatReader
+            store={store}
+            snapshot={snapshot}
+            viewKey={viewKey}
+            restoring={restoring}
+            turns={turns}
+            subagentScope={subagentScope}
+            onShowTerminal={onShowTerminal}
+            paneId={session.id}
+            readOnly={readOnly}
+            after={
+              <>
+                <EmptyContinuedChat session={session} snapshot={snapshot} readOnly={readOnly} />
+                <PendingMessages composer={composer} />
+              </>
+            }
+            paneRef={rootRef}
+            handle={readerHandle}
+            ownReveal={revealId}
+            revealFloor={revealFloor}
+          />
+        </PeerMarkerContext.Provider>
       </PastChatLinksProvider>
       {showsHeader ? (
         <div
@@ -247,16 +280,19 @@ export function ChatPane({
           className="chat-ground-band absolute inset-x-0 top-0"
         >
           <div className="mx-auto w-full max-w-[46rem] px-6">
-            <ChatHeader
-              session={session}
-              entries={snapshot.entries}
-              tailLastAt={snapshot.tail?.last_at ?? null}
-              input={{
-                guard: composer.guard?.state ?? null,
-                pendingMessages: composer.pending.pending.length,
-                read: composer.readGuard,
-              }}
-            />
+            {showsSettings ? (
+              <ChatHeader
+                session={session}
+                entries={snapshot.entries}
+                tailLastAt={snapshot.tail?.last_at ?? null}
+                input={{
+                  guard: composer.guard?.state ?? null,
+                  pendingMessages: composer.pending.pending.length,
+                  read: composer.readGuard,
+                }}
+              />
+            ) : null}
+            {showsPeerChats ? <PeerChats sessionId={session.id} readOnly={readOnly} /> : null}
           </div>
         </div>
       ) : null}
@@ -269,6 +305,9 @@ export function ChatPane({
           className="chat-ground-band absolute inset-x-0 bottom-0"
         >
           <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-1.5 px-6 pb-4 pt-2">
+            {takeover ? (
+              <TakeoverLine session={session} handBack={peers.handBack} readOnly={readOnly} />
+            ) : null}
             {activity.limit !== null ? (
               <LimitBanner session={session} limit={activity.limit} now={now} />
             ) : null}

@@ -36,6 +36,9 @@ import { SectionTitle, SettingRow } from '../parts';
 import { ParityPanel } from './parity/ParityPanel';
 import { supportsProfileParity } from './parity/parity';
 import { singleAccountCopy } from '../../accounts/single-account';
+import { PEER_SETTINGS_FEATURE } from '@puddle/shared';
+import { peerOwnerOffered, peerRemote } from '../../peers/peer-view';
+import { PeerAccountFields } from './peer-account-fields';
 
 /**
  * The one way to add an account (SPEC §11). The import directory is OPTIONAL:
@@ -150,9 +153,12 @@ function AccountRow({
   account,
   gateOpen,
   installed,
+  peers = false,
 }: {
   account: Account;
   gateOpen: boolean;
+  /** Shows the account's peer select and note (28.95, local and SSH only, peer agents X22). */
+  peers?: boolean;
   /** False when the agent's CLI is missing: logging in cannot possibly work. */
   installed: boolean;
 }) {
@@ -184,75 +190,78 @@ function AccountRow({
   };
 
   return (
-    <div className="flex items-center gap-3 rounded-md bg-surface px-3 py-2">
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1">
-          <input
-            ref={labelRef}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            onBlur={commitLabel}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-              else if (e.key === 'Escape') {
-                setLabel(account.label);
-                e.currentTarget.blur();
-              }
-            }}
-            aria-label="Account name"
-            className="-mx-1 block w-full min-w-0 truncate rounded-sm bg-transparent px-1 py-0.5 text-sm text-fg transition-colors hover:bg-elevated focus:bg-elevated focus:outline-none"
-          />
-          {/* The name IS the editor, but nothing said so until it was hovered —
+    <div className="rounded-md bg-surface px-3 py-2">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            <input
+              ref={labelRef}
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              onBlur={commitLabel}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+                else if (e.key === 'Escape') {
+                  setLabel(account.label);
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label="Account name"
+              className="-mx-1 block w-full min-w-0 truncate rounded-sm bg-transparent px-1 py-0.5 text-sm text-fg transition-colors hover:bg-elevated focus:bg-elevated focus:outline-none"
+            />
+            {/* The name IS the editor, but nothing said so until it was hovered —
               the pencil is the standing hint, and clicking it starts the edit. */}
-          <button
-            type="button"
-            title="Rename account"
-            onClick={() => {
-              labelRef.current?.focus();
-              labelRef.current?.select();
-            }}
-            className="shrink-0 rounded-sm p-0.5 text-fg-muted transition-colors hover:bg-elevated hover:text-fg"
-          >
-            <Pencil className="size-3" />
-            <span className="sr-only">Rename account</span>
-          </button>
+            <button
+              type="button"
+              title="Rename account"
+              onClick={() => {
+                labelRef.current?.focus();
+                labelRef.current?.select();
+              }}
+              className="shrink-0 rounded-sm p-0.5 text-fg-muted transition-colors hover:bg-elevated hover:text-fg"
+            >
+              <Pencil className="size-3" />
+              <span className="sr-only">Rename account</span>
+            </button>
+          </span>
+          <span className={`text-2xs ${account.logged_in ? 'text-success' : 'text-warning'}`}>
+            {account.logged_in ? 'logged in' : 'not logged in'}
+          </span>
         </span>
-        <span className={`text-2xs ${account.logged_in ? 'text-success' : 'text-warning'}`}>
-          {account.logged_in ? 'logged in' : 'not logged in'}
-        </span>
-      </span>
-      {gateOpen && (
-        <label className="flex items-center gap-2 text-xs text-fg-secondary">
-          skip prompts
-          <Switch
-            checked={account.skip_permissions_default}
-            onCheckedChange={(checked) =>
-              patch.mutate(
-                { id: account.id, skip_permissions_default: checked },
-                { onError: (e) => toastError(e) },
-              )
-            }
-          />
-        </label>
-      )}
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={login.state.phase === 'pending' || !installed}
-        onClick={() => login.start(account)}
-      >
-        <KeyRound />
-        {account.logged_in ? 'Re-login' : 'Login'}
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7 text-fg-muted hover:text-danger"
-        onClick={() => setConfirmingDelete(true)}
-      >
-        <Trash2 />
-        <span className="sr-only">Delete account</span>
-      </Button>
+        {gateOpen && (
+          <label className="flex items-center gap-2 text-xs text-fg-secondary">
+            skip prompts
+            <Switch
+              checked={account.skip_permissions_default}
+              onCheckedChange={(checked) =>
+                patch.mutate(
+                  { id: account.id, skip_permissions_default: checked },
+                  { onError: (e) => toastError(e) },
+                )
+              }
+            />
+          </label>
+        )}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={login.state.phase === 'pending' || !installed}
+          onClick={() => login.start(account)}
+        >
+          <KeyRound />
+          {account.logged_in ? 'Re-login' : 'Login'}
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-7 text-fg-muted hover:text-danger"
+          onClick={() => setConfirmingDelete(true)}
+        >
+          <Trash2 />
+          <span className="sr-only">Delete account</span>
+        </Button>
+      </div>
+      {peers && account.peer_access !== undefined ? <PeerAccountFields account={account} /> : null}
       {login.state.phase !== 'idle' && (
         <LoginDialog flow={login.state} onClose={login.close} onExit={login.exited} />
       )}
@@ -330,6 +339,7 @@ export function AccountsSection() {
   const [addingTo, setAddingTo] = useState<AgentType | null>(null);
 
   const gateOpen = settings.data?.allowSkipPermissions === true;
+  const peers = peerOwnerOffered(version.data?.protocol, peerRemote(), PEER_SETTINGS_FEATURE);
 
   // A fresh account goes straight into the agent's login (SPEC §11); an
   // imported one may already carry credentials, so it only says so when it
@@ -373,6 +383,7 @@ export function AccountsSection() {
                   account={account}
                   gateOpen={gateOpen && agent.capabilities.skip_permissions}
                   installed={installed}
+                  peers={peers}
                 />
               ))}
               <div className="flex">

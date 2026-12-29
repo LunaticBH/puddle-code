@@ -1,0 +1,398 @@
+/**
+ * The owner's view of peer agents (peer agents X22, roadmap 3.15): every
+ * string the UI shows and the pure rules that choose them. No React and no
+ * request here, so the wording and the rules are tested without a DOM.
+ *
+ * Every owner control is local/SSH only: the owner routes are refused to a
+ * remote lease by the profile access default deny, so a remote frontend and a
+ * host older than a control's minor show none of them.
+ */
+import {
+  PEER_CONTROL_FEATURE,
+  PEER_HAND_BACK_FEATURE,
+  PEER_LIMIT_KEYS,
+  PEER_MOVE_FEATURE,
+  PEER_MOVE_NOTE_FEATURE,
+  PEER_NOTE_MAX_CHARS,
+  PEER_SETTINGS_FEATURE,
+  PEER_START_FEATURE,
+  peerNoteSchema,
+  supportsApplicationFeature,
+  type Account,
+  type PeerAccess,
+  type PeerLimitKey,
+  type PeerLimits,
+  type PeerLimitsUpdate,
+  type PeerMoveCancelResponse,
+  type ProfileSettings,
+  type Session,
+  type SessionPeer,
+  type TranscriptEvent,
+} from '@puddle/shared';
+import { browserTransport } from '../../lib/transport/browser-transport';
+
+type Protocol = { major: number; minor: number } | null | undefined;
+type Feature = { major: number; minor: number };
+
+/** True on a remote (connector) frontend. The UI preview is never remote. */
+export function peerRemote(): boolean {
+  return browserTransport() !== null && import.meta.env.MODE !== 'ui-preview';
+}
+
+/** An owner control shows only on a local or SSH frontend whose host has its route. */
+export function peerOwnerOffered(protocol: Protocol, remote: boolean, feature: Feature): boolean {
+  return !remote && supportsApplicationFeature(protocol, feature);
+}
+
+/**
+ * What a chat view may show of peers on this host. `transcript` is the
+ * `peers` level its transcript pages ask for: `2` adds moves (28.107), `1`
+ * peer starts (28.98). Every flag is off on a remote lease.
+ */
+export interface ChatPeerFlags {
+  transcript: '1' | '2' | null;
+  chats: boolean;
+  cancel: boolean;
+  note: boolean;
+  handBack: boolean;
+}
+
+export function chatPeerFlags(protocol: Protocol, remote: boolean): ChatPeerFlags {
+  const offered = (feature: Feature) => peerOwnerOffered(protocol, remote, feature);
+  return {
+    transcript: offered(PEER_MOVE_FEATURE) ? '2' : offered(PEER_START_FEATURE) ? '1' : null,
+    chats: offered(PEER_START_FEATURE),
+    cancel: offered(PEER_MOVE_FEATURE),
+    note: offered(PEER_MOVE_NOTE_FEATURE),
+    handBack: offered(PEER_HAND_BACK_FEATURE),
+  };
+}
+
+export const NO_CHAT_PEERS: ChatPeerFlags = {
+  transcript: null,
+  chats: false,
+  cancel: false,
+  note: false,
+  handBack: false,
+};
+
+// ---- Settings, Sessions -------------------------------------------------
+
+const SCOPE = 'This setting applies to this computer only.';
+const CEILING =
+  'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
+
+const LIMIT_LABELS: Record<PeerLimitKey, string> = {
+  maxDepth: 'Most levels of chats below a chat you started',
+  maxChildren: 'Most chats one chat may start',
+  maxLive: 'Most peer chats running at once',
+  maxStartsPerDay: 'Most chats started in a day',
+  maxMovesPerDay: 'Most moves in a day',
+  maxAsksPerDay: 'Most asks in a day',
+  maxStartsPer10Min: 'Most chats started in 10 minutes',
+  maxOpenAsks: 'Most asks open at once',
+  maxAskDeadline: 'Longest wait for one ask, in minutes',
+};
+
+/** Every string of the settings row, in full. */
+export const PEER_SETTINGS_COPY = {
+  label: 'Let chats use other accounts',
+  on: `Chats of this profile can start chats on its other accounts, ask them, move to them and stop them. ${SCOPE} ${CEILING}`,
+  off: `Chats of this profile cannot start or ask chats on other accounts. ${SCOPE} ${CEILING}`,
+  limitsSummary: 'Limits',
+  limitsNote: 'Puddle sets no limit. An empty field means no limit.',
+  limits: Object.fromEntries(
+    PEER_LIMIT_KEYS.map((key) => [key, { label: LIMIT_LABELS[key], placeholder: 'No limit' }]),
+  ) as Record<PeerLimitKey, { label: string; placeholder: string }>,
+  neverSkip: 'Never skip permission questions in chats a peer started',
+  neverSkipDescription:
+    'A chat another chat started asks before each tool, even on an account set to skip prompts.',
+  stopAll: 'Stop all peer chats',
+  stopAllDescription: 'Stops every chat another chat started, and the chats they started.',
+  stopAllNone: 'No peer chat is running.',
+} as const;
+
+/** The clause the "on" description of automatic continue gains (X28 review). */
+export const AUTO_CONTINUE_PEER_CLAUSE =
+  'A chat another agent started waits for that agent instead.';
+
+const LIMIT_ERROR = 'A limit is a whole number of 1 or more.';
+
+/** What a limit field shows: the stored value, or nothing for no limit (D25). */
+export function peerLimitField(limits: PeerLimits | undefined, key: PeerLimitKey): string {
+  const value = limits?.[key];
+  return value === undefined ? '' : String(value);
+}
+
+/** An empty field reads as no limit. Anything but a whole number of 1 or more is refused. */
+export function parsePeerLimit(text: string): { value: number | null } | { error: string } {
+  const trimmed = text.trim();
+  if (trimmed === '') return { value: null };
+  if (!/^\d+$/.test(trimmed)) return { error: LIMIT_ERROR };
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 1 ? { value } : { error: LIMIT_ERROR };
+}
+
+/**
+ * The settings PATCH for one limit field, or null when it changes nothing.
+ * Null in the patch clears the limit (`peerLimitsUpdateSchema`).
+ */
+export function peerLimitPatch(
+  limits: PeerLimits | undefined,
+  key: PeerLimitKey,
+  text: string,
+): { peerLimits: PeerLimitsUpdate } | { error: string } | null {
+  const parsed = parsePeerLimit(text);
+  if ('error' in parsed) return parsed;
+  const stored = limits?.[key] ?? null;
+  if (parsed.value === stored) return null;
+  return { peerLimits: { [key]: parsed.value } };
+}
+
+export function neverSkipPatch(value: boolean): { peerLimits: PeerLimitsUpdate } {
+  return { peerLimits: { neverSkip: value } };
+}
+
+// ---- Settings, Accounts -------------------------------------------------
+
+export const PEER_ACCESS_LABELS: Record<PeerAccess, string> = {
+  full: 'Call and be started',
+  call_only: 'Only call',
+  start_only: 'Only be started',
+  off: 'Off',
+};
+
+export const PEER_ACCOUNT_COPY = {
+  access: 'Peers',
+  note: 'Note for peers',
+  noteDescription: `What this account is good for, shown to chats choosing an account. At most ${PEER_NOTE_MAX_CHARS} characters.`,
+} as const;
+
+/**
+ * The account's peer fields as stored. The select shows the real access, or
+ * none when the daemon sent none. The note field holds the real note or is
+ * empty, with no suggested text.
+ */
+export function accountPeerFields(account: Account): {
+  access: PeerAccess | null;
+  note: string;
+  placeholder: '';
+} {
+  return { access: account.peer_access ?? null, note: account.peer_note ?? '', placeholder: '' };
+}
+
+/** The account PATCH for an edited note, or null when it changes nothing. Empty clears it. */
+export function peerNotePatch(
+  saved: string | null | undefined,
+  text: string,
+): { peer_note: string | null } | { error: string } | null {
+  const next = text.trim();
+  if (next === (saved ?? '')) return null;
+  if (next === '') return { peer_note: null };
+  const parsed = peerNoteSchema.safeParse(next);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Invalid note.' };
+  return { peer_note: next };
+}
+
+// ---- The sidebar --------------------------------------------------------
+
+/** The tooltip of a peer chat's glyph. A read access is a request, not enforced. */
+export function peerTooltip(peer: SessionPeer, callerTitle: string | null): string {
+  const access = peer.access === 'read' ? 'read (requested)' : 'write';
+  return `Started by ${callerTitle ?? 'another chat'}, ${peer.pattern}, ${access}`;
+}
+
+/** What the sidebar filter also matches for a chat: its caller's title. */
+export function peerFilterText(session: Session, titleOf: (id: string) => string | null): string {
+  const caller = session.peer?.caller_session_id ?? null;
+  return caller === null ? '' : (titleOf(caller) ?? '');
+}
+
+// ---- Move markers -------------------------------------------------------
+
+type MoveEvent = Extract<TranscriptEvent, { marker: 'peer_move' }>;
+
+const MOVE_ENDED = {
+  failed: 'failed',
+  dropped: 'was dropped',
+  cancelled: 'was cancelled',
+} as const;
+
+/**
+ * The line of a move marker. `source` is the label of the account the chat
+ * moves from, which the marker does not carry: the chat's own account, known
+ * until a continue is done. `current` is false for a scheduled marker that a
+ * later marker of the same move follows.
+ */
+export function moveMarkerText(
+  event: MoveEvent,
+  { source, current }: { source: string | null; current: boolean },
+): string {
+  const to = event.account ?? 'another account';
+  const span = source === null ? `to ${to}` : `from ${source} to ${to}`;
+  const continues = event.move_kind === 'continue';
+  if (!current)
+    return continues
+      ? `Asked to move ${span} after its turn`
+      : `Asked to hand over ${span} after its turn`;
+  switch (event.status) {
+    case 'pending':
+    case 'running':
+      return continues
+        ? `Moving ${span} after this turn. This chat stops here and goes on there`
+        : `Handing over ${span} after this turn. ${event.stops_source ? 'Then this chat stops' : 'This chat goes on too'}`;
+    case 'stopping_source':
+      return `Handed over ${span}. This chat stops once the new chat starts`;
+    case 'done':
+      if (continues) return `Moved to ${to}`;
+      return `Handed over ${source === null ? '' : `from ${source} `}to ${event.new_chat_title ?? 'a new chat'} on ${to}`;
+    default:
+      return `The move ${span} ${MOVE_ENDED[event.status]}`;
+  }
+}
+
+/** Cancel shows on the current marker of a move that has stopped nothing yet. */
+export function moveCancelable(event: MoveEvent, current: boolean): boolean {
+  return (
+    current &&
+    (event.status === 'pending' || event.status === 'running' || event.status === 'stopping_source')
+  );
+}
+
+/**
+ * What a Cancel answer shows: nothing when the move is cancelled, by this
+ * press or an earlier one, else why it was too late. Never an error.
+ */
+export function moveCancelOutcome(reply: PeerMoveCancelResponse): string | null {
+  if (reply.status === 'cancelled') return null;
+  return reply.status === 'done' || reply.status === 'failed' || reply.status === 'dropped'
+    ? 'Too late to cancel: the move has finished.'
+    : 'Too late to cancel: the move has started.';
+}
+
+export const MOVE_NOTE_COPY = {
+  summary: 'Note',
+  empty: 'This move left no note.',
+  failed: 'Puddle could not read the note.',
+  cancel: 'Cancel',
+} as const;
+
+// ---- The session menu ---------------------------------------------------
+
+const LIVE = new Set<Session['status']>(['starting', 'running', 'waiting_input']);
+
+/** The chats a chat started, from the session list, archived ones left out. */
+export function peerChildren(sessions: readonly Session[], id: string): Session[] {
+  return sessions.filter((s) => s.peer?.caller_session_id === id && s.status !== 'archived');
+}
+
+/** How many live chats are anywhere below a chat, from the session list. */
+export function liveDescendants(sessions: readonly Session[], id: string): number {
+  const below = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const s of sessions) {
+      const caller = s.peer?.caller_session_id;
+      if (caller != null && below.has(caller) && !below.has(s.id)) {
+        below.add(s.id);
+        grew = true;
+      }
+    }
+  }
+  return sessions.filter((s) => s.id !== id && below.has(s.id) && LIVE.has(s.status)).length;
+}
+
+/**
+ * The chats whose trees hold a live peer chat, for "Stop all peer chats":
+ * one owner stop at each root reaches its whole tree.
+ */
+export function peerRoots(sessions: readonly Session[]): string[] {
+  const roots = new Set<string>();
+  for (const s of sessions) if (s.peer && LIVE.has(s.status)) roots.add(s.peer.root_session_id);
+  return [...roots];
+}
+
+export interface PeerMenu {
+  peerSwitch: { label: string; next: false | null } | null;
+  stop: { label: string; count: number } | null;
+  children: Session[];
+}
+
+/** The peer items of a chat's session menu, each shown only when relevant. */
+export function peerMenu({
+  session,
+  sessions,
+  settings,
+  protocol,
+  remote,
+}: {
+  session: Session;
+  sessions: readonly Session[];
+  settings: ProfileSettings | undefined;
+  protocol: Protocol;
+  remote: boolean;
+}): PeerMenu {
+  const none: PeerMenu = { peerSwitch: null, stop: null, children: [] };
+  if (session.kind !== 'agent' || session.status === 'archived') return none;
+  const offered = (feature: Feature) => peerOwnerOffered(protocol, remote, feature);
+  let peerSwitch: PeerMenu['peerSwitch'] = null;
+  if (offered(PEER_SETTINGS_FEATURE) && settings?.peerControl === true)
+    peerSwitch =
+      session.peer_control === false
+        ? { label: 'Turn peers back on for this chat', next: null }
+        : { label: 'Turn peers off for this chat', next: false };
+  const count = offered(PEER_CONTROL_FEATURE) ? liveDescendants(sessions, session.id) : 0;
+  return {
+    peerSwitch,
+    stop: count > 0 ? { label: `Stop chats this chat started (${count})`, count } : null,
+    children: offered(PEER_START_FEATURE) ? peerChildren(sessions, session.id) : [],
+  };
+}
+
+// ---- The caller's disclosure --------------------------------------------
+
+export const PEER_CHATS_COPY = {
+  summary: (n: number) => `Chats this chat started (${n})`,
+  stop: 'Stop',
+  stopAll: 'Stop all',
+  loading: 'Reading…',
+  failed: 'Puddle could not read the chats this chat started.',
+  more: 'More chats than this list shows.',
+  none: 'This chat has started no chat in the last day.',
+  takenOver: 'you took it over',
+  unsent: 'holds a prompt it did not send',
+} as const;
+
+// ---- The takeover line --------------------------------------------------
+
+export const TAKEOVER_COPY = {
+  using:
+    'Another chat is using this chat. Typing here takes it over. Answering its questions does not.',
+  composer:
+    'The chat box keeps what you type until this chat is free. The terminal view sends keys at once.',
+  took: 'You took over this chat.',
+} as const;
+
+/**
+ * The line above a peer chat's input, or null. Only a chat another chat
+ * started has one: hand back answers 409 `peer_no_caller` for any other.
+ * `handBack` needs a 28.106 host.
+ */
+export function takeoverLine(
+  session: Session,
+  callerTitle: string | null,
+  handBackSupported: boolean,
+): { text: string; composer: string | null; handBack: string | null } | null {
+  const peer = session.peer;
+  if (!peer || peer.caller_session_id === null || session.status === 'archived') return null;
+  if (!peer.owner_took_over)
+    return { text: TAKEOVER_COPY.using, composer: TAKEOVER_COPY.composer, handBack: null };
+  return {
+    text: TAKEOVER_COPY.took,
+    composer: null,
+    handBack: handBackSupported
+      ? `Hand back to ${callerTitle ?? 'the chat that started it'}`
+      : null,
+  };
+}

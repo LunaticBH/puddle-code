@@ -73,6 +73,7 @@ import { canMigrateSession, migrationMenuAccounts } from './migration/targets';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { sessionLifecycle } from './lifecycle';
 import { useOpenTabWindow } from '../../windows/transfers/use-window-transfer';
+import { PeerMenuItems } from './PeerMenuItems';
 
 /**
  * The shared lifecycle-menu model for one session: which actions apply, the
@@ -125,7 +126,7 @@ export interface SessionBatchMenu {
 }
 
 /** Menu primitives shared by the dropdown and context-menu renderers. */
-interface MenuKit {
+export interface MenuKit {
   Item: React.ElementType;
   Separator: React.ElementType;
   Sub: React.ElementType;
@@ -478,6 +479,8 @@ function SessionMenuItems({ kit, menu }: { kit: MenuKit; menu: SessionMenu }) {
           <Eraser /> Clear captured env
         </Item>
       )}
+      {/* Peer agents (X22): mounted only while the menu is open. */}
+      {session.kind === 'agent' && !menu.archived && <PeerMenuItems kit={kit} session={session} />}
       {(menu.canMigrate || menu.handoffTargets.length > 0 || !session.worktree_missing) && (
         <Separator />
       )}

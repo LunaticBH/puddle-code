@@ -17,16 +17,25 @@ import {
 import { takePendingChatReveal } from './reveal/pending';
 
 /**
+ * Which peer markers a transcript page asks for (peer agents X22): `1` adds
+ * peer starts (28.98), `2` moves too (28.107). Null asks for none.
+ */
+export type TranscriptPeers = '1' | '2' | null;
+
+/**
  * `GET /api/sessions/:id/transcript` (28.45) with only the keys the query
  * sets. `agent` (28.49, C18) asks for that subagent's own conversation.
+ * `peers` asks for peer markers, never on a subagent's page.
  */
 export function transcriptPagePath(
   sessionId: string,
   query: ChatPageQuery,
   agent?: string,
+  peers: TranscriptPeers = null,
 ): string {
   const search = new URLSearchParams();
   if (agent !== undefined) search.set('agent', agent);
+  else if (peers !== null) search.set('peers', peers);
   if (query.before !== undefined) search.set('before', query.before);
   if (query.after !== undefined) search.set('after', query.after);
   search.set('limit', String(query.limit));
@@ -42,9 +51,10 @@ export async function fetchTranscriptPage(
   query: ChatPageQuery,
   signal?: AbortSignal,
   agent?: string,
+  peers: TranscriptPeers = null,
 ): Promise<TranscriptPageResponse> {
   return transcriptPageSchema.parse(
-    await api('GET', transcriptPagePath(sessionId, query, agent), undefined, signal),
+    await api('GET', transcriptPagePath(sessionId, query, agent, peers), undefined, signal),
   );
 }
 
@@ -169,6 +179,7 @@ export function useChatTranscript(
   session: Pick<Session, 'id' | 'status' | 'last_activity_at' | 'agent_session_ref'> | null,
   hints: TranscriptHintSource | null = null,
   restoreCursor: string | null = null,
+  peers: TranscriptPeers = null,
 ): {
   snapshot: ChatStoreSnapshot;
   store: ChatStore | null;
@@ -184,9 +195,16 @@ export function useChatTranscript(
   const store = held?.store ?? null;
   const restore = useRef(restoreCursor);
   restore.current = restoreCursor;
+  // Read when the store is acquired. Every pane of a window asks the same host
+  // for the same level, so one shared store serves them all.
+  const peersLevel = useRef(peers);
+  peersLevel.current = peers;
   useEffect(() => {
     if (id === null) return;
-    const acquired = acquireChatStore(id);
+    const level = peersLevel.current;
+    const acquired = acquireChatStore(id, (query, signal) =>
+      fetchTranscriptPage(id, query, signal, undefined, level),
+    );
     const cursor = restore.current;
     const revealFloor = acquired.getSnapshot().reveal?.id ?? 0;
     const reveal = takePendingChatReveal(id);
