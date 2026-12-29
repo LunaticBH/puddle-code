@@ -160,9 +160,11 @@ export function terminalRichBlocks(
       let end = index;
       let match = matchMathAt(source);
       while (!match && end + 1 < lines.length) {
-        source += `\n${lines[++end]!.text.trim()}`;
+        const next = lines[end + 1]!.text.trim();
+        if (!next) break;
+        source += `\n${next}`;
+        end++;
         match = matchMathAt(source);
-        if (/\n\s*\n/.test(source)) break;
       }
       // Cover complete display lines only. A trailing sentence still belongs
       // to xterm and can use the single-row expression path below.
@@ -176,7 +178,12 @@ export function terminalRichBlocks(
         index = end;
         continue;
       }
-      if (trimmed === '$$' || trimmed === '\\[') continue;
+      if (trimmed === '$$' || trimmed === '\\[') {
+        // An unfinished display owns its body until the next blank row.
+        // Avoid turning the first readable sub-expression into inline maths.
+        if (!match) index = end;
+        continue;
+      }
     }
 
     const middle = lines[index + 1];

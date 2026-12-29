@@ -120,6 +120,30 @@ try {
       await displays.nth(1).locator('[role="math"]').getAttribute('aria-label'),
       /\\sum_\{j≠ t\}/,
     );
+    const equation = 'sᵢ=w^{⊤}ReLU(W[ vᵢ; g; vᵢ⊙ g ]+b)+c';
+    const product = 'g₁₂v_{i,12}';
+    const bias = '+b₂∈ℝ⁶⁴';
+    await page.evaluate(
+      ([equation, product, bias]) => {
+        window.rippleFixture.output(
+          `${equation}.\r\nThe product is ${product}.\r\nUse ${bias} here.\r\n`,
+        );
+      },
+      [equation, product, bias],
+    );
+    for (const [source, label] of [
+      [equation, /operatorname\{ReLU\}/],
+      [product, /^g₁₂v/],
+      [bias, /^\+b₂∈ℝ⁶⁴$/],
+    ]) {
+      const expression = page.locator(selector).filter({
+        has: page.getByRole('math', { name: label }),
+      });
+      await expression.locator('.katex:visible').waitFor();
+      const element = await expression.elementHandle();
+      await expression.click();
+      assert.equal(await element.innerText(), source);
+    }
     assert.equal(await inputs(), before, 'toggle gestures do not become terminal input');
     assert.deepEqual(errors, []);
     await page.close();

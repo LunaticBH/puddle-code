@@ -14,3 +14,4 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Render gradient norms written with plain double pipes as one formula, including subscripts and powers.
+- Render complete terminal equations with transposes, braced scripts, named functions, and semicolon-separated vectors.

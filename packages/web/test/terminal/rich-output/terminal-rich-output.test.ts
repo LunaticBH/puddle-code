@@ -65,6 +65,9 @@ describe('terminal rich output', () => {
     expect(scan('\\[\na^2+b^2=c^2\n\\]')[0]?.source).toBe('a^2+b^2=c^2');
     expect(scan('  $$a^2+\n  b^2=c^2$$')[0]?.source).toBe('a^2+\nb^2=c^2');
     expect(scan('$$\nx^2')).toEqual([]);
+    expect(scan('\\[\nx_{i,12}\n\nThen use x^2.').map(({ rawSource }) => rawSource)).toEqual([
+      'x^2',
+    ]);
   });
 
   it('locates inline maths precisely and leaves currency untouched', () => {
@@ -154,6 +157,46 @@ describe('terminal rich output', () => {
     expect(blocks[2]?.source).toContain('\\nabla_{θ}');
     for (const { source, display } of blocks)
       expect(renderMathHtml(source, display)).not.toContain('katex-error');
+  });
+
+  it('typesets whole Codex equations with transposes, named functions and vector separators', () => {
+    const equation = 'sᵢ=w^{⊤}ReLU(W[ vᵢ; g; vᵢ⊙ g ]+b)+c';
+    const symbols = 'g₁₂v_{i,12}';
+    const bias = '+b₂∈ℝ⁶⁴';
+    const biasedVector = 'g=ReLU(Wv+b₂)∈ℝ⁶⁴';
+    const blocks = scan(
+      `${equation}.\nThe product is ${symbols}.\nUse ${bias} here.\n${biasedVector}.`,
+    );
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual([
+      equation,
+      symbols,
+      bias,
+      biasedVector,
+    ]);
+    expect(blocks[0]?.source).toContain('w^{\\top }\\operatorname{ReLU}');
+    for (const { source, display } of blocks) {
+      expect(renderMathHtml(source, display)).not.toContain('katex-error');
+      expect(renderMathHtml(source, display)).toContain('msupsub');
+    }
+  });
+
+  it('preserves balanced braced scripts and recognises common transpose spellings', () => {
+    const formulas = [
+      'x_{i,j}^{n_{k}+1}',
+      'w^{\\top}',
+      'w^⊤',
+      'wᵀ',
+      'w^\\top',
+      'v_{(i+1),12}',
+      'w^{T}',
+      'x^2',
+    ];
+    const blocks = scan(`Use ${formulas.join(', ')} in prose.`);
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual(formulas);
+    expect(blocks.slice(1, 4).map(({ source }) => source)).toEqual(Array(3).fill('w^{\\top}'));
+    for (const { source, display } of blocks)
+      expect(renderMathHtml(source, display)).not.toContain('katex-error');
+    expect(scan('x_{i,12 and prefix_{value}')).toEqual([]);
   });
 
   it('typesets the detached limits and the following fraction in a Codex derivation', () => {
