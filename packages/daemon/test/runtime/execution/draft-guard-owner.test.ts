@@ -130,12 +130,14 @@ async function fixture() {
 }
 
 describe('the draft guard after a key that starts no turn (X52)', () => {
-  it('admits an ask after a bare cursor key once the empty composer is quiet', async () => {
+  it('admits an ask after a bare cursor key (Left) once the empty composer is quiet', async () => {
     const t = await fixture();
     // The input gate opens on the settled empty composer.
     await vi.waitFor(async () => expect(await t.ready()).toBe(true), { timeout: 10_000 });
     // A cursor key pressed to look around: owner input, and no turn starts.
-    await t.key('\x1b[A');
+    // Left, not Up: the real CLI recalls the last prompt on Up, so the
+    // composer then holds text and keeps the guard (X52 review).
+    await t.key('\x1b[D');
     // The composer stays empty and quiet, so the guard clears again.
     await vi.waitFor(async () => expect(await t.ready()).toBe(true), { timeout: 10_000 });
     expect(existsSync(t.pasted)).toBe(false);

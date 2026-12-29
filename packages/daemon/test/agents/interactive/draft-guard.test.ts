@@ -94,11 +94,16 @@ describe('the draft guard (X52)', () => {
     expect(g.control.ready).toBe(false);
     // The owner keeps reading the chat as at its prompt while he types.
     expect(g.control.readyAtPrompt).toBe(true);
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    // The empty read waits one more quiet settle time for a late echo.
+    expect(g.world.captures).toBe(1);
+    expect(g.control.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(SETTLE - 1);
     expect(g.control.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(g.control.ready).toBe(true);
     expect(g.reportControlReady).toHaveBeenCalledOnce();
+    // The confirmation reads the revision and takes no capture.
     expect(g.world.captures).toBe(1);
     // Nothing is ever written to clear a composer.
     expect(g.write).not.toHaveBeenCalled();
@@ -119,9 +124,26 @@ describe('the draft guard (X52)', () => {
     // The word is erased: the screen moves, settles empty and the guard clears.
     g.control.input();
     g.world.print(EMPTY);
-    await vi.advanceTimersByTimeAsync(SETTLE);
+    await vi.advanceTimersByTimeAsync(2 * SETTLE);
     expect(g.control.ready).toBe(true);
     expect(g.reportControlReady).toHaveBeenCalledOnce();
+    g.control.dispose();
+  });
+
+  it('keeps the guard when a late echo draws the key after the empty read', async () => {
+    const g = await opened();
+    g.control.input();
+    // The settle read finds the composer still empty: the echo is late.
+    await vi.advanceTimersByTimeAsync(SETTLE);
+    expect(g.world.captures).toBe(1);
+    expect(g.control.ready).toBe(false);
+    // The echo lands within one more settle time and draws the owner's word.
+    await vi.advanceTimersByTimeAsync(SETTLE - 1);
+    g.world.print(DRAFT);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(g.control.ready).toBe(false);
+    expect(g.reportControlReady).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     g.control.dispose();
   });
 
@@ -136,6 +158,7 @@ describe('the draft guard (X52)', () => {
     expect(g.world.captures).toBe(0);
     await vi.advanceTimersByTimeAsync(SETTLE);
     expect(g.world.captures).toBe(1);
+    await vi.advanceTimersByTimeAsync(SETTLE);
     expect(g.control.ready).toBe(true);
     g.control.dispose();
   });
@@ -160,7 +183,7 @@ describe('the draft guard (X52)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(g.control.ready).toBe(false);
     g.world.screen.capture = capture;
-    await vi.advanceTimersByTimeAsync(SETTLE);
+    await vi.advanceTimersByTimeAsync(2 * SETTLE);
     expect(g.control.ready).toBe(true);
     g.control.dispose();
   });
@@ -177,7 +200,7 @@ describe('the draft guard (X52)', () => {
     g.world.print(EMPTY);
     g.turn('turn-1', 'turn_complete');
     expect(g.control.ready).toBe(false);
-    await vi.advanceTimersByTimeAsync(SETTLE);
+    await vi.advanceTimersByTimeAsync(2 * SETTLE);
     expect(g.control.ready).toBe(true);
     expect(g.reportControlReady).toHaveBeenCalledOnce();
     g.control.dispose();

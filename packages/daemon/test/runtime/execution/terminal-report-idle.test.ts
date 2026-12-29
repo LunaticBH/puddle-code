@@ -22,6 +22,8 @@ import { prepare } from '../../helpers/runtime-fixture.js';
 const SETTLE = 750;
 const COMPOSER = 'reply text\n--- composer ---\n> \n--- footer ---';
 const DRAWING = 'Resuming conversation...';
+/** A ready composer holding the owner's word, for the empty rule's test (X52). */
+const DRAFTED = 'reply text\n--- composer ---\n> w\n--- footer ---';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -45,7 +47,9 @@ async function resumed(options: { prompt?: string; empty?: boolean } = {}) {
     prepareLifecycleLaunch: async (context: LifecycleLaunchContext) => {
       contexts.push(context);
       return interactiveResource(context, home, '\x1b', {
-        ready: (text) => text === COMPOSER,
+        // With the empty rule a drafted composer is ready too, so only the
+        // empty rule can keep the guard there (X52 review).
+        ready: (text) => text === COMPOSER || (!!options.empty && text === DRAFTED),
         holds: () => false,
         ...(options.empty ? { empty: (text: string) => text === COMPOSER } : {}),
       });
@@ -78,11 +82,11 @@ async function resumed(options: { prompt?: string; empty?: boolean } = {}) {
         source: 'resume',
       }),
     /** The CLI draws its composer, then stays still for the settle time. */
-    draw: async (text = COMPOSER) => {
+    draw: async (text = COMPOSER, settles = 1) => {
       screen.text = text;
       screen.revision += 1;
       runtime.output('\x1b[2J\x1b[H> ');
-      await vi.advanceTimersByTimeAsync(SETTLE + 50);
+      await vi.advanceTimersByTimeAsync(settles * SETTLE + 50);
     },
   };
 }
@@ -137,11 +141,12 @@ describe('the draft guard after keys that start no turn (X52)', () => {
     expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: false });
     // A word typed: the composer holds text, so the guard stays.
     f.viewer('w');
-    await f.draw('reply text\n--- composer ---\n> w\n--- footer ---');
+    await f.draw(DRAFTED, 3);
     expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: false });
-    // The word erased: the composer settles empty and the owner republishes.
+    // The word erased: the composer settles empty, stays quiet one more
+    // settle time for a late echo, and the owner republishes.
     f.viewer('\x7f');
-    await f.draw();
+    await f.draw(COMPOSER, 2);
     expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: true });
   });
 });

@@ -3574,8 +3574,11 @@ a draft watch on the gate, and input during a native turn starts it once that tu
 The watch shares the one settle timer: each key and each output chunk start the settle
 time again, so a burst of keys costs one capture once the screen is quiet, and a capture
 taken before a key opens nothing. When a settle capture is current, ready and empty, the
-control clears its draft guard and calls `reportControlReady`, so the owner publishes
-`control_ready` again. A ready composer that holds text keeps the guard and the watch,
+same timer runs one more settle time to confirm it, with no capture: only when no output
+arrived in it does the control clear its draft guard and call `reportControlReady`, so the
+owner publishes `control_ready` again. Output in that time, such as a late echo of the
+owner's key, starts the watch again. This gives a slow echo one more settle time, a bound
+and not a proof (XF24). A ready composer that holds text keeps the guard and the watch,
 with no timer until output moves the screen. The watch is not the hold, so the idle read
 and the published status do not change while the owner types. A native turn or a new
 conversation ends the watch. Puddle never writes a key to clear a composer. An adapter
@@ -3620,8 +3623,9 @@ after the mark and `<k>` the paste's line feeds. Every other form refuses. The p
 from a draft, so a typed draft is covered by the control's draft flag instead. `empty`
 (X52) is `ready` with exactly one row between the rules, the prompt mark alone with only a
 space or U+00A0 after it. A draft, a blank line typed after the mark and a collapsed paste
-are not empty. The dim hint Claude Code may draw in an empty composer reads as text, so a
-composer showing one keeps the draft guard until a native turn starts. The
+are not empty. The dim hint Claude Code may draw in an empty composer, and its greyed
+suggestion text after a reply, read as text, so a composer showing either keeps the draft
+guard until a native turn starts. So does a prompt the Up key recalls from history. The
 interactive Claude Code control passes these rules, so a chat launched or resumed with
 no prompt takes peer, puddlang and huddle asks only from a settled composer. A launch
 with a prompt is held by its launch turn as before. The Claude job reattachment passes

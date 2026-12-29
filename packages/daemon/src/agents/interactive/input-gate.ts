@@ -60,13 +60,19 @@ export type ScreenRead = { text: string; revision: number | null };
  * that start no turn when the rules can read an empty composer. The watch
  * shares the one settle timer and its bounded retries. It is not the hold, so
  * the chat keeps reading as at its prompt while the owner types. A settle read
- * that is current, ready and empty ends the watch and tells the control, which
- * clears its draft guard. A ready composer that holds text keeps the watch
- * with no timer until output moves the screen again.
+ * that is current, ready and empty is confirmed once more: the same timer runs
+ * one more settle time, and only when no output arrived in it does the watch
+ * end and tell the control, which clears its draft guard. The confirmation
+ * reads the revision, not the screen, so it costs no capture. It gives a late
+ * echo of the owner's key one more settle time to land, a bound and not a
+ * proof (XF24). A ready composer that holds text keeps the watch with no timer
+ * until output moves the screen again.
  */
 export class InputGate {
   private waiting = false;
   private draft = false;
+  /** The revision of an empty settle read awaiting its confirmation (X52 review). */
+  private confirming: number | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Each arming, so a capture started for an earlier one opens nothing. */
   private epoch = 0;
@@ -104,6 +110,7 @@ export class InputGate {
     if (this.disposed) return;
     this.waiting = true;
     this.draft = false;
+    this.confirming = null;
     this.epoch += 1;
     this.failures = 0;
     this.restart();
@@ -117,6 +124,7 @@ export class InputGate {
   watchDraft(): void {
     if (this.disposed || !this.clearsDraft) return;
     this.draft = true;
+    this.confirming = null;
     this.epoch += 1;
     this.failures = 0;
     this.restart();
@@ -126,6 +134,7 @@ export class InputGate {
   dropDraft(): void {
     if (!this.draft) return;
     this.draft = false;
+    this.confirming = null;
     if (!this.waiting) this.stop();
   }
 
@@ -160,6 +169,7 @@ export class InputGate {
     this.disposed = true;
     this.waiting = false;
     this.draft = false;
+    this.confirming = null;
     this.stop();
     this.watchers.clear();
     this.unlisten();
@@ -168,6 +178,8 @@ export class InputGate {
   private output(): void {
     if (this.disposed) return;
     this.failures = 0;
+    // Output after an empty read, such as a late echo, needs a fresh settle read.
+    this.confirming = null;
     if (this.waiting || this.draft) this.restart();
     for (const notice of [...this.watchers]) notice();
   }
@@ -177,7 +189,8 @@ export class InputGate {
     const epoch = this.epoch;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.settle(epoch);
+      if (this.confirming !== null) this.confirm(epoch);
+      else this.settle(epoch);
     }, this.settleMs);
     this.timer.unref?.();
   }
@@ -204,12 +217,29 @@ export class InputGate {
       const empty = this.composer.empty?.(read.text) === true;
       const opening = this.waiting;
       this.waiting = false;
-      if (empty) this.draft = false;
       // A ready composer that holds text keeps the watch until output.
       this.stop();
-      if (!opening && !empty) return;
-      this.opened(empty);
+      // An empty read under the watch is confirmed after one more quiet settle time.
+      const confirming = empty && this.draft;
+      if (confirming) {
+        this.confirming = read.revision;
+        this.restart();
+      }
+      if (opening) this.opened(empty && !confirming);
     });
+  }
+
+  /** The empty read's revision is still the screen: no output came in a whole settle time. */
+  private confirm(epoch: number): void {
+    const revision = this.confirming;
+    this.confirming = null;
+    if (this.disposed || !this.draft || epoch !== this.epoch) return;
+    if (!this.current(revision)) {
+      this.restart();
+      return;
+    }
+    this.draft = false;
+    this.opened(true);
   }
 }
 
