@@ -6,7 +6,7 @@ import {
   type WindowsProcessListOptions,
 } from '@puddle/shared/node/platform';
 import { CONPTY_HELPER_IMAGE } from '../../pty/conpty-helper-path.js';
-import { windowsProcessCommand } from '../../pty/foreground-process.js';
+import { windowsDisplayCommand, windowsProcessCommand } from '../../pty/foreground-process.js';
 import type { ProcessRow } from './preflight.js';
 
 /**
@@ -43,8 +43,10 @@ const CONSOLE_HOSTS = new Set(['conhost.exe', 'openconsole.exe', CONPTY_HELPER_I
 /**
  * One row per process, with its creation time so the preflight can refuse a
  * recycled pid. `command` is `windowsProcessCommand`'s `ps args`-shaped text,
- * the image name alone when Windows withholds the command line. `elapsed` is
- * whole seconds before `nowMs`, null without a creation time.
+ * the image name alone when Windows withholds the command line, which helpers
+ * and adapters match. `display` is the same with backslashes kept, which the
+ * review shows. `elapsed` is whole seconds before `nowMs`, null without a
+ * creation time.
  */
 export function windowsProcessRows(
   processes: readonly WindowsProcess[],
@@ -61,6 +63,7 @@ export function windowsProcessRows(
           ? null
           : Math.max(0, Math.floor((nowMs - entry.createdAtMs) / 1000)),
       command: windowsProcessCommand(entry),
+      display: windowsDisplayCommand(entry),
       createdAtMs: entry.createdAtMs,
       executablePath: entry.executablePath ?? null,
     });

@@ -8,7 +8,7 @@ import {
   type Session,
 } from '@puddle/shared';
 import { digest } from '@puddle/shared/node';
-import { isGuiSubsystem, peSubsystem } from '@puddle/shared/node/platform';
+import { isGuiSubsystem, peSubsystem, prepareWindowsProcesses } from '@puddle/shared/node/platform';
 import type { McpServerCommand } from '../../agents/adapter.js';
 import { isManagedHelperCommand } from '../../agents/managed-helpers.js';
 import type { RuntimeBinding } from '../../db/stores/runtimes.js';
@@ -27,7 +27,13 @@ export interface ProcessRow {
   pid: number;
   parent: number;
   elapsed: number | null;
+  /** What helpers, adapters and the fingerprint read. On Windows its `\` reads `/`. */
   command: string;
+  /**
+   * Windows only: the command as Windows reports it, backslashes kept, which
+   * the review shows. A POSIX row shows `command`, which is already that.
+   */
+  display?: string;
   /**
    * Windows only: creation time in Unix ms, null when Windows withholds it.
    * Absent from a POSIX `ps` row, which has no creation time.
@@ -53,6 +59,13 @@ export interface PreflightOptions {
    * the table alone.
    */
   consoles?: TerminalConsoleReader | null;
+  /**
+   * Windows only: starts the table's worker before the consoles are read, so
+   * its start overlaps that read (R2: about 0.2 s of a cold 1.2 s check).
+   * The snapshot itself still begins after the consoles. By default only
+   * where the table is the host's own, as for `consoles`.
+   */
+  prepareProcesses?: () => void;
 }
 
 export interface PreflightInput {
@@ -265,6 +278,8 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
     return { reason: 'runtime_unavailable' };
   const roots = state.terminals.filter((term) => term.exit_code === null && term.pid !== null);
   const platform = options.platform ?? process.platform;
+  if (platform === 'win32')
+    (options.prepareProcesses ?? (options.readProcesses ? undefined : prepareWindowsProcesses))?.();
   // Before the table, so that every member it names is in a table begun later.
   const read = await terminalConsoles(roots, stateReadAtMs, platform, options);
   if (read === 'root_gone') return { reason: 'inspection_failed' };
@@ -369,7 +384,8 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
       listed.push({
         pid: row.pid,
         term: root.term,
-        command: shown(row.command, mcp),
+        // Matched on `command`, shown as Windows reports it (R1: `\n` read `/n`).
+        command: shown(row.display ?? row.command, mcp),
         kind: mcp ? 'mcp' : 'process',
         elapsed_seconds: row.elapsed,
         long: row.elapsed === null || row.elapsed >= young,

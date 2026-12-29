@@ -2352,6 +2352,8 @@ Findings.
 - R4. After a switch the chat shows "1 system:away_summary record not shown. The terminal holds it." This is a Claude Code record that the chat view does not draw.
 - R5. b's reply to the slow command was the agreed word plus two sentences, though the prompt asked for the word alone. The sentences explain the cut.
 
+R1 and R2 were followed up the same day. The list now shows a command as Windows reports it, and the check was timed and made about 0.2 s shorter after a quiet minute. See `docs/acceptance/account-switching.md`, "R1 and R2 of the long chat run (2026-12-29)".
+
 Usage. The account that took over in part A showed 4 per cent of its week before and after. The other account also carried other work during the run, so its change of 3 points in its five hour window is not this test's cost alone. What the first reply after a switch costs is still not measured.
 
 Restore and teardown: automatic continue was set back to off and read back, the session was archived, plain `teardown.mjs` stopped the daemon and the supervisor, and no process naming the run folder and no listener on 7434 or 7453 was left. The sign-ins were kept.

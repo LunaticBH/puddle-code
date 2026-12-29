@@ -1062,3 +1062,9 @@ Taken 2026-12-05.
 2026-12-18, T2:
 
 - K19's "one height with or without its action" held only while the reset fell on the same day. On a phone the text wraps beside "Continue on <account>", so "It resets on 19 Dec at 00:30." took three rows there and two at full width once the action went, and the banner shrank from 94.6 px to 74.8 px. Its browser check passed before 22:30 and failed after. The banner now keeps the tallest height it has had for one limit at one width (`useSteadyHeight`), and the check fixes the page's clock at 12:00 and at 23:00.
+
+2026-12-29, R1 and R2 of the long chat run (`docs/acceptance/integration.md`):
+
+- R1. The move dialog showed a running command's `\n` as `/n` on Windows. Plan: find where the backslash becomes a slash between the owner's process table and the dialog, and fix it there. Keep the slash form wherever adapters and helpers match commands, since recognition depends on it. Check the other views that show command text for the same cause.
+- R2. The dialog's check was still running 0.7 s after it opened, and its time was never measured. Plan: time the preflight request on Windows and Linux, in a temporary home with the fake agent, with no child, one child and ten. Say where the time goes. Remove only waits that do not change what the check reports. No polling, no cache that can show an old list, and nothing that runs while the dialog is closed.
+- Outcome. R1: the preflight showed `windowsProcessCommand`'s matching text, which turns every `\` into `/`. Rows now carry the text as Windows reports it for display. R2: a warm Windows check takes about 0.5 to 0.65 s, of which about 0.45 s is the WMI `Win32_Process` query itself, and a check after a quiet minute took about 1.2 s. The table's worker now starts while the consoles are read, which brought that to about 1.0 s. Linux takes about 10 ms. A faster Windows table needs another source than WMI and is left open. Numbers are in the acceptance record.

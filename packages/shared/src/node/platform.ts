@@ -64,6 +64,7 @@ export {
 } from './windows-start-bounds.js';
 export {
   listWindowsProcesses,
+  prepareWindowsProcesses,
   windowsDescendantsOf,
   windowsProcessOwnerSid,
   windowsProcessTree,

@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('windowsProcessRows', () => {
-  it('gives each process its parent, command, creation time, image path and whole seconds of age', () => {
+  it('gives each process its parent, matched and shown command, creation time, image path and whole seconds of age', () => {
     const rows = windowsProcessRows(
       [
         windowsProcess(
@@ -64,6 +64,7 @@ describe('windowsProcessRows', () => {
         parent: 4,
         elapsed: 90,
         command: 'node C:/work/dev.js --watch',
+        display: 'node C:\\work\\dev.js --watch',
         createdAtMs: NOW - 90_500,
         executablePath: 'C:/Program Files/nodejs/node.exe',
       },
@@ -72,6 +73,7 @@ describe('windowsProcessRows', () => {
         parent: 10,
         elapsed: 2,
         command: 'msmpeng',
+        display: 'msmpeng',
         createdAtMs: NOW - 2_000,
         executablePath: null,
       },
@@ -80,6 +82,7 @@ describe('windowsProcessRows', () => {
         parent: 0,
         elapsed: null,
         command: 'system',
+        display: 'system',
         createdAtMs: null,
         executablePath: null,
       },
@@ -88,6 +91,7 @@ describe('windowsProcessRows', () => {
         parent: 10,
         elapsed: 0,
         command: 'git status',
+        display: 'git status',
         createdAtMs: NOW + 40,
         executablePath: null,
       },

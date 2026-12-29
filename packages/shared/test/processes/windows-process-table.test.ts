@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -22,6 +22,7 @@ import {
 const FAKE_WORKER = `
 const { existsSync, writeFileSync } = require('node:fs');
 const [mode, flag, startMs] = process.argv.slice(2);
+writeFileSync(flag + '.pid', String(process.pid));
 let queries = 0;
 let buffer = '';
 const once = () => {
@@ -90,6 +91,18 @@ function fake(mode: string, options: Omit<WindowsProcessTableOptions, 'worker'> 
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The pid of the fake worker started for `flag`, once it has written it. */
+async function workerPid(flag: string): Promise<number> {
+  for (let i = 0; i < 200; i++) {
+    try {
+      return Number(readFileSync(`${flag}.pid`, 'utf8'));
+    } catch {
+      await delay(10);
+    }
+  }
+  throw new Error('the fake worker did not start');
+}
 
 describe('Windows process table protocol', () => {
   it('normalises rows and drops malformed ones', async () => {
@@ -239,6 +252,39 @@ describe('Windows process table protocol', () => {
     expect(process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap')).toEqual(
       before,
     );
+  });
+
+  // R2 of the long chat run: a read can start the worker ahead of its query,
+  // so the worker's start overlaps other work rather than following it.
+  it('starts the worker ahead of a query without querying, and answers the next read from it', async () => {
+    const before = process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap');
+    const { table, flag } = fake('ok', { startTimeoutMs: 5_000 }, 300);
+    table.prepare();
+    table.prepare();
+    const pid = await workerPid(flag);
+    // Prepared, with no query: it holds nothing open.
+    expect(process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap')).toEqual(
+      before,
+    );
+    // Long enough for the prepared worker to be ready, so the read no longer waits for its start.
+    await delay(400);
+    const started = performance.now();
+    const [first] = await table.list({ fresh: true });
+    expect(performance.now() - started).toBeLessThan(250);
+    // One worker, and the read was its first query.
+    expect(first).toMatchObject({ pid: 1, ppid: pid });
+    table.prepare();
+    expect((await table.list({ fresh: true }))[0]).toMatchObject({ pid: 2, ppid: pid });
+  });
+
+  it('stops a prepared worker that is never asked once it has been idle', async () => {
+    const { table, flag } = fake('ok', { idleMs: 100 });
+    table.prepare();
+    const pid = await workerPid(flag);
+    for (let i = 0; i < 40 && isPidAlive(pid); i++) await delay(25);
+    expect(isPidAlive(pid)).toBe(false);
+    // A later read starts another.
+    expect((await table.list())[0]!.ppid).not.toBe(pid);
   });
 
   it('is refused off Windows', async () => {

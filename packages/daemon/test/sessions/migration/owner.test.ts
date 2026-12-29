@@ -174,6 +174,77 @@ it('accepts the route preflight in the stop review of a live owner and refuses i
   });
 }, 90_000);
 
+// R2 of the long chat run: the dialog's list is read once, so a listed command
+// can end while it is open. The switch then refuses the old review, stops
+// nothing, and the dialog reads the list again.
+it('refuses a review whose listed long-lived job has since ended, stopping nothing', async () => {
+  await liveMigration(async ({ f, fetchJson, request, source, target, session, type }) => {
+    const original = f.runtimes.ownerOf(session.id)!;
+    const preflight = async () => {
+      const { ok, value } = await fetchJson(`/api/sessions/${session.id}/migrate/preflight`);
+      expect(ok, JSON.stringify(value)).toBe(true);
+      return migrationPreflightSchema.parse(value);
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-migration-ended-'));
+    const script = join(dir, 'puddle-ended-job.js');
+    const stop = join(dir, 'stop');
+    // It ends by itself once `stop` exists, or after two minutes, on every OS.
+    writeFileSync(
+      script,
+      "const fs=require('node:fs'),f=process.argv[2];" +
+        "setInterval(()=>{if(fs.existsSync(f)){fs.writeFileSync(f+'.ended','');process.exit(0)}},100);" +
+        'setTimeout(()=>process.exit(0),12e4)',
+    );
+    const isEndedJob = (command: string) => command.includes('puddle-ended-job.js');
+    let pid: number | undefined;
+    try {
+      await type(
+        fixtureLine(
+          `'${process.execPath}' '${script}' '${stop}' &\n`,
+          `void require('node:child_process').spawn(process.execPath, [${JSON.stringify(script)}, ${JSON.stringify(stop)}], { stdio: 'ignore', windowsHide: true })`,
+        ),
+      );
+      // Past the five-second threshold, so the job is in the reviewed fingerprint.
+      let reviewed = await preflight();
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const job = reviewed.processes?.find(({ command }) => isEndedJob(command));
+        pid = job?.pid ?? pid;
+        if (job && (job.elapsed_seconds ?? 0) >= 6) break;
+        if (Date.now() > deadline) throw new Error(JSON.stringify(reviewed));
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        reviewed = await preflight();
+      }
+      // The job ends while the dialog shows it.
+      writeFileSync(stop, '');
+      await waitFor(() => existsSync(`${stop}.ended`), 10_000);
+      // Until the check no longer lists its command. On POSIX `/bin/sh` reaps a
+      // background job only at its next command, so until then `ps` lists the
+      // job's pid as `[node] <defunct>`, which is not this command.
+      for (const until = Date.now() + 10_000; ;) {
+        if (!(await preflight()).processes?.some(({ command }) => isEndedJob(command))) break;
+        if (Date.now() > until) throw new Error('the ended job is still listed');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const stale = await fetchJson(`/api/sessions/${session.id}/migrate`, 'POST', {
+        account_id: target.id,
+        expected_preflight: reviewed.fingerprint,
+      });
+      expect(stale.status, JSON.stringify(stale.value)).toBe(409);
+      expect((stale.value as { error: { code: string } }).error.code).toBe(
+        'migration_review_changed',
+      );
+      expect(f.runtimes.get(original.runtime_id)?.state).toBe('running');
+      expect(f.runtimes.ownerOf(session.id)?.runtime_id).toBe(original.runtime_id);
+      expect(f.sessions.get(session.id).account_id).toBe(source.id);
+      await request(`/api/sessions/${session.id}/kill`);
+    } finally {
+      writeFileSync(stop, '');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}, 90_000);
+
 // Windows only: Windows never re-parents an orphan, so a programme whose
 // launcher has exited is below no terminal root, and only the console it is on
 // (read by the ConPTY helper) ties it to the session. POSIX re-parents it to

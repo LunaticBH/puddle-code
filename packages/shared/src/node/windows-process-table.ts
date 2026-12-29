@@ -191,6 +191,21 @@ export class WindowsProcessTable {
     }
   }
 
+  /**
+   * Starts the worker when none runs, without a query, so a read soon after
+   * need not wait for PowerShell to start: a caller with other work to do
+   * before its snapshot begins lets the start overlap that work. It queries
+   * nothing, so it cannot answer a fresh read. A worker that is not asked
+   * stops when idle, as after a query, and holds nothing open meanwhile.
+   */
+  prepare(): void {
+    if (this.inflight || (this.worker && !this.worker.dead)) return;
+    this.start();
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close(), this.options.idleMs);
+    this.idle.unref();
+  }
+
   /** Stops the worker now; a later `list` starts a new one. */
   close(): void {
     if (this.idle) clearTimeout(this.idle);
@@ -234,6 +249,16 @@ export function listWindowsProcesses(
   }
   shared ??= new WindowsProcessTable();
   return shared.list(options);
+}
+
+/**
+ * Starts the shared worker ahead of a read (`WindowsProcessTable.prepare`).
+ * Does nothing off Windows.
+ */
+export function prepareWindowsProcesses(): void {
+  if (process.platform !== 'win32') return;
+  shared ??= new WindowsProcessTable();
+  shared.prepare();
 }
 
 /** Prints the SID the process `PUDDLE_PID` runs as, or nothing when Windows will not say. */

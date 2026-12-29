@@ -534,6 +534,44 @@ describe('migration preflight on a Windows host', () => {
     expect(await f.compute()).toMatchObject({ processes: [], reason: null, busy: false });
   });
 
+  // R1 of the long chat run: a command's `\n` was shown as `/n`.
+  it('shows each command as Windows reports it, backslashes and quotes kept, and keeps the fingerprint', async () => {
+    const f = windowsFixture();
+    const original = (await f.compute()).fingerprint;
+    const commands = [
+      [
+        4170,
+        'node.exe',
+        `"C:\\Program Files\\nodejs\\node.exe" -e "require('node:fs').appendFileSync('out.txt', 'line\\n')"`,
+        `node -e "require('node:fs').appendFileSync('out.txt', 'line\\n')"`,
+      ],
+      [
+        4171,
+        'cmd.exe',
+        'C:\\WINDOWS\\system32\\cmd.exe /c "C:\\tools\\run all.bat" "D:\\data\\in" \\\\server\\share\\x',
+        'cmd /c "C:\\tools\\run all.bat" "D:\\data\\in" \\\\server\\share\\x',
+      ],
+      [
+        4172,
+        'python.exe',
+        `python.exe -c "print('a\\tb\\\\c')" C:\\Users\\a\\script.py`,
+        `python -c "print('a\\tb\\\\c')" C:\\Users\\a\\script.py`,
+      ],
+    ] as const;
+    f.setList([
+      ...f.list,
+      ...commands.map(([pid, name, line]) => windowsProcess(pid, 4200, name, line, READ - 1_000)),
+    ]);
+    const shown = await f.compute();
+    expect(
+      shown.processes
+        ?.filter(({ pid }) => pid >= 4170 && pid <= 4172)
+        .map(({ pid, command }) => [pid, command]),
+    ).toEqual(commands.map(([pid, , , expected]) => [pid, expected]));
+    // Young, so the reviewed impact is unchanged.
+    expect(shown.fingerprint).toBe(original);
+  });
+
   it('keeps the fingerprint while nothing changes, and changes it when a background command starts', async () => {
     const f = windowsFixture();
     const original = (await f.compute()).fingerprint;
@@ -837,6 +875,47 @@ describe('migration preflight on a Windows host', () => {
             [4200, []],
           ]),
       );
+
+    // R2 of the long chat run: the table's worker starts while the consoles are
+    // read, and the snapshot still begins after them.
+    it('starts the process table worker before reading the consoles, and reads the table after them', async () => {
+      const f = windowsFixture();
+      const order: string[] = [];
+      const consoles = members([]);
+      const preflight = await computeMigrationPreflight(
+        { session: f.session, owner: f.owner, state: f.state, mcp: [], stateReadAtMs: READ },
+        {
+          platform: 'win32',
+          prepareProcesses: () => order.push('prepare'),
+          consoles: async (...args) => {
+            order.push('consoles');
+            return consoles(...args);
+          },
+          readProcesses: async () => {
+            order.push('table');
+            return f.read();
+          },
+          subsystem: f.subsystem,
+        },
+      );
+      expect(order).toEqual(['prepare', 'consoles', 'table']);
+      expect(preflight.reason).toBeNull();
+      // Nothing is live, so nothing is prepared or read.
+      order.length = 0;
+      f.session.status = 'exited';
+      await computeMigrationPreflight(
+        { session: f.session, owner: null, state: null, mcp: [] },
+        {
+          platform: 'win32',
+          prepareProcesses: () => order.push('prepare'),
+          readProcesses: async () => {
+            order.push('table');
+            return f.read();
+          },
+        },
+      );
+      expect(order).toEqual([]);
+    });
 
     it('lists a console programme whose launcher exited, and what it started, by name', async () => {
       const f = windowsFixture();

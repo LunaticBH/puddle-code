@@ -67,13 +67,27 @@ export function windowsProcessSnapshot(
  * `"C:\Program Files\nodejs\node.exe" C:\npm\node_modules\@openai\codex\bin\codex.js`
  * becomes `node C:/npm/node_modules/@openai/codex/bin/codex.js`, so the
  * adapters' executable and entry-point matching applies unchanged. Only the
- * image name is known for another user's or a protected process.
+ * image name is known for another user's or a protected process. It is for
+ * matching only: a `\n` inside a quoted argument reads `/n` here, so text a
+ * person sees comes from windowsDisplayCommand.
  */
 export function windowsProcessCommand(proc: WindowsProcess): string {
+  return windowsCommandText(proc, (rest) => rest.replaceAll('\\', '/'));
+}
+
+/**
+ * The same text with the rest of the command line exactly as Windows
+ * reports it, backslashes and quotes kept: what a review shows a person.
+ */
+export function windowsDisplayCommand(proc: WindowsProcess): string {
+  return windowsCommandText(proc, (rest) => rest);
+}
+
+function windowsCommandText(proc: WindowsProcess, rest: (text: string) => string): string {
   const line = proc.commandLine?.trim() ?? '';
   const first = /^(?:"[^"]*"|\S+)/.exec(line)?.[0] ?? '';
-  const rest = line.slice(first.length).trim().replaceAll('\\', '/');
-  return rest === '' ? proc.command : `${proc.command} ${rest}`;
+  const tail = rest(line.slice(first.length).trim());
+  return tail === '' ? proc.command : `${proc.command} ${tail}`;
 }
 
 /**

@@ -6,6 +6,7 @@ import { opencode } from '../../src/agents/opencode/index.js';
 import type { WindowsProcess } from '@puddle/shared/node/platform';
 import {
   parseProcessSnapshot,
+  windowsDisplayCommand,
   windowsProcessCommand,
   windowsProcessSnapshot,
 } from '../../src/pty/foreground-process.js';
@@ -302,6 +303,17 @@ describe('Windows process recognition', () => {
         ),
       ),
     ).toBe('node "C:/with spaces/@google/gemini-cli/dist/index.js"');
+  });
+
+  it('shows a person the same shape with every backslash and quote kept', () => {
+    const line = `"C:\\Program Files\\nodejs\\node.exe" -e "process.stdout.write('a\\n')" "C:\\a b\\x.js"`;
+    expect(windowsDisplayCommand(windowsProcess(5, 0, 'node.exe', line))).toBe(
+      `node -e "process.stdout.write('a\\n')" "C:\\a b\\x.js"`,
+    );
+    expect(windowsProcessCommand(windowsProcess(5, 0, 'node.exe', line))).toBe(
+      `node -e "process.stdout.write('a/n')" "C:/a b/x.js"`,
+    );
+    expect(windowsDisplayCommand(windowsProcess(6, 0, 'codex.exe', null))).toBe('codex');
   });
 
   function monitorOn(processes: WindowsProcess[]) {
