@@ -22,8 +22,10 @@ export interface HostMemoryContentionTiming {
  * other open can meet SQLITE_BUSY for a few milliseconds. This repeats
  * `attempt` while it throws SQLITE_BUSY, in 25 ms steps, for at most five
  * seconds, and never blocks the event loop. On Windows a rollback journal that
- * another writer is removing (HostMemoryJournalPending) is the same contention
- * and is waited out the same way. Every other error refuses at once.
+ * could not be opened (HostMemoryJournalPending, usually another writer
+ * removing it) is the same contention and is waited out the same way, then
+ * refused as unsafe if it lasts the whole bound. Every other error refuses at
+ * once.
  *
  * `attempt` receives whether an earlier attempt met contention. A busy write
  * may have committed, so an attempt that writes must observe the ledger again
@@ -46,7 +48,8 @@ export async function waitOutHostMemoryContention<T>(
     try {
       return attempt(contended);
     } catch (error) {
-      if (!hostMemoryBusy(error) || now() >= deadline) throw error;
+      if (!hostMemoryBusy(error)) throw error;
+      if (now() >= deadline) throw hostMemoryContentionEnded(error);
       contended = true;
       if (cancelled()) throw new Error(cancelledMessage, { cause: error });
       await wait(HOST_MEMORY_RETRY_MS);
@@ -55,8 +58,24 @@ export async function waitOutHostMemoryContention<T>(
   }
 }
 
-/** SQLITE_BUSY, or (Windows) another writer removing the rollback journal at that moment. */
+/** SQLITE_BUSY, or (Windows) a rollback journal that could not be opened at that moment. */
 export function hostMemoryBusy(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
   return code === 'SQLITE_BUSY' || code === HOST_MEMORY_JOURNAL_PENDING;
+}
+
+/**
+ * The error a waiting caller throws when its bound ends. SQLITE_BUSY stays as
+ * it is. A journal that stayed unopenable for the whole bound was not simply
+ * another writer removing it, which takes milliseconds: it may be denied by its
+ * ACL or replaced with a file whose open is refused. It becomes a plain
+ * refusal, no longer contention, that keeps the refused lstat or open as its
+ * cause.
+ */
+export function hostMemoryContentionEnded(error: unknown): unknown {
+  if ((error as { code?: string } | null)?.code !== HOST_MEMORY_JOURNAL_PENDING) return error;
+  return new Error(
+    'Unsafe host memory ledger rollback journal: it could not be opened for the whole contention wait',
+    { cause: (error as Error).cause },
+  );
 }

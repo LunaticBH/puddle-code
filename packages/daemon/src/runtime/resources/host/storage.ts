@@ -151,7 +151,11 @@ export function memoryPaths(home: string, create = true): HostMemoryPaths | null
   };
 }
 
-function memoryStat(file: string, maxBytes: number): MemoryFileStat {
+function memoryStat(
+  file: string,
+  maxBytes: number,
+  links: (stat: MemoryFileStat) => void = (stat) => requireSingleLink(file, stat),
+): MemoryFileStat {
   const stat = memoryLstat(file);
   const name = basename(file);
   // Apply privatePath's owner/mode/no-symlink rules to the SAME observation as
@@ -165,6 +169,9 @@ function memoryStat(file: string, maxBytes: number): MemoryFileStat {
     throw new Error(
       `Unsafe oversized host memory ledger file: ${name} (${stat.size} > ${maxBytes})`,
     );
+  // Before the Windows open: a second link is refused from the observation
+  // itself, whether or not that open would succeed.
+  links(stat);
   if (process.platform === 'win32') requireObservedWindowsFile(file, stat);
   return stat;
 }
@@ -197,7 +204,7 @@ function requireSingleLink(file: string, stat: MemoryFileStat): MemoryFileStat {
 }
 
 export function memoryFile(file: string, maxBytes: number): MemoryFileStat {
-  return requireSingleLink(file, memoryStat(file, maxBytes));
+  return memoryStat(file, maxBytes);
 }
 
 export function optionalMemoryFile(file: string, maxBytes: number) {
@@ -297,23 +304,35 @@ export function requireNoRuntimeLaunches(home: string): void {
 export const HOST_MEMORY_JOURNAL_PENDING = 'HOST_MEMORY_JOURNAL_PENDING';
 
 /**
- * Another writer is removing the ledger's rollback journal (Windows). SQLite
- * deletes its DELETE journal at the end of every commit, and Windows keeps the
- * name "delete pending" until the deleting handle closes: lstat still sees
- * it, but every open of it is refused with ERROR_ACCESS_DENIED (NTSTATUS
- * 0xC0000056), which libuv reports as EPERM. Nobody can open or create that
- * name meanwhile, SQLite included. It is contention, like SQLITE_BUSY: a
- * caller that waits for another writer tries the whole check again later.
+ * The ledger's rollback journal could not be opened (Windows), most often
+ * because another writer is removing it. SQLite deletes its DELETE journal at
+ * the end of every commit, and Windows keeps the name "delete pending" until
+ * the deleting handle closes: every open of it is refused with
+ * ERROR_ACCESS_DENIED (NTSTATUS 0xC0000056), which libuv reports as EPERM.
+ * Nobody can open or create that name meanwhile, SQLite included. It is
+ * contention, like SQLITE_BUSY: a caller that waits for another writer tries
+ * the whole check again later. Node cannot tell that state from a real access
+ * denial, which also reports EPERM, so a denial is waited out too and refused
+ * when the wait ends (see `hostMemoryContentionEnded`).
  */
 export class HostMemoryJournalPending extends Error {
   readonly code = HOST_MEMORY_JOURNAL_PENDING;
   constructor(cause: unknown) {
-    super('Another writer is removing the host memory ledger rollback journal', { cause });
+    super(
+      'The host memory ledger rollback journal could not be opened (delete pending or access denied)',
+      { cause },
+    );
     this.name = 'HostMemoryJournalPending';
   }
 }
 
-/** Whether `error` is Windows refusing the observed journal's open: the state above. */
+/**
+ * Whether `error` is Windows refusing the observed journal: the state above.
+ * Its open is refused on every build. Where Windows has no by-name stat, libuv's
+ * lstat opens the name itself and would be refused the same way (only this
+ * build's by-name lstat was observed). Nothing is read in either case and the
+ * check still throws.
+ */
 export function journalDeletePending(
   error: unknown,
   journal: string,
@@ -323,7 +342,7 @@ export function journalDeletePending(
   return (
     platform === 'win32' &&
     failure?.code === 'EPERM' &&
-    failure.syscall === 'open' &&
+    (failure.syscall === 'open' || failure.syscall === 'lstat') &&
     failure.path === journal
   );
 }
@@ -332,15 +351,16 @@ export function requireMemorySidecars(paths: HostMemoryPaths): void {
   const journal = `${paths.database}-journal`;
   const maximum = HOST_MEMORY_LEDGER_BYTES + 1024 * 1024;
   try {
-    const stat = memoryStat(journal, maximum);
     // macOS lstat can observe SQLite's DELETE journal after unlink (nlink=0).
     // Only this transient sidecar may be re-observed, once. Never trust the old
     // inode or retry an unsafe replacement, database operation or ledger CAS.
+    const stat = memoryStat(journal, maximum, (observed) => {
+      if (observed.nlink !== 0) requireSingleLink(journal, observed);
+    });
     if (stat.nlink === 0) optionalMemoryFile(journal, maximum);
-    else requireSingleLink(journal, stat);
   } catch (error) {
-    // Only this transient sidecar, only the refused open of the name just
-    // observed. Nothing about it is trusted: a waiting caller checks it again.
+    // Only this transient sidecar, only a refused lstat or open of its exact
+    // name. Nothing about it is trusted: a waiting caller checks it again.
     if (journalDeletePending(error, journal)) throw new HostMemoryJournalPending(error);
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }

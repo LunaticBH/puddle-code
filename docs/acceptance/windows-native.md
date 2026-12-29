@@ -4174,10 +4174,13 @@ pending name was still pending at the next open 3 times in 15, for up to 37.6 ms
   ledger: the allowance keeps its change unresolved, and retirement keeps its fence for a later
   pass.
 - The classification needs all of: Windows, code EPERM, syscall `open`, and the exact journal
-  path just observed. EACCES, EBUSY, a refused lstat and any other path refuse as before.
+  path just observed. EACCES, EBUSY and any other path refuse as before. (The review below also
+  admits a refused lstat of that path, and changes how the wait ends.)
 - What is unchanged: an existing journal that opens is compared by volume and file id exactly as
-  before. A junction or a replaced journal is refused. A delete pending database or seal still
-  throws EPERM and is not contention (tested). Linux and macOS are unchanged.
+  before. A junction, or a journal replaced by a file that opens, is refused at once. A journal
+  replaced by a file whose open is refused is refused only when the 5 s bound ends (see the
+  review below). A delete pending database or seal still throws EPERM and is not contention
+  (tested). Linux and macOS are unchanged.
 - What someone who can already write into the private `runtime-claims` folder could gain: nothing
   new. While a name is delete pending nobody can open or create it, SQLite included, so no file
   that failed the check can be read through it. Holding a name pending, or denying the journal by
@@ -4234,9 +4237,71 @@ verified. None was changed.
   (`shared/node/installation/windows/receipt.ts`): files an installer may replace. Whether a
   replacement can leave a delete pending name for these readers was not checked.
 
-**Not tried.** macOS. A journal denied by ACL (by reading it waits 5 s, then refuses with this
-error and the EPERM as its cause). A real daemon start beside real owners, and a real owner's
+**Not tried.** macOS. (A journal denied by ACL was tested in the review below.) A real daemon
+start beside real owners, and a real owner's
 allowance meeting the state. The probe with Defender's real-time scanning off. Whether SQLite's
 own retry of this state (synchronous, up to about 1.4 s by its source) ever blocks an event loop
 for long. Why some delete pending runs lasted tens of milliseconds: a scanner holding the file
 open is a guess the runs neither prove nor exclude.
+
+#### Review of the journal fix (2026-12-29)
+
+An independent check of `c4aa5c1b` confirmed the cause and the defence and made two low
+findings. Both were real and both were fixed.
+
+**Finding 1: any refused journal open read as "another writer is removing it".** Node reports a
+journal denied by its ACL, or one swapped to a file whose open is refused, as the same EPERM from
+`open`. Node cannot tell those apart from a delete pending name, so the tolerance stays. Three
+things changed.
+
+- The pending error now says what is known: the journal could not be opened, delete pending or
+  access denied.
+- When a wait's 5 s bound ends, `hostMemoryContentionEnded` turns that error into a plain
+  refusal, "Unsafe host memory ledger rollback journal", which is no longer contention and keeps
+  the refused call as its cause. The controller start, launch admission and an owner's start
+  share it. A real removal lasts milliseconds, so lasting the whole bound is treated as unsafe.
+- The link count is now checked from the lstat, before the Windows open. A journal with a second
+  link is refused at once, even when its open would be refused. The database and the seal take
+  the same order. POSIX does no open there, so Linux and macOS are unchanged.
+
+**Finding 2: the fix relied on this build's lstat.** On this machine (build 26300) Node's lstat
+answers by name and sees a delete pending name. Where Windows has no by-name stat, libuv's lstat
+opens the name itself, and by the review's reading of libuv it would then fail with EPERM from
+`lstat`. That refused lstat of the exact journal path is now classified the same way. Nothing is
+read and the check still throws. Older builds were not available, so this path is verified only
+by injecting that refusal.
+
+**Tests.** `journal-delete-pending.test.ts` now has 12 cases. Against the product code of
+`c4aa5c1b` 8 failed and 4 passed. The 4 that passed are the cases that hold before and after: the
+delete pending journal in the bare check, the controller start that waits one step for it, and
+the delete pending database and seal. With the fix 12 of 12 passed.
+
+- A journal denied by an emptied ACL (made with `icacls /inheritance:r`, reset before removal):
+  the controller start and launch admission each wait exactly 200 steps of 25 ms on an injected
+  clock, then refuse with the plain error. No controller record is written.
+- The same journal with a second link: refused at once with `link count (2)`, no wait.
+- A refused lstat of the journal, injected: classified as pending on Windows. On Linux the same
+  injected error is thrown unchanged.
+
+**Runs.** Windows 11 Pro build 26300, Node 24.14.1. Linux is WSL2 Ubuntu 24.04, Node 22.23.5.
+
+- Windows, `journal-delete-pending.test.ts` with `storage.test.ts`: 20 runs, 20 passed (15
+  passed, 14 skipped each). The second 10 ran after the last test change.
+- Windows, the 49 files under `runtime/resources`, `runtime/ownership` and `runtime/controller`,
+  once: 46 passed, 3 skipped, 416 tests passed. This ran before a last test-only change that
+  writes the journal fixtures with mode `0o600`, which Windows ignores.
+- Linux, the same 49 files, once after that change: 48 passed, 1 skipped (`idle-baseline`), 430
+  tests passed. The run before it failed only the injected lstat case, whose fixture lacked mode
+  `0o600`.
+- The three other importers (`host/removal/controller-contention`, `runtime/lifecycle/launcher`,
+  `security/claims-reparse`): Windows 3 passed. Linux 2 passed, 1 skipped (Windows only).
+- The stress probe, `controller` mode, 240 s, 3 writers, once with the fix: 3,848 starts, 0
+  refused. The writers' own checks met the pending journal 13 times, each waited out.
+
+**Sweep, by the review's reading.** The supervisor marker is replaced by an atomic rename, so a
+reader racing it meets a different file id and refuses as an invalid marker. That is a transient
+refusal of the same family but not this cause. The stage receipt is created once and never
+replaced, and goes only when collection removes its whole generation tree. Neither was stressed.
+
+**Still not tested.** A Windows build without a by-name stat. macOS. A real daemon or owner
+meeting an ACL-denied journal (it now waits 5 s, then refuses with the plain error).

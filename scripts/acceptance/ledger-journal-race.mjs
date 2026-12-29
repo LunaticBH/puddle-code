@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stress probe for the host memory ledger's rollback journal checks.
 //
-//   node scripts/acceptance/ledger-journal-race.mjs [--mode sidecars|open|read]
+//   node scripts/acceptance/ledger-journal-race.mjs
+//       [--mode sidecars|open|read|controller|ntstatus]
 //       [--iterations N] [--seconds S] [--writers N] [--diagnose]
 //
 // It bundles the real ledger source (packages/daemon/src/runtime/resources/host)

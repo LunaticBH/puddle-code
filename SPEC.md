@@ -311,11 +311,16 @@ the seal and an existing rollback journal must each open as the volume and file 
 their lstat observed, so a reparse point put there after the lstat is refused.
 SQLite deletes the journal at the end of every commit, and Windows keeps a name
 delete pending until the deleting handle closes. The lstat still sees it, but
-every open of it is refused with EPERM. That refused open of the journal alone
-counts as another writer in the ledger, the same contention as SQLITE_BUSY. The
-waits above and an owner's start wait it out, and every other caller treats it as
-a busy ledger. Nothing about that journal is trusted: the next attempt checks it
-again from the start. The database and the seal get no such tolerance. Grant retirement
+every open of it is refused with EPERM. A refused lstat or open of that journal
+alone counts as another writer in the ledger, the same contention as SQLITE_BUSY.
+Node reports a journal denied by its ACL the same way, so the two cannot be told
+apart. The waits above and an owner's start wait it out. If it lasts their whole
+5 s bound they refuse it as an unsafe journal, no longer contention, keeping the
+refused call as the cause. Every other caller treats it as a busy ledger. Nothing
+about that journal is trusted: the next attempt checks it again from the start.
+Every ledger file's link count is checked from its lstat, before the open, so a
+journal with a second link is refused at once. The database and the seal get no
+such tolerance. Grant retirement
 does not wait. A busy retirement leaves its fence and grant in place, and owner
 discovery's backoff, the service cleanup queue, the next collection pass or the
 automatic huddle recovery coordinator retires it again. A huddle recovery asked

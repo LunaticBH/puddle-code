@@ -3,7 +3,7 @@ import { runtimeLaunchSchema, runtimeRetiredSchema, type RuntimeLaunch } from '@
 import { acquireHostClaim } from '../../../security/claims.js';
 import { readRuntimeJson, runtimeDirectory } from '../../ownership/storage.js';
 import { RuntimeHostAllowance } from './allowance.js';
-import { hostMemoryBusy } from './contention.js';
+import { hostMemoryBusy, hostMemoryContentionEnded } from './contention.js';
 import { HostMemoryLedger } from './ledger.js';
 import {
   HOST_MEMORY_CHUNK_BYTES,
@@ -79,7 +79,8 @@ export class RuntimeOwnerMemory<T extends Pick<RuntimeLaunch, 'identity'> = Runt
         } catch (error) {
           ledger?.close();
           ledger = null;
-          if (!hostMemoryBusy(error) || performance.now() >= deadline) throw error;
+          if (!hostMemoryBusy(error)) throw error;
+          if (performance.now() >= deadline) throw hostMemoryContentionEnded(error);
           await new Promise<void>((resolve) => setTimeout(resolve, 25));
         }
       }
