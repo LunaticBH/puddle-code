@@ -2319,6 +2319,23 @@ One more whole run on the same machine, in three parts one after another, 30 min
 
 Typecheck and lint passed on Windows at this tip. Not covered: the same as for the runs above. One green run does not show that no rare failure is left: the failure at `ce242bef` showed in one whole run and in none of 32 runs of its case under load.
 
+### Whole Windows daemon gate run and whole Linux run at `2353c4d0` (2026-12-29)
+
+The tip also holds the switch polish batch: the move dialog's command text and hidden secrets, the popup surface that is opaque from its first frame, the failed switch titles and the ledger journal seen with no links.
+
+| System | Files | Tests | Result |
+| --- | --- | --- | --- |
+| Windows, daemon gate list, three parts | 655 of 655 passed | 7,269 passed, 144 skipped | Green |
+| Linux in WSL, whole test run, four parts | 1,413 passed, 6 failed, 42 skipped | 13,678 passed, 8 failed, 438 skipped | No new failing file |
+| Linux in WSL, `pnpm test:e2e` | 9 passed, 1 failed, 6 skipped | 29 passed, 1 failed, 8 skipped | No new failing file |
+
+- Windows: 30 minutes, no failure.
+- Linux: typecheck, lint and build exit 0. The six failed files are the three known ones (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`) and three huddle files named as flakes in earlier runs (`operations/dispatcher`, `operations/owner-mailbox`, `operations/two-agents`). The e2e failure is `e2e/updates/frontend-inspection.test.ts`, also seen in earlier runs. The failed tests were not counted per file, and the three huddle files were not run again alone.
+- The Linux clone takes the worktree's files by copy, so its own commit id is not the tip's. The copied tree held the tip's new ledger test file and the new overlay keyframes.
+- No test process was left on either system. The run left 1,301 test homes and repositories and 581 empty IPC folders in the Linux temporary folder, which were removed afterwards.
+
+Not covered: macOS, the daemon test files outside the Windows gate list, the CLI, web and shared lists and the e2e harnesses on Windows. The last review commit of the batch, `2353c4d0`, has its own tests and these runs behind it and no separate review.
+
 ### Real accounts on a long chat with a larger model (2026-12-29)
 
 The same throwaway test home, upgraded in place to this build at `487cf01e` as 0.5.25, on Windows 11 with Claude Code 2.1.303. The owner approved one fake limit and a few turns on the two kept Claude accounts, called a and b here. One new session ran on Opus with default effort in a throwaway project. The earlier real account runs used Haiku and short chats.
@@ -2385,7 +2402,7 @@ Not shown by this run: a real limit, a limit that arrives while a turn runs, sub
 
 ## Not tested
 
-- The whole Windows daemon gate list has been green three times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29) and at `b252df4a` (see the run of 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `b252df4a` is covered.
+- The whole Windows daemon gate list has been green four times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `2353c4d0` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
