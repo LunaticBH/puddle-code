@@ -2292,11 +2292,51 @@ All three files passed in the run at `0b43c45e`. Typecheck and lint also passed 
 
 Not covered: the daemon test files outside the list, the CLI, web and shared lists, the build and the e2e harnesses, none of which were run again at `0b43c45e`. One green run does not show that no rare failure is left. The three above each needed a whole run to appear.
 
+### Real accounts on a long chat with a larger model (2026-12-29)
+
+The same throwaway test home, upgraded in place to this build at `487cf01e` as 0.5.25, on Windows 11 with Claude Code 2.1.303. The owner approved one fake limit and a few turns on the two kept Claude accounts, called a and b here. One new session ran on Opus with default effort in a throwaway project. The earlier real account runs used Haiku and short chats.
+
+The chat was made long on purpose. It read three files of about 67 KB each and one image, was told one word to remember, and kept a task list of four file writes of which it had done two.
+
+**Part A, automatic continue after a fake limit, PASS.**
+
+- Automatic continue was turned on in the test profile for the run. The session's own Claude armed `fake-limit.mjs`, which plays one synthetic turn that fails with `rate_limit` about 30 s after the arming turn ends. So the limit arrived between turns, not during one.
+- From the recorded limit to a running session on the other account took about 10.2 s. The turn it then ran ended 20.6 s after the limit. Nothing was typed.
+- The other account finished the two open tasks from the list on `Continue.` alone. Both files were written after the switch with the right content, one a fact from the third file and one the word it had been told. It replied with the agreed word.
+- A recall question then got five of five right: one fact from each file, the image's three band colours in order, and the number of finished tasks.
+- The session id, the agent ref and the transcript stayed the same. Native sync stayed full. The model stayed Opus and the effort stayed default. The chat shows the marker "Moved from b to a".
+- No refusal notice, no trust question and no permission question appeared.
+
+**Part B, a switch by hand while a command ran, PASS.**
+
+- On a, the chat started a Bash command that appends one line to a file every 5 s, twelve times. It was then to append a last line and reply with one word.
+- "Continue on…" in the session menu listed the current account as disabled and the other one. The dialog first said it was checking what the switch would interrupt, with its move button disabled. Read again 5 s later, it said that the running turn is stopped and then continued by sending "Continue.", that Claude Code on the other account already trusts the folder and that a turn is in progress. Under "Switching stops these background processes" it listed the running command with its age. Its buttons were Wait, Refresh and Switch anyway.
+- The file held nine lines when Switch anyway was clicked. The command was stopped and the chat marks it "Stopped".
+- From the click to a running session on b took about 8.7 s. Nothing was typed.
+- b read the file, saw nine lines, and ran one command that wrote lines ten to twelve and the last line. The file ended with twelve numbered lines in order, the last line once and no repeat. b replied with the agreed word and two sentences on what it had done. The whole turn ended 44 s after the click, 15 s of which were the three remaining lines.
+- A recall question then got two of two right: the word it had been told and a fact from the first file.
+- The session id, the agent ref, the model and the effort were unchanged after both switches.
+
+Findings.
+
+- R1. The move dialog prints the running command with `/n` where the command has a backslash and an n. The file on disk has real line ends, so only the display differs.
+- R2. The dialog's check of what a switch would interrupt was still running 0.7 s after the dialog opened. How long it takes was not measured. A short command could end before the choice is offered.
+- R3. In two screenshots taken within a second of opening, the session context menu was see-through over the session list and its rows were hard to read. Whether that is the opening animation or the settled look was not checked.
+- R4. After a switch the chat shows "1 system:away_summary record not shown. The terminal holds it." This is a Claude Code record that the chat view does not draw.
+- R5. b's reply to the slow command was the agreed word plus two sentences, though the prompt asked for the word alone. The sentences explain the cut.
+
+Usage. The account that took over in part A showed 4 per cent of its week before and after. The other account also carried other work during the run, so its change of 3 points in its five hour window is not this test's cost alone. What the first reply after a switch costs is still not measured.
+
+Restore and teardown: automatic continue was set back to off and read back, the session was archived, plain `teardown.mjs` stopped the daemon and the supervisor, and no process naming the run folder and no listener on 7434 or 7453 was left. The sign-ins were kept.
+
+Not shown by this run: a real limit, a limit that arrives while a turn runs, subagents or plan mode at the switch, a chat much longer than this one, Linux and macOS.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green twice, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)") and at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. No tip after `0b43c45e` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
+- A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
