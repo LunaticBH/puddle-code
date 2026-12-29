@@ -2300,7 +2300,8 @@ One more whole run on the same machine, in three parts one after another, 51 min
 | --- | --- | --- | --- |
 | `ce242bef` | 651 of 652 passed | 7,197 passed, 1 failed, 142 skipped | One failure |
 
-- `test/sessions/migration/auto-continue-owner.test.ts` failed in one case, "records a target that ends at once as a failed switch and keeps the message for one Resume". The case read the attempt as `switched` where it expects `failed`. The file then passed alone three times in a row at the same code, 10 of 10 tests each time. It is the file that failed at `3e77e5e4`, in another case, so the fix of 2026-12-28 did not close every window. The cause is not known yet.
+- `test/sessions/migration/auto-continue-owner.test.ts` failed in one case, "records a target that ends at once as a failed switch and keeps the message for one Resume". The case read the attempt as `switched` where it expects `failed`. The file then passed alone three times in a row at the same code, 10 of 10 tests each time. It is the file that failed at `3e77e5e4`, in another case, so the fix of 2026-12-28 did not close every window.
+- Cause found (2026-12-29): the record was late, not lost. The case's wait for the target's exit passed before the target was launched, so a swallowed 5 s wait had to cover the whole launch. The case now waits for the target's own owner (`ee95e377`). A separate way to lose the record, an owner record that ends after the two minute window, is fixed in `ea66f5e3`. See "A failed switch recorded late, and one that could be lost (2026-12-29)" in `account-switching.md`.
 
 Typecheck and lint passed on Windows at this tip. Not covered: the same as for the runs above.
 
