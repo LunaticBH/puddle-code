@@ -207,12 +207,14 @@ it('refuses native background attachment on an older pinned runtime before recor
     await expect(
       f.launcher.launch(f.session.id, () => f.launch.main, { beforeLaunch: guard }),
     ).rejects.toMatchObject({ code: 'runtime_provider_unsupported' });
-    expect(authorised).toHaveBeenCalledWith(f.launcher.selectedRelease());
+    expect(authorised).toHaveBeenCalledWith(f.launcher.selectedRelease(), undefined);
     expect(run).not.toHaveBeenCalled();
     expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
     expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
     const supporting = { ...f.launcher.selectedRelease(), protocol: { major: 1, minor: 1 } };
     expect(() => guard!(supporting)).not.toThrow();
+    guard!(supporting, f.launch.identity);
+    expect(authorised).toHaveBeenLastCalledWith(supporting, f.launch.identity);
     const ordinary = await providerResumeGuard(runtimeTestAdapter, account, 'ordinary', authorised);
     expect(ordinary).toBe(authorised);
   } finally {

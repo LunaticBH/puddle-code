@@ -12,8 +12,8 @@ export async function providerResumeGuard(
 ): Promise<RuntimeLaunchGuard | undefined> {
   const required = ref ? await adapter.resumeRuntimeProtocol?.(ref, account) : null;
   if (!required) return before;
-  return (selected) => {
-    before?.(selected);
+  return (selected, prepared) => {
+    before?.(selected, prepared);
     if (selected.protocol.major !== required.major || selected.protocol.minor < required.minor)
       throw ApiError.conflict(
         'runtime_provider_unsupported',

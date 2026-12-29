@@ -12,6 +12,7 @@ import {
   runtimeLaunchSchema,
   runtimeStateSchema,
   type RuntimeCommand,
+  type RuntimeIdentity,
   type RuntimeLaunch,
   type RuntimeProviderLaunch,
   type RuntimeSupervisor,
@@ -46,7 +47,8 @@ interface LaunchOptions {
   codeRunDirectory?: string;
   programme?: ProgrammeOperation;
   creation?: SessionLaunchCaller;
-  beforeLaunch?: (release: RuntimeSelectedRelease) => void;
+  /** Rechecked after admission with the exact prepared intent, before dispatch. */
+  beforeLaunch?: (release: RuntimeSelectedRelease, prepared?: RuntimeIdentity) => void;
 }
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
@@ -387,7 +389,7 @@ export class RuntimeLauncher {
             'runtime_review_changed',
             'Runtime selection changed before dispatch',
           );
-      } else beforeLaunch?.(this.selectedRelease());
+      } else beforeLaunch?.(this.selectedRelease(), identity);
       // After this point an uncertain response must preserve intent and never try
       // another backend. The same launch claim also prevents premature retirement.
       try {

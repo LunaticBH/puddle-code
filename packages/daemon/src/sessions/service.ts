@@ -279,7 +279,8 @@ export class SessionService extends EventEmitter {
             preserveNativeSource(
               this.deps,
               event,
-              (id, guard, ref) => this.resumeCore(id, guard, guard, undefined, ref),
+              (id, guard, ref) =>
+                this.resumeCore(id, (_release, prepared) => guard(prepared), guard, undefined, ref),
               () => !this.shuttingDown,
             ),
           ),
@@ -854,7 +855,14 @@ export class SessionService extends EventEmitter {
           this.deps,
           accountId,
           conversationId,
-          (id, guard) => this.resumeCore(id, guard, guard, undefined, exact?.childRef),
+          (id, guard) =>
+            this.resumeCore(
+              id,
+              (_release, prepared) => guard(prepared),
+              guard,
+              undefined,
+              exact?.childRef,
+            ),
           () => !this.shuttingDown,
           exact,
         );

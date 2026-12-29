@@ -76,17 +76,32 @@ it('starts a saved completion graph through HTTP, gates old releases and resumes
       await signal({ event: 'turn_complete', turn_id, reply });
       return turn_id;
     };
-    const completed = async (count: number) =>
-      until(async () => {
-        const result = await f.request('history', history);
-        expect(result.status).toBe(200);
-        return (
-          result.body.records.length === count &&
-          result.body.records.every(
-            (row: { record: { state: string } }) => row.record.state === 'completed',
-          )
+    const completed = async (count: number) => {
+      let lastHistory: unknown;
+      try {
+        await until(async () => {
+          const result = await f.request('history', history);
+          lastHistory = result;
+          expect(result.status).toBe(200);
+          return (
+            result.body.records.length === count &&
+            result.body.records.every(
+              (row: { record: { state: string } }) => row.record.state === 'completed',
+            )
+          );
+        });
+      } catch (error) {
+        throw new Error(
+          JSON.stringify({
+            history: lastHistory,
+            owner: f.connections.getHuddle(target.runtimeId)?.state,
+            native: f.connections.get(f.launch.identity.runtime_id)?.state,
+            errors: native.errors(),
+          }),
+          { cause: error },
         );
-      });
+      }
+    };
     const turn = await completeTurn('reply from the native source');
     await completed(1);
     const execution = (await f.request('history', history)).body.records[0].record;

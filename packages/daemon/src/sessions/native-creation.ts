@@ -1,11 +1,17 @@
 import type { SessionServiceDeps, SessionSwitchEvent } from './service.js';
 import { ApiError } from '../http/errors.js';
+import type { RuntimeIdentity } from '@puddle/shared';
+import { matchesLaunchOwner } from './runtime/launch-guard.js';
 
 /** A native new/clear/fork moves the TUI; keep its saved source independently live. */
 export async function preserveNativeSource(
   deps: Pick<SessionServiceDeps, 'sessions' | 'events' | 'runtimes' | 'runtimeSwitchSettled'>,
   event: SessionSwitchEvent,
-  resume: (id: string, guard: () => void, ref: string) => Promise<unknown>,
+  resume: (
+    id: string,
+    guard: (prepared?: RuntimeIdentity) => void,
+    ref: string,
+  ) => Promise<unknown>,
   open: () => boolean,
 ): Promise<void> {
   if (event.outcome !== 'rebound' || !['clear', 'fork'].includes(event.cause) || !open()) return;
@@ -19,14 +25,14 @@ export async function preserveNativeSource(
     if (!deps.runtimeSwitchSettled || !(await deps.runtimeSwitchSettled(owner.runtime_id)))
       throw new Error('The new conversation has not confirmed its runtime placement');
   }
-  const guard = () => {
+  const guard = (prepared?: RuntimeIdentity) => {
     const current = deps.sessions.get(source.id);
     if (
       !open() ||
       current.status !== 'exited' ||
       current.conversation_id !== source.conversation_id ||
       current.agent_session_ref !== source.agent_session_ref ||
-      deps.runtimes?.ownerOf(source.id)
+      !matchesLaunchOwner(deps.runtimes, source.id, prepared)
     )
       throw ApiError.conflict(
         'native_source_changed',

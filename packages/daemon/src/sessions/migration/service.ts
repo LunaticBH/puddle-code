@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
-import type { Account, Session } from '@puddle/shared';
+import type { Account, RuntimeIdentity, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
 import type { RuntimeLaunchGuard } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
+import { matchesLaunchOwner } from '../runtime/launch-guard.js';
 
 type Dependencies = Pick<
   SessionServiceDeps,
@@ -111,7 +112,7 @@ export async function migrateSessionAccount(
   const selected = deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
   if (owner && (owner.active_session_id !== id || owner.account_id !== source.id)) throw changed();
   let expectedAccount = source.id;
-  const check = (stopped = false) => {
+  const check = (stopped = false, prepared?: RuntimeIdentity) => {
     authority();
     const current = deps.sessions.get(id);
     const account = deps.accounts.get(target.id);
@@ -124,11 +125,14 @@ export async function migrateSessionAccount(
       accountIdentity(account) !== accountIdentity(target) ||
       account.logged_in !== verifiedTarget.logged_in ||
       account.skip_permissions_default !== verifiedTarget.skip_permissions_default ||
-      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected
+      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== (prepared?.runtime_id ?? selected)
     )
       throw changed();
     if (stopped) {
-      if (deps.runtimes?.ownerOf(id) || !['exited', 'interrupted'].includes(current.status))
+      if (
+        !matchesLaunchOwner(deps.runtimes, id, prepared) ||
+        !['exited', 'interrupted'].includes(current.status)
+      )
         throw changed();
       if (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited') throw changed();
     }
@@ -201,17 +205,24 @@ export async function migrateSessionAccount(
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
     check(true);
-    await operations.resume(session, verifiedTarget, adapter, project.profile_id, ref, () => {
-      check(true);
-      // resumeSpawn recalculates this flag for the target. Do not let a later
-      // profile/account policy change cross the asynchronous launch boundary.
-      if (
-        deps.sessions.get(id).skip_permissions &&
-        (!deps.profiles.getSettings(project.profile_id).allowSkipPermissions ||
-          !deps.accounts.get(target.id).skip_permissions_default)
-      )
-        throw changed();
-    });
+    await operations.resume(
+      session,
+      verifiedTarget,
+      adapter,
+      project.profile_id,
+      ref,
+      (_release, prepared) => {
+        check(true, prepared);
+        // resumeSpawn recalculates this flag for the target. Do not let a later
+        // profile/account policy change cross the asynchronous launch boundary.
+        if (
+          deps.sessions.get(id).skip_permissions &&
+          (!deps.profiles.getSettings(project.profile_id).allowSkipPermissions ||
+            !deps.accounts.get(target.id).skip_permissions_default)
+        )
+          throw changed();
+      },
+    );
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.

@@ -1,6 +1,7 @@
-import type { Session } from '@puddle/shared';
+import type { RuntimeIdentity, Session } from '@puddle/shared';
 import type { SessionServiceDeps, SessionSwitchEvent } from './service.js';
 import { ApiError } from '../http/errors.js';
+import { matchesLaunchOwner } from './runtime/launch-guard.js';
 
 export interface NativeBackgroundFork {
   accountId: number;
@@ -13,7 +14,7 @@ export async function attachNativeBackground(
   deps: Pick<SessionServiceDeps, 'accounts' | 'conversations' | 'sessions' | 'runtimes' | 'events'>,
   accountId: number,
   conversationId: number,
-  resume: (id: string, guard: () => void) => Promise<Session>,
+  resume: (id: string, guard: (prepared?: RuntimeIdentity) => void) => Promise<Session>,
   open: () => boolean,
   exact?: NativeBackgroundFork['source'],
 ): Promise<SessionSwitchEvent | null> {
@@ -68,7 +69,7 @@ export async function attachNativeBackground(
     );
   if (targets.length !== 1) return null;
   const target = targets[0]!;
-  const guard = () => {
+  const guard = (prepared?: RuntimeIdentity) => {
     const currentSource = deps.sessions.get(source.id),
       currentTarget = deps.sessions.get(target.id);
     if (
@@ -80,7 +81,7 @@ export async function attachNativeBackground(
       currentTarget.conversation_id !== target.conversation_id ||
       currentTarget.account_id !== accountId ||
       (exact && currentTarget.agent_session_ref !== exact.childRef) ||
-      deps.runtimes?.ownerOf(target.id)
+      !matchesLaunchOwner(deps.runtimes, target.id, prepared)
     )
       throw ApiError.conflict(
         'native_background_changed',
