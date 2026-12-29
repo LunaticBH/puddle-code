@@ -56,6 +56,11 @@ interface Watch {
   cancel?: () => void;
   /** That timer fired: the window is over, whatever the wall clock reads (K6). */
   expired?: boolean;
+  /**
+   * The session read `exited` inside the window, with the watched owner's
+   * record still to end. That exit still counts when the record ends later.
+   */
+  exitSeen?: boolean;
   waiters: Array<(verdict: SwitchVerdict) => void>;
 }
 
@@ -97,7 +102,8 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * is not readiness: before the first hook it means only that the agent wrote
  * output, and a target that cannot start writes its error too. A target that
  * ends (`exited`, its owner record `exited` or `failed`) before readiness,
- * inside `SWITCH_WATCH_WINDOW_MS`, is a failed switch: one warning naming the
+ * inside `SWITCH_WATCH_WINDOW_MS`, is a failed switch. The exit must be seen
+ * inside the window, and its owner record may end after it: one warning naming the
  * session and both accounts, the `switch_failed` event, and the caller's
  * `failed` (automatic continue records `failed`). Nothing is launched again.
  * The event, the kept message below and the caller's record commit in one
@@ -207,6 +213,8 @@ export class SwitchWatch {
         : (this.deps.runtimes?.selectedOwner(id)?.runtime_id ?? null);
     delete watch.runtimeId;
     delete watch.boundAt;
+    // The first launch's exit says nothing about the fallback's own launch.
+    delete watch.exitSeen;
     return true;
   }
 
@@ -325,16 +333,21 @@ export class SwitchWatch {
 
   private evaluate(id: string, watch: Watch): void {
     if (watch.boundAt === undefined || this.paused || this.closed) return;
-    if (watch.expired || this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS)
-      return this.end(id, 'none');
     let row;
     try {
       row = this.deps.sessions.get(id);
     } catch {
       return this.end(id, 'none');
     }
+    if (row.status !== 'exited') delete watch.exitSeen;
+    // An exit seen inside the window counts however late the owner's record
+    // ends: a Windows owner whose console record the reap kept stays running
+    // for up to `CONSOLE_REAP_HOLD_MS` after its agent ended.
+    if (!watch.exitSeen && (watch.expired || this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS))
+      return this.end(id, 'none');
     if (row.status === 'waiting_input') return this.end(id, 'ready');
     if (row.status !== 'exited') return;
+    watch.exitSeen = true;
     const owner = watch.runtimeId ? this.deps.runtimes?.get(watch.runtimeId) : null;
     // The status can run ahead of the owner's own record, and a native switch
     // leaves the old placement exited while its owner runs: wait for the end.

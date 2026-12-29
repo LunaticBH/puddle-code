@@ -266,6 +266,45 @@ describe('the switch watch', () => {
     expect(f.kept).toHaveLength(1);
   });
 
+  it('counts an exit seen inside the window when the owner finishes after it', async () => {
+    // A Windows owner whose console record the reap kept stays running for up
+    // to ten minutes after its agent ended (CONSOLE_REAP_HOLD_MS).
+    const f = setup({ ownerFollows: false });
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    f.advance(1_000);
+    f.status('exited');
+    await settled();
+    expect(f.notices).toEqual([]);
+    f.advance(SWITCH_WATCH_WINDOW_MS);
+    f.watch.changed();
+    await settled();
+    expect(f.notices).toEqual([]);
+    expect(f.watch.watching(id)).toBe(true);
+    f.finish();
+    await settled();
+    expect(f.failed).toHaveBeenCalledOnce();
+    expect(f.kept).toEqual([[id, 'Continue.']]);
+    expect(f.events.map(({ type }) => type)).toEqual(['switch_failed']);
+    expect(f.notices).toHaveLength(1);
+    expect(f.watch.watching(id)).toBe(false);
+  });
+
+  it('still ends quietly when the first exit it sees comes after the window', async () => {
+    const f = setup({ ownerFollows: false });
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    f.advance(SWITCH_WATCH_WINDOW_MS + 1);
+    f.status('exited');
+    f.finish();
+    await settled();
+    expect(f.failed).not.toHaveBeenCalled();
+    expect(f.notices).toEqual([]);
+    expect(f.watch.watching(id)).toBe(false);
+  });
+
   it('counts an owner that failed after the exit as a failed switch too', async () => {
     const f = setup({ ownerFollows: false });
     f.arm();
