@@ -5,12 +5,12 @@ import { Link2, Link2Off, OctagonX } from 'lucide-react';
 import type { Session } from '@puddle/shared';
 import {
   useDaemonVersion,
+  usePassiveProfileSettings,
   usePassiveSessionsSelect,
-  useProfileSettings,
 } from '../../../lib/queries/queries';
+import { renderSessionTitle } from '../../../lib/session-display';
 import { toastError } from '../../../lib/transport/errors';
 import { useCurrentProfileId } from '../../profile/profile-store';
-import { useSessionTitleRenderer } from '../../profile/use-session-title';
 import { setSessionPeerControl, stopSessionPeers } from '../../peers/peer-api';
 import { peerMenu, peerRemote } from '../../peers/peer-view';
 import type { MenuKit } from './SessionActions';
@@ -29,10 +29,11 @@ export function PeerMenuItems({ kit, session }: { kit: MenuKit; session: Session
   const qc = useQueryClient();
   const navigate = useNavigate();
   const profileId = useCurrentProfileId();
-  const settings = useProfileSettings(profileId ?? undefined).data;
+  // Settings and the session list as the window holds them: opening the menu
+  // reads nothing, so it never grows after it opened.
+  const settings = usePassiveProfileSettings(profileId ?? undefined).data;
   const protocol = useDaemonVersion().data?.protocol;
   const sessions = usePassiveSessionsSelect(allSessions).data ?? [];
-  const renderTitle = useSessionTitleRenderer();
   const [busy, setBusy] = useState(false);
   const menu = peerMenu({ session, sessions, settings, protocol, remote: peerRemote() });
   if (menu.peerSwitch === null && menu.stop === null && menu.children.length === 0) return null;
@@ -79,7 +80,7 @@ export function PeerMenuItems({ kit, session }: { kit: MenuKit; session: Session
                 key={child.id}
                 onSelect={() => void navigate(`/project/${child.project_id}/session/${child.id}`)}
               >
-                {renderTitle(child)}
+                {renderSessionTitle(child, settings?.tabTitleTemplate)}
                 <span className="ml-auto pl-3 text-fg-muted">{child.status.replace('_', ' ')}</span>
               </Item>
             ))}

@@ -19,7 +19,7 @@ Past releases: see docs/changelogs/.
 - Add "Chats this chat started (n)" at the top of a caller's chat view, read only when opened, with Stop for each chat and Stop all, and the same list in the session menu (peer agents X22).
 - Add "Turn peers off for this chat" and "Stop chats this chat started (n)" to the session menu, shown only when they apply (peer agents X22).
 - Show peer starts and moves as chat markers: a move names both accounts, says whether this chat stops, offers Cancel until it runs and opens its note on request (peer agents X22).
-- Show a line above the input of a chat another chat started that says typing takes it over, and "Hand back" once you took it over (peer agents X22).
+- Show a line above the input of a chat another chat started that says typing takes it over (only "another chat is using this chat" where there is no chat box), and "Hand back" once you took it over (peer agents X22).
 - Say in the description of "Continue on another account at a usage limit" that a chat another agent started waits for that agent instead (peer agents X22).
 - Add a Memory view to the chat project home and to a code project's menu: it lists every folder holding the project's Claude Code memory, reads its files and saves an existing file while nothing could be using it (local and SSH only).
 - Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.

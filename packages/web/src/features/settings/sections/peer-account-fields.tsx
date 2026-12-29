@@ -55,7 +55,8 @@ export function PeerAccountFields({ account }: { account: Account }) {
   };
   return (
     <div data-peer-account={account.id} className="flex flex-col gap-1 pt-1.5 text-xs">
-      <div className="flex items-center gap-3">
+      {/* Each field wraps under its label in a narrow section, never past its edge. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <label htmlFor={accessId} className="w-28 shrink-0 text-fg-secondary">
           {PEER_ACCOUNT_COPY.access}
         </label>
@@ -68,7 +69,11 @@ export function PeerAccountFields({ account }: { account: Account }) {
             )
           }
         >
-          <SelectTrigger id={accessId} data-peer-access-select="" className="h-7 w-48 text-xs">
+          <SelectTrigger
+            id={accessId}
+            data-peer-access-select=""
+            className="h-7 w-48 max-w-full text-xs"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -80,11 +85,11 @@ export function PeerAccountFields({ account }: { account: Account }) {
           </SelectContent>
         </Select>
       </div>
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <label htmlFor={noteId} className="w-28 shrink-0 pt-1 text-fg-secondary">
           {PEER_ACCOUNT_COPY.note}
         </label>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 basis-32 flex-col gap-0.5">
           <Input
             id={noteId}
             data-peer-note=""

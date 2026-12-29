@@ -11,7 +11,9 @@ import { closeReleaseNotes } from './release-notes.mjs';
 // disclosure (open within one frame, read once on open and never on a timer), the takeover line
 // and Hand back, the move marker with its note read on open and a Cancel answered "already
 // cancelled" with no error, the sidebar glyph and the session menu items. An older host shows
-// none of it. Set SCREENSHOT_DIR to keep one picture of each surface.
+// none of it. A done continue's scheduled marker names no source. The surfaces are seen dark
+// at 1440 wide and light and dark at 390 wide, each inside the view with no page that scrolls
+// sideways. Set SCREENSHOT_DIR to keep one picture of each surface.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 const browser = await chromium.launch({ headless: true });
@@ -21,13 +23,19 @@ const ID = {
   child: '00000000-0000-4000-8000-00000000e602',
   takenOver: '00000000-0000-4000-8000-00000000e603',
   mover: '00000000-0000-4000-8000-00000000e604',
+  moved: '00000000-0000-4000-8000-00000000e605',
 };
 const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
 const CEILING =
   'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
 
-async function open(scenario, at = `project/${PROJECT}`) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const WIDE = { width: 1440, height: 900 };
+
+async function open(scenario, at = `project/${PROJECT}`, look = {}) {
+  const context = await browser.newContext({
+    viewport: look.viewport ?? WIDE,
+    colorScheme: look.scheme ?? 'light',
+  });
   await context.addInitScript(
     (name) => sessionStorage.setItem('puddle-preview-peers', name),
     scenario,
@@ -51,6 +59,22 @@ const peerRequests = async (page) =>
 const shot = async (page, name) => {
   if (shots) await page.screenshot({ path: join(shots, `peers-${name}.png`) });
 };
+
+/** The visible elements a selector matches that leave the view, and a page that scrolls sideways. */
+const outside = (page, selector) =>
+  page.evaluate((sel) => {
+    const width = document.documentElement.clientWidth;
+    const out = [];
+    if (document.documentElement.scrollWidth > width + 1)
+      out.push(`the page is ${document.documentElement.scrollWidth} wide in ${width}`);
+    for (const element of document.querySelectorAll(sel)) {
+      if (!element.checkVisibility()) continue;
+      const box = element.getBoundingClientRect();
+      if (box.left < -0.5 || box.right > width + 0.5)
+        out.push(`${element.outerHTML.slice(0, 90)} spans ${box.left} to ${box.right}`);
+    }
+    return out;
+  }, selector);
 
 /** Clicks a summary and reports whether its content, hidden before, shows one frame later. */
 const opensInOneFrame = (page, summary, content) =>
@@ -289,6 +313,74 @@ try {
     await context.close();
     assert.deepEqual(errors, []);
   });
+
+  await check('a done continue: its scheduled marker names no source', async () => {
+    const { context, page, errors } = await open('on', `project/${PROJECT}/session/${ID.moved}`);
+    const done = page.locator('[data-peer-move="done"]');
+    await done.waitFor();
+    assert.equal(await done.textContent(), 'Moved to Home');
+    // The chat is on Home now, so its earlier marker must not read "from Home to Home".
+    assert.equal(
+      await page.locator('[data-peer-move="pending"]').textContent(),
+      'Asked to move to Home after its turn',
+    );
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
+  const LOOKS = [
+    { name: 'dark-1440', scheme: 'dark', viewport: WIDE },
+    { name: 'light-390', scheme: 'light', viewport: { width: 390, height: 844 } },
+    { name: 'dark-390', scheme: 'dark', viewport: { width: 390, height: 844 } },
+  ];
+  const SETTINGS_PARTS =
+    'label[for="peer-control"], [data-peer-limits], [data-peer-limit], [data-peer-never-skip]';
+  const ACCOUNT_PARTS = '[data-peer-account], [data-peer-access-select], [data-peer-note]';
+  const CHAT_PARTS =
+    '[data-peer-chats], [data-peer-chat], [data-peer-move], [data-peer-move-cancel], [data-peer-move-note], [data-peer-takeover], [data-peer-hand-back]';
+  for (const look of LOOKS) {
+    await check(`${look.name}: settings, accounts and chat surfaces fit the view`, async () => {
+      const { context, page, errors } = await open('on', `project/${PROJECT}`, look);
+      await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+      await settings.getByRole('button', { name: 'Sessions', exact: true }).click();
+      const label = settings.getByText('Let chats use other accounts', { exact: true });
+      await label.waitFor();
+      await label.scrollIntoViewIfNeeded();
+      await settings.locator('[data-peer-limits] > summary').click();
+      await settings.locator('[data-peer-limit="maxDepth"]').scrollIntoViewIfNeeded();
+      await shot(page, `settings-${look.name}`);
+      assert.deepEqual(await outside(page, SETTINGS_PARTS), []);
+      await settings.getByRole('button', { name: 'Accounts', exact: true }).click();
+      await settings.locator('[data-peer-account="2"]').waitFor();
+      await settings.locator('[data-peer-account="2"]').scrollIntoViewIfNeeded();
+      await shot(page, `accounts-${look.name}`);
+      assert.deepEqual(await outside(page, ACCOUNT_PARTS), []);
+      await page.keyboard.press('Escape');
+
+      const chatAt = async (id) => {
+        await page.goto(new URL(`project/${PROJECT}/session/${id}`, base).href);
+        await page.locator(`[data-chat-pane="${id}"][data-chat-status="ready"]`).waitFor();
+      };
+      await chatAt(ID.caller);
+      await page.locator(`[data-peer-chats="${ID.caller}"] > summary`).click();
+      await page.locator('[data-peer-chat]').nth(1).waitFor();
+      await shot(page, `disclosure-${look.name}`);
+      assert.deepEqual(await outside(page, CHAT_PARTS), []);
+      await chatAt(ID.mover);
+      await page.locator('[data-peer-move-cancel]').waitFor();
+      await page.locator('[data-peer-move-note] > summary').click();
+      await page.getByText(NOTE).waitFor();
+      await shot(page, `move-${look.name}`);
+      assert.deepEqual(await outside(page, CHAT_PARTS), []);
+      await chatAt(ID.takenOver);
+      await page.locator('[data-peer-hand-back]').waitFor();
+      await shot(page, `took-over-${look.name}`);
+      assert.deepEqual(await outside(page, CHAT_PARTS), []);
+      await context.close();
+      assert.deepEqual(errors, []);
+    });
+  }
 
   await check('sidebar glyph and session menu items', async () => {
     const { context, page, errors } = await open('on');

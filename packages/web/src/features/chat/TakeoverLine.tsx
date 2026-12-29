@@ -18,10 +18,13 @@ export function TakeoverLine({
   session,
   handBack,
   readOnly,
+  typing,
 }: {
   session: Session;
   handBack: boolean;
   readOnly: boolean;
+  /** False for a view with no chat box, so the line promises no typing. */
+  typing: boolean;
 }) {
   const callerId = session.peer?.caller_session_id ?? null;
   const select = useCallback(
@@ -36,6 +39,7 @@ export function TakeoverLine({
     session,
     caller === null ? null : renderTitle(caller),
     handBack && !readOnly,
+    typing,
   );
   if (line === null) return null;
   const give = () => {

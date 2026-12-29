@@ -40,8 +40,10 @@ export const PEER_IDS = {
   child: '00000000-0000-4000-8000-00000000e602',
   takenOver: '00000000-0000-4000-8000-00000000e603',
   mover: '00000000-0000-4000-8000-00000000e604',
+  moved: '00000000-0000-4000-8000-00000000e605',
 } as const;
 export const PEER_MOVE_ID = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10';
+const DONE_MOVE_ID = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a11';
 const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
 
 const account = (id: number, label: string, fields: Partial<Account>): Account =>
@@ -109,6 +111,8 @@ const chats: Record<keyof typeof PEER_IDS, Session> = {
     peer: peerOf({ pattern: 'delegate', access: 'write', owner_took_over: true }),
   }),
   mover: chat(PEER_IDS.mover, { title: 'Tidy the docs' }),
+  // A chat whose continue from Work to Home is done: it is on Home now.
+  moved: chat(PEER_IDS.moved, { account_id: 2, title: 'Finish the changelog' }),
 };
 
 let peerSettings: ProfileSettings | null = null;
@@ -190,6 +194,21 @@ const events = (id: string): TranscriptEvent[] => {
       return record().cancels > 0
         ? [scheduled, { ...scheduled, id: 2, status: 'cancelled', error: 'owner_cancelled' }]
         : [scheduled];
+    }
+    case PEER_IDS.moved: {
+      const scheduled: TranscriptEvent = {
+        id: 1,
+        at: AT,
+        marker: 'peer_move',
+        move_id: DONE_MOVE_ID,
+        move_kind: 'continue',
+        status: 'pending',
+        stops_source: true,
+        account: 'Home',
+        error: null,
+        new_chat_title: null,
+      };
+      return [scheduled, { ...scheduled, id: 2, status: 'done' }];
     }
     default:
       return [];

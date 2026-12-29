@@ -1589,11 +1589,28 @@ Runs on 2026-12-29. Windows 11: `pnpm typecheck` and `pnpm lint` pass. Web: `pee
 Not tested:
 
 - Nothing ran against a real daemon or a real agent. Every browser check used the UI preview's synthetic chats. No real owner has opened the list, cancelled a move, read a note or handed a chat back through the web (XM7 and XM9 for the web parts).
-- The desktop shell and a phone width were not run. The mobile chat pane takes the same flags but was not checked in a browser.
+- The desktop shell was not run. A 390 px width and the dark theme were checked only in the review fixes below. The mobile chat pane takes the same flags but was not checked in a browser.
 - A remote frontend was not run: the gate is unit tested, and the owner routes are refused to remote leases by the daemon.
 - The disclosure's refresh on a pushed status change was not run against real WebSocket events. It reads again when the cached session list changes, which the preview does not push.
 - "Stop all peer chats" and the session menu stop were checked only to send their requests in the preview. No real tree was stopped through them.
 - Screen readers were not run.
+
+### X22 review fixes, 2026-12-29
+
+An independent review of X22 reported four findings. All four were checked against the code and fixed. One proposed part was left out, as the roadmap's dated deviation says.
+
+- After a continue was done, its earlier scheduled marker read "from Home to Home", because the source was the chat's current account. `moveSourceFloor` and `moveSource` in `peer-view.ts` now name that account only for a marker after the newest done continue or account switch, and for none in a window that does not reach the end of the transcript. The review's other proposal, a source label carried in the marker by the daemon, was left out: the stored move event has only the target account, so older moves would gain nothing, and it would take another application minor.
+- The session menu read profile settings through an ordinary query, so opening it more than 5 s after the last read sent a settings GET, and in a window that had never read them the peer switch could appear after the menu opened. `PeerMenuItems` now uses `usePassiveProfileSettings` (`enabled: false`) and renders child titles from that, so it never fetches. `usePassiveSessionsSelect` now spreads the exported `passiveSessionsQuery`, with no change in behaviour.
+- On a view with no chat box, such as a headless child's, the takeover line promised typing. `takeoverLine` takes `typing`, which `ChatPane` sets from the composer gate and `readOnly`, and without it the line reads only "Another chat is using this chat."
+- Dark theme and 390 px had not been checked. `peers.mjs` now opens the settings row with its limits, the accounts, the caller's disclosure, the move marker with its note and the took-over line dark at 1440, and light and dark at 390. It checks that every peer element stays inside the view and that the page does not scroll sideways. The first run failed at 390: the account select and note field started at the right edge and ran 140 px past it, and a limit's field lay over its label. The rows now wrap, with each field under its label when the section is narrow. A new preview chat holds a done continue, and a new check reads its scheduled marker as "Asked to move to Home after its turn".
+
+Screenshots read: at 1440 dark the settings limits, the move marker with Cancel and its note, and the sidebar glyphs read clearly with no overlap. At 390 the chat views fit: the disclosure's rows truncate their details on one line, the move marker wraps to two centred lines, and the took-over line sits above the working line. At 390 the Settings dialog itself leaves its section about 125 px wide, beside its navigation. That is the dialog's own layout, not X22's: the account select then shows only its first letter, and the long descriptions wrap to one or two words a line.
+
+Tests: `peer-view.test.ts` gains four tests, 25 in all: the source only after the last change of the chat account, no typing promised without a chat box, the menu items and a closed chat list mounted over long stale cached reads with no request and no timer over 60 fake seconds, and no settings read in a window that never loaded them. Written first, the source and takeover tests failed on the missing functions and the old wording, and the two request tests on the missing exports. With the exports in place and the passive options turned back into ordinary ones by hand, the request tests failed with 2 and 1 requests. The source was then restored.
+
+Runs on 2026-12-29. Windows 11: `pnpm typecheck` and `pnpm lint` pass, gate lists unchanged. Web: `peer-view.test.ts`, `marker-view.test.ts` and the six other tests importing a changed module, 8 files with 77 tests, pass. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, and the same 8 files with 77 tests pass. Headless Chromium in WSL against the UI preview: `peers.mjs` passes all 11 checks, and `chat-markers.mjs`, `shutdown.mjs`, `perf-dialogs.mjs`, `perf-focus.mjs` and `perf-popups.mjs` pass. perf-popups medians: Settings dialog mount 59 ms and settle 108, New agent mount 27 and settle 101, Layouts mount 13 and settle 98, host menu mount 18 and settle 95.
+
+Not tested: a real headless child's read-only view in a browser (the preview has none, so only the unit test covers that line), a transcript window restored away from the end in a browser, the desktop shell, and everything listed under X22 above.
 
 ## Not tested
 

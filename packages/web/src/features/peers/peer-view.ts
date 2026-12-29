@@ -221,8 +221,9 @@ const MOVE_ENDED = {
 /**
  * The line of a move marker. `source` is the label of the account the chat
  * moves from, which the marker does not carry: the chat's own account, known
- * until a continue is done. `current` is false for a scheduled marker that a
- * later marker of the same move follows.
+ * only while its account has not changed since the marker (`moveSource`).
+ * `current` is false for a scheduled marker that a later marker of the same
+ * move follows.
  */
 export function moveMarkerText(
   event: MoveEvent,
@@ -249,6 +250,30 @@ export function moveMarkerText(
     default:
       return `The move ${span} ${MOVE_ENDED[event.status]}`;
   }
+}
+
+/**
+ * The newest event id at which the chat's account changed: a continue that is
+ * done or an account switch. A move marker after it may name the chat's
+ * current account as its source, and one at or before it may not. A window
+ * that does not reach the end of the transcript may miss a later change, so
+ * then no marker names a source.
+ */
+export function moveSourceFloor(events: readonly TranscriptEvent[], atEnd: boolean): number {
+  if (!atEnd) return Number.POSITIVE_INFINITY;
+  let floor = -1;
+  for (const event of events) {
+    const moved =
+      event.marker === 'account_switch' ||
+      (event.marker === 'peer_move' && event.move_kind === 'continue' && event.status === 'done');
+    if (moved && event.id > floor) floor = event.id;
+  }
+  return floor;
+}
+
+/** The source label a move marker shows: the chat's current account, or null. */
+export function moveSource(event: MoveEvent, floor: number, current: string | null): string | null {
+  return event.id > floor ? current : null;
 }
 
 /** Cancel shows on the current marker of a move that has stopped nothing yet. */
@@ -369,6 +394,7 @@ export const PEER_CHATS_COPY = {
 export const TAKEOVER_COPY = {
   using:
     'Another chat is using this chat. Typing here takes it over. Answering its questions does not.',
+  usingReadOnly: 'Another chat is using this chat.',
   composer:
     'The chat box keeps what you type until this chat is free. The terminal view sends keys at once.',
   took: 'You took over this chat.',
@@ -377,17 +403,21 @@ export const TAKEOVER_COPY = {
 /**
  * The line above a peer chat's input, or null. Only a chat another chat
  * started has one: hand back answers 409 `peer_no_caller` for any other.
- * `handBack` needs a 28.106 host.
+ * `handBack` needs a 28.106 host. `typing` is false for a view with no chat
+ * box, such as a headless child's, so the line promises no typing there.
  */
 export function takeoverLine(
   session: Session,
   callerTitle: string | null,
   handBackSupported: boolean,
+  typing: boolean,
 ): { text: string; composer: string | null; handBack: string | null } | null {
   const peer = session.peer;
   if (!peer || peer.caller_session_id === null || session.status === 'archived') return null;
   if (!peer.owner_took_over)
-    return { text: TAKEOVER_COPY.using, composer: TAKEOVER_COPY.composer, handBack: null };
+    return typing
+      ? { text: TAKEOVER_COPY.using, composer: TAKEOVER_COPY.composer, handBack: null }
+      : { text: TAKEOVER_COPY.usingReadOnly, composer: null, handBack: null };
   return {
     text: TAKEOVER_COPY.took,
     composer: null,

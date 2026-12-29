@@ -33,7 +33,7 @@ import { useSentPromptId } from './prompts/use-prompt-answer';
 import { ChatReader, type ChatReaderHandle } from './ChatReader';
 import { PastChatLinksProvider } from '../past-chats/links/provider';
 import { EmptyContinuedChat } from '../past-chats/continue/EmptyContinuedChat';
-import { NO_CHAT_PEERS, type ChatPeerFlags } from '../peers/peer-view';
+import { NO_CHAT_PEERS, moveSourceFloor, type ChatPeerFlags } from '../peers/peer-view';
 import { PeerChats } from './PeerChats';
 import { latestMoveMarkers, PeerMarkerContext, type PeerMarkerScope } from './PeerMoveMarker';
 import { TakeoverLine } from './TakeoverLine';
@@ -115,16 +115,30 @@ export function ChatPane({
   );
   // What a move marker needs from this chat (X22).
   const latestMoves = useMemo(() => latestMoveMarkers(snapshot.events), [snapshot.events]);
+  const sourceFloor = useMemo(
+    () => moveSourceFloor(snapshot.events, snapshot.atEnd),
+    [snapshot.events, snapshot.atEnd],
+  );
   const peerMarkers = useMemo<PeerMarkerScope>(
     () => ({
       sessionId: session.id,
       accountId: session.account_id,
+      sourceFloor,
       latest: latestMoves,
       cancel: peers.cancel && !readOnly,
       note: peers.note,
       pullNewer: () => void store?.pullNewer(),
     }),
-    [session.id, session.account_id, latestMoves, peers.cancel, peers.note, readOnly, store],
+    [
+      session.id,
+      session.account_id,
+      sourceFloor,
+      latestMoves,
+      peers.cancel,
+      peers.note,
+      readOnly,
+      store,
+    ],
   );
   const readerHandle = useRef<ChatReaderHandle | null>(null);
   // Back to the newest message after a message was sent. Stable, because
@@ -306,7 +320,12 @@ export function ChatPane({
         >
           <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-1.5 px-6 pb-4 pt-2">
             {takeover ? (
-              <TakeoverLine session={session} handBack={peers.handBack} readOnly={readOnly} />
+              <TakeoverLine
+                session={session}
+                handBack={peers.handBack}
+                readOnly={readOnly}
+                typing={hasComposer && !readOnly}
+              />
             ) : null}
             {activity.limit !== null ? (
               <LimitBanner session={session} limit={activity.limit} now={now} />

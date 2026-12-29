@@ -137,15 +137,16 @@ function LimitField({
   };
   return (
     <div className="flex flex-col gap-0.5 py-1">
-      <div className="flex items-center gap-4">
-        <label htmlFor={id} className="min-w-0 flex-1 text-fg">
+      {/* A narrow section puts the field under its label rather than over it. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <label htmlFor={id} className="min-w-0 flex-1 basis-32 text-fg">
           {copy.label}
         </label>
         <Input
           id={id}
           data-peer-limit={limitKey}
           inputMode="numeric"
-          className="h-7 w-24 text-xs"
+          className="h-7 w-24 max-w-full shrink-0 text-xs"
           placeholder={copy.placeholder}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

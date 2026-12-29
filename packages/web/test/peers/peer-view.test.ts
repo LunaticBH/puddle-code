@@ -24,6 +24,8 @@ import {
   moveCancelOutcome,
   moveCancelable,
   moveMarkerText,
+  moveSource,
+  moveSourceFloor,
   neverSkipPatch,
   parsePeerLimit,
   peerChildren,
@@ -38,6 +40,7 @@ import {
   takeoverLine,
 } from '../../src/features/peers/peer-view';
 import { moveNoteQuery, sessionPeersQuery } from '../../src/features/peers/peer-api';
+import { passiveProfileSettingsQuery, passiveSessionsQuery } from '../../src/lib/queries/queries';
 
 const CALLER = '0f4e1d1c-1b9a-4c51-8a3e-7d3a1c1e0a01';
 const CHILD = '0f4e1d1c-1b9a-4c51-8a3e-7d3a1c1e0a02';
@@ -161,6 +164,40 @@ describe('move markers', () => {
     expect(
       moveMarkerText(moveEvent({ move_kind: 'hand_over' }), { source: null, current: false }),
     ).toBe('Asked to hand over to Home after its turn');
+  });
+
+  it('names the source only for markers after the last change of the chat account', () => {
+    const OTHER = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a11';
+    const scheduled = moveEvent({}, 10);
+    const done = moveEvent({ status: 'done' }, 12);
+    // A continue from Work to Home is done: the chat is on Home now.
+    const floor = moveSourceFloor([scheduled, done], true);
+    expect(moveSource(scheduled, floor, 'Home')).toBeNull();
+    expect(moveSource(done, floor, 'Home')).toBeNull();
+    expect(
+      moveMarkerText(scheduled, { source: moveSource(scheduled, floor, 'Home'), current: false }),
+    ).toBe('Asked to move to Home after its turn');
+    // A later move from Home is pending: Home is still its source.
+    const later = moveEvent({ move_id: OTHER, account: 'Spare' }, 14);
+    const after = moveSourceFloor([scheduled, done, later], true);
+    expect(moveSource(later, after, 'Home')).toBe('Home');
+    // An older hand over reads without a source once the chat moved on.
+    const handOver = moveEvent({ move_id: OTHER, move_kind: 'hand_over' }, 8);
+    expect(moveSource(handOver, after, 'Home')).toBeNull();
+    // An account switch after a marker changes the chat account too.
+    const switched: TranscriptEvent = {
+      id: 15,
+      at: AT,
+      marker: 'account_switch',
+      from: 'Home',
+      to: 'Work',
+    };
+    expect(moveSource(later, moveSourceFloor([later, switched], true), 'Work')).toBeNull();
+    // A hand over that is done leaves the chat on its account.
+    const handed = moveEvent({ move_kind: 'hand_over', status: 'done' }, 16);
+    expect(moveSource(handed, moveSourceFloor([handOver, handed], true), 'Work')).toBe('Work');
+    // A window that does not reach the end may miss a later change.
+    expect(moveSource(later, moveSourceFloor([later], false), 'Home')).toBeNull();
   });
 
   it('offers Cancel only on the current marker of a move that has not stopped anything', () => {
@@ -294,32 +331,45 @@ describe('the session menu', () => {
 
 describe('the takeover line', () => {
   it('shows on a chat another chat started, and Hand back once taken over', () => {
-    expect(takeoverLine(session(CHILD, { peer: peer() }), 'Plan', true)).toEqual({
+    expect(takeoverLine(session(CHILD, { peer: peer() }), 'Plan', true, true)).toEqual({
       text: TAKEOVER_COPY.using,
       composer: TAKEOVER_COPY.composer,
       handBack: null,
     });
     expect(
-      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), 'Plan', true),
+      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), 'Plan', true, true),
     ).toEqual({ text: TAKEOVER_COPY.took, composer: null, handBack: 'Hand back to Plan' });
     expect(
-      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), null, true)?.handBack,
+      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), null, true, true)
+        ?.handBack,
     ).toBe('Hand back to the chat that started it');
     // An older host shows the line but cannot hand back.
     expect(
-      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), 'Plan', false)
+      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), 'Plan', false, true)
         ?.handBack,
     ).toBeNull();
   });
 
   it('never shows on a chat with no caller, which hand back refuses', () => {
-    expect(takeoverLine(session(CHILD), 'Plan', true)).toBeNull();
+    expect(takeoverLine(session(CHILD), 'Plan', true, true)).toBeNull();
     expect(
-      takeoverLine(session(CHILD, { peer: peer({ caller_session_id: null }) }), 'Plan', true),
+      takeoverLine(session(CHILD, { peer: peer({ caller_session_id: null }) }), 'Plan', true, true),
     ).toBeNull();
     expect(
-      takeoverLine(session(CHILD, { status: 'archived', peer: peer() }), 'Plan', true),
+      takeoverLine(session(CHILD, { status: 'archived', peer: peer() }), 'Plan', true, true),
     ).toBeNull();
+  });
+
+  it('promises no typing on a chat view with no chat box', () => {
+    // A headless child is read-only: no composer and no terminal to type in.
+    expect(takeoverLine(session(CHILD, { peer: peer() }), 'Plan', true, false)).toEqual({
+      text: 'Another chat is using this chat.',
+      composer: null,
+      handBack: null,
+    });
+    expect(
+      takeoverLine(session(CHILD, { peer: peer({ owner_took_over: true }) }), 'Plan', true, false),
+    ).toEqual({ text: TAKEOVER_COPY.took, composer: null, handBack: 'Hand back to Plan' });
   });
 
   it('says what the chat box and the terminal view do while the chat is busy', () => {
@@ -471,6 +521,38 @@ describe('no request on mount and no timer', () => {
     expect(vi.getTimerCount()).toBe(0);
     stopList();
     stopNote();
+  });
+
+  it('mounts the menu items and a closed chat list without a request, over 60 fake seconds', async () => {
+    // What PeerMenuItems and a closed PeerChats observe when they mount: the
+    // session list and settings the window holds, and the closed list.
+    const settings = { tabTitleTemplate: '${name}', peerControl: true } as ProfileSettings;
+    client.setQueryData(['profile-settings', 'default'], settings);
+    client.setQueryData(['sessions', 'all'], [session(CALLER)]);
+    // Both cached reads are long stale, which would refetch an ordinary mount.
+    await vi.advanceTimersByTimeAsync(60_000);
+    const observers = [
+      new QueryObserver(client, passiveProfileSettingsQuery('default')),
+      new QueryObserver(client, passiveSessionsQuery),
+      new QueryObserver(client, sessionPeersQuery(CALLER, false)),
+    ];
+    const stops = observers.map((observer) => observer.subscribe(() => {}));
+    expect(observers[0]?.getCurrentResult().data).toBe(settings);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    for (const stop of stops) stop();
+  });
+
+  it('reads no settings for the menu in a window that never loaded them', async () => {
+    // The menu shows the peer switch from settings already held, so it never
+    // grows after it opens.
+    const observer = new QueryObserver(client, passiveProfileSettingsQuery('default'));
+    const stop = observer.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    stop();
   });
 
   it('reads the list once when it opens, and never again on a timer', async () => {

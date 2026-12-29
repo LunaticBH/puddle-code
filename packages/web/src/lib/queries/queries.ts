@@ -53,13 +53,29 @@ export function useProfiles() {
   });
 }
 
+const profileSettingsQuery = (profileId: string | undefined) => ({
+  queryKey: ['profile-settings', profileId],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    api<ProfileSettings>('GET', `/api/profiles/${profileId}/settings`, undefined, signal),
+});
+
 export function useProfileSettings(profileId: string | undefined) {
-  return useQuery({
-    queryKey: ['profile-settings', profileId],
-    queryFn: ({ signal }) =>
-      api<ProfileSettings>('GET', `/api/profiles/${profileId}/settings`, undefined, signal),
-    enabled: profileId !== undefined,
-  });
+  return useQuery({ ...profileSettingsQuery(profileId), enabled: profileId !== undefined });
+}
+
+/**
+ * The settings the window already holds, never read for this observer: for a
+ * surface mounted on demand, such as a menu, that must open with what it shows
+ * and send no request (peer agents X22 review). Other observers keep the entry
+ * fresh on the host's invalidations.
+ */
+export const passiveProfileSettingsQuery = (profileId: string | undefined) => ({
+  ...profileSettingsQuery(profileId),
+  enabled: false,
+});
+
+export function usePassiveProfileSettings(profileId: string | undefined) {
+  return useQuery(passiveProfileSettingsQuery(profileId));
 }
 
 export function useAccounts(
@@ -208,8 +224,11 @@ export function useAllSessionsSelect<T>(select: (sessions: Session[]) => T, enab
  * the list the window already holds and follows its pushed status patches. Only an empty cache
  * reads, once. Pass a stable `select`.
  */
+/** The session list without a refetch when an observer mounts over a cached list. */
+export const passiveSessionsQuery = { ...allSessionsQuery, refetchOnMount: false } as const;
+
 export function usePassiveSessionsSelect<T>(select: (sessions: Session[]) => T, enabled = true) {
-  return useQuery({ ...allSessionsQuery, enabled, select, refetchOnMount: false });
+  return useQuery({ ...passiveSessionsQuery, enabled, select });
 }
 
 /**
