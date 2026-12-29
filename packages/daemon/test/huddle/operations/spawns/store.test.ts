@@ -141,6 +141,20 @@ it('persists exact launch consumption across database reopen and never adopts a 
   }
 });
 
+it('rechecks exact bound spawn authority and cancellation before process dispatch', () => {
+  const f = fixture();
+  f.sessions.create(f.row, undefined, f.bound.caller);
+  f.runtimes.prepare(f.launch);
+  expect(() => f.bound.caller.checkDispatch(f.launch.identity)).not.toThrow();
+  expect(() =>
+    f.bound.caller.checkDispatch({ ...f.launch.identity, runtime_id: randomUUID() }),
+  ).toThrow('changed');
+  f.bound.requestStop();
+  expect(() => f.bound.caller.checkDispatch(f.launch.identity)).toThrow('changed');
+  f.revoke();
+  expect(() => f.bound.caller.checkDispatch(f.launch.identity)).toThrow('authority');
+});
+
 it('rolls back runtime, terminal ownership and spawn binding together on binding storage failure', () => {
   const f = fixture();
   f.sessions.create(f.row, undefined, f.bound.caller);

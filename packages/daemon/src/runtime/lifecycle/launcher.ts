@@ -36,7 +36,7 @@ import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import { selectRuntimeSupervisor } from './lifetime.js';
-import { reserveRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
+import { admitRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
 import { acquireHuddleRecoverySource } from '../huddle/recovery/source.js';
 import { resolveHuddleRuntimeRelease } from '../huddle/control/release.js';
 import { launchHuddleOwner, type HuddleLaunchOptions } from '../huddle/lifecycle/launch.js';
@@ -369,7 +369,7 @@ export class RuntimeLauncher {
       });
       recorded = true;
       try {
-        reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes);
+        await admitRuntimeLaunchMemory(this.deps.home, identity, launchBytes);
       } catch {
         throw new ApiError(
           503,
@@ -377,6 +377,17 @@ export class RuntimeLauncher {
           'Host memory admission is unavailable for a new runtime. Existing runtimes continue running.',
         );
       }
+      if (this.closed) throw new ApiError(503, 'host_maintenance', 'Runtime launcher is closing');
+      if (creation) {
+        // A caller's preparation guard can require an unbound intent. Once
+        // prepare has bound it, use its exact bound-intent authority check.
+        creation.checkDispatch(identity);
+        if (beforeLaunch && JSON.stringify(this.selectedRelease()) !== JSON.stringify(selected))
+          throw ApiError.conflict(
+            'runtime_review_changed',
+            'Runtime selection changed before dispatch',
+          );
+      } else beforeLaunch?.(this.selectedRelease());
       // After this point an uncertain response must preserve intent and never try
       // another backend. The same launch claim also prevents premature retirement.
       try {

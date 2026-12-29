@@ -28,4 +28,5 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Wait briefly for host-memory ledger writer contention before launching a runtime, retaining exact launch ownership and rechecking authority before dispatch.
 - Wait briefly for unresolved host-memory admission when loading initial Huddle source, while retaining immediate refusal for exhausted capacity.

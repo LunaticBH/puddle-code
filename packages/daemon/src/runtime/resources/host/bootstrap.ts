@@ -7,6 +7,28 @@ export function initialiseRuntimeMemory(home: string): void {
   HostMemoryLedger.initialise(home, initialHostMemoryCapacity()).close();
 }
 
+/** Yield on transient writer contention while the caller retains its launch claim. */
+export async function admitRuntimeLaunchMemory(
+  home: string,
+  identity: RuntimeIdentity,
+  launchBytes: number,
+): Promise<void> {
+  const deadline = performance.now() + 5000;
+  for (;;) {
+    try {
+      reserveRuntimeLaunchMemory(home, identity, launchBytes);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'SQLITE_BUSY' || performance.now() >= deadline)
+        throw error;
+      // Every attempt reopens the sealed ledger and proves this launch has no
+      // grant. An uncertain committed grant is refused, never overwritten or
+      // treated as permission to dispatch another process.
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 /** Launch intent is durable first; admission is durable before any process dispatch. */
 export function reserveRuntimeLaunchMemory(
   home: string,

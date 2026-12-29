@@ -164,7 +164,10 @@ capacity. Persisted identity binds the inode, ledger instance and capacity; the
 seal and ledger must reside on the same current device. Device numbers may change
 across reboot, so each open pins the current device for subsequent checks rather
 than comparing it with the historical seal's device number. Opening never rewrites
-the seal or discards grants. Launch admission reserves essential state before dispatch; each owner
+the seal or discards grants. Launch admission can yield for up to five seconds on
+SQLite writer contention, reopening the sealed ledger and proving the same launch
+has no grant before retrying. Existing grants and definitive exhaustion still refuse
+admission; authority is rechecked before dispatch. Launch admission reserves essential state before dispatch; each owner
 shares its cached grant across terminal history/screens, checkpoint work, transport
 and provider bridge buffers. Idle spare returns use bounded retries. New launches
 can be refused without stopping existing runtimes. Exact retirement reclaims a

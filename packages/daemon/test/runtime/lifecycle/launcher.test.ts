@@ -159,6 +159,27 @@ it('checks the reviewed release and authority before writing replacement intent'
   }
 });
 
+it('rechecks launch authority after asynchronous memory admission before dispatch', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run);
+  const guard = vi
+    .fn()
+    .mockImplementationOnce(() => {})
+    .mockImplementation(() => {
+      throw new Error('Authority expired during admission');
+    });
+  try {
+    await expect(
+      f.launcher.launch(f.session.id, () => f.launch.main, { beforeLaunch: guard }),
+    ).rejects.toThrow('Authority expired during admission');
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 it('refuses native background attachment on an older pinned runtime before recording intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run, true);
