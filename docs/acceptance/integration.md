@@ -2305,6 +2305,20 @@ One more whole run on the same machine, in three parts one after another, 51 min
 
 Typecheck and lint passed on Windows at this tip. Not covered: the same as for the runs above.
 
+### Whole Windows daemon gate run at `b252df4a` (2026-12-29)
+
+One more whole run on the same machine, in three parts one after another, 30 minutes. The tip also holds X53, X54 and the fixes above for the failed switch record.
+
+| Tip | Files | Tests | Result |
+| --- | --- | --- | --- |
+| `b252df4a` | 654 of 654 passed | 7,224 passed, 142 skipped | Green |
+
+- `test/sessions/migration/auto-continue-owner.test.ts`, the file that failed at `ce242bef`, passed with the rest.
+- The two files added to the list since `ce242bef` passed: `test/agents/claude-code/agent-view.test.ts` and `test/agents/claude-code/agent-view-owners.test.ts`.
+- No process of the run and no listener on 7434 or 7453 was left afterwards.
+
+Typecheck and lint passed on Windows at this tip. Not covered: the same as for the runs above. One green run does not show that no rare failure is left: the failure at `ce242bef` showed in one whole run and in none of 32 runs of its case under load.
+
 ### Real accounts on a long chat with a larger model (2026-12-29)
 
 The same throwaway test home, upgraded in place to this build at `487cf01e` as 0.5.25, on Windows 11 with Claude Code 2.1.303. The owner approved one fake limit and a few turns on the two kept Claude accounts, called a and b here. One new session ran on Opus with default effort in a throwaway project. The earlier real account runs used Haiku and short chats.
@@ -2346,7 +2360,7 @@ Not shown by this run: a real limit, a limit that arrives while a turn runs, sub
 
 ## Not tested
 
-- The whole Windows daemon gate list has been green twice, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)") and at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, see the run of 2026-12-29. No later tip is covered.
+- The whole Windows daemon gate list has been green three times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29) and at `b252df4a` (see the run of 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `b252df4a` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
