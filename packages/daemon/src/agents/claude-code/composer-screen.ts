@@ -139,8 +139,29 @@ export function claudeComposerHolds(screen: string, line: string, lineFeeds: num
   return placeholder !== null && Number(placeholder[1]) === lineFeeds;
 }
 
+/** The composer's only row when it holds nothing: the prompt mark alone. */
+const EMPTY_ROW = /^[❯>][ \u00a0]*$/;
+
+/**
+ * The composer is ready and holds nothing (peer agents X52, D39): exactly one
+ * row between the rules, the prompt mark alone with only a space or U+00A0
+ * after it. It reuses the ready rule's reading of the composer. A draft, a
+ * blank line typed after the mark and a collapsed paste are not empty. The
+ * capture has no cell attributes, so the dim hint Claude Code may draw in an
+ * empty composer reads as text and is not empty either: the draft guard then
+ * stays until a native turn starts, as before.
+ */
+export function claudeComposerEmpty(screen: string): boolean {
+  if (!claudeComposerReady(screen)) return false;
+  const rows = screen.split('\n');
+  const lower = lowerRule(rows);
+  const inside = rows.slice(upperRule(rows, lower) + 1, lower);
+  return inside.length === 1 && EMPTY_ROW.test(inside[0]!);
+}
+
 /** The rules the Claude Code control and adapter pass on (X43, and X45 for the capability). */
 export const CLAUDE_COMPOSER_RULES: ComposerRules = Object.freeze({
   ready: claudeComposerReady,
   holds: claudeComposerHolds,
+  empty: claudeComposerEmpty,
 });

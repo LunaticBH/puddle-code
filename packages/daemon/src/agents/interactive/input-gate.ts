@@ -15,6 +15,14 @@ export interface ComposerRules {
    * line feeds.
    */
   holds(screen: string, line: string, lineFeeds: number): boolean;
+  /**
+   * Optional (peer agents X52, D39): the composer is ready and holds nothing.
+   * With it, owner keys that start no turn close the chat to automated asks
+   * only until a quiet composer reads empty. A rule that cannot prove the
+   * composer empty answers false. Without it the draft guard holds until the
+   * next native turn starts, as before.
+   */
+  empty?(screen: string): boolean;
 }
 
 export interface InteractiveControlOptions {
@@ -47,9 +55,18 @@ export type ScreenRead = { text: string; revision: number | null };
  * fires, a capture whose revision is still current and whose screen is a ready
  * composer opens the gate. A still screen wakes nothing, and an open gate runs
  * no timer, so an idle chat costs nothing.
+ *
+ * Beside the hold it keeps a draft watch (X52, D39), started after owner keys
+ * that start no turn when the rules can read an empty composer. The watch
+ * shares the one settle timer and its bounded retries. It is not the hold, so
+ * the chat keeps reading as at its prompt while the owner types. A settle read
+ * that is current, ready and empty ends the watch and tells the control, which
+ * clears its draft guard. A ready composer that holds text keeps the watch
+ * with no timer until output moves the screen again.
  */
 export class InputGate {
   private waiting = false;
+  private draft = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Each arming, so a capture started for an earlier one opens nothing. */
   private epoch = 0;
@@ -63,7 +80,8 @@ export class InputGate {
     private readonly screen: AgentScreen,
     readonly composer: ComposerRules,
     private readonly settleMs: number,
-    private readonly opened: () => void,
+    /** The hold opened, or the draft watch saw an empty composer: `empty` says which applies. */
+    private readonly opened: (empty: boolean) => void,
   ) {
     this.unlisten = screen.onOutput(() => this.output());
   }
@@ -73,13 +91,42 @@ export class InputGate {
     return this.waiting;
   }
 
-  /** Hold until a ready composer has been quiet for the settle time. */
+  /** The rules can read an empty composer, so owner keys need not hold the chat until a turn. */
+  get clearsDraft(): boolean {
+    return typeof this.composer.empty === 'function';
+  }
+
+  /**
+   * Hold until a ready composer has been quiet for the settle time. It ends
+   * any draft watch: the control arms the gate only with its guard clear.
+   */
   arm(): void {
     if (this.disposed) return;
     this.waiting = true;
+    this.draft = false;
     this.epoch += 1;
     this.failures = 0;
     this.restart();
+  }
+
+  /**
+   * Watch for a quiet, ready, empty composer after owner keys (X52). Each key
+   * starts the settle time again, so a burst of keys costs one capture once
+   * the screen is quiet, and a capture started before this key opens nothing.
+   */
+  watchDraft(): void {
+    if (this.disposed || !this.clearsDraft) return;
+    this.draft = true;
+    this.epoch += 1;
+    this.failures = 0;
+    this.restart();
+  }
+
+  /** A native turn started and cleared the guard: the watch has nothing left to clear. */
+  dropDraft(): void {
+    if (!this.draft) return;
+    this.draft = false;
+    if (!this.waiting) this.stop();
   }
 
   /** Reads the screen. Null when the capture failed. */
@@ -112,6 +159,7 @@ export class InputGate {
   dispose(): void {
     this.disposed = true;
     this.waiting = false;
+    this.draft = false;
     this.stop();
     this.watchers.clear();
     this.unlisten();
@@ -120,7 +168,7 @@ export class InputGate {
   private output(): void {
     if (this.disposed) return;
     this.failures = 0;
-    if (this.waiting) this.restart();
+    if (this.waiting || this.draft) this.restart();
     for (const notice of [...this.watchers]) notice();
   }
 
@@ -142,7 +190,7 @@ export class InputGate {
   private settle(epoch: number): void {
     void this.capture().then((read) => {
       // The recheck and the opening are one synchronous step.
-      if (this.disposed || !this.waiting || epoch !== this.epoch) return;
+      if (this.disposed || (!this.waiting && !this.draft) || epoch !== this.epoch) return;
       if (!read) {
         // A failed read says nothing about the screen, and an idle composer
         // prints nothing more. Try again after one more settle time, a bounded
@@ -153,9 +201,14 @@ export class InputGate {
       }
       this.failures = 0;
       if (!this.current(read.revision) || !this.composer.ready(read.text)) return;
+      const empty = this.composer.empty?.(read.text) === true;
+      const opening = this.waiting;
       this.waiting = false;
+      if (empty) this.draft = false;
+      // A ready composer that holds text keeps the watch until output.
       this.stop();
-      this.opened();
+      if (!opening && !empty) return;
+      this.opened(empty);
     });
   }
 }

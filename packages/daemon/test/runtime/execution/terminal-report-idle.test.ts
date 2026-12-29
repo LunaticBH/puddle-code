@@ -29,7 +29,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function resumed(options: { prompt?: string } = {}) {
+async function resumed(options: { prompt?: string; empty?: boolean } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const { home, launch } = prepare('interactive');
   const ref = randomUUID();
@@ -47,6 +47,7 @@ async function resumed(options: { prompt?: string } = {}) {
       return interactiveResource(context, home, '\x1b', {
         ready: (text) => text === COMPOSER,
         holds: () => false,
+        ...(options.empty ? { empty: (text: string) => text === COMPOSER } : {}),
       });
     },
   } as ReturnType<typeof fakeAdapter>;
@@ -77,8 +78,8 @@ async function resumed(options: { prompt?: string } = {}) {
         source: 'resume',
       }),
     /** The CLI draws its composer, then stays still for the settle time. */
-    draw: async () => {
-      screen.text = COMPOSER;
+    draw: async (text = COMPOSER) => {
+      screen.text = text;
       screen.revision += 1;
       runtime.output('\x1b[2J\x1b[H> ');
       await vi.advanceTimersByTimeAsync(SETTLE + 50);
@@ -118,5 +119,29 @@ describe('the idle read of a resume with no prompt (X50)', () => {
     f.start();
     await f.draw();
     expect(f.runtime.state().status).not.toBe('waiting_input');
+  });
+});
+
+/**
+ * A key that starts no turn keeps the chat closed to asks only while its
+ * composer holds text (peer agents X52, D39), and the owner's published status
+ * does not move while he types.
+ */
+describe('the draft guard after keys that start no turn (X52)', () => {
+  it('stays waiting while the owner types, and reopens to asks on a quiet empty composer', async () => {
+    const f = await resumed({ empty: true });
+    f.start();
+    await f.draw();
+    expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: true });
+    f.viewer('\x1b[A');
+    expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: false });
+    // A word typed: the composer holds text, so the guard stays.
+    f.viewer('w');
+    await f.draw('reply text\n--- composer ---\n> w\n--- footer ---');
+    expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: false });
+    // The word erased: the composer settles empty and the owner republishes.
+    f.viewer('\x7f');
+    await f.draw();
+    expect(f.runtime.state()).toMatchObject({ status: 'waiting_input', control_ready: true });
   });
 });

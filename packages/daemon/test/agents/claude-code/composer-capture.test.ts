@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  claudeComposerEmpty,
   claudeComposerHolds,
   claudeComposerReady,
 } from '../../../src/agents/claude-code/composer-screen.js';
@@ -97,6 +98,19 @@ describe('the agent control reads the screen rows as drawn (X49)', () => {
     expect(claudeComposerHolds(drawn, line, 21)).toBe(true);
     expect(claudeComposerHolds(drawn, line, 20)).toBe(false);
     expect(claudeComposerReady(drawn)).toBe(false);
+  });
+
+  it('reads the empty composer, a draft and a collapsed paste through the capture (X52)', async () => {
+    expect(claudeComposerEmpty(await managerWith(frame('')).statusRows('stream'))).toBe(true);
+    const draft = await managerWith(frame('half a thought')).statusRows('stream');
+    expect(claudeComposerReady(draft)).toBe(true);
+    expect(claudeComposerEmpty(draft)).toBe(false);
+    const paste = await managerWith(
+      frame('[Pasted text #1 +21 lines]', '  paste again to expand'),
+    ).statusRows('stream');
+    expect(claudeComposerEmpty(paste)).toBe(false);
+    // The joined read never proves an empty composer.
+    expect(claudeComposerEmpty(await managerWith(frame('')).statusOutput('stream'))).toBe(false);
   });
 
   it('gives the owner the joined screen for its status detector and the rows for the control', async () => {

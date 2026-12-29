@@ -61,7 +61,11 @@ export class InteractiveControl implements AgentControl {
         options.screen,
         options.composer,
         options.settleMs ?? SETTLE_MS,
-        () => report?.(),
+        (empty) => {
+          // A quiet empty composer leaves no draft to protect (X52, D39).
+          if (empty) this.dirty = false;
+          report?.();
+        },
       );
       // A launch with a prompt is held by its launch turn instead.
       if (!awaitingInitialTurn) this.gate.arm();
@@ -103,15 +107,25 @@ export class InteractiveControl implements AgentControl {
       this.active = null;
       this.busy = ended || this.awaitingInitialTurn;
       this.dirty = false;
+      this.gate?.dropDraft();
       this.ref = ended ? null : (ref ?? null);
       // A new or changed conversation draws its composer again (X42).
       if (this.gate && this.ref !== null && !this.awaitingInitialTurn) this.gate.arm();
     }
   }
+  /**
+   * Owner input to the agent terminal. It sets the draft guard, so no
+   * automated ask is pasted into text he may be writing. With rules that read
+   * an empty composer (peer agents X52, D39) the guard lasts only while the
+   * composer holds text: with no native turn running the gate watches for a
+   * quiet empty composer now, and during a turn it starts watching once that
+   * turn ends. Without them the guard holds until the next native turn starts.
+   */
   input(): void {
     this.interruptObservation('Human input interrupted the native turn');
     this.dirty = true;
     this.pending?.finish(new Error(TURN_ERRORS.humanInput));
+    if (this.active === null && !this.disposed) this.gate?.watchDraft();
   }
   /**
    * The owner's approval of the open permission dialog (peer agents X29, D21).
@@ -120,8 +134,8 @@ export class InteractiveControl implements AgentControl {
    * the turn goes on and its own completion settles the ask. The control stays
    * busy until then because the turn is still running. With no native turn
    * running, no dialog of a turn can take the key, so it is composer input:
-   * this returns false and the caller treats it as `input`, which keeps the
-   * draft guard until the next native turn starts.
+   * this returns false and the caller treats it as `input`, which sets the
+   * draft guard (see `input`).
    */
   answeredPrompt(): boolean {
     return this.active !== null && !this.disposed;
@@ -134,6 +148,7 @@ export class InteractiveControl implements AgentControl {
       this.awaitingInitialTurn = false;
       this.busy = true;
       this.dirty = false;
+      this.gate?.dropDraft();
       this.active = event.turn_id;
       if (this.pending) {
         if (event.turn_id !== this.pending.id || event.prompt_hash !== this.pending.hash)
@@ -171,6 +186,8 @@ export class InteractiveControl implements AgentControl {
     }
     this.busy = false;
     this.active = null;
+    // Keys typed during the turn: watch the composer now that it has ended (X52).
+    if (this.dirty) this.gate?.watchDraft();
     if (this.pending?.id !== event.turn_id || !this.pending.accepted) return 'waiting_input';
     if (event.event === 'turn_failed')
       this.pending.finish(new Error(event.error ?? TURN_ERRORS.turnFailed));

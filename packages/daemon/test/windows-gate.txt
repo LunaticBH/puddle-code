@@ -86,6 +86,7 @@ packages/daemon/test/agents/headless/native-turns.test.ts
 packages/daemon/test/agents/headless/windows-headless.test.ts
 packages/daemon/test/agents/headless/writes.test.ts
 packages/daemon/test/agents/interactive-agents.test.ts
+packages/daemon/test/agents/interactive/draft-guard.test.ts
 packages/daemon/test/agents/interactive/input-gate.test.ts
 packages/daemon/test/agents/interactive/native-turns.test.ts
 packages/daemon/test/agents/lifecycle-version.test.ts
@@ -439,6 +440,7 @@ packages/daemon/test/runtime/execution/agent.test.ts
 packages/daemon/test/runtime/execution/assets.test.ts
 packages/daemon/test/runtime/execution/codex-native-turns.test.ts
 packages/daemon/test/runtime/execution/codex.test.ts
+packages/daemon/test/runtime/execution/draft-guard-owner.test.ts
 packages/daemon/test/runtime/execution/headless-native-turns.test.ts
 packages/daemon/test/runtime/execution/limit-owner.test.ts
 packages/daemon/test/runtime/execution/limit.test.ts

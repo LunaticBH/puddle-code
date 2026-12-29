@@ -2,6 +2,7 @@ import { InteractiveControl } from '../../src/agents/interactive/control.js';
 import { prepareRuntimeHeadless } from './agents/runtime-headless.js';
 import { prepareCodexLifecycle } from '../../src/agents/codex/lifecycle.js';
 import { claudePromptAnswer } from '../../src/agents/claude-code/prompt-dialog.js';
+import { CLAUDE_COMPOSER_RULES } from '../../src/agents/claude-code/composer-screen.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -141,6 +142,19 @@ async function prepare(context: LifecycleLaunchContext) {
     },
   );
   const [ready] = (await once(child, 'message')) as [{ port: number }];
+  // Claude Code's composer rules on the owner's screen, with a short settle
+  // time, so an owner test can drive the input gate and the draft guard
+  // (peer agents X42, X52). Off unless the test asks for it.
+  const report = context.reportControlReady;
+  const gate =
+    context.env?.['PUDDLE_TEST_COMPOSER_GATE'] === '1' && context.screen
+      ? {
+          screen: context.screen,
+          composer: CLAUDE_COMPOSER_RULES,
+          settleMs: 100,
+          ...(report ? { reportControlReady: () => report() } : {}),
+        }
+      : {};
   const control =
     context.env?.['PUDDLE_TEST_NATIVE_TURNS'] === '1'
       ? new InteractiveControl(
@@ -153,6 +167,8 @@ async function prepare(context: LifecycleLaunchContext) {
           false,
           context.reportNativeTurn,
           context.reportNativeTurnGap,
+          undefined,
+          gate,
         )
       : new FixtureControl(context);
   atomicPrivateJson(join(context.account.config_dir, `${context.opts.sessionId}.signals.json`), {

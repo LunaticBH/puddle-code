@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CLAUDE_COMPOSER_RULES,
   COMPOSER_FOOTER_LINES,
+  claudeComposerEmpty,
   claudeComposerHolds,
   claudeComposerReady,
 } from '../../../src/agents/claude-code/composer-screen.js';
@@ -295,10 +296,52 @@ describe('Claude Code composer holds the ask (X43)', () => {
   });
 });
 
+describe('Claude Code composer is empty (X52)', () => {
+  it('reads the prompt mark alone as empty, with or without the space after it', () => {
+    expect(claudeComposerEmpty(screen(['❯']))).toBe(true);
+    expect(claudeComposerEmpty(screen(['❯\u00a0']))).toBe(true);
+    expect(claudeComposerEmpty(screen(['❯ ']))).toBe(true);
+    expect(claudeComposerEmpty(screen(['>\u00a0']))).toBe(true);
+    expect(claudeComposerEmpty(screen(['❯'], { above: ['● Done.', '', ...NOTICE, ''] }))).toBe(
+      true,
+    );
+  });
+
+  it('reads a draft as not empty', () => {
+    expect(claudeComposerEmpty(screen(['❯\u00a0half a thought']))).toBe(false);
+    expect(claudeComposerEmpty(screen(['❯\u00a0first line', '  second line']))).toBe(false);
+    // A blank line typed after the mark is still the owner's text.
+    expect(claudeComposerEmpty(screen(['❯\u00a0', '']))).toBe(false);
+  });
+
+  it('reads a dim hint as not empty, since plain text cannot tell it from a draft', () => {
+    expect(claudeComposerEmpty(screen(['❯\u00a0Try "explain this file"']))).toBe(false);
+  });
+
+  it('reads a collapsed paste as not empty', () => {
+    expect(
+      claudeComposerEmpty(
+        screen(['❯\u00a0[Pasted text #1 +21 lines]'], { footer: [STATUS, HINT] }),
+      ),
+    ).toBe(false);
+  });
+
+  it('refuses whatever the ready rule refuses', () => {
+    expect(claudeComposerEmpty(screen(['❯'], { upper: false }))).toBe(false);
+    expect(claudeComposerEmpty(ruled('Bash command', ['ls']))).toBe(false);
+    expect(claudeComposerEmpty(SYNTHETIC_TRUST)).toBe(false);
+    expect(
+      claudeComposerEmpty(screen(['❯\u00a0'], { footer: [STATUS, MODE, HINT, '  more'] })),
+    ).toBe(false);
+    expect(claudeComposerEmpty('')).toBe(false);
+  });
+});
+
 describe('Claude Code adapter (X43)', () => {
   it('declares the composer rules as composerScreen', () => {
     expect(CLAUDE_COMPOSER_RULES.ready).toBe(claudeComposerReady);
     expect(CLAUDE_COMPOSER_RULES.holds).toBe(claudeComposerHolds);
+    expect(CLAUDE_COMPOSER_RULES.empty).toBe(claudeComposerEmpty);
     expect(claudeCode.composerScreen).toBe(CLAUDE_COMPOSER_RULES);
   });
 });
