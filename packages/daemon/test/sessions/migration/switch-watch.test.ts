@@ -46,6 +46,7 @@ function setup(
   let binding = { runtime_id: 'r-target', state: 'running' } as RuntimeBinding;
   let selected: string | null = 'r-target';
   let stop = false;
+  let unreadable = false;
   let now = 1_000;
   const kept: Array<[string, string]> = [];
   const notices: NoticeEvent[] = [];
@@ -60,7 +61,10 @@ function setup(
       return () => (timer.cancelled = true);
     },
     sessions: {
-      get: () => row,
+      get: () => {
+        if (unreadable) throw new Error('database is locked');
+        return row;
+      },
       keepContinue: (sessionId, message) => kept.push([sessionId, message]),
     },
     accounts: {
@@ -113,6 +117,8 @@ function setup(
       watch.changed();
     },
     setRow: (change: Partial<Session>) => (row = { ...row, ...change }),
+    /** Makes every session read throw, or read again. */
+    breakReads: (broken: boolean) => (unreadable = broken),
     select: (runtime: string | null) => (selected = runtime),
     requestStop: () => (stop = true),
     advance: (ms: number) => (now += ms),
@@ -785,6 +791,64 @@ describe('the switch watch', () => {
     expect(f.watch.watching(id)).toBe(false);
     expect(f.failed).not.toHaveBeenCalled();
     expect(f.notices).toEqual([]);
+  });
+
+  it('keeps watching through a session read that fails during a pause, and decides on release', async () => {
+    // Without a pause, a read that fails ends the watch with nothing recorded.
+    const unpaused = setup();
+    unpaused.arm();
+    unpaused.watch.bind(id);
+    unpaused.breakReads(true);
+    unpaused.watch.changed();
+    expect(unpaused.watch.watching(id)).toBe(false);
+    expect(unpaused.events).toEqual([]);
+    // A pause holds that decision too, and its release looks again.
+    const f = setup();
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    const release = f.watch.pause();
+    f.breakReads(true);
+    f.watch.changed();
+    expect(f.watch.watching(id)).toBe(true);
+    f.breakReads(false);
+    f.status('exited');
+    expect(f.events).toEqual([]);
+    release();
+    await settled();
+    expect(f.failed).toHaveBeenCalledOnce();
+    expect(f.kept).toEqual([[id, 'Continue.']]);
+    expect(f.events.map(({ type }) => type)).toEqual(['switch_failed']);
+    expect(f.notices).toHaveLength(1);
+    expect(f.watch.watching(id)).toBe(false);
+  });
+
+  // A known limit, pinned as it is today. SPEC §5 "A switch that does not
+  // start" and docs/acceptance/account-switching.md describe it. The
+  // reconciler pauses after the sessions, is released after them and commits
+  // nothing while paused. So an agent that exits during the reconciler's pause
+  // is committed only after the watch's release. When that release comes
+  // after the window, the watch has already ended quietly, and the switch
+  // stays recorded as switched with no warning.
+  it('records nothing for an exit committed only after a release that comes after the window', async () => {
+    const f = setup({ ownerFollows: false });
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    const release = f.watch.pause();
+    // The agent exits here, but the paused reconciler commits nothing.
+    f.advance(5_000);
+    f.advance(SWITCH_WATCH_WINDOW_MS);
+    release();
+    expect(f.watch.watching(id)).toBe(false);
+    // The reconciler's first pass after its own release commits the exit.
+    f.status('exited');
+    f.finish();
+    await settled();
+    expect(f.events).toEqual([]);
+    expect(f.kept).toEqual([]);
+    expect(f.notices).toEqual([]);
+    expect(f.failed).not.toHaveBeenCalled();
   });
 
   describe('a new conversation at the start (F18)', () => {
