@@ -11,6 +11,10 @@ Past releases: see docs/changelogs/.
 
 ### Frontend
 
+#### Added
+
+- Show automatic Git tag, commit and dirty build labels in version output and desktop About without changing release identity or protocol compatibility.
+
 #### Fixed
 
 - Render gradient norms written with plain double pipes as one formula, including subscripts and powers.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { buildVersion } from '../../../scripts/lib/build-version.mjs';
 import { readReleasePlan } from '../../../scripts/lib/releases/plan.mjs';
 /**
  * Builds the publishable CLI: one esbuild bundle (ws and @puddle/shared
@@ -7,7 +8,7 @@ import { readReleasePlan } from '../../../scripts/lib/releases/plan.mjs';
  * `npm i -g @puddle-code/cli` ships the whole frontend (SPEC §2: UI updates
  * ride the CLI, hosts only update when the protocol breaks).
  */
-import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -20,6 +21,8 @@ const version = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).
 // so leftovers from older builds would ship (v0.0.1 carried stray tsc
 // artefacts from the pre-Phase-6 stub for exactly this reason).
 rmSync(join(pkgRoot, 'dist'), { recursive: true, force: true });
+
+const displayVersion = buildVersion(repoRoot, version);
 
 // Baked at release time from the publishing repository (release.yml exports
 // PUDDLE_REPO_SLUG); absent in dev builds, where PUDDLE_REPO takes over.
@@ -39,6 +42,7 @@ await build({
     '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
   },
   define: {
+    __PUDDLE_BUILD_VERSION__: JSON.stringify(displayVersion),
     __PUDDLE_CLI_VERSION__: JSON.stringify(version),
     __PUDDLE_COMPONENT_VERSIONS__: JSON.stringify(readReleasePlan(repoRoot, version).components),
     ...(slug ? { __PUDDLE_REPO_SLUG__: JSON.stringify(slug) } : {}),
@@ -75,7 +79,7 @@ if (!existsSync(join(webDist, 'index.html'))) {
 }
 cpSync(webDist, join(pkgRoot, 'dist/public'), { recursive: true });
 console.log(
-  `cli build: dist/index.js + install.sh + public/ (v${version}${slug ? `, repo ${slug}` : ''})`,
+  `cli build: dist/index.js + install.sh + public/ (v${displayVersion}${slug ? `, repo ${slug}` : ''})`,
 );
 
 await build({
@@ -92,3 +96,5 @@ await build({
     '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
   },
 });
+
+writeFileSync(join(pkgRoot, 'dist/BUILD_VERSION'), `${displayVersion}\n`);

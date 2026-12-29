@@ -8,8 +8,8 @@
     "puddler": "./dist/runtime/index.js"
   },
   "scripts": {
-    "build": "tsc -b",
-    "dev": "tsc -b --watch",
+    "build": "tsc -b && node ../../scripts/write-build-version.mjs",
+    "dev": "node ../../scripts/write-build-version.mjs && tsc -b --watch",
     "typecheck": "tsc -b"
   },
   "dependencies": {

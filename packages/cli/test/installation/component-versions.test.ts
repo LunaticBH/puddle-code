@@ -19,6 +19,7 @@ describe('installed component versions', () => {
     mkdirSync(join(home, 'bin'), { recursive: true });
     mkdirSync(desktop, { recursive: true });
     writeFileSync(join(daemon, 'PROTOCOL'), '99.2\n');
+    writeFileSync(join(daemon, 'BUILD_VERSION'), '9.8.6+abcdef1.dirty\n');
     symlinkSync('versions/9.8.7', join(home, 'bin', 'current'));
 
     const components = await installedComponentVersions({
@@ -31,8 +32,12 @@ describe('installed component versions', () => {
       component: 'daemon',
       installed: true,
       version: '9.8.7',
+      displayVersion: '9.8.6+abcdef1.dirty',
       protocol: { major: 99, minor: 2 },
     });
+    expect(formatComponentVersions(components)).toContain(
+      'daemon  9.8.6+abcdef1.dirty (protocol 99.2)',
+    );
     expect(components[2]).toEqual({
       component: 'desktop',
       installed: true,
@@ -51,6 +56,7 @@ describe('installed component versions', () => {
       {
         path: appImage,
         version: '4.5.6',
+        displayVersion: '4.5.5+abcdef1',
         protocol: { major: 17, minor: 3 },
       },
       join(home, 'desktop-install.json'),
@@ -61,6 +67,7 @@ describe('installed component versions', () => {
       component: 'desktop',
       installed: true,
       version: '4.5.6',
+      displayVersion: '4.5.5+abcdef1',
       protocol: { major: 17, minor: 3 },
     });
   });

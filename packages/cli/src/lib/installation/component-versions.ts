@@ -1,3 +1,4 @@
+import { displayBuildVersion, readBuildVersion, isBuildVersion } from '@puddle/shared/node';
 import {
   existsSync,
   mkdirSync,
@@ -24,6 +25,7 @@ export interface SpeakingProtocol {
 
 export interface InstalledComponentVersion {
   component: 'cli' | 'daemon' | 'desktop' | 'runtime';
+  displayVersion?: string;
   installed: boolean;
   /** Display-only remote protocol spoken by the bundled connector. */
   connectorProtocol?: number;
@@ -32,6 +34,7 @@ export interface InstalledComponentVersion {
 }
 
 export interface DesktopInstallation {
+  displayVersion?: string;
   path: string;
   version: string;
   protocol?: SpeakingProtocol;
@@ -232,6 +235,9 @@ function readDesktopInstallation(file: string): DesktopInstallation | null {
     return {
       path: record['path'],
       version: record['version'],
+      ...(isBuildVersion(record['displayVersion'])
+        ? { displayVersion: record['displayVersion'] }
+        : {}),
       ...(protocol ? { protocol } : {}),
     };
   } catch {
@@ -304,6 +310,7 @@ export async function installedComponentVersions(
     component: 'cli',
     installed: true,
     version: cliVersion(),
+    displayVersion: displayBuildVersion(cliVersion()),
     protocol: PROTOCOL_VERSION,
   };
 
@@ -323,6 +330,7 @@ export async function installedComponentVersions(
           component: 'daemon',
           installed: true,
           version: installedDaemon,
+          displayVersion: readBuildVersion(join(daemonRelease!, 'BUILD_VERSION')),
           ...(connectorProtocol !== undefined ? { connectorProtocol } : {}),
           ...(installedDaemonProtocol ? { protocol: installedDaemonProtocol } : {}),
         };
@@ -357,6 +365,7 @@ export async function installedComponentVersions(
           component: 'desktop',
           installed: true,
           version: desktopInstallation.version,
+          displayVersion: desktopInstallation.displayVersion,
           ...(desktopProtocol ? { protocol: desktopProtocol } : {}),
         }
       : legacyLinuxDesktop
@@ -381,6 +390,7 @@ export async function installedComponentVersions(
           component: 'runtime',
           installed: true,
           version: runtimeVersion,
+          displayVersion: readBuildVersion(join(runtimeRelease!, 'BUILD_VERSION')),
           ...(runtimeProtocol ? { protocol: runtimeProtocol } : {}),
         };
   return [cli, daemon, desktop, runtime];
@@ -391,7 +401,7 @@ export function formatComponentVersions(components: InstalledComponentVersion[])
     .map((component) => {
       const name = component.component.padEnd(7);
       if (!component.installed) return `${name} not installed`;
-      const version = component.version ?? 'unknown version';
+      const version = component.displayVersion ?? component.version ?? 'unknown version';
       const protocol = component.protocol
         ? `${component.component === 'runtime' ? 'runtime protocol' : 'protocol'} ${component.protocol.major}.${component.protocol.minor}${component.component === 'daemon' && component.connectorProtocol !== undefined ? `c${component.connectorProtocol}` : ''}`
         : 'protocol unknown';

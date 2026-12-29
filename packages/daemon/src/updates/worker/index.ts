@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { displayBuildVersion } from '@puddle/shared/node';
 import { updateWorkerExecutables } from '@puddle/shared/node/host-control';
 import { readUpdateRecoveryAttempts } from '@puddle/shared/node/host-control';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -24,7 +25,9 @@ const version =
       ).version;
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === '--version') {
-  console.log(`puddle host updater ${version}`);
+  console.log(
+    `puddle host updater ${displayBuildVersion(version, new URL('../../BUILD_VERSION', import.meta.url))}`,
+  );
 } else if (!(await runHostInstallationEntry(args, fileURLToPath(import.meta.url)))) {
   if (
     (args.length !== 4 &&

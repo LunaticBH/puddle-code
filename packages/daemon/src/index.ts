@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { displayBuildVersion } from '@puddle/shared/node';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +43,9 @@ if (process.argv.includes('--daemon-runtime-capabilities')) {
 // Must exit before any daemon setup: the CLI probes installs over SSH with
 // `puddled --version`, and a probe must never start a daemon as a side effect.
 if (process.argv.includes('--version')) {
-  console.log(`puddled ${version} (protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor})`);
+  console.log(
+    `puddled ${displayBuildVersion(version, new URL('./BUILD_VERSION', import.meta.url))} (protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor})`,
+  );
   process.exit(0);
 }
 
@@ -59,7 +62,9 @@ const daemon = await startDaemon({
   version,
   ...(port !== undefined ? { port } : {}),
 });
-console.log(`puddled ${version} listening on http://127.0.0.1:${daemon.port}`);
+console.log(
+  `puddled ${displayBuildVersion(version, new URL('./BUILD_VERSION', import.meta.url))} listening on http://127.0.0.1:${daemon.port}`,
+);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

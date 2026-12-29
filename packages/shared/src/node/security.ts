@@ -1,3 +1,4 @@
+export { displayBuildVersion, readBuildVersion, isBuildVersion } from './build-version.js';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,

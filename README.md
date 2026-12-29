@@ -147,6 +147,8 @@ Everything lives under `~/.puddle` on the host, installed without sudo — and `
 
 **One daemon, many clients.** There is a single local daemon per machine, living under `~/.puddle` and run by one supervised service (launchd's `dev.puddle.puddled` on macOS, systemd's `puddled` on Linux). The global `puddle` and a repo-run `node packages/cli/dist/index.js` are **both just clients** that talk to — and, when needed, install — that same daemon. Multiple clients can share that daemon; there is no automatically separate "dev daemon" alongside a "production daemon".
 
+**Build display versions.** Build commands automatically label a clean `vX.Y.Z` checkout as `X.Y.Z`. Other Git builds display `<nearest reachable release>+<7-character commit hash>`, with `.dirty` for staged, unstaged or untracked changes (ignored build outputs do not count). With no reachable release tag, the package version supplies the base; without Git, it supplies the entire label. Fetch tags and history for accurate labels in shallow checkouts. The label is captured at build time, appears in CLI/component version output and the desktop About panel, and never changes release selection, archive names, update ordering or protocol compatibility. Rebuild to refresh it; development watch mode captures it when the watcher starts.
+
 **Dev build vs. production.** The standalone installer or `npm i -g @puddle-code/cli` is the production path — its `puddle` fetches and upgrades the daemon from this repo's GitHub Releases. To exercise uncommitted changes, build and run from the repo:
 
 ```sh

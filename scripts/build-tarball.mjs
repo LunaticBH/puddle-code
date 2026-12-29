@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { buildVersion } from './lib/build-version.mjs';
 /**
  * Builds the self-contained puddled release tarball for the CURRENT platform
  * (SPEC §10 "Distribution and bootstrap"). Deliberately no --platform flag:
@@ -65,6 +66,7 @@ const flag = (name) => {
 const version =
   flag('--version') ??
   JSON.parse(readFileSync(join(repoRoot, 'packages/daemon/package.json'), 'utf8')).version;
+const displayVersion = buildVersion(repoRoot, version);
 const notes = releaseNotes(repoRoot, version);
 const protocolSource = readFileSync(join(repoRoot, 'packages/shared/src/protocol.ts'), 'utf8');
 const protocolMatch = /PROTOCOL_VERSION\s*=\s*{\s*major:\s*(\d+),\s*minor:\s*(\d+)\s*}/.exec(
@@ -130,6 +132,7 @@ async function bundleHostProcesses() {
       '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
     },
     define: {
+      __PUDDLE_BUILD_VERSION__: JSON.stringify(displayVersion),
       __PUDDLED_VERSION__: JSON.stringify(version),
       __PUDDLER_VERSION__: JSON.stringify(version),
       __PUDDLE_RELEASE_NOTES__: JSON.stringify(notes),
@@ -236,6 +239,7 @@ function writeMetadata() {
     );
     chmodSync(join(stage, name), 0o755);
   }
+  writeFileSync(join(stage, 'BUILD_VERSION'), `${displayVersion}\n`);
   writeFileSync(join(stage, 'VERSION'), `${version}\n`);
   const releasePlan = readReleasePlan(repoRoot, version);
   writeFileSync(join(stage, 'release-manifest-v2.json'), JSON.stringify(releasePlan) + '\n');
@@ -281,7 +285,7 @@ function writeMetadata() {
 /* 5 — smoke test: a broken bundle, missing banner, or wrong-ABI native dies here. */
 function smokeTest() {
   const out = execFileSync(join(stage, 'puddled'), ['--version'], { encoding: 'utf8' });
-  if (!out.startsWith(`puddled ${version} `)) {
+  if (!out.startsWith(`puddled ${displayVersion} `)) {
     fail(`smoke test failed: unexpected --version output ${JSON.stringify(out)}`);
   }
   const connector = execFileSync(join(stage, 'puddle-connector'), ['--version'], {
@@ -289,14 +293,14 @@ function smokeTest() {
   });
   if (!connector.startsWith('puddle-connector ')) fail('connector smoke test failed');
   const runtime = execFileSync(join(stage, 'puddler'), ['--version'], { encoding: 'utf8' });
-  if (runtime.trim() !== `puddler ${version} (runtime protocol ${runtimeProtocol})`)
+  if (runtime.trim() !== `puddler ${displayVersion} (runtime protocol ${runtimeProtocol})`)
     fail('runtime smoke test failed');
   const updater = execFileSync(
     join(stage, 'bin/node'),
     [join(stage, 'daemon/host-update.mjs'), '--version'],
     { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 },
   );
-  if (updater.trim() !== `puddle host updater ${version}`) fail('updater smoke test failed');
+  if (updater.trim() !== `puddle host updater ${displayVersion}`) fail('updater smoke test failed');
   log(`smoke test passed: ${out.trim()}; ${connector.trim()}; ${runtime.trim()}`);
 }
 
@@ -344,7 +348,10 @@ await build({
 await build({
   entryPoints: [join(repoRoot, 'packages/connector/src/index.ts')],
   outfile: join(stage, 'daemon/connector.mjs'),
-  define: { __CONNECTOR_VERSION__: JSON.stringify(version) },
+  define: {
+    __PUDDLE_BUILD_VERSION__: JSON.stringify(displayVersion),
+    __CONNECTOR_VERSION__: JSON.stringify(version),
+  },
   bundle: true,
   platform: 'node',
   target: 'node22',

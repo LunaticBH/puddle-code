@@ -1,3 +1,4 @@
+import { displayBuildVersion } from '@puddle/shared/node';
 import { loadHostIdentities, parseHostIdentity, saveHostIdentity } from './host-identities.js';
 import { isShellTheme, loadShellTheme, saveShellTheme } from './appearance.js';
 import { dirname, join } from 'node:path';
@@ -1342,13 +1343,14 @@ if (!app.requestSingleInstanceLock()) {
     // roles should say “About Puddle”, not “About @puddle-code/desktop”.
     app.setName('Puddle');
     app.setAboutPanelOptions({
-      applicationVersion: app.getVersion(),
+      applicationVersion: displayBuildVersion(app.getVersion()),
       version: `Protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor}`,
     });
     if (app.isPackaged) {
       recordDesktopInstallation({
         path: packagedDesktopPath(),
         version: app.getVersion(),
+        displayVersion: displayBuildVersion(app.getVersion()),
         protocol: PROTOCOL_VERSION,
       });
     }
