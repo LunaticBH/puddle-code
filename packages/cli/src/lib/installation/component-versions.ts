@@ -193,6 +193,7 @@ const RELEASE_PROTOCOLS: Readonly<Record<string, SpeakingProtocol>> = {
   '0.6.1': { major: 28, minor: 37 },
   '0.6.2': { major: 28, minor: 37 },
   '0.6.3': { major: 28, minor: 38 },
+  '0.6.4': { major: 28, minor: 46 },
 };
 
 function validProtocol(value: unknown): value is SpeakingProtocol {
