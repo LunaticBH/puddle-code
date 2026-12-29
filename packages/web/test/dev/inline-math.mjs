@@ -174,13 +174,43 @@ try {
       },
       [indexed, objective, reward],
     );
-    for (const label of [/^I_\{t\}/, /^R_\{t\}\^\{ours\}/, /^\\boxed\{r_\{t\+1\}/]) {
-      await page.getByRole('math', { name: label }).locator('.katex:visible').waitFor();
+    for (const label of [/^I_\{t\}/, /^R_\{t\}\^\{ours\}/]) {
+      const formula = page
+        .locator(selector)
+        .filter({ has: page.getByRole('math', { name: label }) });
+      await formula.locator('.katex:visible').waitFor();
     }
-    await page
-      .getByRole('math', { name: /^\\boxed\{I_\{t\}/ })
-      .locator('.mfrac:visible')
-      .waitFor();
+    const rewardBlock = displays.filter({
+      has: page.getByRole('math', { name: /^\\boxed\{r_\{t\+1\}/ }),
+    });
+    await rewardBlock.locator('.katex:visible').waitFor();
+    const derivative = displays.filter({
+      has: page.getByRole('math', { name: /^\\boxed\{I_\{t\}/ }),
+    });
+    await derivative.locator('.mfrac:visible').waitFor();
+    const additional = [
+      ['f′(x) = x²', /^f\^\{\\prime\}/],
+      ['ẋ = v', /^\\dot\{x\}/],
+      ['√(x²+y²)', /^\\sqrt\{x/],
+      ['|x| ≤ 1', /^\\lvert x\\rvert/],
+      ['∀x∈ℝ: x² ≥ 0', /^\\forall x∈ℝ\\colon/],
+      ['A ⊗ B', /^A \\otimes/],
+      ['x²⁄₃', /^\\frac\{x\^\{2\}\}\{3\}$/],
+      ['αβ = γ', /^αβ = γ$/],
+    ];
+    await page.evaluate(
+      (lines) => window.rippleFixture.output(lines.join('\r\n') + '\r\n'),
+      additional.map(([source]) => source),
+    );
+    for (const [source, label] of additional) {
+      const block = page.locator(selector).filter({ has: page.getByRole('math', { name: label }) });
+      await block.locator('.katex:visible').waitFor();
+      if (source === 'ẋ = v') {
+        const element = await block.elementHandle();
+        await block.click();
+        assert.equal(await element.innerText(), source);
+      }
+    }
     assert.equal(await inputs(), before, 'toggle gestures do not become terminal input');
     assert.deepEqual(errors, []);
     await page.close();

@@ -1,7 +1,7 @@
 import type { IBuffer } from '@xterm/xterm';
 import { matchMathAt } from '../../editor/previews/markdown/math-delimiters';
 import { readRow, type CellPosition } from '../links/link-buffer';
-import { matchUnicodeMathAt, UNICODE_MATH } from './unicode-math';
+import { matchUnicodeMathAt, hasUnicodeMath } from './unicode-math';
 import {
   boxedEquation,
   stackedFraction,
@@ -232,7 +232,7 @@ export function terminalRichBlocks(
       }
     }
 
-    const unicodeMath = UNICODE_MATH.test(line.text);
+    const unicodeMath = hasUnicodeMath(line.text);
     for (let offset = 0; offset < line.text.length && blocks.length < MAX_BLOCKS; offset++) {
       // Escaped dollars and Markdown code spans are literal terminal text.
       if (line.text[offset] === '`') {

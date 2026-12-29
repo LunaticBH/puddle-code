@@ -280,6 +280,62 @@ describe('terminal rich output', () => {
     expect(scan('xᵢ - install dependencies').map(({ rawSource }) => rawSource)).toEqual([]);
   });
 
+  it.each([
+    ['f′(x) = x²', 'f^{\\prime}(x) = x^{2}'],
+    ['f″(x) = 2', 'f^{\\prime\\prime}(x) = 2'],
+    ['ẋ = v', '\\dot{x} = v'],
+    ['ẋ = v', '\\dot{x} = v'],
+    ['ẍ = a', '\\ddot{x} = a'],
+    ['v⃗ = a', '\\vec{v} = a'],
+    ['x̂ = μ', '\\hat{x} = μ'],
+    ['x̄ = μ', '\\bar{x} = μ'],
+    ['A† A = I', 'A^{\\dagger} A = I'],
+    ['√(x²+y²)', '\\sqrt{x^{2}+y^{2}}'],
+    ['∛(x)', '\\sqrt[3]{x}'],
+    ['∜x', '\\sqrt[4]{x}'],
+    ['|x| ≤ 1', '\\lvert x\\rvert ≤ 1'],
+    ['| x | ≤ 1', '\\lvert  x \\rvert ≤ 1'],
+    ['|x|', '\\lvert x\\rvert'],
+    ['⌊x⌋ + ⌈x⌉', '\\lfloor x\\rfloor + \\lceil x\\rceil'],
+    ['∀x∈ℝ: x² ≥ 0', '\\forall x∈ℝ\\colon  x^{2} ≥ 0'],
+    ['∃x∈ℝ', '\\exists x∈ℝ'],
+    ['p ∧ ¬q', 'p \\land  \\neg q'],
+    ['A ⇔ B', 'A \\Leftrightarrow  B'],
+    ['∅ ⊂ A', '\\emptyset  ⊂ A'],
+    ['A ⊗ B', 'A \\otimes  B'],
+    ['A ⊕ B', 'A \\oplus  B'],
+    ['x ⋅ y', 'x \\cdot  y'],
+    ['A⊥B', 'A\\perp B'],
+    ['a ∣ b', 'a \\mid  b'],
+    ['x ≡ y', 'x \\equiv  y'],
+    ['∮ f(x) dx', '\\oint  f(x) \\,dx'],
+    ['½ + ⅓', '\\frac{1}{2} + \\frac{1}{3}'],
+    ['¹⁄₂', '\\frac{1}{2}'],
+    ['x²⁄₃', '\\frac{x^{2}}{3}'],
+    ['2 π r', '2 π r'],
+    ['αβ = γ', 'αβ = γ'],
+    ['α β = γ', 'α β = γ'],
+  ])('recognises and renders %s as one complete expression', (raw, tex) => {
+    const [block, extra] = scan(raw);
+    expect(extra).toBeUndefined();
+    expect(block).toMatchObject({ rawSource: raw, source: tex });
+    expect(renderMathHtml(block!.source, false)).not.toContain('katex-error');
+  });
+
+  it('keeps ambiguous shell pipes, filenames, and surrounding prose literal', () => {
+    expect(scan('ls | grep file; grep -E "a|b" file')).toEqual([]);
+    expect(scan('echo a |b| cat')).toEqual([]);
+    expect(scan('echo a | x² | cat').some(({ rawSource }) => rawSource?.includes('|'))).toBe(false);
+    expect(scan('Start with résumé, then the next file.')).toEqual([]);
+    expect(scan('αυτό είναι κείμενο')).toEqual([]);
+    expect(scan('Use 2 π r for the circumference.').map(({ rawSource }) => rawSource)).toEqual([
+      '2 π r',
+    ]);
+    expect(scan('Use |x| ≤ 1 in the proof.').map(({ rawSource }) => rawSource)).toEqual([
+      '|x| ≤ 1',
+    ]);
+  });
+
   it('typesets the detached limits and the following fraction in a Codex derivation', () => {
     const sum = ['L(t) = ∑ pₖ', '      k>t'];
     const integral = ['        ∞', '     ≈ C∫ x^{-a} dx', '        t'];

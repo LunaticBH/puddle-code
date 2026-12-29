@@ -1,5 +1,5 @@
 import type { CellPosition } from '../links/link-buffer';
-import { readMathExpression, UNICODE_MATH, type DrawnMath } from './unicode-math';
+import { readMathExpression, hasUnicodeMath, type DrawnMath } from './unicode-math';
 
 export interface MathRow {
   text: string;
@@ -31,7 +31,7 @@ function alignedLimit(baseline: MathRow, row: MathRow, from = 0, to = row.text.l
   const last = first + bound.length - 1;
   const left = row.cells[first]!.col - 1;
   const right = row.cells[last]!.col + 1;
-  const operators = [...baseline.text.matchAll(/[∑∏∫]/g)].filter(({ index }) => {
+  const operators = [...baseline.text.matchAll(/[∑∏∫∬∭∮∯∰]/g)].filter(({ index }) => {
     const col = baseline.cells[index!]!.col;
     return left <= col && col <= right;
   });
@@ -48,7 +48,7 @@ export function stackedOperatorLimits(
   top?: MathRow,
 ): string | undefined {
   if (
-    !/[∑∏∫]/.test(baseline.text) ||
+    !/[∑∏∫∬∭∮∯∰]/.test(baseline.text) ||
     !plainRows(top ? [top, baseline, bottom] : [baseline, bottom])
   )
     return;
@@ -160,7 +160,7 @@ export function boxedEquation(rows: MathRow[]): string | undefined {
   const tex =
     interior.length === 3
       ? stackedFraction(interior[0]!, interior[1]!, interior[2]!, true)
-      : UNICODE_MATH.test(line) || /[=≈≠≤≥]/.test(line)
+      : hasUnicodeMath(line) || /[=≈≠≤≥]/.test(line)
         ? wholeExpression(line)
         : undefined;
   if (tex) return `\\boxed{${tex}}`;

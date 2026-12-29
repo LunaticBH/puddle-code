@@ -1,19 +1,25 @@
 import type { MathMatch } from '../../editor/previews/markdown/math-delimiters';
-import { SCRIPT_CHARACTERS, unicodeScriptsToTex } from './unicode-scripts';
+import { SCRIPT_CHARACTERS } from './unicode-scripts';
+import { readFactor, readScripts } from './unicode-atoms';
+import {
+  ACCENT,
+  BINARY,
+  LARGE_OPERATORS,
+  MATH_LETTER,
+  PREFIX,
+  ROOT,
+  SYMBOL_SIGNAL,
+} from './unicode-symbols';
 
-const MATH_LETTER = String.raw`(?:(?=\p{Script=Greek}|\p{Math})\p{L})`;
-export const UNICODE_MATH = new RegExp(
-  String.raw`${MATH_LETTER}|[∞∑∏∫∂∇⊤‖∥∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−${SCRIPT_CHARACTERS}]|[_^]\{|\^(?:\d|\\top\b)`,
+const MATH_SIGNAL = new RegExp(
+  String.raw`${MATH_LETTER}|[∞∂∇⊤‖∥∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−${SCRIPT_CHARACTERS}${SYMBOL_SIGNAL}]|[_^]\{|\^(?:\d|\\top\b)`,
   'u',
 );
-const ATOM = new RegExp(String.raw`(?:\d+(?:\.\d+)?|[a-zA-Z∞…]|${MATH_LETTER})`, 'uy');
-const UNICODE_SCRIPT = new RegExp(`[${SCRIPT_CHARACTERS}]+`, 'uy');
-const SCRIPT_ATOM = new RegExp(String.raw`(?:[a-zA-Z⊤\d]|${MATH_LETTER}|\\top\b)`, 'uy');
-const SCRIPT_CONTENT = new RegExp(
-  String.raw`(?:[ a-zA-Z\d${SCRIPT_CHARACTERS}⊤_^.,;()[\]+*/=<>≠≤≥−-]+|${MATH_LETTER}|\\top\b)`,
-  'uy',
-);
-const SCRIPT_SPACE = /[ \t]+(?=[_^]\{)/y;
+const ACCENT_MARK = new RegExp(`[${Object.keys(ACCENT).join('')}]`, 'u');
+const ABSOLUTE_VALUE = /\|[ \t]*[^|\s][^|]*\|/;
+const STRONG_LETTER = new RegExp(`^${MATH_LETTER}`, 'u');
+const ISOLATED_FACTOR = /^[a-zA-Z](?![\p{L}\p{N}])/u;
+const GREEK_RUN = /\p{Script=Greek}{2,8}(?=[ \t]*[=<>≈≠≤≥+−-])/uy;
 const PRODUCT_LETTER = /^(?:[a-z]|(?=\p{Script=Greek})\p{Ll})/u;
 const OPERATOR = /[=+*/<>∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−-]/;
 const FUNCTION =
@@ -26,61 +32,42 @@ const CLOSERS: Record<string, string> = {
   '‖': '‖',
   '∥': '∥',
   '||': '||',
+  '|': '|',
+  '⌊': '⌋',
+  '⌈': '⌉',
+  '⟨': '⟩',
 };
-const LARGE_OPERATORS: Record<string, string> = { '∑': '\\sum', '∏': '\\prod', '∫': '\\int' };
+const OPEN_TEX: Readonly<Record<string, string>> = {
+  '{': '\\{',
+  '‖': '\\lVert ',
+  '∥': '\\lVert ',
+  '||': '\\lVert ',
+  '|': '\\lvert ',
+  '⌊': '\\lfloor ',
+  '⌈': '\\lceil ',
+  '⟨': '\\langle ',
+};
+const CLOSE_TEX: Readonly<Record<string, string>> = {
+  '}': '\\}',
+  '‖': '\\rVert',
+  '∥': '\\rVert',
+  '||': '\\rVert',
+  '|': '\\rvert',
+  '⌋': '\\rfloor',
+  '⌉': '\\rceil',
+  '⟩': '\\rangle',
+};
 
-function scriptGroupEnd(line: string, start: number, limit: number): number {
-  let depth = 1;
-  let pos = start + 1;
-  while (pos < limit) {
-    if (line[pos] === '{') {
-      depth++;
-      pos++;
-    } else if (line[pos] === '}') {
-      if (--depth === 0) return pos + 1;
-      pos++;
-    } else {
-      SCRIPT_CONTENT.lastIndex = pos;
-      if (!SCRIPT_CONTENT.test(line)) break;
-      pos = SCRIPT_CONTENT.lastIndex;
-    }
-  }
-  return start;
+function hasMathSignal(text: string): boolean {
+  return (
+    MATH_SIGNAL.test(text) ||
+    (/[\u0080-\u{10FFFF}]/u.test(text) && ACCENT_MARK.test(text.normalize('NFD')))
+  );
 }
 
-function readScripts(line: string, start: number, limit: number): { end: number; tex: string } {
-  let end = start;
-  while (end < limit) {
-    UNICODE_SCRIPT.lastIndex = end;
-    if (UNICODE_SCRIPT.test(line)) {
-      end = UNICODE_SCRIPT.lastIndex;
-      continue;
-    }
-    SCRIPT_SPACE.lastIndex = end;
-    const marker = SCRIPT_SPACE.test(line) ? SCRIPT_SPACE.lastIndex : end;
-    if (line[marker] !== '_' && line[marker] !== '^') break;
-    const operand = marker + 1;
-    if (line[operand] === '{') {
-      const close = scriptGroupEnd(line, operand, limit);
-      if (close === operand || close === operand + 2) break;
-      end = close;
-    } else {
-      SCRIPT_ATOM.lastIndex = operand;
-      if (!SCRIPT_ATOM.test(line)) break;
-      end = SCRIPT_ATOM.lastIndex;
-    }
-  }
-  if (end === start) return { end, tex: '' };
-  return {
-    end,
-    tex: unicodeScriptsToTex(
-      line
-        .slice(start, end)
-        .replace(/_\{([a-zA-Z]{2,})\}/g, '_{\\mathrm{$1}}')
-        .replace(/[\^_]⊤/g, (script) => `${script[0]}{\\top}`)
-        .replace(/⊤/g, '\\top '),
-    ),
-  };
+/** Fast row prefilter. ASCII pipes need further evidence at the expression boundary. */
+export function hasUnicodeMath(text: string): boolean {
+  return hasMathSignal(text) || ABSOLUTE_VALUE.test(text);
 }
 
 export interface DrawnMath {
@@ -96,12 +83,15 @@ export function readMathExpression(
   drawn?: DrawnMath,
 ): MathMatch | null {
   const fraction = drawn?.fraction;
-  const closers: string[] = [];
+  const closers: Array<{ delimiter: string; tex: string }> = [];
   let pos = start;
   let end = start;
   let tex = '';
   let needsOperand = true;
   let mayMultiply = false;
+  let spacedProduct = false;
+  let previousMathLetter = false;
+  let quantifier = false;
   let integral = false;
   const limit = Math.min(line.length, start + MAX_EXPRESSION_LENGTH);
   while (pos < limit) {
@@ -114,10 +104,23 @@ export function readMathExpression(
     let token = ch;
     const delimiter = ch === '|' && line[pos + 1] === '|' ? '||' : ch;
     let next = pos + delimiter.length;
-    const norm = delimiter === '||' || delimiter === '‖' || delimiter === '∥';
+    const pipe = delimiter === '||' || delimiter === '‖' || delimiter === '∥' || delimiter === '|';
     const differential = integral && /^d([a-zα-ω])(?!\p{L})/u.exec(line.slice(pos));
     FUNCTION.lastIndex = pos;
     const fn = FUNCTION.exec(line);
+    const tail = line.slice(pos, limit);
+    const strongLetter = STRONG_LETTER.exec(tail)?.[0];
+    const afterLetter = strongLetter ? tail.slice(strongLetter.length) : '';
+    const isolatedMathLetter =
+      !!strongLetter && (!/^[\p{L}\p{N}]/u.test(afterLetter) || ISOLATED_FACTOR.test(afterLetter));
+    GREEK_RUN.lastIndex = pos;
+    const greekProduct = !!strongLetter && GREEK_RUN.test(line);
+    // Continue a mathematical product, but do not let the legacy one-factor
+    // ASCII adjacency rule turn the beginning of a prose word into a product.
+    const juxtaposed: boolean =
+      !needsOperand &&
+      ((spacedProduct && (ISOLATED_FACTOR.test(tail) || isolatedMathLetter || greekProduct)) ||
+        (previousMathLetter && pos > end && isolatedMathLetter));
     if (
       !needsOperand &&
       (pos === fraction?.start ||
@@ -125,28 +128,33 @@ export function readMathExpression(
         ch === '∇' ||
         ch === '∂' ||
         (pos === end && fn) ||
+        juxtaposed ||
         (mayMultiply &&
-          (/^[A-Z](?:[_^]|\(|\[)/.test(line.slice(pos, pos + 2)) ||
-            ((pos === end || line[end - 1] === 'Δ') &&
-              PRODUCT_LETTER.test(line.slice(pos, pos + 2))))))
+          (/^[A-Z](?:[_^]|\(|\[)/.test(tail) ||
+            ((pos === end || line[end - 1] === 'Δ') && PRODUCT_LETTER.test(tail)))))
     )
       needsOperand = true;
     mayMultiply = false;
-    if (!needsOperand && delimiter === closers.at(-1)) {
+    spacedProduct = false;
+    previousMathLetter = false;
+    const closer = closers.at(-1);
+    if (!needsOperand && delimiter === closer?.delimiter) {
       closers.pop();
-      if (norm) token = '\\rVert';
-      if (ch === '}') token = '\\}';
-    } else if (CLOSERS[delimiter] && (needsOperand || (!norm && pos === end))) {
-      closers.push(CLOSERS[delimiter]!);
-      if (norm) token = '\\lVert ';
-      if (ch === '{') token = '\\{';
+      token = closer.tex;
+    } else if (
+      CLOSERS[delimiter] &&
+      (needsOperand || (!pipe && pos === end)) &&
+      (delimiter !== '|' || closer?.delimiter !== '|')
+    ) {
+      const closing = CLOSERS[delimiter]!;
+      closers.push({ delimiter: closing, tex: CLOSE_TEX[closing] ?? closing });
+      token = OPEN_TEX[delimiter] ?? delimiter;
       needsOperand = true;
     } else if (!needsOperand && differential) {
       token = `\\,d${differential[1]}`;
       next = pos + differential[0].length;
       integral = false;
     } else if (needsOperand) {
-      ATOM.lastIndex = pos;
       if (pos === fraction?.start) {
         token = fraction.tex;
         next = pos + fraction.length;
@@ -161,12 +169,33 @@ export function readMathExpression(
         if (limits?.upper) token += `^{${limits.upper}}`;
         token += scripts.tex + ' ';
         next = scripts.end;
-        if (ch === '∫') integral = true;
+        if (/[∫∬∭∮∯∰]/.test(ch)) integral = true;
       } else if (ch === '∇' || ch === '∂') {
         token = ch === '∇' ? '\\nabla' : '\\partial';
         const scripts = readScripts(line, next, limit);
         token += scripts.tex + ' ';
         next = scripts.end;
+      } else if (ROOT[ch]) {
+        const operand = next + (/^[ \t]*/.exec(line.slice(next, limit))?.[0].length ?? 0);
+        const group = line[operand] ?? '';
+        if (group === '(' || group === '[' || group === '{') {
+          closers.push({ delimiter: CLOSERS[group]!, tex: '}' });
+          token = ROOT[ch] + '{';
+          next = operand + 1;
+        } else {
+          const atom = readFactor(line, operand, limit);
+          if (!atom) return null;
+          token = `${ROOT[ch]}{${atom.tex}}`;
+          next = atom.end;
+          needsOperand = false;
+        }
+      } else if (PREFIX[ch]) {
+        token = PREFIX[ch];
+        if (ch !== '¬') quantifier = true;
+        if (ch === '∃' && line[next] === '!') {
+          token += '! ';
+          next++;
+        }
       } else if (fn) {
         next = pos + fn[0].length;
         token = fn[1] ? `\\${fn[1]} ` : `\\operatorname{${fn[2]}}`;
@@ -178,14 +207,23 @@ export function readMathExpression(
       ) {
         // A unary sign may precede a delimited norm or a named function.
         if (line[pos + 1] === ' ' && pos === start && !/[=≈]/.test(ch)) return null;
-      } else if (ATOM.test(line)) {
-        next = ATOM.lastIndex;
-        token = line.slice(pos, next);
+      } else {
+        const atom = readFactor(line, pos, limit);
+        if (!atom) return null;
+        next = atom.end;
+        token = atom.tex;
         needsOperand = false;
-        mayMultiply = /^[A-ZΔ\d]/.test(token);
-      } else return null;
-    } else if (OPERATOR.test(ch) || ((ch === ',' || ch === ';') && closers.length)) {
+        mayMultiply = /^[A-ZΔ\d]/.test(ch) || !!atom.decorated;
+        spacedProduct = juxtaposed || greekProduct || !!atom.decorated || /^\d/.test(ch);
+        previousMathLetter = !!strongLetter;
+      }
+    } else if (OPERATOR.test(ch) || BINARY[ch] || ((ch === ',' || ch === ';') && closers.length)) {
+      token = BINARY[ch] ?? ch;
       needsOperand = true;
+    } else if (ch === ':' && quantifier && !closers.length) {
+      token = '\\colon ';
+      needsOperand = true;
+      quantifier = false;
     } else break;
     tex += line.slice(end, pos) + token;
     if (!needsOperand) {
@@ -197,7 +235,7 @@ export function readMathExpression(
     end = pos = next;
   }
   if (needsOperand || closers.length || end - start >= MAX_EXPRESSION_LENGTH) return null;
-  if (/[\p{L}\p{N}_^/\\]/u.test(line[end] ?? '') || /^\.\w/.test(line.slice(end, end + 2)))
+  if (/^[\p{L}\p{N}\p{M}_^/⁄\\]/u.test(line.slice(end)) || /^\.\w/.test(line.slice(end, end + 2)))
     return null;
   return { length: end - start, tex, display: false };
 }
@@ -205,5 +243,13 @@ export function readMathExpression(
 export function matchUnicodeMathAt(line: string, start: number): MathMatch | null {
   if (start && !/[\s("'“‘,:;]/.test(line[start - 1]!)) return null;
   const match = readMathExpression(line, start);
-  return match && UNICODE_MATH.test(line.slice(start, start + match.length)) ? match : null;
+  if (!match) return null;
+  const source = line.slice(start, start + match.length);
+  const wholeLine = line.trim() === source;
+  // Spaced bare bars in running text also occur in shell pipelines.
+  if (!wholeLine && /^\|[ \t]/.test(source) && source.endsWith('|')) return null;
+  if (hasMathSignal(source)) return match;
+  // Compact ASCII absolute value can also look like a shell pipe. Without
+  // another mathematical signal, require the source to own the whole line.
+  return wholeLine && ABSOLUTE_VALUE.test(source) ? match : null;
 }
