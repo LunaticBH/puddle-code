@@ -24,9 +24,11 @@ import { setEnv } from '@puddle/shared/node/platform';
  * gesture has no keybinding action. So Puddle sets the variable only: no
  * settings file, no keybindings file.
  *
- * Not checked on a real CLI yet: that the variable stops Left in an empty
- * composer and never starts the supervisor, on Windows and Linux, and that a
- * Claude Code too old to know it is unaffected (XF30, XM25).
+ * Checked on a real CLI (real run 8, 2026-12-29, Claude Code 2.1.303 on
+ * Windows): with the variable the footer no longer offers the shortcut, Left in
+ * an empty composer starts nothing, at idle and during a turn, and no
+ * supervisor runs. Not checked: Linux, and that a Claude Code too old to know
+ * the variable is unaffected (XF30, XM25).
  *
  * An independent runtime owner builds its agent's environment from the adapter
  * copy in its own pinned runtime release, not the daemon's. So its chat gets the
