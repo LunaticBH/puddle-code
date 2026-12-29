@@ -3,6 +3,7 @@ import { prepareRuntimeHeadless } from './agents/runtime-headless.js';
 import { prepareCodexLifecycle } from '../../src/agents/codex/lifecycle.js';
 import { claudePromptAnswer } from '../../src/agents/claude-code/prompt-dialog.js';
 import { CLAUDE_COMPOSER_RULES } from '../../src/agents/claude-code/composer-screen.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -249,6 +250,17 @@ export const runtimeTestAdapter: AgentAdapter = {
 export const runtimeHistoryTestAdapter: AgentAdapter = {
   ...runtimeTestAdapter,
   declaresHistorySkill: true,
+};
+
+/**
+ * The fixture agent with Claude Code's own `env` (peer agents X53), so owner
+ * tests read what Claude Code's variables become in the agent's final
+ * environment. Everything else is the fixture's.
+ */
+export const runtimeClaudeEnvTestAdapter: AgentAdapter = {
+  ...runtimeTestAdapter,
+  id: 'runtime-claude-env-test',
+  env: (account) => claudeCode.env(account),
 };
 
 /** Preset-id interactive fallback; no native provider executable or lifecycle hook. */

@@ -12,6 +12,7 @@ import {
   runtimeTestAdapter,
   runtimePresetTestAdapter,
   runtimeTerminalTestAdapter,
+  runtimeClaudeEnvTestAdapter,
 } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
@@ -61,6 +62,7 @@ const host = await RuntimeHost.start(
     runtimeTestAdapter,
     runtimePresetTestAdapter,
     runtimeTerminalTestAdapter,
+    runtimeClaudeEnvTestAdapter,
     runtimeMigrationTestAdapter,
     runtimeContinueTestAdapter,
   ]),

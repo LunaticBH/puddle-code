@@ -25,6 +25,7 @@ import { terminalCommandSpawn, type TerminalCommand } from '../terminal-command.
 import type { SessionIdentity } from '../identity.js';
 import { TerminalAgentMonitor } from '../terminal-agent-monitor.js';
 import { notificationContent } from '../notification-content.js';
+import { mergeAgentEnv } from '../../agents/agent-process.js';
 import type {
   LifecycleSignal,
   NoticeEvent,
@@ -401,18 +402,20 @@ export class LegacySessionOwner {
         {
           cwd: worktreePath,
           // Adapter env is sacrosanct (e.g. CLAUDE_CONFIG_DIR) — it wins over
-          // captured vars; process.env is merged underneath by PtyManager.
-          env: {
-            ...this.environment.capturedSpawnEnv(this.deps.sessions.get(sessionId)),
-            ...adapter.env(account),
-            ...lifecycleResource?.env,
-            ...(signalNonce !== null
+          // captured vars; process.env is merged underneath by PtyManager. On
+          // Windows each layer replaces every spelling of its names below it
+          // (peer agents X53). POSIX keeps the plain spread.
+          env: mergeAgentEnv([
+            this.environment.capturedSpawnEnv(this.deps.sessions.get(sessionId)),
+            adapter.env(account),
+            lifecycleResource?.env ?? {},
+            signalNonce !== null
               ? {
                   PUDDLE_AGENT_SIGNAL_URL: `http://127.0.0.1:${this.signalPort}/agent-signal`,
                   PUDDLE_AGENT_SIGNAL_NONCE: signalNonce,
                 }
-              : {}),
-          },
+              : {},
+          ]),
           ...(adapter.unsetEnv ? { unsetEnv: adapter.unsetEnv } : {}),
         },
       );

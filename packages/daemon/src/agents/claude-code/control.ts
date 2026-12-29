@@ -13,6 +13,7 @@ import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { runsManagedHelper, writeManagedHelper } from '../managed-helpers.js';
 import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
+import { withAgentViewOff } from './agent-view.js';
 import { CLAUDE_PASTED_PROMPT_SOURCE } from './pasted-prompt.js';
 import {
   CLAUDE_PROMPT_HOOKS_FROM,
@@ -147,7 +148,7 @@ export async function prepareClaudeInteractive(
       'claude',
       ['--version'],
       minimum,
-      context.env,
+      withAgentViewOff({ ...context.env }),
       false,
       context.account.config_dir,
     );

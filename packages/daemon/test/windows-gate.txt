@@ -24,6 +24,8 @@ packages/daemon/test/agents/antigravity/login.test.ts
 packages/daemon/test/agents/antigravity/unsupported.test.ts
 packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
+packages/daemon/test/agents/claude-code/agent-view-owners.test.ts
+packages/daemon/test/agents/claude-code/agent-view.test.ts
 packages/daemon/test/agents/claude-code/artifacts.test.ts
 packages/daemon/test/agents/claude-code/chat-project.test.ts
 packages/daemon/test/agents/claude-code/composer-capture.test.ts

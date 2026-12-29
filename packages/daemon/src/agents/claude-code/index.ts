@@ -5,6 +5,7 @@ import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
 import { CLAUDE_TURN_FAILURE_REASONS } from './turn-errors.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
+import { CLAUDE_AGENT_VIEW_OFF, claudeAccountEnv } from './agent-view.js';
 import {
   closeSync,
   existsSync,
@@ -222,7 +223,8 @@ export const claudeCode: AgentAdapter = {
   },
 
   env(account) {
-    return { CLAUDE_CONFIG_DIR: account.config_dir };
+    // Agent view off in every launch and resume (peer agents X53, agent-view.ts).
+    return claudeAccountEnv(account.config_dir);
   },
 
   // After a first artifact publish Claude Code opens the new page in the
@@ -297,7 +299,7 @@ export const claudeCode: AgentAdapter = {
     // The daemon's environment, for owners who launch on an API key. Only an
     // answer the CLI gave counts (K21 review): a check that did not answer
     // rejects, so callers leave the stored flag alone (`readAuthStatus`).
-    return readAuthStatus(account.config_dir, agentEnv({ CLAUDE_CONFIG_DIR: account.config_dir }));
+    return readAuthStatus(account.config_dir, agentEnv(claudeAccountEnv(account.config_dir)));
   },
 
   async checkSubscriptionLogin(account) {
@@ -428,7 +430,7 @@ export const claudeCode: AgentAdapter = {
       'claude',
       ['--version'],
       [2, 1, 238],
-      undefined,
+      { ...CLAUDE_AGENT_VIEW_OFF },
       false,
       account.config_dir,
     ),

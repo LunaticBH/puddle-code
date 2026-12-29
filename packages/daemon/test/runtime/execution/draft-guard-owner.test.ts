@@ -28,6 +28,12 @@ import { placement } from '../../helpers/runtime-placement.js';
  * fixture adapter gives the shared control the owner's screen and Claude
  * Code's own composer rules with a short settle time. The main terminal is
  * `/bin/sh` on POSIX and Node's REPL on Windows (`fixtureLine`).
+ *
+ * The key the test presses is Left (`ESC [ D`), and it starts nothing only in
+ * the composer this test draws. In a real Claude Code 2.1.303 Left in an empty
+ * composer opens Claude Code's own agent view (real run 7, 2026-12-29), which
+ * Puddle turns off in the chats it launches (peer agents X53). Whether it then
+ * starts nothing is XF30 and XM25.
  */
 const RULE = '─'.repeat(40);
 const COMPOSER = [
@@ -130,13 +136,14 @@ async function fixture() {
 }
 
 describe('the draft guard after a key that starts no turn (X52)', () => {
-  it('admits an ask after a bare cursor key (Left) once the empty composer is quiet', async () => {
+  it('admits an ask after a key that starts no turn in the drawn composer (Left) once it is quiet', async () => {
     const t = await fixture();
     // The input gate opens on the settled empty composer.
     await vi.waitFor(async () => expect(await t.ready()).toBe(true), { timeout: 10_000 });
-    // A cursor key pressed to look around: owner input, and no turn starts.
+    // Owner input that starts no turn in the drawn composer, which ignores it.
     // Left, not Up: the real CLI recalls the last prompt on Up, so the
-    // composer then holds text and keeps the guard (X52 review).
+    // composer then holds text and keeps the guard (X52 review). Left is not
+    // harmless in a real Claude Code: see the file comment (X53).
     await t.key('\x1b[D');
     // The composer stays empty and quiet, so the guard clears again.
     await vi.waitFor(async () => expect(await t.ready()).toBe(true), { timeout: 10_000 });

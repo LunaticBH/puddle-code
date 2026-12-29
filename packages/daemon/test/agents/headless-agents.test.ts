@@ -27,8 +27,12 @@ describe('native structured agent protocols', () => {
       // Windows drivers may join the account's roots natively (`\account\data`).
       const inAccount = (path: string) =>
         (process.platform === 'win32' ? path.replaceAll('\\', '/') : path).startsWith('/account');
-      // The one switch that holds no path: it keeps Gemini's key store in the account (K22).
-      const switches = new Map([['GEMINI_FORCE_FILE_STORAGE', 'true']]);
+      // The switches that hold no path: Gemini's key store stays in the account
+      // (K22), and Claude Code's agent view is off (peer agents X53).
+      const switches = new Map([
+        ['GEMINI_FORCE_FILE_STORAGE', 'true'],
+        ['CLAUDE_CODE_DISABLE_AGENT_VIEW', '1'],
+      ]);
       expect(
         Object.entries(driver.env).every(
           ([key, value]) => switches.get(key) === value || inAccount(value),

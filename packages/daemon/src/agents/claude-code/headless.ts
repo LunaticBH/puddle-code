@@ -7,12 +7,14 @@ import { record, type HeadlessDriver } from '../headless/codec.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeLaunchOptionArgs } from './launch-options.js';
 import { CLAUDE_TURN_ERRORS } from './turn-errors.js';
+import { claudeAccountEnv, withAgentViewOff } from './agent-view.js';
 
 /** Flags checked against Claude Code 2.1.300; result events follow its print protocol. */
 export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
   return {
     binary: 'claude',
-    env: { CLAUDE_CONFIG_DIR: context.account.config_dir },
+    // Agent view off in every turn (peer agents X53, agent-view.ts).
+    env: claudeAccountEnv(context.account.config_dir),
     command: (ref, prompt, schema) => ({
       args: [
         '--print',
@@ -74,7 +76,14 @@ export async function prepareClaudeHeadless(context: LifecycleLaunchContext) {
     throw new AgentLaunchError(
       'A Claude-owned background job requires its interactive attachment; refusing duplicate headless execution',
     );
-  if (!(await lifecycleVersionAtLeast('claude', ['--version'], [2, 1, 300], context.env)))
+  if (
+    !(await lifecycleVersionAtLeast(
+      'claude',
+      ['--version'],
+      [2, 1, 300],
+      withAgentViewOff({ ...context.env }),
+    ))
+  )
     throw new Error('Claude Code 2.1.300+ is required for headless mode');
   return prepareHeadless(context, claudeDriver(context));
 }

@@ -58,6 +58,7 @@ import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
 import { prepareRuntimeLifetime } from './lifecycle/lifetime.js';
+import { mergeAgentEnv } from '../agents/agent-process.js';
 
 export interface RuntimeHostOptions {
   /** The platform whose handshake the owner speaks; process.platform by default. */
@@ -459,7 +460,14 @@ export class RuntimeHost {
           // Command env contains adapter/hook overrides, not a stale captured map.
           // Captured values override the recorded daemon baseline; PtyManager adds
           // the owner's process environment underneath these explicit layers.
-          env: { ...this.launch.environment, ...this.observations.environment(), ...command.env },
+          // On Windows a later layer's name replaces every spelling of it in the
+          // layers below, so a baseline `claude_code_x` cannot outlast the
+          // command's `CLAUDE_CODE_X` (peer agents X53). POSIX keeps the spread.
+          env: mergeAgentEnv([
+            this.launch.environment ?? {},
+            this.observations.environment(),
+            command.env ?? {},
+          ]),
           // The provider's inherited variables leave the agent only, after every layer (K22).
           ...(term === 'agent' && this.agentUnsetEnv ? { unsetEnv: this.agentUnsetEnv } : {}),
           record: false,

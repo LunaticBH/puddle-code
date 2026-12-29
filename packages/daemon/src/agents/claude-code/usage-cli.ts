@@ -4,6 +4,7 @@ import type { SubscriptionUsageRead, SubscriptionUsageWindow } from '../adapter.
 import { withAccountProbe } from '../accounts/probes.js';
 import { execAgent } from '../agent-process.js';
 import { BackgroundRefresh } from '../background-refresh.js';
+import { withAgentViewOff } from './agent-view.js';
 
 /**
  * Subscription rate-limit usage — the "session / weekly" windows Claude
@@ -56,7 +57,8 @@ export function parseUsageOutput(stdout: string): SubscriptionUsageWindow[] | nu
 }
 
 /**
- * The environment for every short `claude` check (`env.ts` says why).
+ * The environment for every short `claude` check (`env.ts` says why), with
+ * Claude Code's agent view turned off after the scrub (`agent-view.ts`).
  * Exported for tests. Windows environment names are case-insensitive, so there
  * the credentials and nested-session markers are scrubbed under any spelling
  * and the configuration directory replaces every other spelling of its key.
@@ -80,7 +82,8 @@ export function scrubbedEnv(
     }
     restoreCurrentDirectorySearch(env, platform);
     setEnv(env, 'CLAUDE_CONFIG_DIR', configDir, platform);
-    return env;
+    // After the scrub, which takes every CLAUDE_CODE_* name (peer agents X53).
+    return withAgentViewOff(env, platform);
   }
   delete env['ANTHROPIC_API_KEY'];
   delete env['ANTHROPIC_AUTH_TOKEN'];
@@ -88,7 +91,7 @@ export function scrubbedEnv(
     if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_')) delete env[key];
   }
   env['CLAUDE_CONFIG_DIR'] = configDir;
-  return env;
+  return withAgentViewOff(env, platform);
 }
 
 /** No window lines: the probe ran but has nothing to show. A fixed message, never the output. */

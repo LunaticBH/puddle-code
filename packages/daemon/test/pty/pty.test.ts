@@ -31,7 +31,11 @@ describe('claude-code adapter', () => {
   };
 
   it('isolates config via CLAUDE_CONFIG_DIR', () => {
-    expect(claudeCode.env(account)).toEqual({ CLAUDE_CONFIG_DIR: account.config_dir });
+    // With Claude Code's agent view off (peer agents X53).
+    expect(claudeCode.env(account)).toEqual({
+      CLAUDE_CONFIG_DIR: account.config_dir,
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
+    });
   });
 
   it('presets the session id and appends the prompt', () => {

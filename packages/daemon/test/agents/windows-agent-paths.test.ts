@@ -76,7 +76,12 @@ describe('Windows environment handling', () => {
       Path: 'p',
       NoDefaultCurrentDirectoryInExePath: 'puddle',
     };
-    expect(scrubbedEnv('/cfg', 'win32', base)).toEqual({ Claude_Config_Dir: '/cfg', Path: 'p' });
+    // Claude Code's agent view is set off after the scrub (peer agents X53).
+    expect(scrubbedEnv('/cfg', 'win32', base)).toEqual({
+      Claude_Config_Dir: '/cfg',
+      Path: 'p',
+      CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
+    });
     // POSIX names are case-sensitive: only the exact spellings are scrubbed.
     expect(
       scrubbedEnv('/cfg', 'linux', {
@@ -85,7 +90,7 @@ describe('Windows environment handling', () => {
         CLAUDECODE: '1',
         CLAUDE_CODE_X: 'y',
       }),
-    ).toEqual({ ...base, CLAUDE_CONFIG_DIR: '/cfg' });
+    ).toEqual({ ...base, CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1' });
   });
 
   it('merges a runtime agent environment without duplicate Windows keys', () => {
