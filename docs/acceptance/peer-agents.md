@@ -1658,7 +1658,7 @@ Not tested: a real headless child's read-only view in a browser (the preview has
 
 ### X53, 2026-12-29
 
-Built: no wire, minor, migration, capability, runtime protocol or helper change. `daemon/src/agents/claude-code/agent-view.ts` owns `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`: `CLAUDE_AGENT_VIEW_OFF`, `claudeAccountEnv(configDir)` and `withAgentViewOff(env, platform)`, which replaces every spelling on Windows. Its comment records the documented names, the version on which Left was seen to start the supervisor (2.1.303) and that the variable's effect on Left is not yet checked (XF30, XM25). No settings file, no keybindings file and nothing in `.claude.json` is written. On Windows both owners now merge their environment layers with the existing `mergeAgentEnv`, so a lower layer's other spelling of a name cannot outlast a higher layer's. POSIX keeps the plain spread. A runtime owner started before this change keeps its old environment until its chat is restarted.
+Built: no wire, minor, migration, capability, runtime protocol or helper change. `daemon/src/agents/claude-code/agent-view.ts` owns `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`: `CLAUDE_AGENT_VIEW_OFF`, `claudeAccountEnv(configDir)` and `withAgentViewOff(env, platform)`, which replaces every spelling on Windows. Its comment records the documented names, the version on which Left was seen to start the supervisor (2.1.303) and that the variable's effect on Left is not yet checked (XF30, XM25). No settings file, no keybindings file and nothing in `.claude.json` is written. On Windows both owners now merge their environment layers with the existing `mergeAgentEnv`, so a lower layer's other spelling of a name cannot outlast a higher layer's. POSIX keeps the plain spread. A chat in an independent runtime owner gets it only once the runtime default runs a release with this change and the chat is then restarted: a chat restarted under an older selected runtime release still starts without it. The sign-in terminal, Puddle's short checks and the legacy owner get it as soon as the daemon is upgraded.
 
 Every place Puddle starts a Claude Code process, as found at e65c5082:
 
@@ -1682,7 +1682,7 @@ The job attachment itself runs Node, not `claude`. No other daemon, CLI or deskt
 Tests and what each proves:
 
 - `packages/daemon/test/agents/claude-code/agent-view.test.ts`, 11 tests, with the version probe and the process runner recorded so no CLI runs: the helper's name and value, and that it replaces another value and every Windows spelling. `claudeCode.env` carries it, for launches, resumes and the sign-in terminal. The headless driver's env carries it into every turn command. The interactive, headless and lifecycle version probes pass `1` over a captured `0`. Both `auth status` checks, the usage probe and the connectors list pass `1` over a daemon `0`. `scrubbedEnv` sets it after the scrub on both platforms.
-- `packages/daemon/test/agents/claude-code/agent-view-owners.test.ts`, 2 tests. The real independent owner, with a fixture adapter that uses Claude Code's `env`, a daemon baseline that sets the name to `0` under two spellings, a captured `0` and a launch command `0`: the agent terminal prints `1`. The legacy owner, through the daemon fixture with Claude Code's env, a daemon `0` and a captured `0` under two spellings: the spawn options and PtyManager's composition over them give `1`.
+- `packages/daemon/test/agents/claude-code/agent-view-owners.test.ts`, 2 tests (3 after the review fixes below). The real independent owner, with a fixture adapter that uses Claude Code's `env`, a daemon baseline that sets the name to `0` under two spellings, a captured `0` and a launch command `0`: the agent terminal prints `1`. The legacy owner, through the daemon fixture with Claude Code's env, a daemon `0` and a captured `0` under two spellings: the spawn options and PtyManager's composition over them give `1`.
 - `pty/pty.test.ts` and `agents/windows-agent-paths.test.ts` now expect the variable in `env()` and `scrubbedEnv`. `agents/headless-agents.test.ts` lists it beside `GEMINI_FORCE_FILE_STORAGE` as a driver switch that holds no path.
 - `runtime/execution/draft-guard-owner.test.ts` keeps its drawn composer and its Left key, and its name and comments say Left starts nothing only there.
 
@@ -1694,8 +1694,22 @@ Not tested:
 
 - No real Claude Code has started with the variable. Whether 2.1.303 then ignores Left in an empty composer and never starts its supervisor, on Windows and Linux, and whether a Claude Code too old to know the variable is unaffected, are open (XF30, XM25).
 - Finding and ending a supervisor an earlier launch already started, and repairing a chat it left at `running`, are not built.
-- A runtime owner started before this change was not restarted or checked: it keeps its old environment until its chat is restarted.
+- A runtime owner started before this change was not restarted or checked. Its chat gets the variable only after the runtime default is upgraded to a release with this change and the chat is restarted. A restart under an older selected runtime release still starts it without the variable.
 - The headless per-turn command on Windows was checked only through the driver's env, not through `headlessRun` with a Windows path lookup.
+
+### X53 review fixes, 2026-12-29
+
+An independent review of X53 reported three findings. All three were checked against the code and fixed. None was rejected.
+
+- The docs said a running owner keeps its old environment only until its chat is restarted. An independent owner builds its agent's environment from the adapter copy in its own pinned runtime release, so a chat restarted under an older runtime default still starts without the variable. CHANGELOG, SPEC, the adapter comment and this record now say the chat gets it once the runtime default runs a release with X53 and the chat is then restarted, and that the sign-in terminal, the short checks and the legacy owner get it as soon as the daemon is upgraded. The roadmap has a dated deviation note.
+- Only a fresh interactive launch was proved at the owner level, and the sign-in terminal only through `env()`. `agent-view-owners.test.ts` now runs the independent owner case for a fresh launch and for a resume (`provider.resume_ref` set), each with a baseline, captured and command `0`, and both print `agent-view-[1]`. `accounts-routes.test.ts` gains "starts a Claude Code login with its agent view off over the daemon environment": the real login route's spawn options, composed by `planPtySpawn` over a daemon `0` under two spellings, give `1`.
+- The comments in `runtime/host.ts` and `sessions/legacy/owner.ts` named a Claude Code prefix and this package. They now use a neutral example and say only that an adapter value wins.
+
+Failing first. The behaviour was already correct, so the new tests were proved by breaking the source by hand. With the resume branch of `runtime/execution/agent.ts` merging the captured values over the adapter's, the resume case failed (the terminal never showed `agent-view-[1]`) while the fresh case passed. With the login route spawning without `adapter.env`, the login test failed with `['0', '0']`. Both sources were then restored with `git checkout`.
+
+Runs on 2026-12-29. Windows 11: `pnpm typecheck` and `pnpm lint` pass, gate lists unchanged (daemon 654). `agent-view-owners.test.ts`, `accounts-routes.test.ts` and `agent-view.test.ts` pass with 51 tests. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, and the same three files pass with 46 tests and 5 skipped (the existing Windows-only cases of `accounts-routes.test.ts`).
+
+Not tested: everything listed under X53 above. No packaged runtime release was built to show an older runtime default launching without the variable: that follows from the owner reading its own pinned adapter.
 
 ## Not tested
 

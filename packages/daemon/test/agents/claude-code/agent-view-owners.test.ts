@@ -43,34 +43,46 @@ function valuesOf(env: Record<string, string | undefined>) {
 }
 
 describe('the independent owner', () => {
-  it('starts the agent with the variable set over the baseline, captured and command values', async () => {
-    const { home, launch, controller, directory } = prepare('interactive');
-    launch.provider = { ...launch.provider!, id: 'runtime-claude-env-test' };
-    // The daemon's baseline, under two spellings (one variable on Windows).
-    launch.environment = { [NAME]: '0', claude_code_disable_agent_view: '0' };
-    // A value the profile's captured shell environment holds.
-    launch.capture_env = { enabled: true, values: { [NAME]: '0' } };
-    // A value the launch command itself carries.
-    launch.main.env = { ...launch.main.env, [NAME]: '0' };
-    atomicPrivateJson(join(directory, 'launch.json'), launch);
-    const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
-    await waitForOwner(owner, directory);
-    const client = await RuntimeClient.open(home, launch, controller.record);
-    clients.push(client);
-    const term = terminal(client.state);
-    await client.request({
-      placement: placement(client),
-      t: 'input',
-      term: 'agent',
-      generation: term.generation,
-      source: 'human',
-      data: fixtureLine(
-        `printf 'agent-view-[%s]\\n' "$${NAME}"\n`,
-        `console.log('agent-view-[' + process.env.${NAME} + ']')`,
-      ),
-    });
-    await waitForSnapshot(client, term.generation, 'agent-view-[1]');
-  });
+  // A resume takes the same final environment as a fresh launch: the adapter's
+  // variables stay the top layer whichever arguments start the agent.
+  it.each([
+    ['a fresh interactive launch', undefined],
+    ['a resume', 'agent-view-resume-ref'],
+  ])(
+    'starts %s with the variable set over the baseline, captured and command values',
+    async (_name, resumeRef) => {
+      const { home, launch, controller, directory } = prepare('interactive');
+      launch.provider = {
+        ...launch.provider!,
+        id: 'runtime-claude-env-test',
+        ...(resumeRef === undefined ? {} : { resume_ref: resumeRef }),
+      };
+      // The daemon's baseline, under two spellings (one variable on Windows).
+      launch.environment = { [NAME]: '0', claude_code_disable_agent_view: '0' };
+      // A value the profile's captured shell environment holds.
+      launch.capture_env = { enabled: true, values: { [NAME]: '0' } };
+      // A value the launch command itself carries.
+      launch.main.env = { ...launch.main.env, [NAME]: '0' };
+      atomicPrivateJson(join(directory, 'launch.json'), launch);
+      const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
+      await waitForOwner(owner, directory);
+      const client = await RuntimeClient.open(home, launch, controller.record);
+      clients.push(client);
+      const term = terminal(client.state);
+      await client.request({
+        placement: placement(client),
+        t: 'input',
+        term: 'agent',
+        generation: term.generation,
+        source: 'human',
+        data: fixtureLine(
+          `printf 'agent-view-[%s]\\n' "$${NAME}"\n`,
+          `console.log('agent-view-[' + process.env.${NAME} + ']')`,
+        ),
+      });
+      await waitForSnapshot(client, term.generation, 'agent-view-[1]');
+    },
+  );
 });
 
 describe('the legacy owner', () => {

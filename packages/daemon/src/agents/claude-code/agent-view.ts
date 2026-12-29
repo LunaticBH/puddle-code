@@ -28,8 +28,11 @@ import { setEnv } from '@puddle/shared/node/platform';
  * composer and never starts the supervisor, on Windows and Linux, and that a
  * Claude Code too old to know it is unaffected (XF30, XM25).
  *
- * A runtime owner started before this change keeps its old environment until
- * its chat is restarted.
+ * An independent runtime owner builds its agent's environment from the adapter
+ * copy in its own pinned runtime release, not the daemon's. So its chat gets the
+ * variable only once the runtime default runs a release with this change and
+ * the chat is then restarted. The sign-in terminal, the short checks and the
+ * legacy owner get it as soon as the daemon is upgraded.
  */
 const NAME = 'CLAUDE_CODE_DISABLE_AGENT_VIEW';
 

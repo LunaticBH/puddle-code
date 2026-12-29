@@ -461,8 +461,8 @@ export class RuntimeHost {
           // Captured values override the recorded daemon baseline; PtyManager adds
           // the owner's process environment underneath these explicit layers.
           // On Windows a later layer's name replaces every spelling of it in the
-          // layers below, so a baseline `claude_code_x` cannot outlast the
-          // command's `CLAUDE_CODE_X` (peer agents X53). POSIX keeps the spread.
+          // layers below, so a baseline `foo` cannot outlast the command's
+          // `FOO`. POSIX keeps the spread.
           env: mergeAgentEnv([
             this.launch.environment ?? {},
             this.observations.environment(),

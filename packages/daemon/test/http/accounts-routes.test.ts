@@ -28,6 +28,7 @@ import {
   assertAccountLabelFits,
   clearAccountConfigDir,
 } from '../../src/http/routes/accounts.js';
+import { planPtySpawn } from '../../src/pty/pty-spawn.js';
 import { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
 import type { ConversationShare } from '../../src/sessions/conversation-share.js';
 import { startDaemon, type RunningDaemon } from '../helpers/authorised-daemon.js';
@@ -665,13 +666,15 @@ describe('login watch routes (K21)', () => {
   function watched(adapter?: AgentAdapter) {
     const calls: string[] = [];
     const spawned: object[] = [];
+    const commands: Array<{ file: string; args: string[] }> = [];
     const live = new Set<string>();
     const ptys = {
       has: (stream: string, term: string) => term === 'agent' && live.has(stream),
-      spawn: (stream: string, _term: string, _file: string, _args: string[], opts: object) => {
+      spawn: (stream: string, _term: string, file: string, args: string[], opts: object) => {
         live.add(stream);
         calls.push(`spawn ${stream}`);
         spawned.push(opts);
+        commands.push({ file, args });
       },
       killAll: (stream: string) => calls.push(`kill ${stream}`),
       forget: (stream: string) => calls.push(`retire ${stream}`),
@@ -721,8 +724,34 @@ describe('login watch routes (K21)', () => {
       expect(made.status, await made.clone().text()).toBe(201);
       return accountSchema.parse(await made.json());
     };
-    return { calls, spawned, live, logins, send, bare, make };
+    return { calls, spawned, commands, live, logins, send, bare, make };
   }
+
+  // Peer agents X53: Claude Code's agent view stays off in the sign-in
+  // terminal's final environment, whatever the daemon's own environment says.
+  it('starts a Claude Code login with its agent view off over the daemon environment', async () => {
+    const NAME = 'CLAUDE_CODE_DISABLE_AGENT_VIEW';
+    const fake = fakeAdapter();
+    const w = watched({
+      ...fake,
+      env: (account) => ({ ...fake.env(account), ...claudeCode.env(account) }),
+      ...(claudeCode.loginFolder ? { loginFolder: claudeCode.loginFolder } : {}),
+      ...(claudeCode.unsetEnv ? { unsetEnv: claudeCode.unsetEnv } : {}),
+    });
+    const account = await w.make('agent-view-login');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    const [opts] = w.spawned as Array<{ env?: Record<string, string>; unsetEnv?: string[] }>;
+    const [command] = w.commands;
+    // PtyManager's composition: the daemon's environment below the options.
+    const final = planPtySpawn(command!.file, command!.args, opts!.env, {
+      base: { ...process.env, [NAME]: '0', claude_code_disable_agent_view: '0' },
+      ...(opts!.unsetEnv ? { unset: opts!.unsetEnv } : {}),
+    });
+    const values = Object.keys(final.env)
+      .filter((key) => (process.platform === 'win32' ? key.toUpperCase() === NAME : key === NAME))
+      .map((key) => final.env[key]);
+    expect(values).toEqual(['1']);
+  });
 
   // A login's screen can show sign-in addresses (K21 review): no log, no snapshot.
   it('starts the login agent with neither a log nor a saved screen', async () => {
