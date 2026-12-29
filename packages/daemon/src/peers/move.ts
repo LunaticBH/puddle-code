@@ -31,6 +31,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   type Account,
   type PeerMoveCancelResponse,
+  type PeerMoveNoteResponse,
   type PeerMoveKind,
   type PeerMoveRequest,
   type PeerMoveResponse,
@@ -454,6 +455,17 @@ export class PeerMoves implements PeerControlRequests {
       this.settle(move, 'running', 'cancelled', null);
     const now = this.store.get(moveId)!;
     return { move_id: moveId, cancelled: now.status === 'cancelled', status: now.status };
+  }
+
+  /**
+   * The note of `moveId`, a move of chat `sessionId`, for the owner (28.108,
+   * X22). Read only: nothing is written and no event names it.
+   */
+  note(sessionId: string, moveId: string): PeerMoveNoteResponse {
+    const move = this.store.get(moveId);
+    if (move === null || move.session_id !== sessionId)
+      throw new ApiError(404, 'move_not_found', 'No such move of this chat');
+    return { move_id: moveId, note: move.note };
   }
 
   // ---- Request ids (X13's shared namespace) ----

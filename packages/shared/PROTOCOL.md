@@ -83,6 +83,15 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.108** (peer agents X22) adds a move's note for the owner. Additive: local/SSH
+`GET /api/sessions/:id/peer/move/:move_id/note` answers `peerMoveNoteResponseSchema` in
+`api/peers/move.ts`, `{ move_id, note }`, for a move of that chat, and 404 `move_not_found` for any
+other move. The web reads it only when the owner opens the note under the move's `peer_move`
+marker. The note stays out of every event and marker, so the transcript page's fixed event budget
+is unchanged. Profile access has no rule for it, so a remote lease gets its default deny. No
+existing shape changes. An older daemon answers 404 for the route. `PEER_MOVE_NOTE_FEATURE` names
+the floor. No migration and no runtime protocol change.
+
 Application **28.106** (peer agents X17) adds the owner's hand back of a chat another chat
 started. Additive: local/SSH `POST /api/sessions/:id/peer/hand-back`, with no body, answers
 the `Session` (`peerHandBackResponseSchema` in `api/peers/takeover.ts`). It clears the chat's

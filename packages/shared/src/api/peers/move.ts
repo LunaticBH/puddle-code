@@ -91,3 +91,21 @@ export const peerMoveCancelResponseSchema = z.strictObject({
   status: peerMoveStatusSchema,
 });
 export type PeerMoveCancelResponse = z.infer<typeof peerMoveCancelResponseSchema>;
+
+/**
+ * `GET /api/sessions/:id/peer/move/:move_id/note` (application 28.108, peer
+ * agents X22), local and SSH only: the note a move of this chat carries, read
+ * when the owner opens it under the move's marker. The note never enters an
+ * event or a transcript marker. Any other move answers 404 `move_not_found`.
+ */
+export const PEER_MOVE_NOTE_FEATURE = { major: 28, minor: 108 } as const;
+
+export const peerMoveNoteResponseSchema = z.strictObject({
+  move_id: z.uuid(),
+  note: z
+    .string()
+    .refine((text) => new TextEncoder().encode(text).length <= PEER_MOVE_LIMITS.noteBytes, {
+      message: 'The note is longer than a move allows.',
+    }),
+});
+export type PeerMoveNoteResponse = z.infer<typeof peerMoveNoteResponseSchema>;

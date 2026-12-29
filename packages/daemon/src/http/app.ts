@@ -165,7 +165,7 @@ export interface AppDeps {
       /** Report (peer agents X15). */
       reports?: PeerReportRouteDeps;
       /** Move, and the owner's cancel of one (peer agents X16). */
-      moves?: PeerMoveRouteDeps & { moves: Pick<PeerMoves, 'move' | 'cancel'> };
+      moves?: PeerMoveRouteDeps & { moves: Pick<PeerMoves, 'move' | 'cancel' | 'note'> };
     };
     /**
      * Puddle's history skill copies (M14a): account creation and deletion, the

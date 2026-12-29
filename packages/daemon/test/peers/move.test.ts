@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import {
   DEFAULT_CONCURRENT_TEMPLATE,
   peerMoveCancelResponseSchema,
+  peerMoveNoteResponseSchema,
   peerMoveRequestSchema,
   peerMoveResponseSchema,
   type PeerMoveRequest,
@@ -1001,6 +1002,42 @@ describe('the owner’s cancel', () => {
       cancelled: true,
       status: 'cancelled',
     });
+  });
+
+  it('answers the owner’s note route with the move’s note, and 404 for another chat’s move (X22)', async () => {
+    const t = setup({ adapter: codexLike });
+    const root = await t.chat();
+    const other = await t.chat();
+    const scheduled = t.move(root);
+    const app = new Hono();
+    app.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code } }, err.status as 404)
+        : c.json({ error: { code: 'internal' } }, 500),
+    );
+    app.route(
+      '/api/sessions',
+      sessionRoutes({
+        service: t.f.service,
+        scanner: t.f.scanner,
+        transcripts: { page: async () => ({}) as never },
+        peerMoves: t.moves,
+      }),
+    );
+    const note = (chat: string, move: string) =>
+      app.request(`/api/sessions/${chat}/peer/move/${move}/note`);
+    const missing = await note(other, scheduled.scheduled);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: { code: 'move_not_found' } });
+    expect((await note(root, randomUUID())).status).toBe(404);
+    const response = await note(root, scheduled.scheduled);
+    expect(response.status).toBe(200);
+    expect(peerMoveNoteResponseSchema.parse(await response.json())).toEqual({
+      move_id: scheduled.scheduled,
+      note: t.row(scheduled.scheduled).note,
+    });
+    // Reading it changes nothing and writes no event.
+    expect(t.row(scheduled.scheduled).status).toBe('pending');
   });
 
   it('cancels a continue during its preflight, before anything stops', async () => {

@@ -526,7 +526,9 @@
 // 28.107: `POST /agent-peer/move`, the observe kind `move`, the refusals `same_chat`,
 // `move_pending` and `stop_source_unsupported`, local/SSH `POST /api/sessions/:id/peer/move/cancel`, and
 // the transcript marker `peer_move` behind `peers=2` (peer agents X16, 2026-12-23).
-export const PROTOCOL_VERSION = { major: 28, minor: 107 } as const;
+// 28.108: local/SSH `GET /api/sessions/:id/peer/move/:move_id/note`, a move's note for the owner,
+// read when he opens it under the move's marker (peer agents X22, 2026-12-29).
+export const PROTOCOL_VERSION = { major: 28, minor: 108 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

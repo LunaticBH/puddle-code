@@ -23,6 +23,7 @@ import {
   type SessionPeersStopResponse,
   peerMoveCancelRequestSchema,
   type PeerMoveCancelResponse,
+  type PeerMoveNoteResponse,
   type SessionPortsResponse,
   type TranscriptPageQuery,
   type TranscriptPageResponse,
@@ -88,8 +89,11 @@ export function sessionRoutes(deps: {
   peers?: Parameters<typeof ownerSessionPeers>[0] & { now?: () => number };
   /** Stop chats this chat started (28.100, peer agents X14). Absent: the route answers 404. */
   peerControl?: Pick<PeerControl, 'ownerStop'>;
-  /** The owner's cancel of a chat's move (28.107, peer agents X16). Absent: the route answers 404. */
-  peerMoves?: Pick<PeerMoves, 'cancel'>;
+  /**
+   * The owner's cancel of a chat's move (28.107, peer agents X16) and his read
+   * of its note (28.108, X22). Absent: both routes answer 404.
+   */
+  peerMoves?: Pick<PeerMoves, 'cancel' | 'note'>;
 }): Hono {
   return (
     new Hono()
@@ -190,6 +194,15 @@ export function sessionRoutes(deps: {
         deps.service.get(id); // 404 guard
         const body = await parseBody(c, peerMoveCancelRequestSchema);
         return c.json<PeerMoveCancelResponse>(moves.cancel(id, body.move_id));
+      })
+      // A move's note, read when the owner opens it under the move's marker
+      // (SPEC §6, 28.108, peer agents X22). Local/SSH only, as above.
+      .get('/:id/peer/move/:move/note', (c) => {
+        const moves = deps.peerMoves;
+        if (!moves) throw new ApiError(404, 'not_found', 'Peer moves are not available here');
+        const id = c.req.param('id');
+        deps.service.get(id); // 404 guard
+        return c.json<PeerMoveNoteResponse>(moves.note(id, c.req.param('move')));
       })
       // The owner hands a chat he took over back to the chat that started it
       // (SPEC §6, 28.106, peer agents X17). Local/SSH only, as above.

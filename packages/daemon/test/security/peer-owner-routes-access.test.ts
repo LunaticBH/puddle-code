@@ -19,7 +19,8 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
  * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`,
- * X17 `POST /api/sessions/:id/peer/hand-back`, X16 `POST /api/sessions/:id/peer/move/cancel`.
+ * X17 `POST /api/sessions/:id/peer/hand-back`, X16 `POST /api/sessions/:id/peer/move/cancel`,
+ * X22 `GET /api/sessions/:id/peer/move/:move_id/note`.
  * Later packages add their own routes here (X31).
  */
 const cleanup: Array<() => void> = [];
@@ -99,6 +100,10 @@ function fixture() {
   });
   app.post('/api/sessions/:id/peer/move/cancel', (c) => {
     reached.push('move-cancel');
+    return c.json({});
+  });
+  app.get('/api/sessions/:id/peer/move/:move/note', (c) => {
+    reached.push('move-note');
     return c.json({});
   });
   app.patch('/api/accounts/:id', (c) => {
@@ -237,4 +242,23 @@ it('denies the owner’s cancel of a chat’s move to a remote lease (X16)', asy
   const local = f.authority.create().token;
   expect((await f.request('POST', path, local, body)).status).toBe(200);
   expect(f.reached).toEqual(['move-cancel']);
+});
+
+it('denies the owner’s read of a move’s note to a remote lease (X22)', async () => {
+  const f = fixture();
+  const path = `/api/sessions/${f.session.id}/peer/move/${randomUUID()}/note`;
+  // A remote lease of the chat's own profile, another profile's, and an unknown chat.
+  const remote = f.authority.create(f.profile.id).token;
+  const other = f.authority.create(f.second.id).token;
+  expect((await f.request('GET', path, remote)).status).toBe(403);
+  expect((await f.request('GET', path, other)).status).toBe(403);
+  expect(
+    (await f.request('GET', `/api/sessions/${randomUUID()}/peer/move/${randomUUID()}/note`, remote))
+      .status,
+  ).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches it.
+  const local = f.authority.create().token;
+  expect((await f.request('GET', path, local)).status).toBe(200);
+  expect(f.reached).toEqual(['move-note']);
 });

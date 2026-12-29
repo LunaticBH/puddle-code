@@ -30,7 +30,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X19 Codex as a caller | Not built | X1 (XF5 to XF7), X4, X11 |
 | X20 OpenCode as target and caller | Not built | X1 (XF13), X18 |
 | X21 Gemini CLI and Antigravity | Not built | X11, X18, and the owner's answer to open question 4 |
-| X22 Web | Not built | X7, X12 to X17 |
+| X22 Web | Started (2026-12-29): the owner's note read, application 28.108, see "X22, 2026-12-29" | X7, X12 to X17 |
 | X23 Idle cost on Windows and Linux | Not built | X13, X18, X30 |
 | X24 Ceiling, documentation and gate pass | Not built | X22, X23 |
 | X25 Optional MCP wrapper for Codex | Not built | X19, XF5 and XF16, and the owner's answer to open question 11 |
@@ -1555,6 +1555,22 @@ Tests: `draft-guard.test.ts` gains "keeps the guard when a late echo draws the k
 Runs on 2026-12-29. Windows 11: `pnpm typecheck` and `pnpm lint` pass, daemon gate list unchanged at 652. The changed test files and every importer of `input-gate.ts`, `interactive/control.ts` and `composer-screen.ts` in the gate, 13 files with 226 tests, pass, the real owner test included. Linux (Ubuntu 24.04 in WSL): `pnpm typecheck` and `pnpm lint` pass, and the same 13 files with 226 tests pass.
 
 Not tested: the confirmation against a real CLI's echo timing (XF24) and every XM24 step, as above.
+
+### X22, 2026-12-29
+
+Built so far: the owner's read of a move's note, application 28.108. `PeerMoves.note` in `daemon/src/peers/move.ts` answers the stored note of a move of that chat. The route `GET /api/sessions/:id/peer/move/:move_id/note` in `daemon/src/http/routes/sessions.ts` answers `{move_id, note}`, 404 for an unknown chat, and 404 `move_not_found` for a move of another chat. The shape is `peerMoveNoteResponseSchema` in `shared/src/api/peers/move.ts`, with `PEER_MOVE_NOTE_FEATURE`. The web part follows.
+
+Tests and what each proves:
+
+- `packages/shared/test/peer-move-note.test.ts`: the floor is 28.108 and 28.107 does not reach it, the reply is strict, and a note longer than the move's byte bound is refused, counted in UTF-8 bytes.
+- `packages/daemon/test/peers/move.test.ts`, 1 new test: the owner reads his own move's note, another chat's move and an unknown move answer 404, and the read leaves the move pending.
+- `packages/daemon/test/security/peer-owner-routes-access.test.ts`, 1 new test: a remote lease is refused the read.
+
+Failing first. The shared test failed with no schema or floor (3 failed). The daemon test failed with no route (1 failed of 49). The remote test passed before the route, because the default deny already refuses it, so it is a guard.
+
+Runs on 2026-12-29. Windows 11: `pnpm typecheck` passes. `move.test.ts`, `peer-owner-routes-access.test.ts`, `peer-settings-routes.test.ts` and `takeover.test.ts` pass, 4 files with 89 tests. The shared test and `api.test.ts` pass, 43 tests. Linux (Ubuntu 24.04 in WSL): `move.test.ts` and `peer-owner-routes-access.test.ts` pass, 56 tests, and the `@puddle/shared` project passes, 830 tests with 65 skipped.
+
+Not tested: no frontend reads the note yet.
 
 ## Not tested
 

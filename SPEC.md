@@ -4304,6 +4304,10 @@ Sessions   GET  /api/sessions?project=…&status=…
            POST /api/sessions/:id/peer/move/cancel {move_id}   # 28.107 (peer agents X16) → {move_id, cancelled,
                 # status}: the owner cancels the chat's pending move, or a hand over still waiting to stop its
                 # source, which keeps the source. 404 move_not_found for another chat's move. Local/SSH only, as above
+           GET  /api/sessions/:id/peer/move/:move_id/note   # 28.108 (peer agents X22) → {move_id, note}: the
+                # note a move of this chat carries, read only when the owner opens it under the move's marker.
+                # Writes nothing. The note is in no event or marker. 404 move_not_found for another chat's move.
+                # Local/SSH only, as above
            POST /api/sessions/:id/peer/hand-back   # 28.106 (peer agents X17) → Session: the owner hands a chat
                 # he took over back to the chat that started it. It clears `peer.owner_took_over` and rotates the
                 # chat's grant, so it is scoped again. A chat not taken over changes nothing. 404 when the chat is
