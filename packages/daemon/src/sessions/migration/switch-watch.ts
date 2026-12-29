@@ -103,7 +103,9 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * output, and a target that cannot start writes its error too. A target that
  * ends (`exited`, its owner record `exited` or `failed`) before readiness,
  * inside `SWITCH_WATCH_WINDOW_MS`, is a failed switch. The exit must be seen
- * inside the window, and its owner record may end after it: one warning naming the
+ * inside the window, and its owner record may end after it. An owner lost
+ * without its final state (`interrupted`) ends the watch quietly. A failed
+ * switch gives one warning naming the
  * session and both accounts, the `switch_failed` event, and the caller's
  * `failed` (automatic continue records `failed`). Nothing is launched again.
  * The event, the kept message below and the caller's record commit in one
@@ -134,11 +136,16 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * Held in memory: it looks again on a status event, on `changed` (an owner's
  * binding may finish after its exit status) and on a native switch, and each
  * watch acts at most once. The only timer is one per model fallback launch,
- * which ends that watch at its window when no event does, so a switch shown
- * until its verdict always ends. It is cancelled at every other end. A transcript read finishes
- * on its own bounded wait. A pause holds every decision, and so every write,
- * until release. It ends with the daemon: a restart inside the window forgets
- * the watch.
+ * which ends that watch at its window when no event does. It is cancelled at
+ * every other end. Once that launch's exit was seen inside the window, the
+ * timer no longer ends the watch: the verdict then waits for the owner's
+ * record, which ends when its last terminal ends (on Windows a kept console
+ * record holds it for at most `CONSOLE_REAP_HOLD_MS`). The switch hold's own
+ * bound (`SWITCH_HOLD_MAX_MS`) still ends the switch shown. A transcript read
+ * finishes on its own bounded wait. A pause holds every decision, and so every
+ * write, until release: a native switch is parked with the time it happened,
+ * and an exit seen during the pause is noted, a read and no write. It ends
+ * with the daemon: a restart inside the window forgets the watch.
  */
 export class SwitchWatch {
   private readonly watches = new Map<string, Watch>();
@@ -188,7 +195,8 @@ export class SwitchWatch {
     // Its firing itself ends the window: the timer runs on the monotonic
     // clock, and a wall clock stepped back would otherwise read inside the
     // window with no second timer to follow (K6). A pause still holds the
-    // decision, and its release looks again.
+    // decision, and its release looks again. After an exit seen inside the
+    // window the firing ends nothing: the owner's record decides (`evaluate`).
     if (watch.relaunched && !watch.cancel)
       watch.cancel = (this.deps.schedule ?? defaultSchedule)(() => {
         if (this.watches.get(id) !== watch) return;
@@ -284,16 +292,29 @@ export class SwitchWatch {
       if (this.watches.get(id) === watch) this.evaluate(id, watch);
   }
 
-  /** A native conversation switch left the session (F18). */
+  /**
+   * A native conversation switch left the session (F18). A pause holds the
+   * decision, never drops it: the switch leaves the old placement exited while
+   * its owner runs on, and without it the watch would take that exit for a
+   * target that ended. It is decided by the time the switch happened.
+   */
   switched(event: Pick<SessionSwitchEvent, 'sourceSession' | 'outcome'>): void {
-    const watch = this.watches.get(event.sourceSession);
-    if (!watch || this.closed || this.paused || event.outcome !== 'rebound') return;
-    if (this.now() - (watch.boundAt ?? watch.armedAt) > NEW_CONVERSATION_WINDOW_MS)
-      return this.end(event.sourceSession, 'none');
-    this.watches.delete(event.sourceSession);
-    const names = this.names(event.sourceSession, watch);
+    const id = event.sourceSession;
+    const watch = this.watches.get(id);
+    if (!watch || this.closed || event.outcome !== 'rebound') return;
+    const late = this.now() - (watch.boundAt ?? watch.armedAt) > NEW_CONVERSATION_WINDOW_MS;
+    if (this.paused) this.parked.push(() => this.rebound(id, watch, late));
+    else this.rebound(id, watch, late);
+  }
+
+  private rebound(id: string, watch: Watch, late: boolean): void {
+    // Ended, or armed again for a newer switch, while a pause held this.
+    if (this.closed || this.watches.get(id) !== watch) return;
+    if (late) return this.end(id, 'none');
+    this.watches.delete(id);
+    const names = this.names(id, watch);
     if (!names) return settle(watch, 'none');
-    this.fail(event.sourceSession, watch, 'new_conversation', false, {
+    this.fail(id, watch, 'new_conversation', false, {
       title: `The switch to ${names.to} started a new conversation`,
       detail:
         `Claude did not keep ${names.session} when it started on ${names.to}. ` +
@@ -332,25 +353,33 @@ export class SwitchWatch {
   }
 
   private evaluate(id: string, watch: Watch): void {
-    if (watch.boundAt === undefined || this.paused || this.closed) return;
+    if (watch.boundAt === undefined || this.closed) return;
     let row;
     try {
       row = this.deps.sessions.get(id);
     } catch {
-      return this.end(id, 'none');
+      // A pause holds this decision too: its release looks again.
+      return this.paused ? undefined : this.end(id, 'none');
     }
-    if (row.status !== 'exited') delete watch.exitSeen;
+    const inside = !watch.expired && this.now() - watch.boundAt <= SWITCH_WATCH_WINDOW_MS;
     // An exit seen inside the window counts however late the owner's record
-    // ends: a Windows owner whose console record the reap kept stays running
-    // for up to `CONSOLE_REAP_HOLD_MS` after its agent ended.
-    if (!watch.exitSeen && (watch.expired || this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS))
-      return this.end(id, 'none');
+    // ends, on every platform: the owner retires only when its last terminal
+    // ends, and a Windows owner whose console record the reap kept stays
+    // running for up to `CONSOLE_REAP_HOLD_MS` after its agent ended. A pause
+    // still notes the exit, a read and no write, so a release after the
+    // window decides it.
+    if (row.status !== 'exited') delete watch.exitSeen;
+    else if (inside) watch.exitSeen = true;
+    if (this.paused) return;
+    if (!watch.exitSeen && !inside) return this.end(id, 'none');
     if (row.status === 'waiting_input') return this.end(id, 'ready');
     if (row.status !== 'exited') return;
-    watch.exitSeen = true;
     const owner = watch.runtimeId ? this.deps.runtimes?.get(watch.runtimeId) : null;
+    // An owner lost without its final state proves nothing about the target.
+    if (owner?.state === 'interrupted') return this.end(id, 'none');
     // The status can run ahead of the owner's own record, and a native switch
-    // leaves the old placement exited while its owner runs: wait for the end.
+    // leaves the old placement exited while its owner runs (`switched` ends
+    // the watch then): wait for the end.
     if (owner && !['exited', 'failed'].includes(owner.state) && !this.stopped(watch)) return;
     if (!this.current(id, watch, row)) return this.end(id, 'none');
     this.watches.delete(id);

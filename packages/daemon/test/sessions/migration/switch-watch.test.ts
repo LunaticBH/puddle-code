@@ -107,6 +107,11 @@ function setup(
       binding = { ...binding, state: 'failed' };
       watch.changed();
     },
+    /** The owner's absence was confirmed without its final state. */
+    lose: () => {
+      binding = { ...binding, state: 'interrupted' };
+      watch.changed();
+    },
     setRow: (change: Partial<Session>) => (row = { ...row, ...change }),
     select: (runtime: string | null) => (selected = runtime),
     requestStop: () => (stop = true),
@@ -313,6 +318,22 @@ describe('the switch watch', () => {
     f.crash();
     await settled();
     expect(f.notices).toHaveLength(1);
+  });
+
+  it('ends quietly when the owner is lost after the exit, inside the window or after it', async () => {
+    for (const late of [false, true]) {
+      const f = setup({ ownerFollows: false });
+      f.arm();
+      f.watch.bind(id);
+      f.status('exited');
+      if (late) f.advance(SWITCH_WATCH_WINDOW_MS + 1);
+      f.lose();
+      await settled();
+      expect(f.watch.watching(id), String(late)).toBe(false);
+      expect(f.failed, String(late)).not.toHaveBeenCalled();
+      expect(f.notices, String(late)).toEqual([]);
+      expect(f.kept, String(late)).toEqual([]);
+    }
   });
 
   it('is quiet once the target was ready, and for a slow start that is still running', async () => {
@@ -600,6 +621,35 @@ describe('the switch watch', () => {
       }
     });
 
+    // Once the second launch's exit was seen inside its window, the timer no
+    // longer ends the watch: the verdict waits for the owner's record, which a
+    // Windows console record the reap kept can hold past the window.
+    it("waits for the owner's record when the timer fires after the second launch's exit", async () => {
+      const f = setup({ choice: true, ownerFollows: false });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      const verdict = f.watch.verdict(id);
+      f.select('r-second');
+      f.status('starting');
+      f.watch.rebind(id);
+      let answered: SwitchVerdict | undefined;
+      void verdict.then((value) => (answered = value));
+      f.status('exited');
+      f.advance(f.timers[0]!.ms);
+      f.timers[0]!.run();
+      await settled();
+      expect(answered).toBeUndefined();
+      expect(f.watch.watching(id)).toBe(true);
+      expect(f.notices).toEqual([]);
+      f.finish();
+      await expect(verdict).resolves.toBe<SwitchVerdict>('failed');
+      expect(f.failed).toHaveBeenCalledOnce();
+      expect(f.notices).toHaveLength(1);
+      expect(f.timers).toHaveLength(1);
+    });
+
     it("cancels the second launch's timer on every other end", async () => {
       const ends: Array<[string, (f: ReturnType<typeof setup>) => void]> = [
         ['ready', (f) => f.status('waiting_input')],
@@ -698,6 +748,45 @@ describe('the switch watch', () => {
     expect(f.notices).toHaveLength(1);
   });
 
+  it('counts an exit first seen during a pause whose release comes after the window', async () => {
+    const f = setup({ ownerFollows: false });
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    const release = f.watch.pause();
+    f.advance(1_000);
+    f.status('exited');
+    f.advance(SWITCH_WATCH_WINDOW_MS);
+    release();
+    await settled();
+    // Nothing is decided before the owner's record ends.
+    expect(f.notices).toEqual([]);
+    expect(f.watch.watching(id)).toBe(true);
+    f.finish();
+    await settled();
+    expect(f.failed).toHaveBeenCalledOnce();
+    expect(f.kept).toEqual([[id, 'Continue.']]);
+    expect(f.events.map(({ type }) => type)).toEqual(['switch_failed']);
+    expect(f.notices).toHaveLength(1);
+  });
+
+  it('ends quietly when the exit a pause saw gave way to a live status before the release', async () => {
+    const f = setup({ ownerFollows: false });
+    f.arm();
+    f.watch.bind(id);
+    const release = f.watch.pause();
+    f.status('exited');
+    f.status('running');
+    f.watch.changed();
+    f.advance(SWITCH_WATCH_WINDOW_MS + 1);
+    release();
+    f.finish();
+    await settled();
+    expect(f.watch.watching(id)).toBe(false);
+    expect(f.failed).not.toHaveBeenCalled();
+    expect(f.notices).toEqual([]);
+  });
+
   describe('a new conversation at the start (F18)', () => {
     it('reports a native switch before readiness as a failed switch that keeps no message', () => {
       const f = setup();
@@ -754,6 +843,76 @@ describe('the switch watch', () => {
         expect(f.notices).toEqual([]);
         expect(f.failed).not.toHaveBeenCalled();
       }
+    });
+
+    // A native switch leaves the old placement exited while its owner runs on
+    // in the new conversation. One a pause held must still decide, by the time
+    // it happened, or the watch would take that exit for a target that ended.
+    it('decides a native switch a pause held on release, by the time it happened', async () => {
+      const f = setup({ ownerFollows: false });
+      f.arm();
+      f.watch.bind(id);
+      f.status('running');
+      const release = f.watch.pause();
+      f.advance(NEW_CONVERSATION_WINDOW_MS - 1_000);
+      f.status('exited');
+      f.switched();
+      f.advance(10_000);
+      expect(f.events).toEqual([]);
+      release();
+      await settled();
+      expect(f.events.map(({ payload }) => payload)).toMatchObject([
+        { reason: 'new_conversation', kept_message: false },
+      ]);
+      expect(f.kept).toEqual([]);
+      expect(f.failed).toHaveBeenCalledOnce();
+      expect(f.notices).toHaveLength(1);
+      expect(f.watch.watching(id)).toBe(false);
+      // The old placement's owner ending later reports nothing more.
+      f.advance(3 * 60 * 60_000);
+      f.finish();
+      await settled();
+      expect(f.events).toHaveLength(1);
+      expect(f.notices).toHaveLength(1);
+    });
+
+    it('keeps no message for a native switch after the first minute that a pause held', async () => {
+      const f = setup({ ownerFollows: false });
+      f.arm();
+      f.watch.bind(id);
+      f.status('running');
+      const release = f.watch.pause();
+      f.advance(NEW_CONVERSATION_WINDOW_MS + 1);
+      f.status('exited');
+      f.switched();
+      f.advance(10_000);
+      release();
+      await settled();
+      expect(f.watch.watching(id)).toBe(false);
+      // The owner runs on in the new conversation for hours, then ends.
+      f.advance(3 * 60 * 60_000);
+      f.watch.changed();
+      f.finish();
+      await settled();
+      expect(f.events).toEqual([]);
+      expect(f.kept).toEqual([]);
+      expect(f.notices).toEqual([]);
+      expect(f.failed).not.toHaveBeenCalled();
+    });
+
+    it('ignores a native switch a pause held when the watch ended or was armed again meanwhile', async () => {
+      const f = setup({ ownerFollows: false });
+      f.arm();
+      f.watch.bind(id);
+      const release = f.watch.pause();
+      f.switched();
+      // A newer switch arms its own watch before the release.
+      f.arm();
+      f.watch.bind(id);
+      release();
+      await settled();
+      expect(f.events).toEqual([]);
+      expect(f.watch.watching(id)).toBe(true);
     });
   });
 });

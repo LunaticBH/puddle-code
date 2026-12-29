@@ -44,8 +44,9 @@ export interface SwitchHoldDeps {
  *
  * Memory only, so a restart never leaves one set, and `close` clears all at
  * shutdown. No timer here: the switch watch's one timer per fallback launch
- * gives a relaunch hold its verdict at the window when no event does, and a
- * hold older than `SWITCH_HOLD_MAX_MS` is also dropped when read, as a last
+ * gives a relaunch hold its verdict at the window when no event does and no
+ * exit was seen (after an exit the verdict waits for the owner's record), and
+ * a hold older than `SWITCH_HOLD_MAX_MS` is also dropped when read, as a last
  * bound. The caller announces every hold that ends.
  */
 export class SwitchHold {
