@@ -543,9 +543,18 @@ it('records a target that ends at once as a failed switch and keeps the message 
 
       await failTurnAtLimit(h);
       await waitFor(() => f.sessions.get(session.id).account_id === target.id, 30_000);
+      // From the source's stop until the target's launch records its owner, the
+      // session already reads exited with no owner, so wait for that owner first.
+      const targetOwner = () =>
+        f.runtimes
+          .releaseReferences()
+          .map(({ runtime_id }) => f.runtimes.get(runtime_id))
+          .find((binding) => binding?.account_id === target.id);
+      await waitFor(() => targetOwner() !== undefined, 30_000);
       // The target's owner launched with the message, and its agent ended at once.
       await waitFor(
         () =>
+          targetOwner()?.state === 'exited' &&
           f.sessions.get(session.id).status === 'exited' &&
           f.runtimes.ownerOf(session.id) === null &&
           f.runtimes
@@ -553,10 +562,12 @@ it('records a target that ends at once as a failed switch and keeps the message 
             .every(({ runtime_id }) => f.runtimes.get(runtime_id)?.state === 'exited'),
         30_000,
       );
+      // The switch watch records the failure after the owner's record ends, with
+      // one transcript read bounded by LAST_TURN_WAIT_MS. A timeout fails here.
       await waitFor(
         () => f.events.list(session.id).some(({ type }) => type === 'switch_failed'),
-        5_000,
-      ).catch(() => {});
+        30_000,
+      );
       expect(attempts(h)).toEqual([{ outcome: 'failed', target_account_id: target.id }]);
       expect(f.sessions.get(session.id).status).toBe('exited');
       expect(f.sessions.get(session.id).account_id).toBe(target.id);
