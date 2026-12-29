@@ -68,7 +68,9 @@ try {
     const patch = { status: 'interrupted', [flag]: true };
     await show('mobile', patch);
     await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled();
-    await expect(page.getByText(/resume unavailable/, { exact: false })).toBeVisible();
+    await expect(
+      page.getByRole('paragraph').filter({ hasText: /resume unavailable/ }),
+    ).toBeVisible();
     await show('tab', patch);
     await expect(page.getByRole('button', { name: 'Resume session' })).toBeDisabled();
     await show('overlay', patch);

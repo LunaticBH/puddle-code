@@ -36,10 +36,10 @@ it('reads recorded frontend status through the built SSH helper without connecti
   const output = JSON.stringify(status);
   for (const hidden of [f.home, 'dispatch_id', 'worker_id', 'tree_sha256', 'archive_sha256'])
     expect(output).not.toContain(hidden);
-  expect(exec).toHaveBeenCalledTimes(2); // Stage the existing helper, then read once.
-  expect(exec.mock.calls[1]![0]).toMatch(/ --updates$/);
+  expect(exec).toHaveBeenCalledTimes(3); // Probe the helper cache, stage it, then read once.
+  expect(exec.mock.calls[2]![0]).toMatch(/ --updates$/);
   expect(await control.status(f.operation.id, () => true, signal)).toEqual(status);
-  expect(exec).toHaveBeenCalledTimes(3); // The staged helper is reused.
+  expect(exec).toHaveBeenCalledTimes(4); // The staged helper is reused.
   expect(channel).not.toHaveBeenCalled();
   expect(readFileSync(f.ledger)).toEqual(before);
   for (const name of ['puddle.db', 'runtime.json', 'token', 'supervisor'])
