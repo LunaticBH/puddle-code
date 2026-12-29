@@ -21,3 +21,9 @@ Past releases: see docs/changelogs/.
 - Render complete terminal equations with transposes, braced scripts, named functions, and semicolon-separated vectors.
 - Typeset terminal equations with Unicode modifier letters, Greek and mathematical letters, ASCII operators between operands, and complete drawn boxes around equations or stacked fractions.
 - Recognise accents, primes, roots, logic and set notation, additional operators and integrals, vulgar fractions, and implicit products in terminal maths and Ripple.
+
+### Runtime
+
+#### Fixed
+
+- Wait briefly for unresolved host-memory admission when loading initial Huddle source, while retaining immediate refusal for exhausted capacity.

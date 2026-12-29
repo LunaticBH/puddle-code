@@ -174,7 +174,7 @@ for Puddle-managed capacity, not native-agent allocations, total process RSS or 
 physical filesystem quota.
 
 Snapshot restoration opens and validates a saved file before reserving its read
-workspace; a new terminal with no saved file needs no restore reservation. Already
+workspace; a new terminal with no saved file needs no restore reservation. Initial huddle source reads, already
 charged parser work and snapshot waiters can yield for up to five seconds while a
 grant change remains unresolved, rechecking local capacity and the same durable
 grant before spending. Definitive exhaustion still refuses admission. This neither

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, unlinkSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HuddleRevisionStore } from '../../../src/runtime/huddle/state/revisions.js';
 import { huddleRevisionDigest } from '../../../src/huddle/definitions/revision.js';
 import { restoreHuddleDefinition } from '../../../src/huddle/definitions/restore.js';
@@ -23,6 +23,7 @@ function setup(limits?: ConstructorParameters<typeof HuddleRevisionStore>[3]) {
   return { f, store, snapshot, file };
 }
 afterEach(() => {
+  vi.useRealTimers();
   for (const f of fixtures.splice(0)) f.cleanup();
 });
 
@@ -39,6 +40,72 @@ describe('immutable huddle source publication', () => {
         snapshot.digest,
       ).definition,
     ).toEqual(snapshot.definition);
+  });
+
+  it('waits for unresolved startup admission and releases the admitted read workspace', async () => {
+    const { f, store, snapshot } = setup();
+    store.publish(snapshot);
+    const release = vi.fn();
+    const allowance = {
+      reserve: vi.fn().mockReturnValueOnce(null).mockReturnValue(release),
+      waitForAdmission: vi.fn().mockResolvedValue(true),
+    };
+    const reader = new HuddleRevisionStore(
+      f.home,
+      f.identity.runtimeId,
+      f.identity.huddleId,
+      {},
+      allowance,
+    );
+    expect((await reader.readWhenAdmitted(snapshot.digest)).digest).toBe(snapshot.digest);
+    expect(allowance.waitForAdmission).toHaveBeenCalledTimes(1);
+    expect(allowance.reserve).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry definitive exhaustion or source validation failures', async () => {
+    const { f, store, snapshot } = setup();
+    store.publish(snapshot);
+    const allowance = {
+      reserve: vi.fn().mockReturnValue(null),
+      waitForAdmission: vi.fn().mockResolvedValue(false),
+    };
+    const reader = new HuddleRevisionStore(
+      f.home,
+      f.identity.runtimeId,
+      f.identity.huddleId,
+      {},
+      allowance,
+    );
+    await expect(reader.readWhenAdmitted(snapshot.digest)).rejects.toThrow('memory admission');
+    expect(allowance.reserve).toHaveBeenCalledTimes(1);
+    allowance.waitForAdmission.mockClear();
+    await expect(reader.readWhenAdmitted('../escape')).rejects.toThrow();
+    expect(allowance.waitForAdmission).not.toHaveBeenCalled();
+  });
+
+  it('bounds unresolved startup admission to five seconds', async () => {
+    const { f, store, snapshot } = setup();
+    store.publish(snapshot);
+    vi.useFakeTimers();
+    const allowance = {
+      reserve: vi.fn().mockReturnValue(null),
+      waitForAdmission: () =>
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 25)),
+    };
+    const reader = new HuddleRevisionStore(
+      f.home,
+      f.identity.runtimeId,
+      f.identity.huddleId,
+      {},
+      allowance,
+    );
+    const failed = expect(reader.readWhenAdmitted(snapshot.digest)).rejects.toThrow(
+      'memory admission',
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    await failed;
+    expect(allowance.reserve).toHaveBeenCalledTimes(201);
   });
 
   it('rejects corrupted or symlinked retained source without repairing it in place', () => {

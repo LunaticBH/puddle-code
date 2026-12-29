@@ -133,11 +133,14 @@ it('launches interactive providers, adopts offline native switches and resumes t
     const active = f.runtimes.get(owner.runtime_id)!.active_session_id;
     expect(active).not.toBe(session.id);
     expect(f.sessions.get(active).agent_session_ref).toBe('launch-second');
+    // Owner admission can precede its first PTY generation. Attach only after
+    // reconciliation has published the replacement terminal, not its old history.
     await waitFor(() => {
       const restored = f.runtimes.ownerOf(session.id);
       return (
         restored?.runtime_id !== owner.runtime_id &&
         restored?.state === 'running' &&
+        f.runtimes.terminalForPlacement(session.id, 'agent')?.runtime_id === restored.runtime_id &&
         ['starting', 'running', 'waiting_input'].includes(f.sessions.get(session.id).status)
       );
     });
@@ -189,9 +192,11 @@ it('launches interactive providers, adopts offline native switches and resumes t
         .join('');
     await waitFor(() => replays() === 1);
     send({ t: 'attach', session: session.id, term: 'agent', cols: 90, rows: 30 });
-    await waitFor(() =>
-      messages.some((message) => message.t === 'replay' && message.session === session.id),
-    );
+    await waitFor(() => {
+      expect(messages.filter((message) => message.t === 'error')).toEqual([]);
+      expect(viewer!.readyState).toBe(WebSocket.OPEN);
+      return messages.some((message) => message.t === 'replay' && message.session === session.id);
+    });
     send({
       t: 'stdin',
       session: session.id,

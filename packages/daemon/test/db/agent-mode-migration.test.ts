@@ -7,7 +7,6 @@ import { expect, it, onTestFinished } from 'vitest';
 import { openDatabase } from '../../src/db/db.js';
 import { MIGRATIONS } from '../../src/db/migrations/index.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
-import { ConversationStore } from '../../src/db/stores/conversations.js';
 import { EventStore } from '../../src/db/stores/events.js';
 import { ProfileStore } from '../../src/db/stores/profiles.js';
 import { RepoStore } from '../../src/db/stores/repos.js';
@@ -48,14 +47,13 @@ it('migrates saved scripted sessions to headless while preserving their state an
   });
   let migratedId = '';
   for (const mode of ['interactive', 'scripted']) {
-    const conversation = new ConversationStore(db).upsert(profile.id, 'codex', account.id, {
-      ref: randomUUID(),
-      cwd: repo.path,
-      title: mode,
-      parentRef: null,
-      createdAt: null,
-      updatedAt: null,
-    });
+    const conversation = db
+      .prepare(
+        `INSERT INTO agent_conversations (profile_id, agent_type, agent_session_ref,
+        native_cwd, native_title, preferred_account_id, last_seen_at)
+        VALUES (?, 'codex', ?, ?, ?, ?, ?)`,
+      )
+      .run(profile.id, randomUUID(), repo.path, mode, account.id, now);
     // Historical fixtures use the historical columns, independently of today's store writer.
     const session = { id: randomUUID() };
     db.prepare(
@@ -63,7 +61,17 @@ it('migrates saved scripted sessions to headless while preserving their state an
       worktree_path, canonical_worktree_path, base_branch, branch, kind, agent_type,
       title, status, native_sync, skip_permissions, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 'main', 'main', 'agent', 'codex', ?, 'interrupted', 'full', 0, ?, ?)`,
-    ).run(session.id, projectId, account.id, conversation.id, repo.path, repo.path, mode, now, now);
+    ).run(
+      session.id,
+      projectId,
+      account.id,
+      conversation.lastInsertRowid,
+      repo.path,
+      repo.path,
+      mode,
+      now,
+      now,
+    );
     // Write the historical value directly: the current API only accepts headless.
     db.prepare('UPDATE sessions SET agent_mode = ?, session_env = ? WHERE id = ?').run(
       mode,
@@ -86,12 +94,17 @@ it('migrates saved scripted sessions to headless while preserving their state an
     agent_mode: row['agent_mode'] === 'scripted' ? 'headless' : 'interactive',
     huddle_id: null,
     history_pending: 0,
+    last_prompt_at: null,
   }));
   expect(rows()).toEqual(expected);
   expect(new SessionStore(db).get(migratedId).agent_mode).toBe('headless');
   expect(db.prepare('SELECT * FROM events ORDER BY id').all()).toEqual(events);
   expect(db.prepare('SELECT * FROM agent_conversations ORDER BY id').all()).toEqual(
-    (conversations as Record<string, unknown>[]).map((row) => ({ ...row, history_registered: 1 })),
+    (conversations as Record<string, unknown>[]).map((row) => ({
+      ...row,
+      history_registered: 1,
+      native_last_prompt_at: null,
+    })),
   );
   expect(new SessionStore(db).pendingHistoryIds().size).toBe(0);
   expect(db.pragma('foreign_key_check')).toEqual([]);

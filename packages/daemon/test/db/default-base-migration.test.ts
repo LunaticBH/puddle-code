@@ -81,6 +81,7 @@ it('clears every legacy repository default once while preserving settings and pl
       agent_mode: 'interactive',
       huddle_id: null,
       history_pending: 0,
+      last_prompt_at: null,
     })),
   );
   expect(() => db.prepare("UPDATE sessions SET agent_mode = 'unknown'").run()).toThrow(/CHECK/);
