@@ -3830,11 +3830,11 @@ migration; older clients preserve them without displaying them.
 
 A settings panel, reachable from a gear icon and ⌘K → "Settings". Three scopes, each stored where it belongs:
 
-| scope   | storage                                                    | examples                                                                                                                                                                                                                                                    |
-| ------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| scope   | storage                                                    | examples                                                                                                                                                                                                               |
+| ------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | client  | localStorage (per browser)                                 | theme (dark/light/system), cursor package, UI, terminal, and editor font families and sizes, terminal scrollback, editor tab size / word wrap (the tab size is the fallback width for automatic indentation detection) |
-| profile | `profiles.settings` JSON, via `/api/profiles/:id/settings` | branch prefix, default account & agent, permissions gate, env capture (`captureSessionEnv`), notification preferences, per-kind new-session defaults (`sessionDefaults`)                                                                                    |
-| daemon  | `config.json`, via `/api/config`                           | host display name (`displayName`), log size cap, ui_state GC retention, `autoResume` — marked in the UI as affecting all profiles. The port is CLI/config-file territory (`--port`), never shown in the UI                                                  |
+| profile | `profiles.settings` JSON, via `/api/profiles/:id/settings` | branch prefix, default account & agent, permissions gate, env capture (`captureSessionEnv`), notification preferences, per-kind new-session defaults (`sessionDefaults`)                                               |
+| daemon  | `config.json`, via `/api/config`                           | host display name (`displayName`), log size cap, ui_state GC retention, `autoResume` — marked in the UI as affecting all profiles. The port is CLI/config-file territory (`--port`), never shown in the UI             |
 
 Appearance includes **Show host when returning to the window** (`showHostOnFocus`,
 client scope, off by default and included in Appearance sync). Returning to a
