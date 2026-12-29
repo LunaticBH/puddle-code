@@ -11,7 +11,8 @@ import { closeReleaseNotes } from './release-notes.mjs';
 // disclosure (open within one frame, read once on open and never on a timer), the takeover line
 // and Hand back, the move marker with its note read on open and a Cancel answered "already
 // cancelled" with no error, the sidebar glyph and the session menu items. An older host shows
-// none of it. A done continue's scheduled marker names no source. The surfaces are seen dark
+// none of it. A done continue's scheduled marker names no source, and a continue whose account
+// line is also in the transcript draws one moved line with its note (X54). The surfaces are seen dark
 // at 1440 wide and light and dark at 390 wide, each inside the view with no page that scrolls
 // sideways. Set SCREENSHOT_DIR to keep one picture of each surface.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -24,8 +25,10 @@ const ID = {
   takenOver: '00000000-0000-4000-8000-00000000e603',
   mover: '00000000-0000-4000-8000-00000000e604',
   moved: '00000000-0000-4000-8000-00000000e605',
+  paired: '00000000-0000-4000-8000-00000000e606',
 };
 const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
+const PAIRED_NOTE = 'Answer with the one word: ready.';
 const CEILING =
   'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
 
@@ -328,6 +331,40 @@ try {
     assert.deepEqual(errors, []);
   });
 
+  await check('a continue with its account line draws one moved line (X54)', async () => {
+    const { context, page, errors } = await open('on', `project/${PROJECT}/session/${ID.paired}`);
+    const done = page.locator('[data-peer-move="done"]');
+    await done.waitFor();
+    assert.equal(await done.textContent(), 'Moved from Work to Home');
+    // The account switch of the same move draws no line of its own.
+    assert.equal(await page.locator('p[data-chat-marker="account"]').count(), 0);
+    assert.equal(
+      await page.locator('[data-chat-marker]', { hasText: /Moved/ }).count(),
+      1,
+      'one moved line',
+    );
+    // The asked line stays, and so does the moved chat's first message.
+    assert.equal(
+      await page.locator('[data-peer-move="pending"]').textContent(),
+      'Asked to move to Home after its turn',
+    );
+    await page
+      .locator('[data-chat-turn-role="user"]', { hasText: '[Puddle] This chat moved itself' })
+      .waitFor();
+    // The note stays closed and is read once, on the first open only.
+    assert.equal((await record(page)).noteReads, 0, 'the note is not read before it opens');
+    const summary = page.locator('[data-peer-move-note] > summary');
+    await summary.click();
+    await page.locator('[data-peer-move-note-text]', { hasText: PAIRED_NOTE }).waitFor();
+    await summary.click();
+    await summary.click();
+    await page.locator('[data-peer-move-note-text]', { hasText: PAIRED_NOTE }).waitFor();
+    assert.equal((await record(page)).noteReads, 1);
+    await shot(page, 'paired');
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+
   const LOOKS = [
     { name: 'dark-1440', scheme: 'dark', viewport: WIDE },
     { name: 'light-390', scheme: 'light', viewport: { width: 390, height: 844 } },
@@ -372,6 +409,12 @@ try {
       await page.locator('[data-peer-move-note] > summary').click();
       await page.getByText(NOTE).waitFor();
       await shot(page, `move-${look.name}`);
+      assert.deepEqual(await outside(page, CHAT_PARTS), []);
+      await chatAt(ID.paired);
+      await page.locator('[data-peer-move="done"]').waitFor();
+      await page.locator('[data-peer-move-note] > summary').click();
+      await page.locator('[data-peer-move-note-text]', { hasText: PAIRED_NOTE }).waitFor();
+      await shot(page, `paired-${look.name}`);
       assert.deepEqual(await outside(page, CHAT_PARTS), []);
       await chatAt(ID.takenOver);
       await page.locator('[data-peer-hand-back]').waitFor();

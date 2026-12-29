@@ -9,7 +9,7 @@ import {
   type Session,
   type TranscriptEvent,
 } from '@puddle/shared';
-import { chatEntry as e, previewTranscriptReply } from './chat';
+import { chatEntry as e, fixtureAt, previewTranscriptReply } from './chat';
 import { profile, project, repo } from './data';
 
 /**
@@ -22,7 +22,9 @@ import { profile, project, repo } from './data';
  * The preview project then holds four Claude Code chats on two accounts,
  * Work and Home: "Plan the release" on Work started two chats on Home, one
  * waiting and one the owner took over, and "Tidy the docs" on Work has a
- * move to Home pending. The profile has peers on and no limit.
+ * move to Home pending. "Finish the changelog" has a done continue with no
+ * account line, and "Review the tests" a done continue with its account line
+ * and its first message on Home (X54). The profile has peers on and no limit.
  *
  * `window.__previewPeers` keeps what the preview answered: how often each
  * chat's list and each move's note were read, and every write, so a check
@@ -41,10 +43,13 @@ export const PEER_IDS = {
   takenOver: '00000000-0000-4000-8000-00000000e603',
   mover: '00000000-0000-4000-8000-00000000e604',
   moved: '00000000-0000-4000-8000-00000000e605',
+  paired: '00000000-0000-4000-8000-00000000e606',
 } as const;
 export const PEER_MOVE_ID = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10';
 const DONE_MOVE_ID = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a11';
+const PAIRED_MOVE_ID = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a12';
 const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
+const PAIRED_NOTE = 'Answer with the one word: ready.';
 
 const account = (id: number, label: string, fields: Partial<Account>): Account =>
   accountSchema.parse({
@@ -113,6 +118,9 @@ const chats: Record<keyof typeof PEER_IDS, Session> = {
   mover: chat(PEER_IDS.mover, { title: 'Tidy the docs' }),
   // A chat whose continue from Work to Home is done: it is on Home now.
   moved: chat(PEER_IDS.moved, { account_id: 2, title: 'Finish the changelog' }),
+  // A chat that moved itself from Work to Home with a note, as real run 7 saw
+  // it: the asked marker, the account switch and the done marker (X54).
+  paired: chat(PEER_IDS.paired, { account_id: 2, title: 'Review the tests' }),
 };
 
 let peerSettings: ProfileSettings | null = null;
@@ -210,6 +218,26 @@ const events = (id: string): TranscriptEvent[] => {
       };
       return [scheduled, { ...scheduled, id: 2, status: 'done' }];
     }
+    case PEER_IDS.paired: {
+      // Interleaved with the entries below, in the order the daemon records them.
+      const scheduled: TranscriptEvent = {
+        id: 1,
+        at: fixtureAt(1.5),
+        marker: 'peer_move',
+        move_id: PAIRED_MOVE_ID,
+        move_kind: 'continue',
+        status: 'pending',
+        stops_source: true,
+        account: 'Home',
+        error: null,
+        new_chat_title: null,
+      };
+      return [
+        scheduled,
+        { id: 2, at: fixtureAt(2.5), marker: 'account_switch', from: 'Work', to: 'Home' },
+        { ...scheduled, id: 3, at: fixtureAt(2.75), status: 'done' },
+      ];
+    }
     default:
       return [];
   }
@@ -218,6 +246,18 @@ const events = (id: string): TranscriptEvent[] => {
 const entries = [
   e.user('pu1', 1, 'Work through the plan with a second chat.'),
   e.assistant('pa1', 2, 'I started a chat on Home to check the release notes.', 'pm1'),
+];
+
+/** The paired chat's transcript: the asking turn, the moved chat's first message and its reply. */
+const pairedEntries = [
+  e.user('pp1', 1, 'Move yourself to Home after this turn, with a note.'),
+  e.assistant('pp2', 2, 'I asked to move to Home after this turn.', 'ppm1'),
+  e.user(
+    'pp3',
+    3,
+    `[Puddle] This chat moved itself from the account labelled Work to the account labelled Home. The note it left for itself follows.\n${PAIRED_NOTE}`,
+  ),
+  e.assistant('pp4', 4, 'ready', 'ppm2'),
 ];
 
 const json = (value: unknown) => Response.json(value);
@@ -265,7 +305,11 @@ export function previewPeersAnswer(method: string, url: URL, body: unknown): Res
   if (!match || !session) return null;
   const rest = match[2]!;
   if (rest === 'transcript' && method === 'GET')
-    return previewTranscriptReply(entries, url.searchParams, events(session.id));
+    return previewTranscriptReply(
+      session.id === PEER_IDS.paired ? pairedEntries : entries,
+      url.searchParams,
+      events(session.id),
+    );
   if (rest === 'peers' && method === 'GET') {
     const reads = record().listReads;
     reads[session.id] = (reads[session.id] ?? 0) + 1;
@@ -287,6 +331,10 @@ export function previewPeersAnswer(method: string, url: URL, body: unknown): Res
   if (rest === `peer/move/${PEER_MOVE_ID}/note` && method === 'GET') {
     record().noteReads += 1;
     return json({ move_id: PEER_MOVE_ID, note: NOTE });
+  }
+  if (rest === `peer/move/${PAIRED_MOVE_ID}/note` && method === 'GET') {
+    record().noteReads += 1;
+    return json({ move_id: PAIRED_MOVE_ID, note: PAIRED_NOTE });
   }
   if (rest === 'peer/hand-back' && method === 'POST') {
     record().writes.push(`hand-back ${session.id}`);

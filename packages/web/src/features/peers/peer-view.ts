@@ -221,7 +221,8 @@ const MOVE_ENDED = {
 /**
  * The line of a move marker. `source` is the label of the account the chat
  * moves from, which the marker does not carry: the chat's own account, known
- * only while its account has not changed since the marker (`moveSource`).
+ * only while its account has not changed since the marker (`moveSource`), or
+ * for a done continue the `from` of its own account switch (`moveSwitchPairs`).
  * `current` is false for a scheduled marker that a later marker of the same
  * move follows.
  */
@@ -245,7 +246,8 @@ export function moveMarkerText(
     case 'stopping_source':
       return `Handed over ${span}. This chat stops once the new chat starts`;
     case 'done':
-      if (continues) return `Moved to ${to}`;
+      // A source here comes only from the continue's own account switch (X54).
+      if (continues) return `Moved ${span}`;
       return `Handed over ${source === null ? '' : `from ${source} `}to ${event.new_chat_title ?? 'a new chat'} on ${to}`;
     default:
       return `The move ${span} ${MOVE_ENDED[event.status]}`;
@@ -274,6 +276,93 @@ export function moveSourceFloor(events: readonly TranscriptEvent[], atEnd: boole
 /** The source label a move marker shows: the chat's current account, or null. */
 export function moveSource(event: MoveEvent, floor: number, current: string | null): string | null {
   return event.id > floor ? current : null;
+}
+
+/**
+ * The account lines a finished continue draws itself (X54). A continue
+ * switches the chat's account, so the daemon records an account switch and
+ * then the move's done marker: one move, two lines. The pair is drawn as the
+ * move's line, which names both accounts and keeps the note.
+ *
+ * `hidden` holds the account switch ids not drawn, and `sources` the source
+ * label each paired move marker names (the switch's `from`).
+ */
+export interface MoveSwitchPairs {
+  hidden: ReadonlySet<number>;
+  sources: ReadonlyMap<number, string | null>;
+}
+
+export const NO_MOVE_SWITCH_PAIRS: MoveSwitchPairs = { hidden: new Set(), sources: new Map() };
+
+/**
+ * Pairs each done continue with its own account switch. A function of the
+ * set of events, read in audit row order, so the order they arrived in never
+ * matters. A continue's switch is the newest account switch below its done
+ * marker that names the same target, with no marker of another move between
+ * them, and above the move's own scheduled marker when that is in the window.
+ * The daemon records the switch before the launch and the done marker after
+ * it, so the switch is always below. A move whose switch is not in the window
+ * pairs with nothing and keeps its own line. Each switch pairs at most once,
+ * since a second move would be a marker between them.
+ */
+export function moveSwitchPairs(events: readonly TranscriptEvent[]): MoveSwitchPairs {
+  const ordered = [...events].sort((a, b) => a.id - b.id);
+  const hidden = new Set<number>();
+  const sources = new Map<number, string | null>();
+  ordered.forEach((event, index) => {
+    if (event.marker !== 'peer_move' || event.move_kind !== 'continue' || event.status !== 'done')
+      return;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const before = ordered[i]!;
+      if (before.marker === 'peer_move') {
+        // Its own scheduled marker: the switch, if any, is above it. Another
+        // move's marker: anything older belongs to that move or before it.
+        if (before.move_id !== event.move_id || before.status === 'pending') return;
+        continue;
+      }
+      if (before.marker !== 'account_switch') continue;
+      if (before.to !== event.account || hidden.has(before.id)) return;
+      hidden.add(before.id);
+      // A deleted source reads as another account, unless both sides are gone.
+      sources.set(
+        event.id,
+        before.from ?? (before.to === null && event.account === null ? null : 'another account'),
+      );
+      return;
+    }
+  });
+  return { hidden, sources };
+}
+
+/**
+ * What one move marker draws (X22, X54): its line, whether it offers Cancel
+ * and whether it carries the note. A done continue paired with its account
+ * switch names both accounts. Any other marker names the chat's own account
+ * as its source only while that has not changed since (`moveSource`).
+ * `latest` maps each move to its newest marker id, `floor` comes from
+ * `moveSourceFloor`, `label` is the chat's own account label, and `cancel`
+ * and `note` say the host and frontend offer them.
+ */
+export function moveMarkerLine(
+  event: MoveEvent,
+  scope: {
+    latest: ReadonlyMap<string, number>;
+    floor: number;
+    label: string | null;
+    pairs: MoveSwitchPairs;
+    cancel: boolean;
+    note: boolean;
+  },
+): { text: string; cancel: boolean; note: boolean } {
+  const current = scope.latest.get(event.move_id) === event.id;
+  const source = scope.pairs.sources.has(event.id)
+    ? (scope.pairs.sources.get(event.id) ?? null)
+    : moveSource(event, scope.floor, scope.label);
+  return {
+    text: moveMarkerText(event, { source, current }),
+    cancel: scope.cancel && moveCancelable(event, current),
+    note: scope.note && current,
+  };
 }
 
 /** Cancel shows on the current marker of a move that has stopped nothing yet. */

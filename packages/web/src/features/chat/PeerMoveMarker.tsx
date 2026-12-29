@@ -8,9 +8,9 @@ import { cancelPeerMove, moveNoteQuery } from '../peers/peer-api';
 import {
   MOVE_NOTE_COPY,
   moveCancelOutcome,
-  moveCancelable,
+  moveMarkerLine,
   moveMarkerText,
-  moveSource,
+  type MoveSwitchPairs,
 } from '../peers/peer-view';
 import { toastError } from '../../lib/transport/errors';
 import { useCurrentProfileId } from '../profile/profile-store';
@@ -28,6 +28,8 @@ export interface PeerMarkerScope {
   accountId: number | null;
   /** From `moveSourceFloor`: a marker at or before it names no source. */
   sourceFloor: number;
+  /** From `moveSwitchPairs`: the source a done continue names from its own switch. */
+  pairs: MoveSwitchPairs;
   latest: ReadonlyMap<string, number>;
   cancel: boolean;
   note: boolean;
@@ -51,7 +53,8 @@ export function latestMoveMarkers(events: readonly TranscriptEvent[]): Map<strin
  * and its note opens below it, read only then (28.108). The account the chat
  * moves from is not in the marker: it is the chat's own account while that has
  * not changed since the marker, read from the accounts list the window already
- * holds, never asked for here.
+ * holds, never asked for here. A done continue takes both labels from its own
+ * account switch, which the chat then does not draw (X54).
  */
 export function PeerMoveMarker({
   itemId,
@@ -67,18 +70,29 @@ export function PeerMoveMarker({
   const profileId = useCurrentProfileId();
   const [pending, setPending] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
-  const current = scope === null || scope.latest.get(event.move_id) === event.id;
   // The chat's account is the source only while it has not changed since this
-  // marker: a done continue or an account switch after it changed it.
+  // marker: a done continue or an account switch after it changed it. A done
+  // continue names the accounts of its own switch, which is not drawn (X54).
   const accounts =
     profileId === null ? undefined : qc.getQueryData<Account[]>(['accounts', profileId]);
   const label =
     scope?.accountId != null
       ? (accounts?.find((a) => a.id === scope.accountId)?.label ?? null)
       : null;
-  const source = scope === null ? null : moveSource(event, scope.sourceFloor, label);
-  const text = moveMarkerText(event, { source, current });
-  const cancelable = scope !== null && scope.cancel && moveCancelable(event, current);
+  const {
+    text,
+    cancel: cancelable,
+    note,
+  } = scope === null
+    ? { text: moveMarkerText(event, { source: null, current: true }), cancel: false, note: false }
+    : moveMarkerLine(event, {
+        latest: scope.latest,
+        floor: scope.sourceFloor,
+        label,
+        pairs: scope.pairs,
+        cancel: scope.cancel,
+        note: scope.note,
+      });
 
   const cancel = () => {
     if (scope === null || pending) return;
@@ -133,7 +147,7 @@ export function PeerMoveMarker({
     >
       {line}
       {actions}
-      {scope !== null && scope.note && current ? (
+      {scope !== null && note ? (
         <ChatDisclosure
           data-peer-move-note=""
           className="chat-quiet w-full"

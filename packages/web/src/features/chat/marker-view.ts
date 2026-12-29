@@ -1,6 +1,6 @@
 import type { TranscriptEvent } from '@puddle/shared';
 import type { ChatItem, ChatTurn } from './state/turns';
-import { moveMarkerText } from '../peers/peer-view';
+import { moveMarkerText, type MoveSwitchPairs } from '../peers/peer-view';
 
 /**
  * What the chat's markers say (chat-mode C12, roadmap 3.4). Pure, so the
@@ -118,6 +118,21 @@ function foldedDetail(entry: Extract<ChatItem, { kind: 'message' }>['entries'][n
     .trim();
   const shown = text.length > FOLDED_CHARS ? `${text.slice(0, FOLDED_CHARS - 1)}…` : text;
   return `Puddle sent “${shown}”`;
+}
+
+/**
+ * The placement events the chat draws (X54): all of them but the account
+ * switches a finished continue draws as its own line (`moveSwitchPairs`).
+ * The turns are built from these, so a paired switch never folds the moved
+ * chat's first message, which stays a message. The same array comes back
+ * when nothing is paired, so memoised readers keep it.
+ */
+export function drawnEvents(
+  events: readonly TranscriptEvent[],
+  pairs: MoveSwitchPairs,
+): readonly TranscriptEvent[] {
+  if (pairs.hidden.size === 0) return events;
+  return events.filter((event) => !pairs.hidden.has(event.id));
 }
 
 /** Whether a turn is a divider whose items all show as markers. */

@@ -7,6 +7,7 @@ import { buildTurns } from './state/turns';
 import { liveTail } from './stopped-tools';
 import type { ChatSubagentScope } from './SubagentGroup';
 import { readChatView } from './view-state';
+import { drawnEvents } from './marker-view';
 import { CHAT_TERM, useChatComposer } from './composer/use-chat-composer';
 import { useOwnEntries } from './composer/use-pending';
 import { ChatComposer } from './composer/ChatComposer';
@@ -33,7 +34,12 @@ import { useSentPromptId } from './prompts/use-prompt-answer';
 import { ChatReader, type ChatReaderHandle } from './ChatReader';
 import { PastChatLinksProvider } from '../past-chats/links/provider';
 import { EmptyContinuedChat } from '../past-chats/continue/EmptyContinuedChat';
-import { NO_CHAT_PEERS, moveSourceFloor, type ChatPeerFlags } from '../peers/peer-view';
+import {
+  NO_CHAT_PEERS,
+  moveSourceFloor,
+  moveSwitchPairs,
+  type ChatPeerFlags,
+} from '../peers/peer-view';
 import { PeerChats } from './PeerChats';
 import { latestMoveMarkers, PeerMarkerContext, type PeerMarkerScope } from './PeerMoveMarker';
 import { TakeoverLine } from './TakeoverLine';
@@ -93,9 +99,11 @@ export function ChatPane({
   );
   // Messages sent from this window never fold into a continue marker (K5, K6).
   const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries, snapshot.events);
+  // A finished continue draws its own account switch as its line (X54).
+  const movePairs = useMemo(() => moveSwitchPairs(snapshot.events), [snapshot.events]);
   const turns = useMemo(
-    () => buildTurns(snapshot.entries, snapshot.events, own),
-    [snapshot.entries, snapshot.events, own],
+    () => buildTurns(snapshot.entries, drawnEvents(snapshot.events, movePairs), own),
+    [snapshot.entries, snapshot.events, movePairs, own],
   );
   // The working line and the permission banner name only calls live now (K15).
   const shownTail = useMemo(
@@ -124,6 +132,7 @@ export function ChatPane({
       sessionId: session.id,
       accountId: session.account_id,
       sourceFloor,
+      pairs: movePairs,
       latest: latestMoves,
       cancel: peers.cancel && !readOnly,
       note: peers.note,
@@ -133,6 +142,7 @@ export function ChatPane({
       session.id,
       session.account_id,
       sourceFloor,
+      movePairs,
       latestMoves,
       peers.cancel,
       peers.note,

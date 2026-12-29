@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, type TranscriptEntry, type TranscriptEvent } from '@puddle/shared';
 import { chatEntry as e, fixtureAt } from '../../src/dev/preview/chat';
+import { moveSwitchPairs } from '../../src/features/peers/peer-view';
 import {
   conflictCopiesNote,
+  drawnEvents,
   eventText,
   isMarkerTurn,
   markerTitle,
@@ -230,6 +232,50 @@ describe('the account marker at first paint', () => {
     expect(marker(before, [move({ ...gone, continue_sha256: undefined })]).text).toBe(
       'Moved to another account',
     );
+  });
+
+  // X54: real run 7 drew two moved lines for one continue a chat asked for
+  // itself. Its account line is not drawn, and the moved chat's first message
+  // stays a message, whether its move marker came before or after it.
+  it('draws one moved line for a continue a chat asked for, and keeps its first message', () => {
+    const NOTE = '[Puddle] This chat moved itself. The note it left for itself follows. Go on.';
+    const base = {
+      marker: 'peer_move',
+      move_id: '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10',
+      move_kind: 'continue',
+      stops_source: true,
+      account: 'Home',
+      error: null,
+      new_chat_title: null,
+    } as const;
+    const asked = { ...base, id: 6, at: fixtureAt(1.5), status: 'pending' } as const;
+    const switched = move({ continue_sha256: sha256Hex(NOTE) });
+    const bubble = e.user('u2', 3, NOTE);
+    for (const doneAt of [2.75, 3.5]) {
+      const done = { ...base, id: 8, at: fixtureAt(doneAt), status: 'done' } as const;
+      const events = [asked, switched, done];
+      const turns = buildTurns(
+        [...before, bubble, reply],
+        drawnEvents(events, moveSwitchPairs(events)),
+      );
+      const lines = turns
+        .filter((turn) => turn.role === 'divider')
+        .flatMap((turn) =>
+          turn.items.map((item) =>
+            item.kind === 'event' && item.event.marker === 'peer_move'
+              ? `${item.event.marker} ${item.event.status}`
+              : markerView(item)!.text,
+          ),
+        );
+      // The asked marker and the move's own line, which `PeerMoveMarker`
+      // draws with both accounts. No account line.
+      expect(lines).toEqual(['peer_move pending', 'peer_move done']);
+      expect(
+        turns.some((turn) => turn.role === 'user' && turn.items.some((item) => item.id === 'u2')),
+      ).toBe(true);
+    }
+    // With no move, the switch draws as before.
+    expect(drawnEvents([switched], moveSwitchPairs([switched]))).toEqual([switched]);
   });
 
   it('reads "Moved" from its first paint, and after, when the switch sent nothing', () => {

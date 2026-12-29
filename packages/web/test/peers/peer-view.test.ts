@@ -23,9 +23,11 @@ import {
   liveDescendants,
   moveCancelOutcome,
   moveCancelable,
+  moveMarkerLine,
   moveMarkerText,
   moveSource,
   moveSourceFloor,
+  moveSwitchPairs,
   neverSkipPatch,
   parsePeerLimit,
   peerChildren,
@@ -218,6 +220,157 @@ describe('move markers', () => {
     expect(moveCancelOutcome({ move_id: MOVE, cancelled: false, status: 'running' })).toBe(
       'Too late to cancel: the move has started.',
     );
+  });
+});
+
+describe('one move, one line (X54)', () => {
+  const OTHER = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a11';
+  const switched = (id: number, from: string | null, to: string | null): TranscriptEvent => ({
+    id,
+    at: AT,
+    marker: 'account_switch',
+    from,
+    to,
+  });
+  // What a move marker sees in a chat that reaches the end of its transcript.
+  const line = (event: TranscriptEvent, events: readonly TranscriptEvent[], label: string) => {
+    if (event.marker !== 'peer_move') throw new Error('not a move');
+    const pairs = moveSwitchPairs(events);
+    return moveMarkerLine(event, {
+      latest: latestMoves(events),
+      floor: moveSourceFloor(events, true),
+      label,
+      pairs,
+      cancel: true,
+      note: true,
+    });
+  };
+  const latestMoves = (events: readonly TranscriptEvent[]) => {
+    const latest = new Map<string, number>();
+    for (const e of events)
+      if (e.marker === 'peer_move' && e.id > (latest.get(e.move_id) ?? -1))
+        latest.set(e.move_id, e.id);
+    return latest;
+  };
+
+  it('draws a finished continue and its account line as one line with the note', () => {
+    const asked = moveEvent({}, 10);
+    const account = switched(11, 'Work', 'Home');
+    const done = moveEvent({ status: 'done' }, 12);
+    const events = [asked, account, done];
+    const pairs = moveSwitchPairs(events);
+    expect([...pairs.hidden]).toEqual([11]);
+    expect(line(done, events, 'Home')).toEqual({
+      text: 'Moved from Work to Home',
+      cancel: false,
+      note: true,
+    });
+    // The asked line stays, naming no source: the chat is on Home now.
+    expect(line(asked, events, 'Home')).toEqual({
+      text: 'Asked to move to Home after its turn',
+      cancel: false,
+      note: false,
+    });
+  });
+
+  it('names a deleted account as the account line does', () => {
+    const goneFrom = [
+      moveEvent({}, 10),
+      switched(11, null, 'Home'),
+      moveEvent({ status: 'done' }, 12),
+    ];
+    expect(line(goneFrom[2]!, goneFrom, 'Home').text).toBe('Moved from another account to Home');
+    const goneBoth = [
+      moveEvent({ account: null }, 10),
+      switched(11, null, null),
+      moveEvent({ account: null, status: 'done' }, 12),
+    ];
+    expect([...moveSwitchPairs(goneBoth).hidden]).toEqual([11]);
+    expect(line(goneBoth[2]!, goneBoth, 'Home').text).toBe('Moved to another account');
+  });
+
+  it('keeps an ordinary switch with no move as it is', () => {
+    const events = [switched(4, 'Work', 'Home')];
+    expect(moveSwitchPairs(events).hidden.size).toBe(0);
+    expect(moveSwitchPairs(events).sources.size).toBe(0);
+  });
+
+  it('still draws the line of an old move with no account line', () => {
+    const asked = moveEvent({}, 10);
+    const done = moveEvent({ status: 'done' }, 12);
+    const events = [asked, done];
+    expect(moveSwitchPairs(events).hidden.size).toBe(0);
+    expect(line(done, events, 'Home')).toEqual({
+      text: 'Moved to Home',
+      cancel: false,
+      note: true,
+    });
+  });
+
+  it('pairs each of two moves with its own switch, and keeps a switch by hand between them', () => {
+    const askedA = moveEvent({}, 10);
+    const switchA = switched(11, 'Work', 'Home');
+    const doneA = moveEvent({ status: 'done' }, 12);
+    const byHand = switched(13, 'Home', 'Work');
+    const askedB = moveEvent({ move_id: OTHER, account: 'Home' }, 14);
+    const switchB = switched(15, 'Work', 'Home');
+    const doneB = moveEvent({ move_id: OTHER, account: 'Home', status: 'done' }, 16);
+    const events = [askedA, switchA, doneA, byHand, askedB, switchB, doneB];
+    const pairs = moveSwitchPairs(events);
+    expect([...pairs.hidden].sort((a, b) => a - b)).toEqual([11, 15]);
+    expect(line(doneA, events, 'Home').text).toBe('Moved from Work to Home');
+    expect(line(doneB, events, 'Home').text).toBe('Moved from Work to Home');
+    // A move with no account line of its own never takes the switch by hand.
+    const old = [askedA, switchA, doneA, byHand, askedB, doneB];
+    expect([...moveSwitchPairs(old).hidden]).toEqual([11]);
+    expect(line(doneB, old, 'Home').text).toBe('Moved to Home');
+  });
+
+  it('pairs the same whatever order the events arrive in', () => {
+    const events = [
+      moveEvent({}, 10),
+      switched(11, 'Work', 'Home'),
+      moveEvent({ status: 'done' }, 12),
+      switched(13, 'Home', 'Work'),
+    ];
+    const expected = moveSwitchPairs(events);
+    for (const order of [
+      [3, 2, 1, 0],
+      [2, 0, 3, 1],
+      [1, 3, 0, 2],
+    ]) {
+      const pairs = moveSwitchPairs(order.map((i) => events[i]!));
+      expect([...pairs.hidden]).toEqual([...expected.hidden]);
+      expect([...pairs.sources]).toEqual([...expected.sources]);
+    }
+  });
+
+  it('keeps the account line of a failed or cancelled continue, and a hand over its own line', () => {
+    for (const status of ['failed', 'cancelled', 'dropped'] as const) {
+      const events = [moveEvent({}, 10), switched(11, 'Work', 'Home'), moveEvent({ status }, 12)];
+      expect(moveSwitchPairs(events).hidden.size).toBe(0);
+    }
+    const handOver = [
+      moveEvent({ move_kind: 'hand_over', stops_source: false }, 10),
+      switched(11, 'Work', 'Home'),
+      moveEvent({ move_kind: 'hand_over', status: 'done', new_chat_title: 'Next' }, 12),
+    ];
+    expect(moveSwitchPairs(handOver).hidden.size).toBe(0);
+  });
+
+  it('never pairs a switch to another account, or across a marker of another move', () => {
+    const elsewhere = [
+      moveEvent({}, 10),
+      switched(11, 'Work', 'Spare'),
+      moveEvent({ status: 'done' }, 12),
+    ];
+    expect(moveSwitchPairs(elsewhere).hidden.size).toBe(0);
+    const across = [
+      switched(9, 'Work', 'Home'),
+      moveEvent({ move_id: OTHER, move_kind: 'hand_over', status: 'failed' }, 10),
+      moveEvent({ status: 'done' }, 12),
+    ];
+    expect(moveSwitchPairs(across).hidden.size).toBe(0);
   });
 });
 

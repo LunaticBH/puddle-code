@@ -152,6 +152,7 @@ Past releases: see docs/changelogs/.
 - Offer an existing config folder in the add-account dialog only for an agent that can import one, with that agent's own example folder: a Gemini CLI, Codex or OpenCode account no longer suggests `~/.claude`, which its host would refuse. An older host keeps the field without an example.
 - Say in the Continue on dialog when a switch of a session without permission prompts would be refused, as Codex 0.154+ is when the other account or the profile would ask (Codex keeps running the conversation without them), and keep Move session disabled, instead of promising that prompts return (protocol 28.76). The line waits for the dialog's check only for such an agent, so other agents still warn at once.
 - Settle a chat message sent as a slash command once Claude records the command, so it no longer stays as a pending bubble.
+- Draw one line for a chat that moved itself to another account of the same agent, "Moved from {A} to {B}" with its Note, where the account line and the move line both said it moved. An ordinary account switch, a hand over and a move that failed or was cancelled keep their own lines.
 
 ### Daemon
 
