@@ -547,6 +547,30 @@ describe('auto-continue coordinator', () => {
     expect(explain).toHaveBeenCalledWith(expect.anything(), 'The move failed.', 'Fable');
   });
 
+  // The held limit notification's reason, for both ways the switch watch fails a switch.
+  it('tells the limit notification what the switch watch found, for each way it fails', async () => {
+    for (const [reason, detail] of [
+      ['exited_before_ready', 'The other account ended right after it started.'],
+      // The chat runs on in a new conversation: it never ended.
+      ['new_conversation', 'The chat continues on the other account in a new conversation.'],
+    ] as const) {
+      const f = setup();
+      const limit = f.limit();
+      f.deps.migrate.mockImplementationOnce(async (_id, _target, _authorised, options) => {
+        options.committed();
+        options.failed(reason);
+      });
+      const explain = vi.fn();
+      await f.start({ explain }).flush();
+      expect(explain, reason).toHaveBeenCalledWith(
+        expect.objectContaining({ limitId: limit.id }),
+        detail,
+        undefined,
+      );
+      expect(f.decision(limit)?.outcome, reason).toBe('failed');
+    }
+  });
+
   it('decides as before when the limit names no model or its read fails (K19)', async () => {
     for (const limitModel of [
       async () => null,

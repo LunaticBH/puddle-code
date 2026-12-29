@@ -167,6 +167,8 @@ describe('the switch watch', () => {
       },
     ]);
     expect(f.failed).toHaveBeenCalledOnce();
+    // The caller learns how it failed, for its own wording.
+    expect(f.failed).toHaveBeenCalledWith('exited_before_ready');
     // Never twice, and nothing is launched again by itself.
     f.status('exited');
     f.watch.changed();
@@ -235,6 +237,56 @@ describe('the switch watch', () => {
     await settled();
     expect(g.kept).toEqual([]);
     expect(g.failed).toHaveBeenCalledOnce();
+  });
+
+  // A target that wrote to the conversation did start, for example before the
+  // owner quit it inside Claude: the title must not say it did not start.
+  it('says the chat ended on the target, not that it did not start, once the transcript shows records', async () => {
+    const f = setup({ activity: 'new' });
+    f.arm();
+    f.watch.bind(id);
+    f.status('running');
+    f.status('exited');
+    await settled();
+    expect(f.notices).toEqual([
+      {
+        level: 'warning',
+        title: 'The chat ended on account home right after it started there',
+        detail:
+          '“Fix the build” ended on account home right after it started, so it is not running there. ' +
+          'Choose Resume to try account home again, or Continue on account work.' +
+          UNSENT,
+        session: id,
+      },
+    ]);
+    // The message is never kept, and the failure is still one record.
+    expect(f.kept).toEqual([]);
+    expect(f.events).toEqual([
+      { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
+    ]);
+    expect(f.failed).toHaveBeenCalledOnce();
+    // Where nothing shows that it started, the title stays.
+    for (const activity of ['unknown', 'none'] as const) {
+      const g = setup({ activity });
+      g.arm();
+      g.watch.bind(id);
+      g.status('exited');
+      await settled();
+      expect(
+        g.notices.map(({ title }) => title),
+        activity,
+      ).toEqual(['The switch to account home did not start']);
+      expect(g.kept, activity).toEqual(activity === 'none' ? [[id, 'Continue.']] : []);
+    }
+    // With no message there is nothing to ask the transcript, so nothing shows it started.
+    const h = setup({ activity: 'new' });
+    h.arm(undefined);
+    h.watch.bind(id);
+    h.status('exited');
+    expect(h.reads).toEqual([]);
+    expect(h.notices.map(({ title }) => title)).toEqual([
+      'The switch to account home did not start',
+    ]);
   });
 
   it('keeps nothing and says nothing when the session launched again before the answer', async () => {
@@ -499,6 +551,35 @@ describe('the switch watch', () => {
         expect(f.notices[0]!.detail, name).not.toContain('not running');
         expect(f.notices[0]!.detail, name).toContain('The continue message is not kept');
       }
+    });
+
+    it('says the chat ended on the target when an unconfirmed second launch follows records', async () => {
+      const f = setup({ choice: true, activity: 'new' });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      f.select('r-second');
+      expect(f.watch.relaunchFailed(id)).toBe(true);
+      await settled();
+      expect(f.kept).toEqual([]);
+      expect(f.events).toEqual([
+        { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
+      ]);
+      expect(f.notices).toHaveLength(1);
+      // The first launch wrote to the conversation, so it started: never "may not have started".
+      expect(f.notices[0]!.title).toBe(
+        'The chat ended on account home right after it started there',
+      );
+      // The detail is the uncertain one, unchanged.
+      expect(f.notices[0]!.detail).toBe(
+        '“Fix the build” ended on account home right after it started. ' +
+          'Starting it again without its stored model and effort, which are now cleared, ' +
+          'was not confirmed, so it may still be starting there. Check the chat, then ' +
+          'choose Resume or Continue on account work if it stopped.' +
+          UNSENT,
+      );
+      expect(f.failed).toHaveBeenCalledOnce();
     });
 
     it('keeps no message when the session launched while the transcript was read', async () => {
@@ -882,6 +963,8 @@ describe('the switch watch', () => {
         },
       ]);
       expect(f.failed).toHaveBeenCalledOnce();
+      // The chat runs on, so the caller must not say it ended.
+      expect(f.failed).toHaveBeenCalledWith('new_conversation');
       // The old placement's exit after the native switch is not reported again.
       f.status('exited');
       f.finish();

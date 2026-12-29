@@ -30,12 +30,18 @@ export const NEW_CONVERSATION_WINDOW_MS = 60_000;
  */
 export type SwitchVerdict = 'ready' | 'failed' | 'none';
 
+/**
+ * How a switch failed, as recorded in `switch_failed`: the target ended before
+ * it was ready, or `--resume` started a new conversation, where the chat runs on.
+ */
+export type SwitchFailure = 'exited_before_ready' | 'new_conversation';
+
 interface Watch {
   session: string;
   from: number;
   to: number | null;
   prompt: string | undefined;
-  failed?: () => void;
+  failed?: (reason: SwitchFailure) => void;
   /** The switch's `migrated` chat marker, named by its failure (K4). */
   marker?: number;
   armedAt: number;
@@ -107,7 +113,8 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * without its final state (`interrupted`) ends the watch quietly. A failed
  * switch gives one warning naming the
  * session and both accounts, the `switch_failed` event, and the caller's
- * `failed` (automatic continue records `failed`). Nothing is launched again.
+ * `failed` with the reason (automatic continue records `failed`, and words
+ * its held limit notification by that reason). Nothing is launched again.
  * The event, the kept message below and the caller's record commit in one
  * SQLite transaction, and the warning follows the commit. A caller record
  * that throws is logged and the rest still commits.
@@ -117,7 +124,11 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * shows no record written since the switch's launch: a prompt Claude
  * submitted, or a message the owner typed, is a record, and keeping either
  * would send a prompt twice. A transcript that cannot say keeps nothing. So is
- * a session launched again before that answer came. Assumed about Claude Code
+ * a session launched again before that answer came. A record also means the
+ * target started, so the warning's title then says the chat ended on the
+ * target right after it started there, never that the switch did not start.
+ * The title says that only where nothing shows a start: no record, a
+ * transcript that cannot say, or no message to ask about. Assumed about Claude Code
  * 2.1.303: it writes a submitted prompt to the transcript as it submits it,
  * and a target that cannot start writes nothing there.
  *
@@ -165,7 +176,12 @@ export class SwitchWatch {
   /** Before the target's launch: the session already names the target account. */
   arm(
     id: string,
-    options: { from: number; prompt: string | undefined; failed?: () => void; marker?: number },
+    options: {
+      from: number;
+      prompt: string | undefined;
+      failed?: (reason: SwitchFailure) => void;
+      marker?: number;
+    },
   ) {
     if (this.closed) return;
     const row = this.deps.sessions.get(id);
@@ -450,6 +466,12 @@ export class SwitchWatch {
         ? ' The continue message is not kept, since Claude may already have received it. ' +
           'Send it yourself if Claude did not answer it.'
         : '';
+    // A target that wrote to the conversation since the launch did start (the
+    // owner may have quit it inside Claude), so its title says it ended there.
+    // Only where nothing shows that, it says the switch did not start (or, with
+    // the fallback's launch unconfirmed, may not have).
+    const started = activity === 'new';
+    const ended = `The chat ended on ${names.to} right after it started there`;
     this.fail(
       id,
       watch,
@@ -457,7 +479,7 @@ export class SwitchWatch {
       kept,
       unchanged
         ? {
-            title: `The switch to ${names.to} did not start`,
+            title: started ? ended : `The switch to ${names.to} did not start`,
             detail:
               `${names.session} ended on ${names.to} right after it started, so it is not running there.` +
               retried +
@@ -468,7 +490,7 @@ export class SwitchWatch {
           }
         : uncertain
           ? {
-              title: `The switch to ${names.to} may not have started`,
+              title: started ? ended : `The switch to ${names.to} may not have started`,
               detail:
                 `${names.session} ended on ${names.to} right after it started. ` +
                 'Starting it again without its stored model and effort, which are now cleared, ' +
@@ -518,7 +540,7 @@ export class SwitchWatch {
   private fail(
     id: string,
     watch: Watch,
-    reason: 'exited_before_ready' | 'new_conversation',
+    reason: SwitchFailure,
     kept: boolean,
     notice: { title: string; detail: string } | null,
   ): void {
@@ -541,7 +563,7 @@ export class SwitchWatch {
         ...(watch.marker === undefined ? {} : { migrated: watch.marker }),
       });
       try {
-        watch.failed?.();
+        watch.failed?.(reason);
       } catch (error) {
         console.warn(
           `switch watch: recording the failed switch of ${id} failed (${errorName(error)})`,

@@ -388,6 +388,8 @@ Past releases: see docs/changelogs/.
 - Record a switch whose target ended at once as failed even when its owner's record ends more than two minutes after the launch, on every platform, as a Windows owner whose console record was kept or an owner with an extra shell open can. Before, the switch stayed recorded as `switched`, with no warning and no continue message kept for Resume.
 - Keep a switch's verdict across a host maintenance pause. A native conversation switch the pause held is now decided at its release, so it is never reported later as a switch that did not start, with a continue message kept that the new conversation may already have received. An exit the daemon records during the pause now counts when the release comes after the two minute window. An exit it can record only after a release that late still goes unreported.
 - Show a running command as Windows reports it in the move dialog's list of what a switch stops: backslashes were shown as slashes, so a `\n` in a command read `/n`.
+- Title the warning of a failed account switch "The chat ended on <account> right after it started there" when the chat's transcript shows the other account wrote to it, for example after you quit Claude there yourself. Before, it said the switch did not start, or may not have started.
+- Word the held usage limit notification of an automatic switch whose resume started a new conversation as "The chat continues on the other account in a new conversation." Before, it said the other account ended right after it started, though the chat ran on.
 
 ### Runtime
 

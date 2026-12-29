@@ -59,7 +59,7 @@ import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { FALLBACK_REPORTED, LaunchOptionsFallback } from './migration/launch-options.js';
-import { SwitchWatch } from './migration/switch-watch.js';
+import { SwitchWatch, type SwitchFailure } from './migration/switch-watch.js';
 import type { ConversationActivityReader } from './migration/activity.js';
 import type { MoveOptions } from './migration/move-options.js';
 import { migrateSessionAccount, type PlannedLaunch } from './migration/service.js';
@@ -1875,8 +1875,8 @@ export class SessionService extends EventEmitter {
        * a turn that finished.
        */
       continueInterrupted?: boolean;
-      /** Called once when the target could not start after all (`SwitchWatch`). */
-      failed?: () => void;
+      /** Called once, with how it failed, when the switch failed after all (`SwitchWatch`). */
+      failed?: (reason: SwitchFailure) => void;
       /** Called once when the switch got past its own refusals (K13, `migrateSessionAccount`). */
       committed?: () => void;
     } & MoveOptions = {},

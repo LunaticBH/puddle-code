@@ -36,6 +36,7 @@ import type { OwnerActivity } from './owner-activity.js';
 import { Redecisions, type MoveOptions } from './redecision.js';
 import type { ResetScope } from './reset-time.js';
 import { preflightInterrupts } from './service.js';
+import type { SwitchFailure } from './switch-watch.js';
 import type {
   ContinueCandidate,
   ContinueTargetOptions,
@@ -143,11 +144,11 @@ export interface AutoContinueDeps {
        */
       expectedModel: AgentModel | null;
       /**
-       * Called once when the target could not start after all (the switch
-       * watch, K2), before or after the migration returned. Its notice is the
-       * watch's, so the coordinator raises none.
+       * Called once, with how it failed, when the switch failed after all (the
+       * switch watch, K2), before or after the migration returned. Its notice
+       * is the watch's, so the coordinator raises none.
        */
-      failed: () => void;
+      failed: (reason: SwitchFailure) => void;
       /**
        * Called once when the switch got past its own refusals, just before it
        * stops the source or starts the target: only such a switch counts
@@ -521,10 +522,13 @@ export class AutoContinue {
         requireFolderTrust: true,
         expectedModel: options.model,
         // Nothing is tried again: the next limit decides afresh, under the guards.
-        failed: () => {
+        failed: (reason) => {
+          // A new conversation runs on, so it is never called ended.
           this.deps.explain?.(
             row,
-            'The other account ended right after it started.',
+            reason === 'new_conversation'
+              ? 'The chat continues on the other account in a new conversation.'
+              : 'The other account ended right after it started.',
             options.limitModel,
           );
           this.deps.store.fail(row);

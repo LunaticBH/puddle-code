@@ -422,6 +422,8 @@ describe('a switch whose target does not start', () => {
     expect(failed).toHaveBeenCalledOnce();
     expect(kept()).toBeNull();
     expect(notices).toHaveLength(1);
+    // The target wrote to the conversation, so it started: the title says it ended there.
+    expect(notices[0]!.title).toBe('The chat ended on account home right after it started there');
     expect(notices[0]!.detail).toContain('The continue message is not kept');
     // The failure names the switch's chat marker, whose digest the page then drops (K4).
     const rows = f.stores.events.list(session.id);
