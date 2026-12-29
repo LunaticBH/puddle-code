@@ -10,6 +10,10 @@ test.beforeAll(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.build.config.ts', import.meta.url)),
+    // Discover the complete fixture before serving it; late dependency discovery
+    // must not reload the page and erase its delivered-revision history.
+    cacheDir: 'node_modules/.vite-compilation-refresh-test',
+    optimizeDeps: { entries: ['e2e/fixtures/compilation-refresh.html'] },
     server: { host: '127.0.0.1', port: 0 },
     logLevel: 'error',
   });

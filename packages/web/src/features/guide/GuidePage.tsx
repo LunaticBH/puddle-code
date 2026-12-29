@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../shell/title/document-title';
 import { ArrowLeft } from 'lucide-react';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { renderGuideMarkdown } from './guide-markdown';
@@ -8,6 +9,7 @@ import content from './guide.md?raw';
 const html = renderGuideMarkdown(content.replaceAll('{{APP_ORIGIN}}', location.origin));
 
 export function GuidePage() {
+  useDocumentTitle('page', 'Guide');
   return (
     <ErrorBoundary scope="Guide">
       <main className="mx-auto max-w-3xl px-6 py-10 sm:px-10 sm:py-16">
