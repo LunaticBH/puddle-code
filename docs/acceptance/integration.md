@@ -2272,9 +2272,29 @@ The daemon stops a stuck history worker thread the same way, so a development bu
 
 Note, 2026-12-23: the exit came from `db.test.ts` stopping a history worker thread. History workers are now child processes that the daemon kills, so no thread is terminated any more (see "Stopping a history worker (2026-12-23)" in `docs/acceptance/memory-and-history.md`). After that change `db.test.ts` passed 12 of 12 runs alone on Windows, and a plain `node` driver stopped 100 stuck workers with no crash. The whole gate list was not run again.
 
+### Whole Windows daemon gate runs at `3e77e5e4`, `8193b67e` and `0b43c45e` (2026-12-23 to 2026-12-29)
+
+Three more whole runs on the same machine, each in three parts one after another.
+
+| Tip | Files | Tests | Result |
+| --- | --- | --- | --- |
+| `3e77e5e4` | 646 of 648 passed | Counts not kept | Two failures |
+| `8193b67e` | 648 of 649 passed | 7,166 passed, 1 failed, 142 skipped | One failure |
+| `0b43c45e` | 650 of 650 passed | 7,179 passed, 142 skipped | Green, 49 minutes |
+
+Each failure showed in one whole run only, and each got a fix at its cause before the next run.
+
+- `test/history/index/builder.test.ts` broke its loop-delay limit at `3e77e5e4`, with a 74.4 ms maximum against 50 ms. Its measured window began with a cold history worker start. See "Cold worker starts kept out of the loop-delay windows (2026-12-28)" in `docs/acceptance/memory-and-history.md`.
+- `test/sessions/migration/auto-continue-owner.test.ts` read a switch as `switched` beside its `switch_failed` event at `3e77e5e4`. A failed switch was written in three commits. See "A failed switch recorded in one commit (2026-12-28)" in `docs/acceptance/account-switching.md`.
+- `test/runtime/controller/programmes/programme-turns.test.ts` was refused its controller at `8193b67e`, with `EPERM` on the memory ledger's rollback journal. See "The memory ledger's rollback journal and a delete pending name (2026-12-29)" in `docs/acceptance/windows-native.md`.
+
+All three files passed in the run at `0b43c45e`. Typecheck and lint also passed there, on Windows and in the WSL clone.
+
+Not covered: the daemon test files outside the list, the CLI, web and shared lists, the build and the e2e harnesses, none of which were run again at `0b43c45e`. One green run does not show that no rare failure is left. The three above each needed a whole run to appear.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green once, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"). No whole run was green before that: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b` were not green (see "Whole Windows daemon gate runs at `cb53ae7b` (2026-12-23)"), so no later tip is covered.
+- The whole Windows daemon gate list has been green twice, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)") and at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. No tip after `0b43c45e` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
