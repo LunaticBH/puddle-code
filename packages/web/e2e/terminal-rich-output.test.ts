@@ -98,7 +98,9 @@ test('renders diagrams and equations directly in their source rows, with theme c
 for (const mobile of [false, true]) {
   test.describe(mobile ? 'phone terminal' : 'desktop terminal', () => {
     if (mobile) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    test('translucent maths hides just its source cells over the wallpaper', async ({ page }) => {
+    test('translucent maths hides just its source cells over the wallpaper', async ({
+      page,
+    }, testInfo) => {
       await page.evaluate((mobile) => {
         if (mobile) window.richTerminal.resize(36);
         document.documentElement.dataset.translucentPanels = 'true';
@@ -109,16 +111,26 @@ for (const mobile of [false, true]) {
       await expect(block).toHaveAttribute('data-rendered', 'true');
       await expect(block).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       const rows = page.locator('.xterm-rows');
+      // Screenshots wait for fonts themselves, but their clip rectangle must
+      // also be measured after font loading and source masking have settled.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+      });
+      await expect(rows).not.toHaveCSS('clip-path', 'none');
       const box = (await block.boundingBox())!;
       // Compare the paper behind the typeset glyphs with the bare pane at the
       // same pixels. Neighbouring prose must keep its normal native rendering.
       const style = '[data-terminal-rich-block] { opacity: 0 !important }';
       const paper = await page.screenshot({ clip: box, style });
-      expect(
-        paper.equals(
-          await page.screenshot({ clip: box, style: style + '.xterm-rows { visibility: hidden }' }),
-        ),
-      ).toBe(true);
+      const bare = await page.screenshot({
+        clip: box,
+        style: style + '.xterm-rows { visibility: hidden }',
+      });
+      if (!paper.equals(bare)) {
+        await testInfo.attach('masked-source', { body: paper, contentType: 'image/png' });
+        await testInfo.attach('bare-pane', { body: bare, contentType: 'image/png' });
+      }
+      expect(paper.equals(bare)).toBe(true);
       const prefix = { ...box, x: box.x - box.width, width: box.width };
       const prose = await page.screenshot({ clip: prefix });
       expect(
