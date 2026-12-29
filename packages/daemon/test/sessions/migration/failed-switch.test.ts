@@ -142,6 +142,7 @@ describe('a switch whose target does not start', () => {
   // half recorded: the `switch_failed` event, the kept message and the
   // caller's own record (automatic continue's attempt) commit together, and
   // the notice follows them. Observed at the event's record and at the notice.
+  // The next case is the one exception: a caller record that cannot be written.
   it('records the failure, its kept message and the caller record in one commit', async () => {
     const { f, session, target } = await setup();
     const db = fixtureDatabase(f);
@@ -192,6 +193,49 @@ describe('a switch whose target does not start', () => {
       expect(seen.at(-1)).toMatchObject({ at: 'notice', event: true });
     } finally {
       reader.close();
+    }
+  });
+
+  // The one exception to the commit above, as SPEC says: when the caller's own
+  // record cannot be written, that error is logged and the rest still commits,
+  // so the event then sits beside an attempt still recorded as switched.
+  it('logs a caller record that cannot be written and still records the failure', async () => {
+    const { f, session, target, notices, kept } = await setup();
+    const db = fixtureDatabase(f);
+    const row = { runtimeId: 'runtime-source', limitId: 'limit-1' };
+    db.prepare(
+      `INSERT INTO auto_continue_attempts
+        (runtime_id, limit_id, session_id, target_account_id, outcome, decided_at)
+       VALUES (?, ?, ?, ?, 'switched', ?)`,
+    ).run(row.runtimeId, row.limitId, session.id, target.id, new Date().toISOString());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reader = new Database(f.paths.dbFile, { readonly: true, fileMustExist: true });
+    try {
+      await f.service.migrate(session.id, target.id, () => true, {
+        prompt: 'Continue.',
+        failed: () => {
+          throw new Error('the attempt could not be written');
+        },
+      });
+      f.stores.sessions.setStatus(session.id, 'exited');
+      f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+      await settled();
+      const event = reader
+        .prepare(`SELECT 1 FROM events WHERE session_id = ? AND type = 'switch_failed'`)
+        .get(session.id);
+      const attempt = reader
+        .prepare(`SELECT outcome FROM auto_continue_attempts WHERE runtime_id = ?`)
+        .get(row.runtimeId) as { outcome: string };
+      expect(event).toBeTruthy();
+      expect(attempt.outcome).toBe('switched');
+      expect(kept()).toBe('Continue.');
+      expect(notices).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`recording the failed switch of ${session.id} failed`),
+      );
+    } finally {
+      reader.close();
+      warn.mockRestore();
     }
   });
 

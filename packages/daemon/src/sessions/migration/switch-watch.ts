@@ -101,7 +101,8 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * session and both accounts, the `switch_failed` event, and the caller's
  * `failed` (automatic continue records `failed`). Nothing is launched again.
  * The event, the kept message below and the caller's record commit in one
- * SQLite transaction, and the warning follows the commit.
+ * SQLite transaction, and the warning follows the commit. A caller record
+ * that throws is logged and the rest still commits.
  *
  * The switch's continue message is kept once on the session for the next
  * explicit Resume (`keepContinue`) only when the conversation's transcript
@@ -481,7 +482,9 @@ export class SwitchWatch {
   ): void {
     // One commit: the kept message, the event and the caller's own record
     // (automatic continue's attempt), so no reader on another connection, and
-    // no daemon that stops between them, sees the failure half recorded.
+    // no daemon that stops between them, sees the failure half recorded. The
+    // one exception: a caller record that throws is logged below and the event
+    // and kept message still commit without it.
     const atomic = this.deps.atomic ?? (<T>(work: () => T) => work());
     atomic(() => {
       // Kept before anything is said, so a Resume after the notice finds it.

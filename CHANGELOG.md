@@ -372,7 +372,7 @@ Past releases: see docs/changelogs/.
 - Send what a viewer's terminal sends on its own, such as the focus report the browser terminal sends when its pane loses focus or a pointer report from a click or scroll, to a runtime owner as not typed by you. Opening a child's terminal view during a peer ask no longer ends the ask as `owner_took_over`, and an account switch with the chat's page open no longer leaves the chat reading `running`. The bytes still reach the agent unchanged (peer agents X50).
 - End a peer ask as `owner_took_over` only when you took the chat over. A bare cursor key you press in a child's terminal still ends its turn but takes nothing over, so the ask now ends `interrupted` with reason `input_interrupted` and the caller may ask again (peer agents X50).
 - Count a finished history import from the worker's own summary, so a completed import no longer reads a few chats short of its total when its last progress message was dropped.
-- Record a failed account switch in one database commit: its `switch_failed` event, the continue message it kept and automatic continue's `failed` attempt now land together, before the warning notice. Before, a reader of the database could find the event while the attempt still read `switched`, and a daemon that stopped between the writes could leave them so.
+- Record a failed account switch in one database commit: its `switch_failed` event, the continue message it kept and automatic continue's `failed` attempt now land together, before the warning notice, unless writing the attempt itself fails, which is logged. Before, a reader of the database could find the event while the attempt still read `switched`, and a daemon that stopped between the writes could leave them so.
 
 ### Runtime
 

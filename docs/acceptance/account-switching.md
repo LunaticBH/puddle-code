@@ -533,6 +533,9 @@ Each package adds its test files, the harness and the result here.
 - Fix: the three writes run in one SQLite transaction (`EventStore.transaction`), and the notice follows the commit. What a user saw: nothing in the app, since the API is served by the same daemon. Only a daemon stopped in that instant could have kept the disagreement.
 - Counts after the fix: the new case passed 8 of 8 runs on Windows (5 alone) and 4 of 4 on Linux (3 alone). The original case passed 45 of 45 on Windows and 15 of 15 on Linux, alone. Every file under `sessions/migration/` passed on Windows (34 files, 576 tests) and on Linux with `transcript/continuity`, `transcript/service` and `unstarted-resume` (37 files, 622 tests, 5 skipped). `pnpm typecheck` and `pnpm lint` exit 0 on Windows.
 - Not checked: macOS, and a daemon really stopped between the writes.
+- Review (2026-12-28): one exception was missing from SPEC. When the caller's own record throws, the watch logs it and the event and kept message still commit without it, so the event can sit beside an attempt still recorded as `switched`. That is on purpose: the failure itself must stay recorded. SPEC, the changelog line and the code comments now say so. No code changed.
+- A new case, "logs a caller record that cannot be written and still records the failure", pins it. With a temporary change that rolled the whole commit back on that error, it failed 1 of 1 on Windows. Without that change, `failed-switch.test.ts` passed 10 of 10 runs on Windows (29 tests each). Every file under `sessions/migration/` passed once on Windows (34 files, 577 tests) and once on Linux (34 files, 572 passed, 5 skipped). `pnpm typecheck` and `pnpm lint` exit 0 on Windows.
+- Not checked: a storage error that makes SQLite roll the whole transaction back by itself. Read from the code, the commit would then fail and none of the failure would be recorded.
 
 ## Manual script
 
