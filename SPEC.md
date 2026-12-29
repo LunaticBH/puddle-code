@@ -306,7 +306,16 @@ under the creation and controller claims with no launch recorded, when no other
 process can have the ledger open. Removal reserves the controller from its first
 attempt, so a second acquisition and release of its exclusion are refused during
 the wait, but its guarded steps pass their controller check only once the claim
-is held. It checks its exclusion again after the wait. Grant retirement
+is held. It checks its exclusion again after the wait. On Windows the database,
+the seal and an existing rollback journal must each open as the volume and file id
+their lstat observed, so a reparse point put there after the lstat is refused.
+SQLite deletes the journal at the end of every commit, and Windows keeps a name
+delete pending until the deleting handle closes. The lstat still sees it, but
+every open of it is refused with EPERM. That refused open of the journal alone
+counts as another writer in the ledger, the same contention as SQLITE_BUSY. The
+waits above and an owner's start wait it out, and every other caller treats it as
+a busy ledger. Nothing about that journal is trusted: the next attempt checks it
+again from the start. The database and the seal get no such tolerance. Grant retirement
 does not wait. A busy retirement leaves its fence and grant in place, and owner
 discovery's backoff, the service cleanup queue, the next collection pass or the
 automatic huddle recovery coordinator retires it again. A huddle recovery asked

@@ -42,7 +42,8 @@ export function readRuntimeController(home: string): RuntimeControllerRecord {
  * Every product controller start (daemon boot, offline removal and restoration)
  * comes here. A surviving owner may briefly hold the ledger writer during daemon
  * replacement, so a busy ledger is waited out for a bounded time. SQLITE_BUSY
- * can come only from the ledger check, which runs before the controller claim
+ * (and on Windows a rollback journal another writer is removing) can come
+ * only from the ledger check, which runs before the controller claim
  * and writes nothing once the ledger is sealed. A first initialisation writes,
  * but under the creation and controller claims with no launch recorded, when no
  * other process can have the ledger open. Another daemon's ownership, invalid

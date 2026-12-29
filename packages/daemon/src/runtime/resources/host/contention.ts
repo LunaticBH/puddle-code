@@ -1,3 +1,5 @@
+import { HOST_MEMORY_JOURNAL_PENDING } from './storage.js';
+
 /** How long a caller waits for another writer to leave the zero-wait ledger. */
 export const HOST_MEMORY_CONTENTION_MS = 5000;
 const HOST_MEMORY_RETRY_MS = 25;
@@ -19,7 +21,9 @@ export interface HostMemoryContentionTiming {
  * live owner writes its own grant whenever its buffers grow or trim, so any
  * other open can meet SQLITE_BUSY for a few milliseconds. This repeats
  * `attempt` while it throws SQLITE_BUSY, in 25 ms steps, for at most five
- * seconds, and never blocks the event loop. Every other error refuses at once.
+ * seconds, and never blocks the event loop. On Windows a rollback journal that
+ * another writer is removing (HostMemoryJournalPending) is the same contention
+ * and is waited out the same way. Every other error refuses at once.
  *
  * `attempt` receives whether an earlier attempt met contention. A busy write
  * may have committed, so an attempt that writes must observe the ledger again
@@ -51,6 +55,8 @@ export async function waitOutHostMemoryContention<T>(
   }
 }
 
+/** SQLITE_BUSY, or (Windows) another writer removing the rollback journal at that moment. */
 export function hostMemoryBusy(error: unknown): boolean {
-  return (error as { code?: string } | null)?.code === 'SQLITE_BUSY';
+  const code = (error as { code?: string } | null)?.code;
+  return code === 'SQLITE_BUSY' || code === HOST_MEMORY_JOURNAL_PENDING;
 }

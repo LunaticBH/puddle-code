@@ -4124,3 +4124,119 @@ Checked and found as stated: the machine version and Node version, the skips (a 
 folders for `skipIf`, `runIf`, `skip(` and platform checks finds only `recovery/darwin`), the
 errors and line numbers of classes 1, 2, 4 and 5, the per-file failure counts and the rerun
 results in the rerun status file. The one review run is the only test run of this review.
+
+### The memory ledger's rollback journal and a delete pending name (2026-12-29)
+
+**The fault.** One whole Windows daemon gate run at `8193b67e` (649 files) failed once, in
+`runtime/controller/programmes/programme-turns.test.ts`: `EPERM: operation not permitted, open
+'...\runtime-claims\managed-memory.sqlite-journal'` from the S2-7 check's `openSync` in
+`requireObservedWindowsFile` (`runtime/resources/host/storage.ts:179`), reached from
+`requireMemorySidecars`, `HostMemoryLedger.initialise`, `acquireRuntimeController` and
+`waitOutHostMemoryContention`. The wait repeats only SQLITE_BUSY, so the controller start was
+refused at once.
+
+**The Windows state.** SQLite deletes the ledger's DELETE journal at the end of every commit.
+Windows keeps the name "delete pending" until the deleting handle closes. In that state lstat
+still sees the file (with one link), but every open of the name is refused with
+ERROR_ACCESS_DENIED, NTSTATUS `0xC0000056` (STATUS_DELETE_PENDING), which libuv reports as EPERM.
+The check had just observed the journal with lstat, so it opened a name that another writer was
+removing.
+
+**How it was proven.**
+
+- A probe, `scripts/acceptance/ledger-journal-race.mjs`, bundles the real ledger source, makes a
+  temporary home and starts writer processes that change their own grants in a loop. Its
+  `ntstatus` mode opens the journal by name from a PowerShell helper and counts each failure by
+  Win32 error and NTSTATUS. With 3 writers: in 60 s, 231,141 opens found no file (`0xC0000034`),
+  81,035 opened and 7 were refused with Win32 error 5 and `0xC0000056`. In 180 s, 672,362 found no
+  file, 241,468 opened and 15 were delete pending. No open was refused with `0xC0000022` (a real
+  access check) or with a sharing violation.
+- How long it lasts: of those 15, the next open found the name gone 12 times and still delete
+  pending 3 times. Those 3 stayed pending for more than 10 opens. The longest lasted 37.6 ms.
+  Every one ended with the name gone.
+- By hand: a delete-on-close handle (libuv's `UV_FS_O_TEMPORARY`, `0x40`) closed while a second
+  handle stays open leaves the name delete pending. lstat then succeeds and the open fails with
+  EPERM, as in the gate. `runtime/resources/host/journal-delete-pending.test.ts` makes this state
+  and fails every time against the old code: with the new names defined but not used, 4 of its 7
+  tests failed. The controller case threw the gate's EPERM with the gate's stack, from
+  `storage.ts:179` up to `contention.ts:43`. The 3 that passed are the classification table and
+  the two cases below for the database and the seal, which must refuse before and after.
+
+**The decision.** The refused open of the journal, and only that, now throws
+`HostMemoryJournalPending`, which `hostMemoryBusy` counts as contention beside SQLITE_BUSY. One
+re-observation, as macOS has for an unlinked journal, was rejected on the evidence: a delete
+pending name was still pending at the next open 3 times in 15, for up to 37.6 ms, longer than one
+25 ms step. SQLite's own Windows layer treats ERROR_ACCESS_DENIED the same way and retries it.
+
+- Callers that wait for contention now wait it out: every controller start, launch admission and
+  an owner's start (`RuntimeOwnerMemory.openWithLaunch` now uses `hostMemoryBusy`). Every attempt
+  checks everything again from the start. Callers that do not wait treat it as they treat a busy
+  ledger: the allowance keeps its change unresolved, and retirement keeps its fence for a later
+  pass.
+- The classification needs all of: Windows, code EPERM, syscall `open`, and the exact journal
+  path just observed. EACCES, EBUSY, a refused lstat and any other path refuse as before.
+- What is unchanged: an existing journal that opens is compared by volume and file id exactly as
+  before. A junction or a replaced journal is refused. A delete pending database or seal still
+  throws EPERM and is not contention (tested). Linux and macOS are unchanged.
+- What someone who can already write into the private `runtime-claims` folder could gain: nothing
+  new. While a name is delete pending nobody can open or create it, SQLite included, so no file
+  that failed the check can be read through it. Holding a name pending, or denying the journal by
+  ACL (which Node also reports as EPERM), only delays a waiting caller by up to 5 s before it
+  refuses. That writer could already refuse every caller by replacing the database or the seal.
+
+**Runs, Windows 11 Pro, Node 24.14.1, 3 writer processes in every probe run.**
+
+| Probe mode | Before | After |
+| --- | --- | --- |
+| `sidecars`, 200,000 checks | 1 EPERM at `storage.ts:179` | 0 EPERM, 4 classified as contention |
+| `open`, 240 s | 7,620 opens, 21 EPERM, 470 SQLITE_BUSY | 7,850 opens, 0 EPERM, 4 classified as contention, 366 SQLITE_BUSY |
+| `controller`, 240 s | 3,836 starts, 5 refused with EPERM | 3,789 starts, 0 refused |
+
+The `sidecars` mode calls the bare check, which does not wait, so after the fix the state shows
+as contention there. The `controller` mode is the daemon start's path with its wait. The
+`before` controller run used the four product files from `8193b67e`, restored afterwards. No
+probe run saw an SQLite I/O error: SQLite's own open retries this state.
+
+- `journal-delete-pending.test.ts`: 7 of 7 after the fix. It is on the Windows gate list. Its 5
+  Windows cases skip on Linux, where delete pending does not exist.
+- `programme-turns.test.ts` alone: 20 of 20 passed.
+- Every file under `packages/daemon/test/runtime/resources`, `.../ownership` and
+  `.../controller` (49 files), once: 46 passed, 3 skipped (`resources/idle-baseline` is opt-in
+  everywhere, `controller/session-controls` and `controller/terminal-agent` skip on Windows).
+  The other importers of the changed modules (`host/removal/controller-contention`,
+  `runtime/lifecycle/launcher`, `security/claims-reparse`) passed.
+- Typecheck and lint exit 0 (gate lists daemon 650, cli 75, connector 15, cli e2e 5, windowsHide
+  101 test calls left).
+
+**Runs, Linux (WSL2 Ubuntu 24.04, Node 22.23.5).** The same 49 files: 48 passed, 1 skipped
+(`idle-baseline`). The three other importers: 2 passed, `claims-reparse` skipped (Windows only).
+
+**Found on Linux, not fixed.** The probe's `sidecars` mode, 200,000 checks with 3 writers, was
+refused 9 times before and 5 times after (no Linux change) with `Unsafe host memory ledger file
+link count: managed-memory.sqlite-journal (0)` at `storage.ts:195`. lstat on Linux can return a
+journal in the middle of its unlink, with no links, like macOS. The existing single
+re-observation then met the same state again. In a 120 s `controller` run, the 75 starts saw
+none of it (72 passed, 3 refused SQLITE_BUSY after the 5 s bound), but the writers met it 89
+times. It is the same class (another writer removing its journal, refused as an unsafe file).
+It is upstream behaviour on Linux and macOS, and was left for a separate change.
+
+**Sweep of other open-after-lstat checks since `b4e9bfa7`.** None was stressed, so none is
+verified. None was changed.
+
+- Host claims (`security/claims.ts`): the claim files are never unlinked, and their SQLite
+  journals are not checked. Not the same cause by reading.
+- The Windows install lock (`shared/node/installation/windows/lock.ts`): a permanent file. Not the
+  same cause by reading.
+- The retirement proof's `launch.json` and `retired.json` (`retirement-proof.ts`): read under
+  retirement claims, not removed by another process meanwhile, by reading.
+- The seal's scratch file in `writeMemorySeal`: only under the initialisation claims.
+- The supervisor marker (`host/supervision/marker.ts`) and the stage receipt
+  (`shared/node/installation/windows/receipt.ts`): files an installer may replace. Whether a
+  replacement can leave a delete pending name for these readers was not checked.
+
+**Not tried.** macOS. A journal denied by ACL (by reading it waits 5 s, then refuses with this
+error and the EPERM as its cause). A real daemon start beside real owners, and a real owner's
+allowance meeting the state. The probe with Defender's real-time scanning off. Whether SQLite's
+own retry of this state (synchronous, up to about 1.4 s by its source) ever blocks an event loop
+for long. Why some delete pending runs lasted tens of milliseconds: a scanner holding the file
+open is a guess the runs neither prove nor exclude.

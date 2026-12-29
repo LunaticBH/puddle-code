@@ -294,6 +294,40 @@ export function requireNoRuntimeLaunches(home: string): void {
   }
 }
 
+export const HOST_MEMORY_JOURNAL_PENDING = 'HOST_MEMORY_JOURNAL_PENDING';
+
+/**
+ * Another writer is removing the ledger's rollback journal (Windows). SQLite
+ * deletes its DELETE journal at the end of every commit, and Windows keeps the
+ * name "delete pending" until the deleting handle closes: lstat still sees
+ * it, but every open of it is refused with ERROR_ACCESS_DENIED (NTSTATUS
+ * 0xC0000056), which libuv reports as EPERM. Nobody can open or create that
+ * name meanwhile, SQLite included. It is contention, like SQLITE_BUSY: a
+ * caller that waits for another writer tries the whole check again later.
+ */
+export class HostMemoryJournalPending extends Error {
+  readonly code = HOST_MEMORY_JOURNAL_PENDING;
+  constructor(cause: unknown) {
+    super('Another writer is removing the host memory ledger rollback journal', { cause });
+    this.name = 'HostMemoryJournalPending';
+  }
+}
+
+/** Whether `error` is Windows refusing the observed journal's open: the state above. */
+export function journalDeletePending(
+  error: unknown,
+  journal: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const failure = error as NodeJS.ErrnoException | null;
+  return (
+    platform === 'win32' &&
+    failure?.code === 'EPERM' &&
+    failure.syscall === 'open' &&
+    failure.path === journal
+  );
+}
+
 export function requireMemorySidecars(paths: HostMemoryPaths): void {
   const journal = `${paths.database}-journal`;
   const maximum = HOST_MEMORY_LEDGER_BYTES + 1024 * 1024;
@@ -305,6 +339,9 @@ export function requireMemorySidecars(paths: HostMemoryPaths): void {
     if (stat.nlink === 0) optionalMemoryFile(journal, maximum);
     else requireSingleLink(journal, stat);
   } catch (error) {
+    // Only this transient sidecar, only the refused open of the name just
+    // observed. Nothing about it is trusted: a waiting caller checks it again.
+    if (journalDeletePending(error, journal)) throw new HostMemoryJournalPending(error);
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   for (const suffix of ['-wal', '-shm'])
