@@ -2400,6 +2400,34 @@ Restore and teardown: automatic continue was set back to off and read back, the 
 
 Not shown by this run: a real limit, a limit that arrives while a turn runs, subagents or plan mode at the switch, a chat much longer than this one, Linux and macOS.
 
+### The switch polish batch in the real app (2026-12-29)
+
+The same throwaway test home, upgraded in place to the build at `aa309f86` as 0.5.28, on Windows 11 with Claude Code 2.1.303. The daemon and the runtime default both read 0.5.28 after the upgrade. Two new Haiku sessions ran on kept account a, three small turns in all, with no fake limit and no switch. The page ran in a browser pane that was not on screen, so it drew about one frame a second unless a screenshot asked for one.
+
+**The move dialog shows a running command as typed (R1), PASS.**
+
+- The chat ran one Bash command, `node -e` with a script that holds `'\n'` and prints one line every 5 s for 45 s. No permission question appeared.
+- With the command 13 s old, the check listed it once, as a process of the agent terminal, with its backslash. The dialog "Continue on b?" showed the same text with "Agent terminal · 27 s" under it. Its buttons were Wait, Refresh and Switch anyway. The run before showed `/n` at this place.
+- Wait closed the dialog. The command ran to its end, the chat replied with the agreed word and the account did not change.
+- Opened again with the chat idle, the dialog said that the last turn finished so nothing is sent, and that nothing else is running in the session's terminals. Its buttons were Cancel, Refresh and Move session. Cancel closed it.
+
+**How long the check takes (R2).** Three checks in a row with the command running took 691, 560 and 591 ms, measured from the page. That is inside the 0.47 to 0.70 s measured before. A faster process table on Windows is still open.
+
+**Popups are opaque from the moment they appear (R3), PASS at the first reading.**
+
+- Read at the moment each node entered the page, the session's right-click menu, the account submenu of "Continue on…", the move dialog and both Settings islands had an opacity of 1 and a solid background (`rgb(0, 28, 61)` or `rgb(0, 19, 43)`). Their content read 0.8.
+- In the session menu, with screenshots asking for frames, the content read 0.86 at 38 ms, 0.95 at 75 ms and 1 from about 105 ms on. The surface read 1 at every reading.
+- Screenshots of the menu, the submenu, the dialog and Settings show solid surfaces and readable rows, with nothing behind showing through.
+
+Seen in passing.
+
+- The disabled row of the current account in the submenu starts at 0.8 and settles at its own 0.5, so for about 90 ms it is brighter than at rest. The stylesheet does this on purpose. Not changed.
+- A screenshot 3 s after a new chat was opened showed it dimmed, with the Resume button of the ended chat that the pane showed before. A second look sampled the page every 100 ms with no screenshot. The new chat's content sat at opacity 0 beside the outgoing copy until about 2 s after the click, then stood alone. This is the pane's 180 ms cross-fade drawn at one frame a second by a page that is not on screen. It is not a delay of the app. In the same state the move dialog's content stayed at 0.8 for a full second with no frame drawn.
+
+Not shown by this run: any fade frame by frame in a window on screen, the warning titles of a failed switch, the two fixes for a failed switch that went unrecorded, the ledger journal wait, the wider secret redaction (no test uses a real secret), a switch, a limit, Linux and macOS.
+
+Teardown: both sessions were stopped and archived, plain `teardown.mjs` stopped the daemon and the supervisor after each of the two starts, and no process naming the run folder and no listener on 7434 or 7453 was left. The sign-ins were kept.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green four times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `2353c4d0` is covered.
