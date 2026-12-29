@@ -118,12 +118,20 @@ for (const mobile of [false, true]) {
       });
       await expect(rows).not.toHaveCSS('clip-path', 'none');
       const box = (await block.boundingBox())!;
+      // A fractional CSS edge straddles a device pixel. Compare only whole
+      // pixels inside each region so antialiasing outside it is not included.
+      const pixelsInside = (rect: typeof box) => ({
+        x: Math.ceil(rect.x),
+        y: Math.ceil(rect.y),
+        width: Math.floor(rect.x + rect.width) - Math.ceil(rect.x),
+        height: Math.floor(rect.y + rect.height) - Math.ceil(rect.y),
+      });
       // Compare the paper behind the typeset glyphs with the bare pane at the
       // same pixels. Neighbouring prose must keep its normal native rendering.
       const style = '[data-terminal-rich-block] { opacity: 0 !important }';
-      const paper = await page.screenshot({ clip: box, style });
+      const paper = await page.screenshot({ clip: pixelsInside(box), style });
       const bare = await page.screenshot({
-        clip: box,
+        clip: pixelsInside(box),
         style: style + '.xterm-rows { visibility: hidden }',
       });
       if (!paper.equals(bare)) {
@@ -132,11 +140,11 @@ for (const mobile of [false, true]) {
       }
       expect(paper.equals(bare)).toBe(true);
       const prefix = { ...box, x: box.x - box.width, width: box.width };
-      const prose = await page.screenshot({ clip: prefix });
+      const prose = await page.screenshot({ clip: pixelsInside(prefix) });
       expect(
         prose.equals(
           await page.screenshot({
-            clip: prefix,
+            clip: pixelsInside(prefix),
             style: '.xterm-rows { clip-path: none !important }',
           }),
         ),
