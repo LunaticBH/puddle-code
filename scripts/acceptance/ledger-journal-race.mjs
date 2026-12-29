@@ -2,7 +2,7 @@
 // Stress probe for the host memory ledger's rollback journal checks.
 //
 //   node scripts/acceptance/ledger-journal-race.mjs
-//       [--mode sidecars|open|read|controller|ntstatus]
+//       [--mode sidecars|waited|open|read|controller|ntstatus]
 //       [--iterations N] [--seconds S] [--writers N] [--diagnose]
 //
 // It bundles the real ledger source (packages/daemon/src/runtime/resources/host)
@@ -13,6 +13,8 @@
 // line that threw it:
 //
 //   sidecars  requireMemorySidecars on the ledger's paths
+//   waited    the same check inside waitOutHostMemoryContention, the bounded
+//             wait every controller start and launch admission uses
 //   open      HostMemoryLedger.openExisting, then close
 //   read      readGrant on one connection held open for the whole run
 //   controller  acquireRuntimeControllerWhenAvailable, then release: the
@@ -91,6 +93,7 @@ async function bundle() {
         "export { HostMemoryLedger } from './runtime/resources/host/ledger.ts';",
         "export { memoryPaths, requireMemorySidecars } from './runtime/resources/host/storage.ts';",
         "export { acquireRuntimeControllerWhenAvailable } from './runtime/ownership/storage.ts';",
+        "export { waitOutHostMemoryContention } from './runtime/resources/host/contention.ts';",
       ].join('\n'),
       resolveDir: join(DAEMON, 'src'),
       loader: 'ts',
@@ -262,7 +265,7 @@ async function parent() {
   const iterations = Number(option('iterations', '20000'));
   const writers = Number(option('writers', '2'));
   const diagnosing = process.argv.includes('--diagnose');
-  if (!['sidecars', 'open', 'read', 'controller', 'ntstatus'].includes(mode))
+  if (!['sidecars', 'waited', 'open', 'read', 'controller', 'ntstatus'].includes(mode))
     throw new Error(`Unknown mode ${mode}`);
   await bundle();
   const {
@@ -270,6 +273,7 @@ async function parent() {
     memoryPaths,
     requireMemorySidecars,
     acquireRuntimeControllerWhenAvailable,
+    waitOutHostMemoryContention,
   } = await import(pathToFileURL(BUNDLE).href);
   const base = mkdtempSync(join(tmpdir(), 'puddle-ledger-race-'));
   const home = join(base, 'home');
@@ -322,6 +326,13 @@ async function parent() {
       summary.ran = index + 1;
       try {
         if (mode === 'sidecars') requireMemorySidecars(paths);
+        else if (mode === 'waited')
+          await waitOutHostMemoryContention(() => requireMemorySidecars(paths), 'cancelled', {
+            wait: (ms) => {
+              summary.waits = (summary.waits ?? 0) + 1;
+              return new Promise((done) => setTimeout(done, ms));
+            },
+          });
         else if (mode === 'open') HostMemoryLedger.openExisting(home).close();
         else if (mode === 'controller')
           (await acquireRuntimeControllerWhenAvailable(home)).release();

@@ -113,8 +113,10 @@ it
 // Windows: POSIX only, by design. The case fakes an unlinked or replaced file
 // through a mocked lstat; on Windows the opened file is compared by volume and file
 // id (S2-7), which refuses the mocked observation as a reparse point first.
+// A second unlinked observation is another writer removing a later journal:
+// contention for a waiting caller (journal-unlinked.test.ts), never a loop here.
 it.skipIf(process.platform === 'win32')(
-  'refuses a second unlinked observation without a polling loop',
+  'reports a second unlinked observation as contention without a polling loop',
   () => {
     const { paths, journal } = fixture();
     unlinkedObservation(journal, () => {
@@ -123,7 +125,10 @@ it.skipIf(process.platform === 'win32')(
       vi.mocked(lstatSync).mockReturnValueOnce(stat);
     });
     expect(() => requireMemorySidecars(paths)).toThrow(
-      'link count: managed-memory.sqlite-journal (0)',
+      expect.objectContaining({
+        code: 'HOST_MEMORY_JOURNAL_UNLINKED',
+        message: expect.stringContaining('link count 0 at two observations in a row'),
+      }),
     );
     expect(lstatSync).toHaveBeenCalledTimes(2);
   },

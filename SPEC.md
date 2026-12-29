@@ -319,8 +319,14 @@ apart. The waits above and an owner's start wait it out. If it lasts their whole
 refused call as the cause. Every other caller treats it as a busy ledger. Nothing
 about that journal is trusted: the next attempt checks it again from the start.
 Every ledger file's link count is checked from its lstat, before the open, so a
-journal with a second link is refused at once. The database and the seal get no
-such tolerance. Grant retirement
+journal with a second link is refused at once. On every platform lstat can also
+see the journal in the middle of its unlink, with a link count of 0. The check
+then looks once more at once. A second look with no links is the journal of a
+later commit going away: the same contention, waited out the same way. If the
+journal still has no links when the 5 s bound ends, the wait refuses it as an
+unsafe journal whose link count stayed 0. Type, owner, permissions open to
+others, size and any link count other than 0 or 1 are checked on both looks and
+refused at once. The database and the seal get no such tolerance. Grant retirement
 does not wait. A busy retirement leaves its fence and grant in place, and owner
 discovery's backoff, the service cleanup queue, the next collection pass or the
 automatic huddle recovery coordinator retires it again. A huddle recovery asked

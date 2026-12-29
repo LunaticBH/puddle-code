@@ -486,6 +486,7 @@ packages/daemon/test/runtime/resources/admission-wait.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts
 packages/daemon/test/runtime/resources/budget.test.ts
 packages/daemon/test/runtime/resources/host/journal-delete-pending.test.ts
+packages/daemon/test/runtime/resources/host/journal-unlinked.test.ts
 packages/daemon/test/runtime/resources/host/launch-admission.test.ts
 packages/daemon/test/runtime/resources/host/ledger.test.ts
 packages/daemon/test/runtime/resources/host/owner-trim.test.ts

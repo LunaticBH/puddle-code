@@ -347,17 +347,46 @@ export function journalDeletePending(
   );
 }
 
+export const HOST_MEMORY_JOURNAL_UNLINKED = 'HOST_MEMORY_JOURNAL_UNLINKED';
+
+/**
+ * The ledger's rollback journal was observed with no links twice in a row.
+ * SQLite unlinks its DELETE journal at the end of every commit, and lstat on
+ * Linux and macOS can observe a journal in the middle of that unlink, with a
+ * link count of 0. The second look can meet the journal of a later commit in
+ * the same state. A file with no links is going away: that is another writer,
+ * contention like SQLITE_BUSY, never tampering. Nothing about it is trusted: a
+ * caller that waits checks everything again later, and refuses when its bound
+ * ends (see `hostMemoryContentionEnded`).
+ */
+export class HostMemoryJournalUnlinked extends Error {
+  readonly code = HOST_MEMORY_JOURNAL_UNLINKED;
+  constructor() {
+    super(
+      'Another writer is removing the host memory ledger rollback journal: link count 0 at two observations in a row',
+    );
+    this.name = 'HostMemoryJournalUnlinked';
+  }
+}
+
 export function requireMemorySidecars(paths: HostMemoryPaths): void {
   const journal = `${paths.database}-journal`;
   const maximum = HOST_MEMORY_LEDGER_BYTES + 1024 * 1024;
   try {
-    // macOS lstat can observe SQLite's DELETE journal after unlink (nlink=0).
-    // Only this transient sidecar may be re-observed, once. Never trust the old
-    // inode or retry an unsafe replacement, database operation or ledger CAS.
+    // lstat can observe SQLite's DELETE journal during its unlink (nlink=0).
+    // Only this transient sidecar may be re-observed, once, at once. A second
+    // look with no links is contention (above), never a loop here. Type,
+    // owner, permissions, size and any other link count are checked first on
+    // both looks and refused at once. Never trust the old inode or retry an
+    // unsafe replacement, database operation or ledger CAS.
     const stat = memoryStat(journal, maximum, (observed) => {
       if (observed.nlink !== 0) requireSingleLink(journal, observed);
     });
-    if (stat.nlink === 0) optionalMemoryFile(journal, maximum);
+    if (stat.nlink === 0)
+      memoryStat(journal, maximum, (observed) => {
+        if (observed.nlink === 0) throw new HostMemoryJournalUnlinked();
+        requireSingleLink(journal, observed);
+      });
   } catch (error) {
     // Only this transient sidecar, only a refused lstat or open of its exact
     // name. Nothing about it is trusted: a waiting caller checks it again.

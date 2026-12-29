@@ -721,3 +721,16 @@ Stage 4 raised these, and work continues on the stated default until one is answ
     refuse. A machine that ran the fork needs the manual removal before the first launch.
 25. **Should a home with a logon task whose supervisor is briefly absent refuse session launches?**
     Default: keep the stage 2 behaviour, which starts a `host_session` owner.
+
+## Later steps
+
+- **2026-12-29, the memory ledger's journal with no links.** The Windows fix for a delete
+  pending journal (recorded in the acceptance record under 2026-12-29) left one Linux finding.
+  lstat can see the ledger's rollback journal in the middle of its unlink, with a link count of
+  0. The check looks once more, and a second look at a later journal in the same state was
+  refused as an unsafe file. Plan: reproduce it with the existing probe, prove it with a test
+  that drives both observations through an injected lstat, then treat a second look with no
+  links as contention on every platform. It goes through the existing bounded wait, and a
+  journal still at 0 links when the bound ends is refused with a message that says so. A link,
+  a second link, another owner or open permissions stay refused at once. No new sleep, no wire
+  change.

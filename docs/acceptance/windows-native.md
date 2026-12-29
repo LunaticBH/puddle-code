@@ -4221,7 +4221,8 @@ journal in the middle of its unlink, with no links, like macOS. The existing sin
 re-observation then met the same state again. In a 120 s `controller` run, the 75 starts saw
 none of it (72 passed, 3 refused SQLITE_BUSY after the 5 s bound), but the writers met it 89
 times. It is the same class (another writer removing its journal, refused as an unsafe file).
-It is upstream behaviour on Linux and macOS, and was left for a separate change.
+It is upstream behaviour on Linux and macOS, and was left for a separate change. That change
+is recorded below under "The journal seen with no links twice in a row".
 
 **Sweep of other open-after-lstat checks since `b4e9bfa7`.** None was stressed, so none is
 verified. None was changed.
@@ -4305,3 +4306,60 @@ replaced, and goes only when collection removes its whole generation tree. Neith
 
 **Still not tested.** A Windows build without a by-name stat. macOS. A real daemon or owner
 meeting an ACL-denied journal (it now waits 5 s, then refuses with the plain error).
+
+#### The journal seen with no links twice in a row (2026-12-29)
+
+**The fault.** This is the Linux finding above. `requireMemorySidecars` observes the journal with
+lstat (`storage.ts`, `memoryStat`). lstat can return the journal in the middle of SQLite's unlink
+at the end of a commit, with a link count of 0. The check then looked once more, through
+`optionalMemoryFile`. That second look could meet the journal of a later commit in the same
+state, and `requireSingleLink` refused it with `Unsafe host memory ledger file link count:
+managed-memory.sqlite-journal (0)`. The refusal was not contention, so a controller start, a
+launch admission or an owner's start refused at once.
+
+**The fix.** A second look with no links throws `HostMemoryJournalUnlinked`
+(`HOST_MEMORY_JOURNAL_UNLINKED`). `hostMemoryBusy` counts it as contention on every platform, so
+the existing waits (25 ms steps, 5 s bound) and an owner's start wait it out. Every attempt checks
+everything again from the start. When the bound ends, `hostMemoryContentionEnded` refuses with
+`Unsafe host memory ledger rollback journal: its link count stayed 0 for the whole contention
+wait`. The first look with no links is still followed by one look at once, so the bare check
+still passes when the journal is gone or replaced by a sound one. Both looks check type, owner,
+permissions and size before the link count, and a link count other than 0 or 1 is refused at
+once. The database and the seal get no tolerance. No new sleep, no wire change, no protocol bump.
+
+**Probe, Linux (WSL2 Ubuntu 24.04, Node 22.23.5), 3 writer processes in every run.** The probe
+gained a `waited` mode: the same bare check inside `waitOutHostMemoryContention`, the wait every
+controller start and launch admission uses. One run of each row.
+
+| Mode and checks | Before | After |
+| --- | --- | --- |
+| `sidecars`, 200,000 | 2 refused `link count (0)` | 0 refused as unsafe, 5 reported as contention |
+| `sidecars`, 1,000,000 | 31 refused `link count (0)` | 0 refused as unsafe, 16 reported as contention |
+| `waited`, 200,000 | 7 refused `link count (0)`, 0 waits | 200,000 passed, 6 waits |
+| `waited`, 1,000,000 | not run | 1,000,000 passed, 33 waits |
+
+The bare check does not wait, so after the fix the state shows there as contention. Before the
+fix the writers' own checks met the refusal too: 10 times in the 1,000,000 `sidecars` run and
+once in the 200,000 `waited` run. After it they met the state only as contention.
+
+**Tests.** The new `runtime/resources/host/journal-unlinked.test.ts` drives both looks through an
+injected lstat of the journal's exact path, with no sleep. It runs on Linux and Windows (on
+Windows the injected look keeps the bigint file id, so the file id check passes). Against the old
+code 5 cases failed on both systems: the bare check (it threw the plain `link count (0)` error),
+a controller start and a launch admission that wait it out (both refused), and the same two that
+stay at 0 links for the whole bound (refused at once with 0 waits, not after 200). The 4 cases
+that hold before and after passed: a second look with a second link, and on POSIX a second look
+open to others, each refused at once by both starts with no wait. In `storage.test.ts` the case
+that pinned the old refusal now expects the contention error after exactly two lstats. It failed
+against the old code on Linux. It is POSIX only, as before.
+
+**Runs after the fix.** The 10 files under `runtime/resources/host` and the 4 other importers of
+the changed modules (`host/removal/controller-contention`, `runtime/lifecycle/launcher`,
+`runtime/ownership/controller-contention`, `security/claims-reparse`):
+
+- Windows 11 Pro, Node 24.14.1: 5 runs, 5 passed (14 files, 99 passed, 27 skipped each).
+- Linux: 10 runs, 10 passed (13 files and 1 skipped, 113 passed, 13 skipped each).
+- Windows: typecheck and lint exit 0. The new file joined the daemon gate list.
+
+**Not tested.** macOS, where the first look with no links was first seen. A real daemon or owner
+meeting the state. The Linux `controller` probe mode after this change. Linux typecheck and lint.
