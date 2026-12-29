@@ -1,5 +1,5 @@
 import type { CellPosition } from '../links/link-buffer';
-import { readMathExpression, type DrawnMath } from './unicode-math';
+import { readMathExpression, UNICODE_MATH, type DrawnMath } from './unicode-math';
 
 export interface MathRow {
   text: string;
@@ -72,14 +72,15 @@ export function stackedFraction(
   top: MathRow,
   middle: MathRow,
   bottom: MathRow,
+  boxed = false,
 ): string | undefined {
-  if (!middle.text.includes('───')) return;
   if (!plainRows([top, middle, bottom])) return;
   const bars = [...middle.text.matchAll(/─+/g)];
   if (bars.length !== 1) return;
   const bar = bars[0]!;
   const start = bar.index!;
   const length = bar[0].length;
+  if (length < (boxed ? 2 : 3)) return;
   const left = middle.cells[start]!.col;
   const barCellWidth = middle.cells[start + 1]!.col - left;
   const right = middle.cells[start + length - 1]!.col + barCellWidth;
@@ -95,10 +96,13 @@ export function stackedFraction(
   const topStart = offsetAt(top, left);
   const topEnd = offsetAt(top, right);
   if (top.text.slice(0, topStart).trim() || top.text.slice(topEnd).trim()) return;
-  const numerator = wholeExpression(top.text.slice(topStart, topEnd));
+  const upper = top.text.slice(topStart, topEnd).trim();
   const bottomStart = offsetAt(bottom, left);
   const bottomEnd = offsetAt(bottom, right);
-  const denominator = wholeExpression(bottom.text.slice(bottomStart, bottomEnd));
+  const lower = bottom.text.slice(bottomStart, bottomEnd).trim();
+  const differential = /^(d|∂)[a-zA-Zα-ω]$/.test(lower) && upper === lower[0];
+  const numerator = differential && upper === '∂' ? '\\partial' : wholeExpression(upper);
+  const denominator = differential ? lower.replace(/^∂/, '\\partial ') : wholeExpression(lower);
   if (!numerator || !denominator) return;
 
   const limits = new Map<number, { lower: string }>();
@@ -132,4 +136,32 @@ export function stackedFraction(
     tex += ',\\quad ';
     pos += separator[0].length;
   }
+}
+
+/** Reconstruct a boxed formula only when all four borders align and every
+ * interior cell belongs to one complete equation. */
+export function boxedEquation(rows: MathRow[]): string | undefined {
+  if ((rows.length !== 3 && rows.length !== 5) || !plainRows(rows)) return;
+  const top = rows[0]!;
+  const bottom = rows.at(-1)!;
+  if (!/^ *┌─+┐$/.test(top.text) || !/^ *└─+┘$/.test(bottom.text)) return;
+  const left = top.cells[top.text.indexOf('┌')]!.col;
+  const right = top.cells.at(-1)!.col;
+  if (bottom.cells[bottom.text.indexOf('└')]!.col !== left) return;
+  if (rows.some((row) => row.cells.at(-1)?.col !== right)) return;
+  const interior: MathRow[] = [];
+  for (const row of rows.slice(1, -1)) {
+    const start = row.text.indexOf('│');
+    if (!/^ *│[^│]*│$/.test(row.text) || row.cells[start]?.col !== left) return;
+    const text = row.text.slice(start + 1, -1).trimEnd();
+    interior.push({ text, cells: row.cells.slice(start + 1, start + 1 + text.length) });
+  }
+  const line = interior[0]!.text;
+  const tex =
+    interior.length === 3
+      ? stackedFraction(interior[0]!, interior[1]!, interior[2]!, true)
+      : UNICODE_MATH.test(line) || /[=≈≠≤≥]/.test(line)
+        ? wholeExpression(line)
+        : undefined;
+  if (tex) return `\\boxed{${tex}}`;
 }

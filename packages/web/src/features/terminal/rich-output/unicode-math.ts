@@ -1,12 +1,20 @@
 import type { MathMatch } from '../../editor/previews/markdown/math-delimiters';
+import { SCRIPT_CHARACTERS, unicodeScriptsToTex } from './unicode-scripts';
 
-export const UNICODE_MATH =
-  /[α-ωΑ-Ωϕϑϵℂℕℚℝℤℒℓ∞∑∏∫∂∇⊤‖∥∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−²³¹⁰⁴-⁹ⁱⁿ⁺⁻ᵀ₀-₉ₐ-ₜᵢ-ᵥⱼ]|[_^]\{|\^(?:\d|\\top\b)/;
-const ATOM = /(?:\d+(?:\.\d+)?|[a-zA-Zα-ωΑ-Ωϕϑϵℂℕℚℝℤℒℓ∞…])/y;
-const UNICODE_SCRIPT = /[²³¹⁰⁴-⁹ⁱⁿ⁺⁻ᵀ₀-₉₌ₐ-ₜᵢ-ᵥⱼ]+/y;
-const SCRIPT_ATOM = /(?:[a-zA-Zα-ωΑ-Ωϕϑϵ⊤\d]|\\top\b)/y;
-const SCRIPT_CONTENT =
-  /(?:[ a-zA-Zα-ωΑ-Ωϕϑϵ\d₀-₉ₐ-ₜᵢ-ᵥⱼ⊤²³¹⁰⁴-⁹ⁱⁿ⁺⁻ᵀ_^.,;()[\]+*/=<>≠≤≥−-]+|\\top\b)/y;
+const MATH_LETTER = String.raw`(?:(?=\p{Script=Greek}|\p{Math})\p{L})`;
+export const UNICODE_MATH = new RegExp(
+  String.raw`${MATH_LETTER}|[∞∑∏∫∂∇⊤‖∥∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−${SCRIPT_CHARACTERS}]|[_^]\{|\^(?:\d|\\top\b)`,
+  'u',
+);
+const ATOM = new RegExp(String.raw`(?:\d+(?:\.\d+)?|[a-zA-Z∞…]|${MATH_LETTER})`, 'uy');
+const UNICODE_SCRIPT = new RegExp(`[${SCRIPT_CHARACTERS}]+`, 'uy');
+const SCRIPT_ATOM = new RegExp(String.raw`(?:[a-zA-Z⊤\d]|${MATH_LETTER}|\\top\b)`, 'uy');
+const SCRIPT_CONTENT = new RegExp(
+  String.raw`(?:[ a-zA-Z\d${SCRIPT_CHARACTERS}⊤_^.,;()[\]+*/=<>≠≤≥−-]+|${MATH_LETTER}|\\top\b)`,
+  'uy',
+);
+const SCRIPT_SPACE = /[ \t]+(?=[_^]\{)/y;
+const PRODUCT_LETTER = /^(?:[a-z]|(?=\p{Script=Greek})\p{Ll})/u;
 const OPERATOR = /[=+*/<>∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−-]/;
 const FUNCTION =
   /(?:(exp|log|ln|sin|cos|tan|tanh)(?![a-zA-Z])|(ReLU|GELU|SiLU|softmax|sigmoid)(?=[ \t]*\())/y;
@@ -48,8 +56,10 @@ function readScripts(line: string, start: number, limit: number): { end: number;
       end = UNICODE_SCRIPT.lastIndex;
       continue;
     }
-    if (line[end] !== '_' && line[end] !== '^') break;
-    const operand = end + 1;
+    SCRIPT_SPACE.lastIndex = end;
+    const marker = SCRIPT_SPACE.test(line) ? SCRIPT_SPACE.lastIndex : end;
+    if (line[marker] !== '_' && line[marker] !== '^') break;
+    const operand = marker + 1;
     if (line[operand] === '{') {
       const close = scriptGroupEnd(line, operand, limit);
       if (close === operand || close === operand + 2) break;
@@ -63,12 +73,13 @@ function readScripts(line: string, start: number, limit: number): { end: number;
   if (end === start) return { end, tex: '' };
   return {
     end,
-    tex: line
-      .slice(start, end)
-      .replace(/_\{([a-zA-Z]{2,})\}/g, '_{\\mathrm{$1}}')
-      .replace(/[\^_]⊤/g, (script) => `${script[0]}{\\top}`)
-      .replace(/⊤/g, '\\top ')
-      .replace(/ᵀ/g, '^{\\top}'),
+    tex: unicodeScriptsToTex(
+      line
+        .slice(start, end)
+        .replace(/_\{([a-zA-Z]{2,})\}/g, '_{\\mathrm{$1}}')
+        .replace(/[\^_]⊤/g, (script) => `${script[0]}{\\top}`)
+        .replace(/⊤/g, '\\top '),
+    ),
   };
 }
 
@@ -114,7 +125,10 @@ export function readMathExpression(
         ch === '∇' ||
         ch === '∂' ||
         (pos === end && fn) ||
-        (mayMultiply && (pos === end || line[end - 1] === 'Δ') && /^[a-zα-ω]/.test(ch)))
+        (mayMultiply &&
+          (/^[A-Z](?:[_^]|\(|\[)/.test(line.slice(pos, pos + 2)) ||
+            ((pos === end || line[end - 1] === 'Δ') &&
+              PRODUCT_LETTER.test(line.slice(pos, pos + 2))))))
     )
       needsOperand = true;
     mayMultiply = false;
@@ -170,11 +184,7 @@ export function readMathExpression(
         needsOperand = false;
         mayMultiply = /^[A-ZΔ\d]/.test(token);
       } else return null;
-    } else if (
-      OPERATOR.test(ch) ||
-      (ch === ',' && closers.length) ||
-      (ch === ';' && closers.at(-1) === ']')
-    ) {
+    } else if (OPERATOR.test(ch) || ((ch === ',' || ch === ';') && closers.length)) {
       needsOperand = true;
     } else break;
     tex += line.slice(end, pos) + token;

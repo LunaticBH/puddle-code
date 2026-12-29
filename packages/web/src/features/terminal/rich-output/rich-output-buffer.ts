@@ -2,7 +2,12 @@ import type { IBuffer } from '@xterm/xterm';
 import { matchMathAt } from '../../editor/previews/markdown/math-delimiters';
 import { readRow, type CellPosition } from '../links/link-buffer';
 import { matchUnicodeMathAt, UNICODE_MATH } from './unicode-math';
-import { stackedFraction, stackedOperatorLimits, type MathRow } from './stacked-math';
+import {
+  boxedEquation,
+  stackedFraction,
+  stackedOperatorLimits,
+  type MathRow,
+} from './stacked-math';
 
 export interface TerminalRichBlock {
   kind: 'mermaid' | 'math';
@@ -182,6 +187,26 @@ export function terminalRichBlocks(
         // An unfinished display owns its body until the next blank row.
         // Avoid turning the first readable sub-expression into inline maths.
         if (!match) index = end;
+        continue;
+      }
+    }
+
+    if (/^ *┌─+┐$/.test(line.text)) {
+      let rows = lines.slice(index, index + 3);
+      let tex = boxedEquation(rows);
+      if (!tex) {
+        rows = lines.slice(index, index + 5);
+        tex = boxedEquation(rows);
+      }
+      if (tex) {
+        add(
+          'math',
+          tex,
+          true,
+          rows.flatMap((row) => row.cells),
+          rows.map((row) => row.text).join('\n'),
+        );
+        index += rows.length - 1;
         continue;
       }
     }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { terminalRichBlocks } from '../../../src/features/terminal/rich-output/rich-output-buffer';
 import { bufferWithLines } from '../../helpers/terminal-buffer';
 import { renderMathHtml } from '../../../src/features/editor/previews/markdown/math';
+import { matchUnicodeMathAt } from '../../../src/features/terminal/rich-output/unicode-math';
 
 function scan(text: string, viewport = 0, visibleRows = 24) {
   const buffer = bufferWithLines(
@@ -133,7 +134,7 @@ describe('terminal rich output', () => {
       'dᵢ=‖ uᵢ-z‖₂²',
       'dₜ-dⱼ',
     ]);
-    expect(blocks[0]?.source).toContain('\\rVert₂²');
+    expect(blocks[0]?.source).toContain('\\rVert_{2}^{2}');
     expect(scan('dᵢ=‖uᵢ-z')).toEqual([]);
   });
 
@@ -141,7 +142,7 @@ describe('terminal rich output', () => {
     const formula = `${bar}∇_{θ} L_S(θ) ${bar}²`;
     const blocks = scan(`Compare ${formula} with the baseline.`);
     expect(blocks.map(({ rawSource }) => rawSource)).toEqual([formula]);
-    expect(blocks[0]?.source).toMatch(/\\lVert.*\\nabla_\{θ\}.*L_S\(θ\).*\\rVert²/);
+    expect(blocks[0]?.source).toMatch(/\\lVert.*\\nabla_\{θ\}.*L_S\(θ\).*\\rVert\^\{2\}/);
     const markup = renderMathHtml(blocks[0]!.source, false);
     expect(markup).not.toContain('katex-error');
     expect(markup.match(/class="msupsub"/g)).toHaveLength(3);
@@ -199,6 +200,86 @@ describe('terminal rich output', () => {
     expect(scan('x_{i,12 and prefix_{value}')).toEqual([]);
   });
 
+  it('retains the signed time index inside a braced subscript', () => {
+    const source = 'Iₜ(x) = C_{θₜ}(x)-C_{θₜ₊₁}(x)';
+    const [block, extra] = scan(source);
+    expect(extra).toBeUndefined();
+    expect(block?.rawSource).toBe(source);
+    expect(block?.source).toContain('C_{θ_{t+1}}(x)');
+    expect(renderMathHtml(block!.source, false)).not.toContain('katex-error');
+  });
+
+  it('normalises modifier letters and digits from the separate Unicode ranges', () => {
+    for (const [source, tex] of [
+      ['x⁽ⁿ⁺¹⁾', 'x^{(n+1)}'],
+      ['g₁₂', 'g_{12}'],
+      ['xᵦᵧⱼ', 'x_{βγj}'],
+      ['xᴬʰᶻ', 'x^{Ahz}'],
+      ['xᵀ³', 'x^{\\top 3}'],
+      ['x𞀰𞁑', 'x^{а}_{а}'],
+    ]) {
+      expect(matchUnicodeMathAt(source!, 0)).toMatchObject({ tex, length: source!.length });
+      expect(renderMathHtml(tex!, false)).not.toContain('katex-error');
+    }
+    expect(scan('20ª edición; Brand™')).toEqual([]);
+  });
+
+  it('reconstructs a boxed derivative with a two-cell fraction bar', () => {
+    const line = '    Iₜ(x)=──B_{θₜ}(x)   ';
+    const bar = line.indexOf('──');
+    const width = 32;
+    const frameRow = (text: string) => `  │${text.padEnd(width)}│`;
+    const rows = [
+      `  ┌${'─'.repeat(width)}┐`,
+      frameRow(' '.repeat(bar) + 'd'),
+      frameRow(line),
+      frameRow(' '.repeat(bar) + 'dt'),
+      `  └${'─'.repeat(width)}┘`,
+    ];
+    const [block, extra] = scan(['Or, in continuous time,', '', ...rows].join('\n'));
+    expect(extra).toBeUndefined();
+    expect(block).toMatchObject({
+      rawSource: rows.join('\n'),
+      source: '\\boxed{I_{t}(x)=\\frac{d}{dt}B_{θ_{t}}(x)}',
+      display: true,
+    });
+    expect(renderMathHtml(block!.source, true)).toContain('mfrac');
+    expect(scan([...rows.slice(0, -1), ''].join('\n')).some(({ display }) => display)).toBe(false);
+  });
+
+  it('renders a boxed reward equation and complete objectives with mixed script notation', () => {
+    const reward = 'rₜ₊₁ = C(pₜ,h_{≤ t+1}) - C(pₜ₊₁,h_{≤ t+1})';
+    const rows = [
+      `┌${'─'.repeat(reward.length + 2)}┐`,
+      `│ ${reward} │`,
+      `└${'─'.repeat(reward.length + 2)}┘`,
+    ];
+    const ours = 'Rₜᵒᵘʳˢ = L(θₜ;Qₜ) - L(θₜ₊₁;Qₜ)';
+    const reference = 'Rₜ ^{Schmidhuber} = L(θₜ;ℋ) - L(θₜ₊₁;ℋ)';
+    const set = 'ℋ={S₁,S₂,…,Sₜ}';
+    const blocks = scan([...rows, '', ours, reference, set + '.'].join('\n'));
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual([
+      rows.join('\n'),
+      ours,
+      reference,
+      set,
+    ]);
+    expect(blocks[0]?.source).toMatch(/^\\boxed\{r_\{t\+1\}/);
+    expect(blocks[1]?.source).toContain('R_{t}^{ours}');
+    expect(blocks[2]?.source).toContain('R_{t} ^{Schmidhuber}');
+    for (const { source, display } of blocks)
+      expect(renderMathHtml(source, display)).not.toContain('katex-error');
+  });
+
+  it('keeps ASCII operators between Unicode operands across whitespace', () => {
+    const expression = 'xᵢ - yⱼ + zₖ / wₗ = ϰₘ';
+    const [block, extra] = scan(`The equation ${expression} is valid.`);
+    expect(extra).toBeUndefined();
+    expect(block?.rawSource).toBe(expression);
+    expect(block?.source).toBe('x_{i} - y_{j} + z_{k} / w_{l} = ϰ_{m}');
+    expect(scan('xᵢ - install dependencies').map(({ rawSource }) => rawSource)).toEqual([]);
+  });
+
   it('typesets the detached limits and the following fraction in a Codex derivation', () => {
     const sum = ['L(t) = ∑ pₖ', '      k>t'];
     const integral = ['        ∞', '     ≈ C∫ x^{-a} dx', '        t'];
@@ -208,7 +289,7 @@ describe('terminal rich output', () => {
       [sum, integral, fraction].map((rows) => rows.join('\n')),
     );
     expect(blocks.map(({ source }) => source)).toEqual([
-      'L(t) = \\sum_{k>t}  pₖ',
+      'L(t) = \\sum_{k>t}  p_{k}',
       '≈ C\\int_{t}^{∞}  x^{-a} \\,dx',
       '=\\frac{C}{a-1}t^{1-a}.',
     ]);
@@ -229,7 +310,7 @@ describe('terminal rich output', () => {
     expect(extra).toBeUndefined();
     expect(block?.rawSource).toBe(rows.join('\n'));
     expect(block?.source).toContain('\\sum_{i}');
-    expect(block?.source).toContain('\\frac{\\partial ℓᵢ}{\\partial  f(xᵢ)}');
+    expect(block?.source).toContain('\\frac{\\partial ℓ_{i}}{\\partial  f(x_{i})}');
     expect(renderMathHtml(block!.source, true)).not.toContain('katex-error');
   });
 
@@ -246,9 +327,9 @@ describe('terminal rich output', () => {
       distance.join('\n'),
     ]);
     expect(blocks.map((block) => block.display)).toEqual([true, true]);
-    expect(blocks[0]!.source).toContain('\\frac{\\exp (sᵢ)}{\\sumⱼ₌₁⁷ \\exp (sⱼ)}');
-    expect(blocks[0]!.source).toContain('ℒ=-\\log  pₜ.');
-    expect(blocks[1]!.source).toContain('\\frac{e^{-dₜ}}{\\sumⱼ₌₁⁷ e^{-dⱼ}}');
+    expect(blocks[0]!.source).toContain('\\frac{\\exp (s_{i})}{\\sum_{j=1}^{7} \\exp (s_{j})}');
+    expect(blocks[0]!.source).toContain('ℒ=-\\log  p_{t}.');
+    expect(blocks[1]!.source).toContain('\\frac{e^{-d_{t}}}{\\sum_{j=1}^{7} e^{-d_{j}}}');
     expect(blocks[1]!.source).toContain('\\sum_{j≠ t}');
     for (const block of blocks) {
       const html = renderMathHtml(block.source, true);

@@ -133,8 +133,8 @@ try {
     );
     for (const [source, label] of [
       [equation, /operatorname\{ReLU\}/],
-      [product, /^g₁₂v/],
-      [bias, /^\+b₂∈ℝ⁶⁴$/],
+      [product, /^g_\{12\}v/],
+      [bias, /^\+b_\{2\}∈ℝ\^\{64\}$/],
     ]) {
       const expression = page.locator(selector).filter({
         has: page.getByRole('math', { name: label }),
@@ -144,6 +144,43 @@ try {
       await expression.click();
       assert.equal(await element.innerText(), source);
     }
+    const indexed = 'Iₜ(x) = C_{θₜ}(x)-C_{θₜ₊₁}(x)';
+    const objective = 'Rₜᵒᵘʳˢ = L(θₜ;Qₜ) - L(θₜ₊₁;Qₜ)';
+    const reward = 'rₜ₊₁ = C(pₜ,h_{≤ t+1}) - C(pₜ₊₁,h_{≤ t+1})';
+    await page.evaluate(
+      ([indexed, objective, reward]) => {
+        const horizontal = '─'.repeat(reward.length + 2);
+        const baseline = '    Iₜ(x)=──B_{θₜ}(x)';
+        const bar = baseline.indexOf('──');
+        const derivativeRow = (text) => `│${text.padEnd(32)}│`;
+        const derivativeBorder = '─'.repeat(32);
+        window.rippleFixture.output(
+          [
+            indexed,
+            objective,
+            '',
+            `┌${horizontal}┐`,
+            `│ ${reward} │`,
+            `└${horizontal}┘`,
+            '',
+            `┌${derivativeBorder}┐`,
+            derivativeRow(' '.repeat(bar) + 'd'),
+            derivativeRow(baseline),
+            derivativeRow(' '.repeat(bar) + 'dt'),
+            `└${derivativeBorder}┘`,
+            '',
+          ].join('\r\n'),
+        );
+      },
+      [indexed, objective, reward],
+    );
+    for (const label of [/^I_\{t\}/, /^R_\{t\}\^\{ours\}/, /^\\boxed\{r_\{t\+1\}/]) {
+      await page.getByRole('math', { name: label }).locator('.katex:visible').waitFor();
+    }
+    await page
+      .getByRole('math', { name: /^\\boxed\{I_\{t\}/ })
+      .locator('.mfrac:visible')
+      .waitFor();
     assert.equal(await inputs(), before, 'toggle gestures do not become terminal input');
     assert.deepEqual(errors, []);
     await page.close();

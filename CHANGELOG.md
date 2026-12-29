@@ -15,3 +15,4 @@ Past releases: see docs/changelogs/.
 
 - Render gradient norms written with plain double pipes as one formula, including subscripts and powers.
 - Render complete terminal equations with transposes, braced scripts, named functions, and semicolon-separated vectors.
+- Typeset terminal equations with Unicode modifier letters, Greek and mathematical letters, ASCII operators between operands, and complete drawn boxes around equations or stacked fractions.
