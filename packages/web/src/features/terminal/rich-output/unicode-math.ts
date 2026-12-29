@@ -7,7 +7,14 @@ const SCRIPT =
   /(?:[²³¹⁰⁴-⁹ⁱⁿ⁺⁻₀-₉₌ₐ-ₜᵢ-ᵥⱼ]|[_^](?:\{[ a-zA-Zα-ωΑ-Ωϕϑϵ\d₀-₉ₐ-ₜᵢ-ᵥⱼ⊤+=≠−-]+\}|[a-zA-Zα-ωΑ-Ωϕϑϵ⊤\d]))+/y;
 const OPERATOR = /[=+*/<>∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−-]/;
 const FUNCTION = /(?:exp|log)(?![a-zA-Z])/y;
-const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '‖': '‖', '∥': '∥' };
+const CLOSERS: Record<string, string> = {
+  '(': ')',
+  '[': ']',
+  '{': '}',
+  '‖': '‖',
+  '∥': '∥',
+  '||': '||',
+};
 const LARGE_OPERATORS: Record<string, string> = { '∑': '\\sum', '∏': '\\prod', '∫': '\\int' };
 
 export interface DrawnMath {
@@ -38,8 +45,9 @@ export function readMathExpression(
       continue;
     }
     let token = ch;
-    let next = pos + 1;
-    const norm = ch === '‖' || ch === '∥';
+    const delimiter = ch === '|' && line[pos + 1] === '|' ? '||' : ch;
+    let next = pos + delimiter.length;
+    const norm = delimiter === '||' || delimiter === '‖' || delimiter === '∥';
     const differential = integral && /^d([a-zα-ω])(?!\p{L})/u.exec(line.slice(pos));
     if (
       !needsOperand &&
@@ -51,12 +59,12 @@ export function readMathExpression(
     )
       needsOperand = true;
     mayMultiply = false;
-    if (!needsOperand && ch === closers.at(-1)) {
+    if (!needsOperand && delimiter === closers.at(-1)) {
       closers.pop();
       if (norm) token = '\\rVert';
       if (ch === '}') token = '\\}';
-    } else if (CLOSERS[ch] && (needsOperand || (!norm && pos === end))) {
-      closers.push(CLOSERS[ch]!);
+    } else if (CLOSERS[delimiter] && (needsOperand || (!norm && pos === end))) {
+      closers.push(CLOSERS[delimiter]!);
       if (norm) token = '\\lVert ';
       if (ch === '{') token = '\\{';
       needsOperand = true;

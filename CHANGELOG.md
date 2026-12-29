@@ -8,3 +8,9 @@ Past releases: see docs/changelogs/.
 # Changelog
 
 ## [Unreleased]
+
+### Frontend
+
+#### Fixed
+
+- Render gradient norms written with plain double pipes as one formula, including subscripts and powers.

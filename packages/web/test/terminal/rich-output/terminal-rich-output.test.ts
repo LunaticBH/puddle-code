@@ -134,6 +134,17 @@ describe('terminal rich output', () => {
     expect(scan('dᵢ=‖uᵢ-z')).toEqual([]);
   });
 
+  it.each(['||', '‖', '∥'])('typesets a gradient norm written with %s bars', (bar) => {
+    const formula = `${bar}∇_{θ} L_S(θ) ${bar}²`;
+    const blocks = scan(`Compare ${formula} with the baseline.`);
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual([formula]);
+    expect(blocks[0]?.source).toMatch(/\\lVert.*\\nabla_\{θ\}.*L_S\(θ\).*\\rVert²/);
+    const markup = renderMathHtml(blocks[0]!.source, false);
+    expect(markup).not.toContain('katex-error');
+    expect(markup.match(/class="msupsub"/g)).toHaveLength(3);
+    expect(scan('test -f file || echo missing || exit 1')).toEqual([]);
+  });
+
   it('keeps a Codex power law and kernel definition intact in inline maths', () => {
     const powerLaw = 'pₖ=Ck^{-a}';
     const kernel = 'K_{θ}(x,xᵢ) = ∇_{θ} f(x)^{⊤} ∇_{θ} f(xᵢ)';
