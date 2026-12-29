@@ -53,8 +53,20 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
+/* A new tab has no counterpart, so it fades in place with a slight growth. Its
+   own keyframes: popups no longer fade in (overlay-motion.css). */
+@keyframes pane-tab-appear {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
 [data-pane-tab] {
-  animation: overlay-appear 180ms ease-out;
+  animation: pane-tab-appear 180ms ease-out;
 }
 
 /* The chat and terminal toggle: two icon positions at the tab controls' compact

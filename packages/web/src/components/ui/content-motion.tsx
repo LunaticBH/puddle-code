@@ -96,7 +96,8 @@ class ContentMotionBoundary extends Component<Props> {
     this.clear();
     const live = this.live.current;
     if (!live) return;
-    // Same fade and gentle growth as overlay-appear / overlay-disappear.
+    // The gentle growth of overlay-appear and the fade of overlay-disappear. Content fades
+    // in too: unlike a popup, it does not cover other text while it arrives.
     if (snapshot) {
       this.layers.current?.append(snapshot);
       this.animations.push(

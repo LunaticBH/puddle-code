@@ -42,6 +42,16 @@ describe('overlay motion', () => {
     );
   });
 
+  it('keeps a popup opaque from its first frame and lets it grow in (R3)', () => {
+    const start = motion.indexOf('@keyframes overlay-appear');
+    expect(start).toBeGreaterThanOrEqual(0);
+    // The keyframes block ends at the first closing brace on a line of its own.
+    const block = motion.slice(start, motion.indexOf('\n}', start));
+    const opacities = [...block.matchAll(/opacity:\s*([\d.]+)/g)].map((m) => Number(m[1]));
+    expect(opacities.filter((value) => value !== 1)).toEqual([]);
+    expect(block).toMatch(/from\s*\{[^}]*scale:\s*0\.97/);
+  });
+
   it('never blurs behind a dialog or the chat bands', () => {
     expect(read('../../src/components/ui/dialog.tsx')).not.toMatch(/backdrop-blur|backdrop-filter/);
     const chat = read('../../src/features/chat/ChatPane.tsx');

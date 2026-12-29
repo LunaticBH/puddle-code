@@ -116,6 +116,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through.
 - Keep the chat's usage limit banner one height on a phone when "Continue on <account>" goes, also when the reset falls on another day, where its longer line made the banner shrink by a row.
 - Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
 - Keep a palette you open again while an earlier "Open path" is still opening, instead of letting that path's late answer close it or show its error there.

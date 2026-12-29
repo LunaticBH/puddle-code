@@ -410,3 +410,11 @@ host/profile. Browser checks cover all seven accents in both themes at a 4.5:1
 text contrast floor, icon selection, and clearing the accent. Storage tests cover
 profile isolation and persistence; sync tests reject both export and import of
 the host appearance fields.
+
+### Overlays readable from their first frame (2026-12-29)
+
+Finding R3 of the long chat run with real accounts saw the session menu see-through over the session list in screenshots taken just after it opened. Plan: measure the menu surface in the UI preview at its first painted frame and after 50, 100, 200, 300 and 1000 ms, in light, dark and under a preset accent. If only the opening animation is see-through, change the shared appear motion so a popup's surface is opaque from its first frame. Keep the slight growth, the dialog backdrop fade, the exit fade and reduced motion as they are. Add a preview check that fails when a menu surface is not opaque at its first frame.
+
+Done the same day. The menu surface was opaque once settled, at every reading. Only the shared opening fade made it see-through: opacity 0 on the first frame, about 0.29 on the next and 0.53 at 50 ms. `overlay-appear` now only grows in, so every overlay that uses it is opaque from its first frame. New tabs keep their fade under their own keyframes. `overlay-first-frame.mjs` guards it. Numbers are in `docs/acceptance/integration.md`, under R3.
+
+Deviation (2026-12-29): HUMANS.md asks for dialogues and popovers to appear with a gentle fade and slight growth. They keep the growth, and a dialogue's backdrop still fades in. HUMANS.md also asks overlays to stay legible, and the owner asks for a popup readable at once, so the surface itself no longer fades in.

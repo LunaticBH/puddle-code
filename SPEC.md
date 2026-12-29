@@ -5866,7 +5866,9 @@ dashboard/workspace navigation and the full-screen profile picker cross-fade
 outgoing and incoming content together,
 using the modals’ fade and gentle growth over 180 ms. Dialogues, popovers, menus, selects and
 tooltips themselves appear in 90 ms and leave in 60 ms (`components/ui/overlay-timing.ts`), and a
-dialogue’s dimmed backdrop carries no backdrop filter. Outgoing layers are inert,
+dialogue’s dimmed backdrop carries no backdrop filter. They grow in from 97 per cent but are
+opaque from their first frame, so their rows are readable at once and nothing behind them shows
+through (2026-12-29). The exit and a dialogue’s backdrop still fade. Outgoing layers are inert,
 short-lived visual copies; live editor models and terminal portals retain their
 existing lifetimes. Copies never mount browsing contexts, media or interactive
 controls. New tabs and their viewing areas fade in; replacing the content of an
@@ -6189,7 +6191,8 @@ Puddle's UI must read as a polished, intentional developer frontend — dense, c
 - **Shared island system** (2026-11-05): `components/ui/recipes.ts` owns field,
   compact action, menu and overlay surfaces. `--ui-*` geometry scales with the UI
   font size; touch controls retain larger targets. Menus, submenus, selects,
-  tooltips and popovers share fade/scale motion and rounded, outlined surfaces;
+  tooltips and popovers share one motion (they grow in opaque and fade out) and
+  rounded, outlined surfaces;
   toasts use the same radius and shadow. Use `--nav-selection` and
   `--nav-selection-ink` for persistent gold navigation, independently of gold
   foreground glyphs. Check selected text, action/hover and danger fill pairs at

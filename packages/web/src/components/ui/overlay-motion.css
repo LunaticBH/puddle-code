@@ -1,10 +1,12 @@
+/* A popup grows in but is opaque from its first frame: a surface that fades in
+   lets the rows behind it show through its own rows until it settles (finding
+   R3, roadmap ui-quality 2026-12-29). The exit still fades, and a dialog's
+   backdrop still fades in behind it. */
 @keyframes overlay-appear {
   from {
-    opacity: 0;
     scale: 0.97;
   }
   to {
-    opacity: 1;
     scale: 1;
   }
 }
