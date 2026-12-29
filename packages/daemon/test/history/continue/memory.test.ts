@@ -10,6 +10,7 @@ import {
 import { archiveWorld, PROFILE, type ArchiveWorld } from '../../helpers/history-archive.js';
 import { assistant, human, textBlock, uuidFor } from '../../helpers/claude-export.js';
 import { historyWorkerHarness } from '../../helpers/history-worker.js';
+import { startHistoryWorker } from '../../helpers/history-worker-start.js';
 import { testContinueBuildContract } from '../../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../../helpers/loop-delay.js';
 import {
@@ -102,11 +103,15 @@ describe('the continue build in the history worker', () => {
       });
       const folder = buildFolder();
       folders.push(folder);
+      // The worker starts before the window: its one-off start is gated by
+      // its own case in `worker/stop.test.ts`, not by this build's gate.
+      const worker = await startHistoryWorker(pool, PROFILE);
       const started = performance.now();
       const { result, verdict } = await gateLoopDelay(() =>
         pool.run(PROFILE, testContinueBuildContract, input(n, folder.folder)),
       );
       const ms = Math.round(performance.now() - started);
+      await worker.expectSameWorker();
       const mib = (bytes: number) => (bytes / 2 ** 20).toFixed(1);
       // Numbers for the acceptance record.
       console.log(

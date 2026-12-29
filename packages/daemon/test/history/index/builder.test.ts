@@ -30,6 +30,7 @@ import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcr
 import { AGENT, indexWorld, type IndexWorld } from '../../helpers/history-index.js';
 import { testIndexCatchUpContract } from '../../helpers/history-index-tasks.js';
 import { historyWorkerHarness, manualClock } from '../../helpers/history-worker.js';
+import { startHistoryWorker } from '../../helpers/history-worker-start.js';
 import { threadIdContract, untilCancelledContract } from '../../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../../helpers/loop-delay.js';
 
@@ -1526,10 +1527,14 @@ describe('the event loop', () => {
         const path = await s.add(n, new ClaudeTranscriptBuilder(refFor(n)));
         writeFileSync(path, text.replaceAll(refFor(1), refFor(n)));
       }
+      // The worker starts before the window: its one-off start is gated by
+      // its own case in `worker/stop.test.ts`, not by this build's gate.
+      const worker = await startHistoryWorker(s.pool, s.w.profile);
       const { verdict } = await gateLoopDelay(async () => {
         s.service.demand(s.w.profile);
         await s.service.settled();
       });
+      await worker.expectSameWorker();
       expect(s.service.coverage(s.w.profile)).toMatchObject({
         known: files,
         caughtUp: files,
@@ -1553,6 +1558,9 @@ describe('the event loop', () => {
           answers.push(`${q}: ${reply.conversations.length}${reply.cut ? ' cut' : ''}`);
         }
       });
+      // The search window needs no start: the build's worker still serves
+      // this profile (the window and the pool idle on manual clocks).
+      await worker.expectSameWorker();
       await search.close();
       console.log(`index search loop delay (${answers.join(', ')}): ${searched.verdict.summary}`);
       expectLoopDelayGate(searched.verdict, (note) => context.skip(note));

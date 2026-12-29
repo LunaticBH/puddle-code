@@ -31,6 +31,7 @@ import type { ImportInput } from '../../../src/history/import/run.js';
 import { exportZip, uuidFor, type ExportZipContents } from '../../helpers/claude-export.js';
 import { chat } from '../../helpers/history-archive.js';
 import { historyWorkerHarness } from '../../helpers/history-worker.js';
+import { startHistoryWorker } from '../../helpers/history-worker-start.js';
 import { testImportContract } from '../../helpers/history-worker-tasks.js';
 import type { HistoryWorkersOptions } from '../../../src/history/worker/pool.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../../helpers/loop-delay.js';
@@ -393,6 +394,9 @@ describe('the event-loop delay gate', () => {
     const staged = await world.service.createStaging(P1);
     const part = join(staged.dir, 'part-1.zip');
     await exportZip(part, { conversations: [big] });
+    // The worker starts before the window: its one-off start is gated by its
+    // own case in `worker/stop.test.ts`, not by this import's gate.
+    const worker = await startHistoryWorker(world.workers, P1);
     let ms = 0;
     const { result, verdict } = await gateLoopDelay(async () => {
       const started = performance.now();
@@ -400,6 +404,7 @@ describe('the event-loop delay gate', () => {
       ms = performance.now() - started;
       return end;
     });
+    await worker.expectSameWorker();
     // Opt-in measurement record for the acceptance file.
     const report = process.env.PUDDLE_HISTORY_IMPORT_REPORT;
     if (report) writeFileSync(report, `${JSON.stringify({ ms, verdict }, null, 2)}\n`);

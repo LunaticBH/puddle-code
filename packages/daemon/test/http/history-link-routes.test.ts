@@ -45,6 +45,7 @@ import {
   testIndexQueryContract,
 } from '../helpers/history-index-tasks.js';
 import { historyWorkerHarness, manualClock } from '../helpers/history-worker.js';
+import { startHistoryWorker } from '../helpers/history-worker-start.js';
 import { untilCancelledContract } from '../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../helpers/loop-delay.js';
 
@@ -553,9 +554,13 @@ describe('resolving a chat link (M9b)', () => {
     for (let i = 0; i < 400; i += 1)
       builder.user(`line ${i} ${'words '.repeat(40)}`, { uuid: recordFor(1000 + i) });
     await l.add(1, builder);
+    // The worker starts before the window: its one-off start is gated by its
+    // own case in `worker/stop.test.ts`, not by this resolve's gate.
+    const worker = await startHistoryWorker(l.pool, l.w.profile);
     const { result, verdict } = await gateLoopDelay(() =>
       l.resolve(chatLink(l, 1, recordFor(1399))),
     );
+    await worker.expectSameWorker();
     expect(result.status).toBe(200);
     expectLoopDelayGate(verdict, (note) => context.skip(note));
   });

@@ -37,6 +37,7 @@ import {
 } from '../helpers/claude-export.js';
 import { archiveWorld, chat, PROFILE, type ArchiveWorld } from '../helpers/history-archive.js';
 import { historyWorkerHarness, manualClock } from '../helpers/history-worker.js';
+import { startHistoryWorker } from '../helpers/history-worker-start.js';
 import { untilCancelledContract } from '../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../helpers/loop-delay.js';
 
@@ -597,8 +598,12 @@ describe('the history worker', () => {
       ],
     });
     expect(statSync(world.chatPath(1)).size).toBeGreaterThan(40 * 1024 * 1024);
-    const r = routes(world, harness.pool());
+    const pool = harness.pool();
+    const r = routes(world, pool);
     rmSync(offsetsOf(world));
+    // The worker starts before the window: its one-off start is gated by its
+    // own case in `worker/stop.test.ts`, not by these reads' gate.
+    const worker = await startHistoryWorker(pool, PROFILE);
     const { result, verdict } = await gateLoopDelay(async () => {
       let pages = 0;
       for (
@@ -618,6 +623,7 @@ describe('the history worker', () => {
       }
       return pages;
     });
+    await worker.expectSameWorker();
     vi.restoreAllMocks();
     // The numbers for the acceptance record, on whichever system runs this.
     process.stdout.write(`[loop-delay ${process.platform}] ${result} pages: ${verdict.summary}\n`);

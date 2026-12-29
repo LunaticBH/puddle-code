@@ -2754,6 +2754,62 @@ The same day the history routes were also read by hand in the real app on Window
 - The compile cache folder under `cache/history-worker/` held one file of 487 KB. The daemon log held no worker error.
 - The app's own stop, about 8 s after a history request, left no worker, no process naming the home and no listener. Whether the worker was still alive at that instant was not read.
 
+### Cold worker starts kept out of the loop-delay windows (2026-12-28)
+
+A whole Windows gate run at `3e77e5e4` failed the builder's loop-delay case: during max 74.4 ms against 50 ms, p99 15.2 ms. Alone it passed 4 of 4. Starting a worker process calls `spawn()`, which holds the calling thread. Section 4.3's gate is for history work that runs a while, and the start has its own case and its own Windows limit in `stop.test.ts`. So no other measured window may hold a cold start. Product code did not change. Windows 11 with Node 24.14.1, Linux in WSL with Node 22.23.5. The machine was in normal use.
+
+Each loop-delay case, read from the code. "Start" means a worker process start inside the measured window. An idle close (15 s after the last reply) followed by a new start, and a second profile's first worker, were counted too. No window has 15 s without worker work, and no window uses a second profile.
+
+| File | Window | Start before | Why | Changed |
+| --- | --- | --- | --- | --- |
+| `archive/manifest-entry.test.ts` | full manifest lookup | no | runs on the calling thread, no worker | no |
+| `archive/prose-reads.test.ts` | paging a long chat | no | runs on the calling thread, no worker | no |
+| `continue/memory.test.ts` | three builds | yes, in each | a new pool per case, the build is its first request | yes |
+| `import/reader.test.ts` | 200 MiB read | no | the self-test starts the worker first | no |
+| `import/service.test.ts` | one large import | yes | a new pool, the import is its first request | yes |
+| `index/builder.test.ts` | build | yes | a new pool, the first slice starts it | yes |
+| `index/builder.test.ts` | search | no | the build's worker serves it, clocks are manual | no |
+| `index/catch-up.test.ts` | catch-up | no | the sources page runs in the worker first | no |
+| `index/search.test.ts` | slow search | no | the corpus is indexed in the worker first | no |
+| `worker/stop.test.ts` | cold start | yes, on purpose | this is the start's own case | no |
+| `worker/worker.test.ts` | worker spin | no | a first request starts the worker first | no |
+| `http/agent-history-routes.test.ts` | thirty agent requests | no | the index is built first, clocks are manual | no |
+| `http/history-archive-routes.test.ts` | list and page | yes | a new pool, the first list read starts it | yes |
+| `http/history-link-routes.test.ts` | resolve | yes | a new pool, the priority catch-up starts it | yes |
+| `http/profile-delete-history.test.ts` | large deletion | no | deletion drains a worker and never starts one | no |
+
+A temporary counter of worker starts and window edges, never committed, agreed with every row. Before the change one start fell in each "yes" window and none elsewhere. After it no window held a start except `stop.test.ts`'s own.
+
+The proof in `builder.test.ts`, Windows, only its loop-delay case, cold and warm runs alternating. The numbers are maxima after the timer floor.
+
+| Beside it | Cold start in the window | Worker started before |
+| --- | --- | --- |
+| nothing, 8 pairs | 5.0 to 22.7 ms, median 16.4 | 4.7 to 5.7 ms |
+| two history files, 5 pairs | 12.7 to 14.8 ms | 4.5 to 8.3 ms |
+| two vitest runs of two files each, 6 pairs | 4.8 to 14.8 ms | 4.7 to 5.8 ms |
+
+17 of 19 cold windows had a stall of 11.3 ms or more, and no warm window passed 8.3 ms. In the other two the start fell inside one clock tick. The start itself, timed around the first request, held the thread 10.8 to 16.6 ms in 19 starts. On 2026-12-23 `spawn()` alone took 8.1 to 56.7 ms on this machine, so a slow start in a loaded gate run explains a 74.4 ms maximum. No cold run failed the gate here. One cold run of the case beside four files failed and its log was overwritten. Its build window passed, so the failure came later in that run and not from a start in the build window. It was not seen again in 3 more such pairs or in the runs below.
+
+What changed. A shared test helper, `test/helpers/history-worker-start.ts`, starts the profile's worker before the window. After the window it checks that the same worker still answers, so the window held no second start either. Each of the 7 windows marked "changed" uses it, with its reason beside it. No gate number changed, nothing retries and nothing new is skipped.
+
+The gate still bites. An 80 ms busy wait on the calling thread inside the build window of `builder.test.ts` and inside the import window of `import/service.test.ts` failed each in 2 of 2 runs, with maxima of 81.2 to 82.6 ms after the floor. The wait was then removed.
+
+`continue/memory.test.ts`. Its rare failure (99.4 ms against 50 ms, once in a whole gate run at `cb53ae7b`) came while workers were still threads. Starting a worker thread holds the calling thread 0.35 to 1.94 ms (20 starts in a plain probe), so a start did not cause it. What its windows show now, with the worker started first, is one major collection of the test process's own heap, read from `gc` performance entries: 34.8 to 40.0 ms, once per file run, in 6 of 6 probed runs (3 alone, 3 beside two files). In the 5 runs beside two files below, the window's maximum was 23.4 to 35.3 ms after the floor. A trial collected the fixtures' garbage before the first case: the heap at the window fell from about 220 to 83 MiB, but a collection of 28.2 to 28.7 ms still fell in a window in 3 of 3 runs. That trial was not kept. Whether such a collection grows to 99 ms in a loaded gate run was not shown, so that cause is likely but not proven. The case was left as it is apart from the worker start.
+
+Runs after the change, Windows, every changed file:
+
+| File | Alone | Beside two history files |
+| --- | --- | --- |
+| `index/builder.test.ts` | 10 of 10 | 5 of 5 |
+| `continue/memory.test.ts` | 10 of 10 | 5 of 5 |
+| `import/service.test.ts` | 10 of 10 | 5 of 5 |
+| `http/history-archive-routes.test.ts` | 10 of 10 | 5 of 5 |
+| `http/history-link-routes.test.ts` | 10 of 10 | 5 of 5 |
+
+The two files beside were `archive/reconcile.test.ts` and `search-service.test.ts`, each run again and again. No loop-delay case was skipped as inconclusive. Every file under `packages/daemon/test/history` and the four HTTP files above, once on each system: Windows 72 files, 816 tests passed and 8 skipped, all of them the existing platform skips. Linux 72 files, 824 tests passed. Typecheck and lint passed on Windows.
+
+Not tried. Taking the start off the calling thread. Two ways were looked at and not built. A resident thread could call `spawn()` and relay the worker's messages, but its heap would undo most of the process change's saving in daemon memory. A resident launcher process could start workers, but each worker would then need its own authenticated channel to the daemon. Neither is cheap, and inside a running puddled the start does not show (see the record above). The whole Windows gate list was not run again. macOS was not run.
+
 ## Not tested
 
 - History workers as processes: macOS was not run. Node 22.21.1, the release runtime, was not run on Windows. The POSIX `nohup` case, where a worker stuck in a statement outlives a killed puddled, was not tried. `systemctl stop` with an idle, busy or frozen worker, and `systemctl restart` and `kill -9` with a busy worker, now run by hand in WSL with systemd 255 (see History workers under a real systemd). A restart or `kill -9` with an idle or frozen worker was not run. They used a development archive with Node 22.21.1, never a published release archive, a system-level unit or a non-WSL Linux host. macOS launchd was not run. Whether a worker over its heap limit writes a core dump on a host with systemd-coredump or apport was not checked: WSL hands cores to its own crash capture, and no worker was pushed over its heap limit. The cause of the original 0xC0000005 crash was not named. The whole Windows gate list was not run again. The daemon thread at a cold start was also measured inside a running puddled under systemd on Linux, through the gateway, and showed no stall. It was measured the same way inside a running puddled on Windows, where `spawn()` is slower, and showed none there either (see History workers through a real daemon process). On Windows the daemon was stopped beside an idle and a busy worker through the supervisor. A worker stuck in a statement was never tried inside a running puddled on Windows, where only `stop.test.ts` covers the kill. Beyond a smaller environment block, which made no difference, nothing was tried to make `spawn()` cheaper on Windows.
