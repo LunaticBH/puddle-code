@@ -52,6 +52,25 @@ describe('overlay motion', () => {
     expect(block).toMatch(/from\s*\{[^}]*scale:\s*0\.97/);
   });
 
+  it('fades the content in gently inside the opaque surface (HUMANS.md)', () => {
+    const start = motion.indexOf('@keyframes overlay-content-appear');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const block = motion.slice(start, motion.indexOf('\n}', start));
+    // Readable on the first frame, and still a visible fade.
+    const from = /from\s*\{[^}]*opacity:\s*([\d.]+)/.exec(block);
+    expect(from).not.toBeNull();
+    expect(Number(from![1])).toBeGreaterThanOrEqual(0.6);
+    expect(Number(from![1])).toBeLessThan(1);
+    // Only on a surface's own children, at the enter time, in the base layer
+    // so a child's own animation still wins.
+    const rule = motion.indexOf(`overlay-content-appear ${OVERLAY_ENTER_MS}ms ease-out;`);
+    expect(rule).toBeGreaterThan(start);
+    const before = motion.slice(motion.lastIndexOf('@layer base', rule), rule);
+    expect(before).toMatch(/^@layer base \{\s*:where\(/);
+    expect(before).toMatch(/\.overlay-content-motion:is\(\.overlay-surface, \.island-outline\)/);
+    expect(before).toMatch(/\)\s*>\s*\*\s*\{\s*animation:\s*$/);
+  });
+
   it('never blurs behind a dialog or the chat bands', () => {
     expect(read('../../src/components/ui/dialog.tsx')).not.toMatch(/backdrop-blur|backdrop-filter/);
     const chat = read('../../src/features/chat/ChatPane.tsx');

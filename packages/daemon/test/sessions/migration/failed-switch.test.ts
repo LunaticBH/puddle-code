@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex, type LastTurnState } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
@@ -9,7 +9,12 @@ import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js
 import type { AccountSwitchEvent, NoticeEvent } from '../../../src/sessions/service.js';
 import { SWITCH_WATCH_WINDOW_MS } from '../../../src/sessions/migration/switch-watch.js';
 import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
-import { fakeAdapter, fixture, fixtureDatabase } from '../../helpers/daemon-fixtures.js';
+import {
+  disposeFixture,
+  fakeAdapter,
+  fixture,
+  fixtureDatabase,
+} from '../../helpers/daemon-fixtures.js';
 
 /**
  * K2 (F3 of the continuity fixes) through the session service: a switch's
@@ -26,11 +31,13 @@ import { fakeAdapter, fixture, fixtureDatabase } from '../../helpers/daemon-fixt
 const RELEASE = { protocol: { major: 1, minor: 3 } } as never;
 
 const fixtures: ReturnType<typeof fixture>[] = [];
+/** Every fixture's temporary home and repository, checked gone after the file. */
+const made: string[] = [];
 afterEach(() => {
-  for (const f of fixtures.splice(0)) {
-    f.service.beginShutdown();
-    f.onboarding.dispose();
-  }
+  for (const f of fixtures.splice(0)) disposeFixture(f);
+});
+afterAll(() => {
+  expect(made.filter((path) => existsSync(path))).toEqual([]);
 });
 
 type Launch = RuntimeLauncher['launch'];
@@ -66,6 +73,7 @@ async function setup(
     ...(options.lastTurn ? { lastTurn: options.lastTurn } : {}),
   });
   fixtures.push(f);
+  made.push(f.paths.home, f.repoPath);
   const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'home');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'creds.json'), '{}');

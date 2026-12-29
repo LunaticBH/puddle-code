@@ -332,8 +332,19 @@ describe('command redaction', () => {
       'API_KEY=abc123 db_password=abc123 node x',
       'API_KEY=[redacted] db_password=[redacted] node x',
     ],
+    // Windows keeps the quotes of a command line, so a value may start with one.
+    [
+      'node.exe server.js --password="hunter2" TOKEN="xyz"',
+      'node.exe server.js --password=[redacted] TOKEN=[redacted]',
+    ],
+    ['tool --api-key "abc def" run', 'tool --api-key [redacted] run'],
+    ["tool --token 'abc def' run", 'tool --token [redacted] run'],
+    ['tool "--password=hunter2" run', 'tool "--password=[redacted]" run'],
+    ['tool "--password=abc def" run', 'tool "--password=[redacted]" run'],
+    ['cmd /c "API_KEY=abc def" run', 'cmd /c "API_KEY=[redacted]" run'],
     ['make watch', 'make watch'],
     ['node server.js --port 3000', 'node server.js --port 3000'],
+    ['node "C:\\tools\\server.js" --port "3000"', 'node "C:\\tools\\server.js" --port "3000"'],
   ])('%s', (command, redacted) => {
     expect(redactCommand(command)).toBe(redacted);
   });

@@ -176,16 +176,24 @@ export function matchesMcpServer(command: string, server: McpServerCommand): boo
 
 const REDACTED = '[redacted]';
 const SECRET_NAME = String.raw`[\w.-]*(?:token|secret|passw(?:or)?d|key|auth|credential)[\w.-]*`;
+/** A value: quoted up to its closing quote, or unquoted up to a space or quote. */
+const SECRET_VALUE = String.raw`(?:"[^"]*"|'[^']*'|[^\s'"]+)`;
 const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
   // `scheme://user:password@host`: the whole userinfo part.
   [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${REDACTED}@`],
   // An `Authorization:` header value, with its scheme word.
   [/(authorization\s*:\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s'"]+/gi, `$1${REDACTED}`],
   [/(\bbearer\s+)(?!\[redacted\])[^\s'"]+/gi, `$1${REDACTED}`],
-  // `--api-key value`, `--password=value` and similar flags.
-  [new RegExp(String.raw`(\s--?${SECRET_NAME})(=|\s+)[^\s'"]+`, 'gi'), `$1$2${REDACTED}`],
-  // `GITHUB_TOKEN=value` and similar assignments.
-  [new RegExp(String.raw`((?:^|[\s'"])${SECRET_NAME})=[^\s'"]+`, 'gi'), `$1=${REDACTED}`],
+  // A whole quoted `"--password=a b"` or `"API_KEY=a b"` argument, up to its
+  // closing quote. Windows keeps a command line's quotes as typed.
+  [
+    new RegExp(String.raw`(["'])((?:--?)?${SECRET_NAME}=)(?:(?!\1)[^])*\1`, 'gi'),
+    `$1$2${REDACTED}$1`,
+  ],
+  // `--api-key value`, `--password=value`, `--api-key "a b"` and similar flags.
+  [new RegExp(String.raw`(\s--?${SECRET_NAME})(=|\s+)${SECRET_VALUE}`, 'gi'), `$1$2${REDACTED}`],
+  // `GITHUB_TOKEN=value`, `TOKEN="value"` and similar assignments.
+  [new RegExp(String.raw`((?:^|[\s'"])${SECRET_NAME})=${SECRET_VALUE}`, 'gi'), `$1=${REDACTED}`],
 ];
 
 /**

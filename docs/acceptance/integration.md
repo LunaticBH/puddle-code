@@ -2352,7 +2352,7 @@ Findings.
 - R4. After a switch the chat shows "1 system:away_summary record not shown. The terminal holds it." This is a Claude Code record that the chat view does not draw.
 - R5. b's reply to the slow command was the agreed word plus two sentences, though the prompt asked for the word alone. The sentences explain the cut.
 
-R1 and R2 were followed up the same day. The list now shows a command as Windows reports it, and the check was timed and made about 0.2 s shorter after a quiet minute. See `docs/acceptance/account-switching.md`, "R1 and R2 of the long chat run (2026-12-29)".
+R1 and R2 were followed up the same day. The list now shows a command as Windows reports it, and the check was timed and made about 0.1 to 0.2 s shorter after a quiet minute. See `docs/acceptance/account-switching.md`, "R1 and R2 of the long chat run (2026-12-29)".
 
 R3 was followed up the same day, in the UI preview with headless Chromium in WSL, over the eight session rows of the migration fixture. It was the opening animation. The menu's surface had an opaque background at every reading (`rgb(0, 28, 61)` dark, `rgb(239, 239, 239)` light, `rgb(17, 40, 68)` and `rgb(233, 234, 236)` under the blue accent) and no backdrop filter. Its opacity was 0 on the first painted frame, about 0.29 on the next, about 0.53 at 50 ms after the node entered the page, 0.99 at 100 ms and 1 from 200 ms on. The same held for the menu button's menu, the right-click menu and the account submenu of "Continue on…", in light and dark, with and without the accent. The shared `overlay-appear` keyframes faded every dialog, popover, menu, select and tooltip in from 0 over 90 ms. They now only grow in from 97 per cent, so every overlay is opaque from its first frame. The exit fade, the dialog backdrop fade and reduced motion are unchanged. New tabs keep their own fade.
 
@@ -2362,6 +2362,13 @@ R3 was followed up the same day, in the UI preview with headless Chromium in WSL
 - Typecheck and lint, with the token checker, passed on Windows.
 
 Not checked: a real desktop window or a real GPU, the Electron shell, a phone, and tooltips (they share the keyframes but no check opens one). `overlay-first-frame.mjs` is not in the `test:preview` chain, since this step changed no `package.json`. It runs by name.
+
+A check of that change found that it dropped the gentle fade `HUMANS.md` asks for, and `HUMANS.md` wins. The surface still grows in opaque from its first frame. Its content now fades in from 60 per cent over the same 90 ms (`overlay-content-appear`), so it is readable on the first frame and nothing behind shows through. The rule sits in the base layer behind `:where()`, so a child's own animation still wins, and it ends at a disabled row's own opacity. A dialogue whose islands are its children, as Settings, only grows in. Reduced motion turns it off.
+
+- `overlay-motion.test.ts`, 6 tests: the new case failed against the previous CSS, 1 run on Windows, and passed after it, 5 of 5 on Windows and 1 of 1 on the Linux clone.
+- `overlay-first-frame.mjs` now also reads the first shown child of each popup whose node is its surface, leaving out a disabled row and a select's `<style>`. That child must run `overlay-content-appear` on the first frame at an opacity of at least 0.6. Against the previous CSS, 1 run, it failed on 28 popups, every one but the four Settings dialogs. After the change, 1 run, all passed: the surface had opacity 1 and background alpha 1 on every frame, and the content read 0.6, then about 0.71 and 0.81 on the next frames of an unpaused menu. Reduced motion ran no animation. Screenshots of the first frame show the session menu and the account submenu opaque, with their rows dimmed but readable.
+- `ui-quality.mjs`, `appearance-motion.mjs`, `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` passed in 1 run. `perf-popups.mjs`, run last, medians for mount and settle in milliseconds: Settings 57 and 103, New agent 29 and 93, Layouts 16 and 106, the host menu 24 and 101, with 17 frames in 300 ms and a worst frame of 17 ms.
+- Not checked: tooltips whose text is a bare text node get no content fade, since only element children animate. A real desktop window, a GPU and a phone, as above.
 
 Usage. The account that took over in part A showed 4 per cent of its week before and after. The other account also carried other work during the run, so its change of 3 points in its five hour window is not this test's cost alone. What the first reply after a switch costs is still not measured.
 

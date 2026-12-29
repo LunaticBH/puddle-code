@@ -116,7 +116,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
-- Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through.
+- Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through. Their content still fades in gently, from 60 per cent, inside the opaque surface.
 - Keep the chat's usage limit banner one height on a phone when "Continue on <account>" goes, also when the reset falls on another day, where its longer line made the banner shrink by a row.
 - Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
 - Keep a palette you open again while an earlier "Open path" is still opening, instead of letting that path's late answer close it or show its error there.
@@ -312,7 +312,7 @@ Past releases: see docs/changelogs/.
 - Stop a history import inside the chat being written when it is cancelled, paused, shut down or its profile deleted: the chat's temp file is removed and the chat is left for the next import.
 - Say in each import report what the export reader met (`members`: conversations read, members cut part-way or of the wrong shape, and members that could not be opened), check each member against its CRC-32, and fail an import that read no conversation with `history_import_unreadable` instead of completing it empty.
 - Refuse an import upload without Content-Length with 411 `length_required`, end one whose client sends no byte for 10 minutes with 408 `history_upload_idle` (time the daemon spends writing or checking what arrived does not count), and stop one with 507 `storage_full` as the free space runs out while its bytes arrive.
-- Start the Windows process table's worker while the move dialog's check reads the terminals' consoles, so a first check after a quiet minute answers about 0.2 s sooner (about 1.0 s instead of 1.2 s on the test machine).
+- Start the Windows process table's worker while the move dialog's check reads the terminals' consoles, so a first check after a quiet minute answers about 0.1 to 0.2 s sooner (about 1.05 s instead of 1.2 s on the test machine).
 
 #### Fixed
 
@@ -388,7 +388,8 @@ Past releases: see docs/changelogs/.
 - Record a switch whose target ended at once as failed even when its owner's record ends more than two minutes after the launch, on every platform, as a Windows owner whose console record was kept or an owner with an extra shell open can. Before, the switch stayed recorded as `switched`, with no warning and no continue message kept for Resume.
 - Keep a switch's verdict across a host maintenance pause. A native conversation switch the pause held is now decided at its release, so it is never reported later as a switch that did not start, with a continue message kept that the new conversation may already have received. An exit the daemon records during the pause now counts when the release comes after the two minute window. An exit it can record only after a release that late still goes unreported.
 - Show a running command as Windows reports it in the move dialog's list of what a switch stops: backslashes were shown as slashes, so a `\n` in a command read `/n`.
-- Title the warning of a failed account switch "The chat ended on <account> right after it started there" when the chat's transcript shows the other account wrote to it, for example after you quit Claude there yourself. Before, it said the switch did not start, or may not have started.
+- Title the warning of a failed account switch "The chat ended on <account> right after it started there" when the chat's transcript shows the other account wrote to it, for example after you quit Claude there yourself. Before, it said the switch did not start. When a second start without the stored model and effort was not confirmed, the title says the chat ended right after it started and may be starting again, where it used to say the switch may not have started.
+- Hide quoted credential values in the move dialog's list of running commands, such as `--password="..."`, `--api-key "a b"` and `TOKEN="..."`, which Windows command lines keep in quotes and which the list used to show.
 - Word the held usage limit notification of an automatic switch whose resume started a new conversation as "The chat continues on the other account in a new conversation." Before, it said the other account ended right after it started, though the chat ran on.
 
 ### Runtime

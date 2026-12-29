@@ -10,6 +10,15 @@
     scale: 1;
   }
 }
+/* HUMANS.md's gentle fade, inside the opaque surface: its content fades from
+   60 per cent, so it is readable on the first frame and nothing behind shows
+   through. With no `to`, a dimmed row (a disabled item) settles at its own
+   opacity. */
+@keyframes overlay-content-appear {
+  from {
+    opacity: 0.6;
+  }
+}
 @keyframes overlay-disappear {
   from {
     opacity: 1;
@@ -37,6 +46,22 @@
   [data-state='instant-open']
 ) {
   animation: overlay-appear 90ms ease-out;
+}
+/* Only where the moving node is the surface itself: a dialogue whose islands
+   are its children (Settings) would otherwise fade those islands. The base
+   layer and :where() let a child's own animation win. Reduced motion turns
+   this off with every other animation. */
+@layer base {
+  :where(
+      .overlay-content-motion:is(.overlay-surface, .island-outline):is(
+          [data-state='open'],
+          [data-state='delayed-open'],
+          [data-state='instant-open']
+        )
+    )
+    > * {
+    animation: overlay-content-appear 90ms ease-out;
+  }
 }
 .overlay-content-motion[data-state='closed'] {
   animation: overlay-disappear 60ms ease-in;

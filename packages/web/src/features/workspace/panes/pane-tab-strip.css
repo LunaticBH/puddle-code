@@ -54,7 +54,7 @@
 }
 
 /* A new tab has no counterpart, so it fades in place with a slight growth. Its
-   own keyframes: popups no longer fade in (overlay-motion.css). */
+   own keyframes: a popup's surface no longer fades in (overlay-motion.css). */
 @keyframes pane-tab-appear {
   from {
     opacity: 0;

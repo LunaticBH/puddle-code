@@ -10,6 +10,9 @@ import { screenshotPath } from './screenshot-path.mjs';
 // For each popup this reads the first three frames after the popup's node enters the page: the
 // opacity of the node times that of every ancestor, and the alpha of the surface's background.
 // Both must be 1 on every one of those frames, while the popup's own overlay animation runs.
+// HUMANS.md's gentle fade stays inside the surface: where the popup's node is itself the surface,
+// its first child that is not a disabled row must run `overlay-content-appear` on the first frame,
+// at an opacity of at least 0.6 on every frame, so the content fades in and is readable at once.
 // Covered: the session menu that holds "Continue on…" (the row's menu button and a right click
 // on the row, over the full session list of the migration fixture) and its account submenu,
 // then in the workspace the host menu, the Layouts popover, the Settings dialog with one of
@@ -48,12 +51,27 @@ function arm(page, selector, pause, surface) {
         const own = node
           .getAnimations()
           .filter((a) => a instanceof CSSAnimation && a.animationName.startsWith('overlay-'));
+        // The surface's own content, where the node is the surface: its first shown child that is
+        // not a disabled row, since a disabled row settles dimmed at its own opacity. A select
+        // puts a <style> first.
+        const child = inner
+          ? null
+          : node.querySelector(
+              ':scope > :not(style, script, [data-disabled], [aria-disabled="true"])',
+            );
+        const fade = child
+          ? child
+              .getAnimations()
+              .filter((a) => a instanceof CSSAnimation && a.animationName.startsWith('overlay-'))
+          : [];
         return {
           opacity,
           background: alpha(
             getComputedStyle(inner ? node.querySelector(inner) : node).backgroundColor,
           ),
           animation: own.map((a) => a.animationName).join(' ') || 'none',
+          content: child ? Number(getComputedStyle(child).opacity) : null,
+          contentAnimation: fade.map((a) => a.animationName).join(' ') || 'none',
         };
       };
       const observer = new MutationObserver(() => {
@@ -61,7 +79,8 @@ function arm(page, selector, pause, surface) {
         if (!node) return;
         observer.disconnect();
         const tick = () => {
-          if (m.frames.length === 0 && hold) for (const a of node.getAnimations()) a.pause();
+          if (m.frames.length === 0 && hold)
+            for (const a of node.getAnimations({ subtree: true })) a.pause();
           m.frames.push(read(node));
           if (m.frames.length < frames) requestAnimationFrame(tick);
           else m.done = true;
@@ -90,15 +109,19 @@ async function check(
   console.log(`${label.padEnd(44)} ${JSON.stringify(frames)}`);
   const failures = [];
   if (reduced) {
-    if (frames.some((f) => f.animation !== 'none'))
+    if (frames.some((f) => f.animation !== 'none' || f.contentAnimation !== 'none'))
       failures.push(`${label}: an overlay animation ran with reduced motion`);
   } else if (frames[0].animation === 'none') {
     failures.push(`${label}: no overlay animation on the first frame, so nothing was tested`);
+  } else if (!surface && !frames[0].contentAnimation.includes('overlay-content-appear')) {
+    failures.push(`${label}: its content does not fade in (HUMANS.md)`);
   }
   frames.forEach((f, i) => {
     if (f.opacity !== 1) failures.push(`${label}: frame ${i + 1} opacity ${f.opacity}`);
     if (f.background !== 1)
       failures.push(`${label}: frame ${i + 1} background alpha ${f.background}`);
+    if (f.content !== null && f.content < 0.6)
+      failures.push(`${label}: frame ${i + 1} content opacity ${f.content}`);
   });
   return failures;
 }
@@ -277,7 +300,7 @@ try {
     [],
     `popups not readable on their first frame:\n${failures.join('\n')}`,
   );
-  console.log('Every popup was opaque on its first three frames.');
+  console.log('Every popup was opaque on its first three frames, with its content fading in.');
 } finally {
   await browser.close();
 }

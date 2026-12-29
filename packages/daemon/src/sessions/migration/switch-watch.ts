@@ -127,6 +127,8 @@ const defaultSchedule = (run: () => void, ms: number) => {
  * a session launched again before that answer came. A record also means the
  * target started, so the warning's title then says the chat ended on the
  * target right after it started there, never that the switch did not start.
+ * After the fallback's unconfirmed second launch it adds that the chat may be
+ * starting again, since the record may be that launch's own.
  * The title says that only where nothing shows a start: no record, a
  * transcript that cannot say, or no message to ask about. Assumed about Claude Code
  * 2.1.303: it writes a submitted prompt to the transcript as it submits it,
@@ -469,9 +471,12 @@ export class SwitchWatch {
     // A target that wrote to the conversation since the launch did start (the
     // owner may have quit it inside Claude), so its title says it ended there.
     // Only where nothing shows that, it says the switch did not start (or, with
-    // the fallback's launch unconfirmed, may not have).
+    // the fallback's launch unconfirmed, may not have). With that launch
+    // unconfirmed, the record may be its own and it may still be running, so
+    // the title says so too.
     const started = activity === 'new';
     const ended = `The chat ended on ${names.to} right after it started there`;
+    const endedUncertain = `The chat on ${names.to} ended right after it started and may be starting again`;
     this.fail(
       id,
       watch,
@@ -490,7 +495,7 @@ export class SwitchWatch {
           }
         : uncertain
           ? {
-              title: started ? ended : `The switch to ${names.to} may not have started`,
+              title: started ? endedUncertain : `The switch to ${names.to} may not have started`,
               detail:
                 `${names.session} ended on ${names.to} right after it started. ` +
                 'Starting it again without its stored model and effort, which are now cleared, ' +

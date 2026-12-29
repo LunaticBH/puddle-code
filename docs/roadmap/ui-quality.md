@@ -418,3 +418,9 @@ Finding R3 of the long chat run with real accounts saw the session menu see-thro
 Done the same day. The menu surface was opaque once settled, at every reading. Only the shared opening fade made it see-through: opacity 0 on the first frame, about 0.29 on the next and 0.53 at 50 ms. `overlay-appear` now only grows in, so every overlay that uses it is opaque from its first frame. New tabs keep their fade under their own keyframes. `overlay-first-frame.mjs` guards it. Numbers are in `docs/acceptance/integration.md`, under R3.
 
 Deviation (2026-12-29): HUMANS.md asks for dialogues and popovers to appear with a gentle fade and slight growth. They keep the growth, and a dialogue's backdrop still fades in. HUMANS.md also asks overlays to stay legible, and the owner asks for a popup readable at once, so the surface itself no longer fades in.
+
+### A gentle fade inside an opaque overlay (2026-12-29)
+
+A check of the change above found that it dropped the gentle fade HUMANS.md asks for, and HUMANS.md wins. Plan: keep the surface opaque and growing in from its first frame, and fade only the content inside it, from 60 per cent to full over the same 90 ms. The rows behind never show through, the content is readable on the first frame, and the popup still fades in gently. Put the content fade in the base layer so a child's own animation still wins. A dialogue whose surfaces are its children, as Settings, keeps the growth only. Extend `overlay-first-frame.mjs` to require the content fade and a content opacity of at least 0.6 on every frame.
+
+Done the same day as planned. The fade has no end keyframe, so a disabled row settles at its own opacity. The check reads the first shown child that is not a disabled row, since a select puts a `<style>` first. Numbers are in `docs/acceptance/integration.md`, under R3.

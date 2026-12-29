@@ -567,9 +567,11 @@ describe('the switch watch', () => {
         { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
       ]);
       expect(f.notices).toHaveLength(1);
-      // The first launch wrote to the conversation, so it started: never "may not have started".
+      // A launch wrote to the conversation, so it started: never "may not have started".
+      // The record may be the unconfirmed second start's, which may still be
+      // running, so the title never says the chat simply ended there.
       expect(f.notices[0]!.title).toBe(
-        'The chat ended on account home right after it started there',
+        'The chat on account home ended right after it started and may be starting again',
       );
       // The detail is the uncertain one, unchanged.
       expect(f.notices[0]!.detail).toBe(
