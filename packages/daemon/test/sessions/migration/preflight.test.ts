@@ -342,11 +342,73 @@ describe('command redaction', () => {
     ['tool "--password=hunter2" run', 'tool "--password=[redacted]" run'],
     ['tool "--password=abc def" run', 'tool "--password=[redacted]" run'],
     ['cmd /c "API_KEY=abc def" run', 'cmd /c "API_KEY=[redacted]" run'],
+    // An escaped or doubled quote does not end a quoted value, and a value
+    // whose quote never closes runs to the end of the line.
+    ['tool --password="ab\\"cd efg" run', 'tool --password=[redacted] run'],
+    ['tool -Password "a""b c" run', 'tool -Password [redacted] run'],
+    ['tool --password="abc def', 'tool --password=[redacted]'],
+    ['tool "--password=ab\\"cd efg" run', 'tool "--password=[redacted]" run'],
+    ['tool "--password=abc def', 'tool "--password=[redacted]'],
+    // Windows and PowerShell flag forms.
+    ['tool --password:abc run', 'tool --password:[redacted] run'],
+    ['tool /password:abc run', 'tool /password:[redacted] run'],
+    ['tool /password=abc run', 'tool /password=[redacted] run'],
+    ['tool -Password:abc run', 'tool -Password:[redacted] run'],
+    ['tool "/password:abc def" run', 'tool "/password:[redacted]" run'],
+    [
+      `powershell -Command "$env:API_KEY='abc'; node x"`,
+      `powershell -Command "$env:API_KEY=[redacted]; node x"`,
+    ],
+    [
+      `powershell -Command "$env:API_KEY = 'abc'; node x"`,
+      `powershell -Command "$env:API_KEY = [redacted]; node x"`,
+    ],
+    ['tool --pwd abc run', 'tool --pwd [redacted] run'],
+    ['tool --pass abc run', 'tool --pass [redacted] run'],
+    ['tool --header Bearer "abc def" run', 'tool --header Bearer [redacted] run'],
+    ['tool -H Authorization: Bearer "abc def" run', 'tool -H Authorization: [redacted] run'],
+    // An empty quoted value does not hide the next assignment.
+    ['API_KEY=""authx=S3CR3T', 'API_KEY=[redacted]authx=[redacted]'],
+    ["tool --token ''--token=S3CR3T", 'tool --token [redacted]--token=[redacted]'],
+    ["API_KEY=''API_KEY=S3CR3T", 'API_KEY=[redacted]API_KEY=[redacted]'],
+    // A scheme glued to text before it keeps that text.
+    ['tool 1https://u:S3CR3T@h', 'tool 1https://[redacted]@h'],
     ['make watch', 'make watch'],
+    ['vite --host 0.0.0.0 --port 5173', 'vite --host 0.0.0.0 --port 5173'],
+    ['node --inspect=127.0.0.1:9229 x.js', 'node --inspect=127.0.0.1:9229 x.js'],
+    [
+      '"C:\\Program Files\\nodejs\\node.exe" "C:\\my app\\server.js"',
+      '"C:\\Program Files\\nodejs\\node.exe" "C:\\my app\\server.js"',
+    ],
     ['node server.js --port 3000', 'node server.js --port 3000'],
     ['node "C:\\tools\\server.js" --port "3000"', 'node "C:\\tools\\server.js" --port "3000"'],
   ])('%s', (command, redacted) => {
     expect(redactCommand(command)).toBe(redacted);
+  });
+
+  // It runs on the event loop once per listed process, so a long argument must
+  // not take time that grows with its square. 32,767 characters is the longest
+  // Windows command line. Before the fix the slowest of these took over half a
+  // second, and a linear pass takes about a millisecond.
+  it('takes linear time on the longest hostile command lines', () => {
+    const fill = (unit: string, prefix = '') => (prefix + unit.repeat(32_767)).slice(0, 32_767);
+    const inputs = [
+      fill('a'),
+      fill('0123456789abcdef'),
+      fill('key'),
+      fill('key', ' --'),
+      fill('key', '"'),
+      fill('key', "'"),
+      fill('key', '$env:'),
+      fill(' --key'),
+      fill('"key'),
+      fill('a://'),
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      redactCommand(input);
+      expect(performance.now() - start, input.slice(0, 12)).toBeLessThan(100);
+    }
   });
 });
 

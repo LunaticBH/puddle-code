@@ -517,6 +517,13 @@ describe('the switch watch', () => {
       await settled();
       await expect(verdict).resolves.toBe<SwitchVerdict>('failed');
       expect(f.notices).toHaveLength(1);
+      // The refused second launch never ran, so it did not "also end".
+      expect(f.notices[0]!.detail).toBe(
+        '“Fix the build” ended on account home right after it started, so it is not running there. ' +
+          'It could not be started again without its stored model and effort, which are now cleared. ' +
+          'Choose Resume to try account home again, which sends the continue message once, ' +
+          'or Continue on account work.',
+      );
       expect(f.kept).toEqual([[id, 'Continue.']]);
       expect(f.failed).toHaveBeenCalledOnce();
       expect(f.watch.relaunchFailed(id)).toBe(false);

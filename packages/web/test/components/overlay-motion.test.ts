@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OVERLAY_ENTER_MS, OVERLAY_EXIT_MS } from '../../src/components/ui/overlay-timing';
+// @ts-expect-error plain-mjs module shared with scripts/check-tokens.mjs
+import { contrastRatio } from '../../scripts/contrast.mjs';
 
 /**
  * Overlay paint and motion (roadmap responsiveness L1). A popup must be usable
@@ -69,6 +71,56 @@ describe('overlay motion', () => {
     expect(before).toMatch(/^@layer base \{\s*:where\(/);
     expect(before).toMatch(/\.overlay-content-motion:is\(\.overlay-surface, \.island-outline\)/);
     expect(before).toMatch(/\)\s*>\s*\*\s*\{\s*animation:\s*$/);
+  });
+
+  it('keeps every text token at its AA floor on the first frame of the content fade', () => {
+    const start = motion.indexOf('@keyframes overlay-content-appear');
+    const block = motion.slice(start, motion.indexOf('\n}', start));
+    const from = Number(/from\s*\{[^}]*opacity:\s*([\d.]+)/.exec(block)![1]);
+    const tokens = read('../../src/styles/tokens.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const declarations = (selector: string) => {
+      const at = tokens.indexOf(`${selector} {`);
+      expect(at, selector).toBeGreaterThanOrEqual(0);
+      const body = tokens.slice(at, tokens.indexOf('}', at));
+      return new Map([...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!]));
+    };
+    const primitives = declarations(':root');
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const hex = (channels: number[]) =>
+      `#${channels.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+    // The floors of scripts/check-tokens.mjs, over the popup surface (`bg-elevated`).
+    const floors: Array<[string, number]> = [
+      ['--text-primary', 4.5],
+      ['--text-secondary', 4.5],
+      ['--text-muted', 3],
+    ];
+    for (const theme of ["[data-theme='dark']", "[data-theme='light']"]) {
+      const vars = declarations(theme);
+      const value = (name: string): string => {
+        const raw = (vars.get(name) ?? primitives.get(name))!.trim();
+        const ref = /^var\((--[\w-]+)\)$/.exec(raw);
+        return ref ? value(ref[1]!) : raw;
+      };
+      const background = value('--bg-elevated');
+      for (const [token, floor] of floors) {
+        // The content at `from` opacity over the opaque surface.
+        const shown = rgb(value(token)).map(
+          (c, i) => rgb(background)[i]! + from * (c - rgb(background)[i]!),
+        );
+        const ratio = contrastRatio(hex(shown), background) as number;
+        expect(ratio, `${theme} ${token} at ${from}`).toBeGreaterThanOrEqual(floor);
+      }
+    }
+  });
+
+  it('fades the content of each island in a dialogue that has no surface of its own', () => {
+    const at = motion.indexOf('.overlay-content-motion:not(.overlay-surface, .island-outline)');
+    expect(at).toBeGreaterThan(motion.indexOf('@layer base'));
+    const rule = motion.slice(at, motion.indexOf('}', at));
+    expect(rule).toMatch(/>\s*\.island-outline,/);
+    expect(rule).toMatch(
+      />\s*\*\s*>\s*\.control-tray\s*\)\s*>\s*\*\s*\{\s*animation:\s*overlay-content-appear 90ms ease-out;/,
+    );
   });
 
   it('never blurs behind a dialog or the chat bands', () => {

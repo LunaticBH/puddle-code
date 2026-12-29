@@ -460,9 +460,12 @@ export class SwitchWatch {
     const names = this.names(id, watch, row);
     if (!names) return settle(watch, 'none');
     const kept = unchanged && watch.prompt !== undefined && activity === 'none';
-    const retried = watch.relaunched
-      ? ' It also ended when tried again without its stored model and effort, which are now cleared.'
-      : '';
+    // A refused second launch never ran, so it did not end as well.
+    const retried = !watch.relaunched
+      ? ''
+      : launchFailed
+        ? ' It could not be started again without its stored model and effort, which are now cleared.'
+        : ' It also ended when tried again without its stored model and effort, which are now cleared.';
     const unsent =
       watch.prompt !== undefined && !kept
         ? ' The continue message is not kept, since Claude may already have received it. ' +

@@ -1082,3 +1082,9 @@ Taken 2026-12-05.
 - `failed-switch.test.ts` left a temporary home and repository behind for each case. Plan: dispose each fixture after its case, and pin that no home is left.
 - The cold check gain was given as about 0.2 s. A second run measured about 0.13 s. Plan: say about 0.1 to 0.2 s.
 - Outcome. All four done as planned, with no wire change. Details are in the acceptance record.
+
+2026-12-29, findings of the check on that follow-up:
+
+- Redaction still missed escaped and doubled quotes, an unclosed quote, `--password:x`, `/password:x`, `-Password:x`, PowerShell's `$env:NAME = value`, `--pwd`, `--pass` and a quoted Bearer value. An empty quoted value glued to the next assignment hid that assignment's value no longer. And the patterns took time that grows with the square of a long argument: a 32,767-character command took up to 0.6 s on the daemon's event loop. Plan: take escapes, doubled quotes and an unclosed quote in a quoted value, `[:=]` and a `/` prefix for flags, `$env:` and spaces around `=` for assignments, and `pass` and `pwd` as names. Find a name by a lookahead, anchor a URL scheme at the start of its run and let an assignment start after a value already hidden, so every pattern is linear. Run the whole quoted argument first. Leave a header such as `X-Api-Key: value`, `curl -u`, a URL password holding `/` or `@`, and `-p` as known gaps: `-p` names a port as often as a password.
+- The failed-switch notice said the second start "also ended" when the model fallback's launch was refused and never ran. Plan: say it could not be started again in that case.
+- Outcome. Both done as planned, with no wire change. Details are in the acceptance record.

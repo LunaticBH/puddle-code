@@ -175,31 +175,67 @@ export function matchesMcpServer(command: string, server: McpServerCommand): boo
 }
 
 const REDACTED = '[redacted]';
-const SECRET_NAME = String.raw`[\w.-]*(?:token|secret|passw(?:or)?d|key|auth|credential)[\w.-]*`;
+// Every pattern takes time linear in the command's length: it runs on the event
+// loop once per listed process, and a Windows command line may hold 32,767
+// characters. So a name is found by a lookahead before it is consumed, and a
+// scheme starts only where no scheme character precedes it.
+const SECRET_NAME = String.raw`(?=[\w.-]*?(?:token|secret|pass|pwd|key|auth|credential))[\w.-]+`;
+/**
+ * The body of a double-quoted value after its opening quote: an escaped
+ * character (`\"`) or a doubled quote (`""`, as PowerShell writes one) does not
+ * end it, and a quote that never closes runs to the end of the line.
+ */
+const QUOTED_BODY = String.raw`(?:\\[^]?|""|[^"\\])*`;
 /** A value: quoted up to its closing quote, or unquoted up to a space or quote. */
-const SECRET_VALUE = String.raw`(?:"[^"]*"|'[^']*'|[^\s'"]+)`;
+const SECRET_VALUE = String.raw`(?:"${QUOTED_BODY}(?:"|$)|'[^']*(?:'|$)|[^\s'"]+)`;
+/** A flag that takes its value after `=` or `:`, or a `NAME=` assignment. */
+const ARGUMENT = String.raw`(?:(?:--?|/)${SECRET_NAME}[:=]|${SECRET_NAME}=)`;
 const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
-  // `scheme://user:password@host`: the whole userinfo part.
-  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${REDACTED}@`],
-  // An `Authorization:` header value, with its scheme word.
-  [/(authorization\s*:\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s'"]+/gi, `$1${REDACTED}`],
-  [/(\bbearer\s+)(?!\[redacted\])[^\s'"]+/gi, `$1${REDACTED}`],
   // A whole quoted `"--password=a b"` or `"API_KEY=a b"` argument, up to its
-  // closing quote. Windows keeps a command line's quotes as typed.
+  // closing quote. Windows keeps a command line's quotes as typed. It runs first,
+  // so no value pattern takes the argument's opening quote for its own value.
+  [new RegExp(String.raw`"(${ARGUMENT})${QUOTED_BODY}("|$)`, 'gi'), `"$1${REDACTED}$2`],
+  [new RegExp(String.raw`'(${ARGUMENT})[^']*('|$)`, 'gi'), `'$1${REDACTED}$2`],
+  // `scheme://user:password@host`: the whole userinfo part.
+  [/(?<![a-z0-9+.-])([a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${REDACTED}@`],
+  // An `Authorization:` header value, with its scheme word.
   [
-    new RegExp(String.raw`(["'])((?:--?)?${SECRET_NAME}=)(?:(?!\1)[^])*\1`, 'gi'),
-    `$1$2${REDACTED}$1`,
+    new RegExp(
+      String.raw`(authorization\s*:\s*)(?:(?:bearer|basic|token|digest)\s+)?${SECRET_VALUE}`,
+      'gi',
+    ),
+    `$1${REDACTED}`,
   ],
-  // `--api-key value`, `--password=value`, `--api-key "a b"` and similar flags.
-  [new RegExp(String.raw`(\s--?${SECRET_NAME})(=|\s+)${SECRET_VALUE}`, 'gi'), `$1$2${REDACTED}`],
-  // `GITHUB_TOKEN=value`, `TOKEN="value"` and similar assignments.
-  [new RegExp(String.raw`((?:^|[\s'"])${SECRET_NAME})=${SECRET_VALUE}`, 'gi'), `$1=${REDACTED}`],
+  [new RegExp(String.raw`(\bbearer\s+)(?!\[redacted\])${SECRET_VALUE}`, 'gi'), `$1${REDACTED}`],
+  // `--api-key value`, `--password=value`, `--api-key "a b"`, `-Password:value`,
+  // `/password:value` and similar flags.
+  [
+    new RegExp(
+      String.raw`(\s(?:--?${SECRET_NAME}(?:[:=]|\s+)|/${SECRET_NAME}[:=]))${SECRET_VALUE}`,
+      'gi',
+    ),
+    `$1${REDACTED}`,
+  ],
+  // `GITHUB_TOKEN=value`, `TOKEN="value"`, PowerShell's `$env:TOKEN = 'value'`
+  // and similar assignments. The lookbehind consumes nothing, so a value that
+  // ends at a quote leaves that quote to start the next assignment, and an
+  // assignment right after a value already hidden is still found.
+  [
+    new RegExp(
+      String.raw`((?<=^|[\s'"]|\[redacted\])(?:\$env:)?${SECRET_NAME}\s*=\s*)${SECRET_VALUE}`,
+      'gi',
+    ),
+    `$1${REDACTED}`,
+  ],
 ];
 
 /**
  * A command line with credential-looking values replaced by `[redacted]`, so a
  * token passed on the command line never reaches a route reply. It errs towards
- * hiding: a flag such as `--author` loses its value too.
+ * hiding: a flag such as `--author` or `--passthrough` loses its value too.
+ * Known gaps: an unquoted value with a quote inside (`--password=ab"cd`), a
+ * header such as `X-Api-Key: value`, `curl -u user:password`, a URL password
+ * holding `/` or `@`, and short flags such as `-p`, which name ports as often.
  */
 export function redactCommand(command: string): string {
   return REDACTIONS.reduce(

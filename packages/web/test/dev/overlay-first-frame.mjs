@@ -10,9 +10,11 @@ import { screenshotPath } from './screenshot-path.mjs';
 // For each popup this reads the first three frames after the popup's node enters the page: the
 // opacity of the node times that of every ancestor, and the alpha of the surface's background.
 // Both must be 1 on every one of those frames, while the popup's own overlay animation runs.
-// HUMANS.md's gentle fade stays inside the surface: where the popup's node is itself the surface,
-// its first child that is not a disabled row must run `overlay-content-appear` on the first frame,
-// at an opacity of at least 0.6 on every frame, so the content fades in and is readable at once.
+// HUMANS.md's gentle fade stays inside the surface: the first child of the surface that is not a
+// disabled row (of the popup's node, or of its island where the node has no fill, as Settings) must
+// run `overlay-content-appear` on the first frame, at an opacity of at least 0.8 on every frame.
+// Primary and secondary text at that opacity over the surface must keep 4.5:1 (WCAG AA) on every
+// frame, so the content fades in and is readable at once.
 // Covered: the session menu that holds "Continue on…" (the row's menu button and a right click
 // on the row, over the full session list of the migration fixture) and its account submenu,
 // then in the workspace the host menu, the Layouts popover, the Settings dialog with one of
@@ -37,6 +39,43 @@ function arm(page, selector, pause, surface) {
       const known = new Set(document.querySelectorAll(target));
       const m = { frames: [], done: false };
       window.__firstFrame = m;
+      /** [r, g, b] in 0 to 255 of a computed colour, or null. */
+      const channels = (colour) => {
+        let match = /^rgba?\(([^)]+)\)$/.exec(colour);
+        if (match)
+          return match[1]
+            .split(/[\s,/]+/)
+            .filter(Boolean)
+            .slice(0, 3)
+            .map(Number);
+        match = /^color\(srgb ([^)]+)\)$/.exec(colour);
+        if (match)
+          return match[1]
+            .split(/[\s/]+/)
+            .filter(Boolean)
+            .slice(0, 3)
+            .map((v) => Number(v) * 255);
+        return null;
+      };
+      const luminance = (rgb) =>
+        rgb
+          .map((c) => {
+            const v = c / 255;
+            return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+          })
+          .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => {
+        const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+        return (x + 0.05) / (y + 0.05);
+      };
+      // The theme's text colours, as the root's tokens (with any host accent) resolve them.
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const texts = ['--text-primary', '--text-secondary'].map((token) => {
+        probe.style.color = `var(${token})`;
+        return [token, channels(getComputedStyle(probe).color)];
+      });
+      probe.remove();
       const alpha = (colour) => {
         if (colour === 'transparent') return 0;
         const match = /^rgba?\(([^)]+)\)$/.exec(colour);
@@ -51,14 +90,28 @@ function arm(page, selector, pause, surface) {
         const own = node
           .getAnimations()
           .filter((a) => a instanceof CSSAnimation && a.animationName.startsWith('overlay-'));
-        // The surface's own content, where the node is the surface: its first shown child that is
-        // not a disabled row, since a disabled row settles dimmed at its own opacity. A select
-        // puts a <style> first.
-        const child = inner
-          ? null
-          : node.querySelector(
-              ':scope > :not(style, script, [data-disabled], [aria-disabled="true"])',
-            );
+        // The surface's own content (the node's, or its island's where the node has no fill): its
+        // first shown child that is not a disabled row, since a disabled row settles dimmed at its
+        // own opacity. A select puts a <style> first.
+        const child = node.querySelector(
+          `${inner ?? ':scope'} > :not(style, script, [data-disabled], [aria-disabled="true"])`,
+        );
+        const fill = getComputedStyle(inner ? node.querySelector(inner) : node).backgroundColor;
+        const content = child ? Number(getComputedStyle(child).opacity) : null;
+        // The lowest contrast of primary or secondary text at the content's opacity over the fill.
+        let contrast = null;
+        if (content !== null) {
+          const bg = channels(fill);
+          for (const [token, fg] of texts) {
+            if (!bg || !fg) {
+              contrast = `unparsed ${token} ${fill}`;
+              break;
+            }
+            const shown = fg.map((c, i) => bg[i] + content * (c - bg[i]));
+            const value = Math.round(ratio(shown, bg) * 100) / 100;
+            if (contrast === null || value < contrast) contrast = value;
+          }
+        }
         const fade = child
           ? child
               .getAnimations()
@@ -66,11 +119,10 @@ function arm(page, selector, pause, surface) {
           : [];
         return {
           opacity,
-          background: alpha(
-            getComputedStyle(inner ? node.querySelector(inner) : node).backgroundColor,
-          ),
+          background: alpha(fill),
           animation: own.map((a) => a.animationName).join(' ') || 'none',
-          content: child ? Number(getComputedStyle(child).opacity) : null,
+          content,
+          contrast,
           contentAnimation: fade.map((a) => a.animationName).join(' ') || 'none',
         };
       };
@@ -113,15 +165,17 @@ async function check(
       failures.push(`${label}: an overlay animation ran with reduced motion`);
   } else if (frames[0].animation === 'none') {
     failures.push(`${label}: no overlay animation on the first frame, so nothing was tested`);
-  } else if (!surface && !frames[0].contentAnimation.includes('overlay-content-appear')) {
+  } else if (!frames[0].contentAnimation.includes('overlay-content-appear')) {
     failures.push(`${label}: its content does not fade in (HUMANS.md)`);
   }
   frames.forEach((f, i) => {
     if (f.opacity !== 1) failures.push(`${label}: frame ${i + 1} opacity ${f.opacity}`);
     if (f.background !== 1)
       failures.push(`${label}: frame ${i + 1} background alpha ${f.background}`);
-    if (f.content !== null && f.content < 0.6)
+    if (f.content !== null && f.content < 0.8)
       failures.push(`${label}: frame ${i + 1} content opacity ${f.content}`);
+    if (f.contrast !== null && !(f.contrast >= 4.5))
+      failures.push(`${label}: frame ${i + 1} text contrast ${f.contrast}`);
   });
   return failures;
 }

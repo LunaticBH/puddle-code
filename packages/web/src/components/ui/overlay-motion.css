@@ -11,12 +11,13 @@
   }
 }
 /* HUMANS.md's gentle fade, inside the opaque surface: its content fades from
-   60 per cent, so it is readable on the first frame and nothing behind shows
-   through. With no `to`, a dimmed row (a disabled item) settles at its own
+   80 per cent, so nothing behind shows through and its text keeps its AA
+   contrast on the first frame (0.6 put primary text under 4.5:1 in the light
+   theme). With no `to`, a dimmed row (a disabled item) settles at its own
    opacity. */
 @keyframes overlay-content-appear {
   from {
-    opacity: 0.6;
+    opacity: 0.8;
   }
 }
 @keyframes overlay-disappear {
@@ -47,10 +48,11 @@
 ) {
   animation: overlay-appear 90ms ease-out;
 }
-/* Only where the moving node is the surface itself: a dialogue whose islands
-   are its children (Settings) would otherwise fade those islands. The base
-   layer and :where() let a child's own animation win. Reduced motion turns
-   this off with every other animation. */
+/* The content of the surface that moves. Where the moving node has no surface
+   of its own, as Settings, whose islands are its children, the content of each
+   island fades instead, so no island lets what lies behind it show through.
+   The base layer and :where() let a child's own animation win. Reduced motion
+   turns this off with every other animation. */
 @layer base {
   :where(
       .overlay-content-motion:is(.overlay-surface, .island-outline):is(
@@ -58,6 +60,22 @@
           [data-state='delayed-open'],
           [data-state='instant-open']
         )
+    )
+    > *,
+  :where(
+      .overlay-content-motion:not(.overlay-surface, .island-outline):is(
+          [data-state='open'],
+          [data-state='delayed-open'],
+          [data-state='instant-open']
+        )
+        > .island-outline,
+      .overlay-content-motion:not(.overlay-surface, .island-outline):is(
+          [data-state='open'],
+          [data-state='delayed-open'],
+          [data-state='instant-open']
+        )
+        > *
+        > .control-tray
     )
     > * {
     animation: overlay-content-appear 90ms ease-out;

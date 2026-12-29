@@ -116,7 +116,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
-- Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through. Their content still fades in gently, from 60 per cent, inside the opaque surface.
+- Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through. Their content still fades in gently, from 80 per cent, inside the opaque surface, so its text keeps its contrast on the first frame. In Settings, whose islands are its children, the content of each island fades in the same way.
 - Keep the chat's usage limit banner one height on a phone when "Continue on <account>" goes, also when the reset falls on another day, where its longer line made the banner shrink by a row.
 - Return to the command list on Escape in the palette's "Open path" instead of closing the whole palette.
 - Keep a palette you open again while an earlier "Open path" is still opening, instead of letting that path's late answer close it or show its error there.
@@ -389,7 +389,8 @@ Past releases: see docs/changelogs/.
 - Keep a switch's verdict across a host maintenance pause. A native conversation switch the pause held is now decided at its release, so it is never reported later as a switch that did not start, with a continue message kept that the new conversation may already have received. An exit the daemon records during the pause now counts when the release comes after the two minute window. An exit it can record only after a release that late still goes unreported.
 - Show a running command as Windows reports it in the move dialog's list of what a switch stops: backslashes were shown as slashes, so a `\n` in a command read `/n`.
 - Title the warning of a failed account switch "The chat ended on <account> right after it started there" when the chat's transcript shows the other account wrote to it, for example after you quit Claude there yourself. Before, it said the switch did not start. When a second start without the stored model and effort was not confirmed, the title says the chat ended right after it started and may be starting again, where it used to say the switch may not have started.
-- Hide quoted credential values in the move dialog's list of running commands, such as `--password="..."`, `--api-key "a b"` and `TOKEN="..."`, which Windows command lines keep in quotes and which the list used to show.
+- Hide quoted credential values in the move dialog's list of running commands, such as `--password="..."`, `--api-key "a b"` and `TOKEN="..."`, which Windows command lines keep in quotes and which the list used to show. Escaped and doubled quotes, an unclosed quote, `--password:value`, `/password:value`, PowerShell's `$env:TOKEN = 'value'`, `--pwd` and `--pass` are hidden too, and a very long command no longer holds up the daemon while it is checked.
+- Say that the second start of a failed account switch could not be started, when the model fallback's launch without the stored model and effort was refused. The warning used to say it also ended.
 - Word the held usage limit notification of an automatic switch whose resume started a new conversation as "The chat continues on the other account in a new conversation." Before, it said the other account ended right after it started, though the chat ran on.
 
 ### Runtime
