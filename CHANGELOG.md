@@ -116,6 +116,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Show a disabled row of a menu, such as the current account under "Continue on…", at its own dimmed look from the moment the menu opens. It used to start brighter and dim over 90 ms.
 - Show the recap Claude Code writes when a chat is taken up again after a pause, such as after an account switch, as one quiet line with its text at its place in the chat (protocol 28.109). The chat used to say "1 system:away_summary record not shown".
 - Show menus, submenus, selects, popovers, tooltips, dialogs and the command palette opaque from their first frame, so their rows are readable at once. They used to fade in over 90 ms and let the rows behind them show through. Their content still fades in gently, from 80 per cent, inside the opaque surface, so its text keeps its contrast on the first frame. In Settings, whose islands are its children, the content of each island fades in the same way.
 - Keep the chat's usage limit banner one height on a phone when "Continue on <account>" goes, also when the reset falls on another day, where its longer line made the banner shrink by a row.

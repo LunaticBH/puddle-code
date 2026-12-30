@@ -70,7 +70,8 @@ describe('overlay motion', () => {
     const before = motion.slice(motion.lastIndexOf('@layer base', rule), rule);
     expect(before).toMatch(/^@layer base \{\s*:where\(/);
     expect(before).toMatch(/\.overlay-content-motion:is\(\.overlay-surface, \.island-outline\)/);
-    expect(before).toMatch(/\)\s*>\s*\*\s*\{\s*animation:\s*$/);
+    // Its own children that are not disabled rows (see the case on disabled rows below).
+    expect(before).toMatch(/\)\s*>\s*:where\(:not\([^)]*\)\)\s*\{\s*animation:\s*$/);
   });
 
   it('keeps every text token at its AA floor on the first frame of the content fade', () => {
@@ -119,8 +120,21 @@ describe('overlay motion', () => {
     const rule = motion.slice(at, motion.indexOf('}', at));
     expect(rule).toMatch(/>\s*\.island-outline,/);
     expect(rule).toMatch(
-      />\s*\*\s*>\s*\.control-tray\s*\)\s*>\s*\*\s*\{\s*animation:\s*overlay-content-appear 90ms ease-out;/,
+      />\s*\*\s*>\s*\.control-tray\s*\)\s*>\s*:where\(:not\([^)]*\)\)\s*\{\s*animation:\s*overlay-content-appear 90ms ease-out;/,
     );
+  });
+
+  it('leaves a disabled row out of the content fade, so it never shows brighter than it rests', () => {
+    // The fade starts at 0.8 and has no end, so a row dimmed to 0.5 would start brighter than it
+    // settles. Every branch of the fade's selector ends in children that are not disabled, kept
+    // at no specificity so a child's own animation still wins.
+    const rule = motion.indexOf(`overlay-content-appear ${OVERLAY_ENTER_MS}ms ease-out;`);
+    const selector = motion.slice(motion.lastIndexOf('@layer base', rule), rule);
+    const exclusion =
+      /\)\s*>\s*:where\(:not\(\[data-disabled\], \[aria-disabled='true'\], :disabled\)\)\s*(?:,|\{)/g;
+    expect([...selector.matchAll(exclusion)]).toHaveLength(2);
+    // No branch fades every child.
+    expect(selector).not.toMatch(/\)\s*>\s*\*\s*(?:,|\{)/);
   });
 
   it('never blurs behind a dialog or the chat bands', () => {

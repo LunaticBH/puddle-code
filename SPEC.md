@@ -5878,7 +5878,9 @@ through (2026-12-29). Inside that opaque surface their content fades in from 80 
 the same 90 ms, the gentle fade `HUMANS.md` asks for. At 80 per cent primary and secondary text
 keep 4.5:1 on the first frame, in light and dark and with a preset accent. In a dialogue whose
 islands are its children, as Settings, the content of each island fades in the same way, and the
-islands themselves stay opaque. The exit and a dialogue’s
+islands themselves stay opaque. A disabled row, such as the current account under “Continue on…”,
+is left out of that fade and shows at its own dimmed opacity from the first frame, so it is never
+brighter than at rest. The exit and a dialogue’s
 backdrop still fade. Outgoing layers are inert,
 short-lived visual copies; live editor models and terminal portals retain their
 existing lifetimes. Copies never mount browsing contexts, media or interactive

@@ -14,7 +14,9 @@ import { screenshotPath } from './screenshot-path.mjs';
 // disabled row (of the popup's node, or of its island where the node has no fill, as Settings) must
 // run `overlay-content-appear` on the first frame, at an opacity of at least 0.8 on every frame.
 // Primary and secondary text at that opacity over the surface must keep 4.5:1 (WCAG AA) on every
-// frame, so the content fades in and is readable at once.
+// frame, so the content fades in and is readable at once. A dimmed row of the surface (a disabled
+// item, such as the current account in "Continue on…") never shows brighter than it rests: on
+// every frame its opacity is at most the one it has once every animation has finished.
 // Covered: the session menu that holds "Continue on…" (the row's menu button and a right click
 // on the row, over the full session list of the migration fixture) and its account submenu,
 // then in the workspace the host menu, the Layouts popover, the Settings dialog with one of
@@ -37,7 +39,7 @@ function arm(page, selector, pause, surface) {
   return page.evaluate(
     ([target, frames, hold, inner]) => {
       const known = new Set(document.querySelectorAll(target));
-      const m = { frames: [], done: false };
+      const m = { frames: [], done: false, node: null, inner };
       window.__firstFrame = m;
       /** [r, g, b] in 0 to 255 of a computed colour, or null. */
       const channels = (colour) => {
@@ -112,6 +114,12 @@ function arm(page, selector, pause, surface) {
             if (contrast === null || value < contrast) contrast = value;
           }
         }
+        // Every disabled row of the surface, by its opacity on this frame.
+        const dimmed = [
+          ...node.querySelectorAll(
+            `${inner ?? ':scope'} > :is([data-disabled], [aria-disabled="true"], :disabled)`,
+          ),
+        ].map((row) => Number(getComputedStyle(row).opacity));
         const fade = child
           ? child
               .getAnimations()
@@ -124,12 +132,14 @@ function arm(page, selector, pause, surface) {
           content,
           contrast,
           contentAnimation: fade.map((a) => a.animationName).join(' ') || 'none',
+          dimmed,
         };
       };
       const observer = new MutationObserver(() => {
         const node = [...document.querySelectorAll(target)].find((n) => !known.has(n));
         if (!node) return;
         observer.disconnect();
+        m.node = node;
         const tick = () => {
           if (m.frames.length === 0 && hold)
             for (const a of node.getAnimations({ subtree: true })) a.pause();
@@ -145,21 +155,43 @@ function arm(page, selector, pause, surface) {
   );
 }
 
+/**
+ * The opacity each disabled row of the popup rests at: every overlay animation of the popup
+ * finished (paused ones too), then read in the order the frames read them.
+ */
+function restingDimmed(page) {
+  return page.evaluate(() => {
+    const { node, inner } = window.__firstFrame;
+    for (const a of node.getAnimations({ subtree: true }))
+      if (a instanceof CSSAnimation && a.animationName.startsWith('overlay-')) a.finish();
+    return [
+      ...node.querySelectorAll(
+        `${inner ?? ':scope'} > :is([data-disabled], [aria-disabled="true"], :disabled)`,
+      ),
+    ].map((row) => Number(getComputedStyle(row).opacity));
+  });
+}
+
 /** Opens one popup, reads its first frames and checks them. Returns the failures. */
 async function check(
   page,
   label,
   selector,
   open,
-  { reduced = false, shot = null, surface = null } = {},
+  { reduced = false, shot = null, surface = null, dimmed = false } = {},
 ) {
   await arm(page, selector, shot !== null, surface);
   await open();
   await page.waitForFunction(() => window.__firstFrame?.done === true, null, { timeout: 5000 });
   const frames = await page.evaluate(() => window.__firstFrame.frames);
   if (shot && shots) await page.screenshot({ path: screenshotPath(shot) });
-  console.log(`${label.padEnd(44)} ${JSON.stringify(frames)}`);
+  const resting = await restingDimmed(page);
+  console.log(
+    `${label.padEnd(44)} ${JSON.stringify(frames)} resting dimmed ${JSON.stringify(resting)}`,
+  );
   const failures = [];
+  if (dimmed && resting.length === 0)
+    failures.push(`${label}: no disabled row, so the dimmed row was not tested`);
   if (reduced) {
     if (frames.some((f) => f.animation !== 'none' || f.contentAnimation !== 'none'))
       failures.push(`${label}: an overlay animation ran with reduced motion`);
@@ -176,6 +208,12 @@ async function check(
       failures.push(`${label}: frame ${i + 1} content opacity ${f.content}`);
     if (f.contrast !== null && !(f.contrast >= 4.5))
       failures.push(`${label}: frame ${i + 1} text contrast ${f.contrast}`);
+    f.dimmed.forEach((value, row) => {
+      if (row < resting.length && value > resting[row] + 0.001)
+        failures.push(
+          `${label}: frame ${i + 1} disabled row ${row + 1} at ${value}, brighter than its rest ${resting[row]}`,
+        );
+    });
   });
   return failures;
 }
@@ -247,7 +285,7 @@ async function sessionMenus(scheme, palette, tag, reduced) {
         `${tag} Continue on submenu`,
         '[role="menu"]',
         () => page.getByRole('menuitem', { name: /Continue on/ }).hover(),
-        { shot: `overlay-first-frame-continue-on-${tag}.png` },
+        { shot: `overlay-first-frame-continue-on-${tag}.png`, dimmed: true },
       )),
     );
     await closeAll(page, '[role="menu"]');
