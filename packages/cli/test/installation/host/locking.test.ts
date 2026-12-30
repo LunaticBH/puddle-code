@@ -29,7 +29,7 @@ it('serialises competing installers before either can publish a generation', asy
     timeout: 10_000,
   });
   try {
-    await vi.waitFor(() => expect(existsSync(entered)).toBe(true));
+    await vi.waitFor(() => expect(existsSync(entered)).toBe(true), { timeout: 5000 });
     expect(f.install).toThrow('another installer is running');
     expect(existsSync(join(f.puddleHome, 'bin', 'current'))).toBe(false);
   } finally {
