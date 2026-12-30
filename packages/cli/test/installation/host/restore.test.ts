@@ -154,6 +154,21 @@ it('explicitly continues an existing restoration journal', async () => {
   );
 });
 
+it('replaces the same installed version when an explicit source archive is supplied', async () => {
+  const f = fixture();
+  cli.transport = f.transport;
+  cli.upgrade.mockResolvedValue({ from: '0.4.37', to: '0.4.37', liveSessions: 0 });
+  const logger = { info: vi.fn(), warn: vi.fn() };
+  await runInstall(
+    { cmd: 'install', what: 'daemon', version: '0.4.37', tarball: '/source/archive.tar.gz' },
+    logger,
+  );
+  expect(cli.upgrade).toHaveBeenCalledWith(
+    f.transport,
+    expect.objectContaining({ version: '0.4.37', tarball: '/source/archive.tar.gz' }),
+  );
+});
+
 it.each(['refused', 'changed'] as const)(
   'does not start or repeat dispatch after %s restoration',
   async (outcome) => {

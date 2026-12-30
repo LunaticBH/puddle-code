@@ -225,7 +225,9 @@ function desktopRecordFile(home: string): string {
   return join(home, 'desktop-install.json');
 }
 
-function readDesktopInstallation(file: string): DesktopInstallation | null {
+export function readDesktopInstallation(
+  file = desktopRecordFile(clientHome()),
+): DesktopInstallation | null {
   try {
     const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
     if (typeof value !== 'object' || value === null) return null;

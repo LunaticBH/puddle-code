@@ -3396,6 +3396,54 @@ runtime references or native conversation data.
 
 The UI server picks `7433` by default and auto-picks the next free port when it is taken (e.g. a second `puddle launch` to a different host); the chosen origin is printed and opened. Whether one CLI process can multiplex several hosts behind a single origin is an open question (§15) — v1 is one CLI process, one host, one origin.
 
+### Source builds and installation
+
+`puddle build <cli|daemon|runtime|desktop> [path|git-url] [--ref <ref>] [--out-dir <path>]`
+builds without installation. `puddle install <component> <path|git-url> [user@host]`
+builds and replaces that component, including same-version builds. `--source`
+disambiguates a bare relative directory from an SSH host. Existing release syntax
+and its ensure-present semantics remain unchanged; an explicit local archive
+bypasses the same-version shortcut. Component names match release management:
+`cli` includes its browser UI and `desktop` means Electron.
+
+Local paths build in place, preserving uncommitted edits. Git URLs and explicit
+refs use temporary full-history checkouts, resolved to one commit and removed
+after building; they never switch or clean the user's checkout. Builds run the
+chosen source's scripts using pnpm's frozen lockfile and existing package builders.
+They require pnpm, Git and native build tools. Unique output directories retain
+archives and checksum sidecars independently of the temporary source. Host builds
+explicitly use `build-tarball.mjs --local`: both bundled components name the newly
+compiled package version, rather than inheriting selective official-release
+retention. Ordinary release builds retain the committed manifest. Display labels
+and all protocol/database/runtime compatibility checks remain unchanged.
+
+Installation starts only after successful packaging. Standalone CLI replacement
+reuses the embedded installer and exact prefix/bin directory; npm uses a packed
+snapshot, never a live checkout link. Daemon/runtime replacement uses ordinary
+host installation and its coordinated update/approval flow. Matching-platform SSH
+hosts receive the same checksummed archive; cross-platform native builds refuse.
+Running runtimes stay pinned; browser frontends adopt the new CLI assets on
+explicit refresh. Desktop source archives share checksum validation, extraction
+and app replacement with release updates. macOS packages are ad-hoc signed and
+require the app to be closed; Linux reuses the recorded AppImage path or asks for
+one, replacing the file atomically so an old open inode remains valid. No desktop
+launch or publication is automatic. Inventory records the built display version
+and application protocol; ordinary desktop upgrade can return a local build to
+the latest official release even when its package version is unchanged.
+
+Direct packaged files and HTTP(S) archive URLs are also accepted by `install`.
+They skip compilation and always warn that the package is caller-supplied, not
+verified as an official release. Passive tar/ZIP metadata supplies the version;
+known AppImage filenames supply it without executing the app, and renamed
+AppImages require `desktop@X.Y.Z`. Explicit versions must match archive metadata.
+CLI packages must match the existing npm/standalone channel. Local checksum
+sidecars are verified when supplied; otherwise a second warning distinguishes
+the newly recorded delivery-integrity digest from publisher authentication.
+Downloads stream with a 2 GiB bound, metadata subprocesses have bounded output and
+timeouts, and inspection rejects unsafe/multiple archive roots. The resulting
+snapshot uses the same component installers, without weakening their admission,
+compatibility or authority checks. `--ref` applies only to source checkouts.
+
 ### Remote connector commands
 
 `puddle remote enable --profile <profile-id> [user@host] --service <https-origin> --app-origin <https-origin>` reads a five-minute registration code from hidden stdin, stores host-only routing state and installs the connector under systemd/launchd. Existing registration can be re-enabled without origins. `--foreground` selects an operator-managed persistent supervisor; `remote run` supervises all profile registrations without backgrounding. `remote status|pair|devices|disable --profile <profile-id> [user@host]` and `remote approve|revoke <id> --profile <profile-id> [user@host]` use private host IPC (offline status/disable/revoke remain available). Pair prints an invitation only to the explicit foreground caller. `remote reset --profile <profile-id> [user@host]` is local/SSH-only: disable, revoke the selected profile’s browsers and rotate its identity before fresh pairing. No remote key reset or silent recovery enrolment exists.

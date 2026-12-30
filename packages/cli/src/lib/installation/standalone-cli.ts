@@ -61,6 +61,7 @@ export function upgradeStandaloneCli(
   installation: StandaloneInstallation,
   version: string | undefined,
   repo: string | undefined,
+  archive?: string,
 ): Promise<number> {
   const script = readFileSync(join(installation.release, 'cli/install-cli.sh'), 'utf8');
   const args = [
@@ -73,6 +74,7 @@ export function upgradeStandaloneCli(
   ];
   if (version !== undefined) args.push('--version', version);
   if (repo !== undefined) args.push('--repo', repo);
+  if (archive !== undefined) args.push('--tarball', archive, '--sums', `${archive}.sha256`);
   return new Promise((resolve, reject) => {
     const child = spawn('sh', args, { stdio: ['pipe', 'inherit', 'inherit'] });
     child.on('error', reject);

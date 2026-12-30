@@ -149,7 +149,33 @@ Everything lives under `~/.puddle` on the host, installed without sudo — and `
 
 **Build display versions.** Build commands automatically label a clean `vX.Y.Z` checkout as `X.Y.Z`. Other Git builds display `<nearest reachable release>+<7-character commit hash>`, with `.dirty` for staged, unstaged or untracked changes (ignored build outputs do not count). With no reachable release tag, the package version supplies the base; without Git, it supplies the entire label. Fetch tags and history for accurate labels in shallow checkouts. The label is captured at build time, appears in CLI/component version output and the desktop About panel, and never changes release selection, archive names, update ordering or protocol compatibility. Rebuild to refresh it; development watch mode captures it when the watcher starts.
 
-**Dev build vs. production.** The standalone installer or `npm i -g @puddle-code/cli` is the production path — its `puddle` fetches and upgrades the daemon from this repo's GitHub Releases. To exercise uncommitted changes, build and run from the repo:
+**Install from source.** Use the same component names as release installation:
+
+```sh
+puddle install cli ./puddle
+puddle install daemon ./puddle
+puddle install runtime ./puddle
+puddle install desktop ./puddle
+puddle install daemon https://github.com/PerceptronV/puddle-code.git --ref main
+puddle build runtime ./puddle --out-dir ./builds
+```
+
+`install <component> <source>` builds and replaces the standard installation, even when its package version is unchanged. `build` only produces retained archives; its source defaults to `.`. A local checkout includes uncommitted edits. `--ref` builds a branch, tag or commit in a temporary clone without changing your checkout. Use `--source checkout` for a relative name that could also be an SSH host. Builds run the selected source's scripts and need pnpm, Git and native build tools (Xcode command-line tools on macOS). Dependencies are installed from the frozen lockfile; no release publishing occurs.
+
+You can also install a packaged file or direct archive URL:
+
+```sh
+puddle install cli ./puddle-code-cli-0.6.4.tgz
+puddle install daemon ./puddled-v0.6.4-linux-x64.tar.gz user@host
+puddle install desktop ./Puddle-0.6.4-arm64-mac.zip
+puddle install desktop@0.6.4 ./Puddle.AppImage
+```
+
+Direct-file installs skip building and warn that the package is caller-supplied. CLI files must match the installed channel: npm `.tgz` for npm, standalone CLI `.tar.gz` for standalone. Versions come from archive metadata; a renamed AppImage needs `desktop@version` because installation never launches it to inspect metadata. A sibling `.sha256` is verified when present. Otherwise a warning explains that the locally recorded checksum protects staging/delivery, not publisher authenticity. Direct HTTP(S) archive URLs are supported with the same warning. Existing compatibility and installation checks still apply.
+
+CLI installation keeps its standalone prefix or npm channel and includes the browser UI. Run `puddle refresh` for running browser frontends afterward. Quit the Electron app before `install desktop`; macOS replaces its normal app bundle using an ad-hoc-signed local build, while Linux reuses its recorded AppImage path or asks for a location. Open the app afterward. Daemon/runtime installs retain the existing update review, compatibility checks and pinned running runtimes. Add `user@host` after the source for a matching OS/architecture; for other platforms, run the command on that host. Ordinary `puddle upgrade <component>` returns to published releases (Linux desktop updates remain in-app). Build labels show the source commit and dirty state without changing release identities.
+
+**Manual archive workflow.** The standalone installer or `npm i -g @puddle-code/cli` is the production path — its `puddle` fetches and upgrades the daemon from this repo's GitHub Releases. To exercise uncommitted changes, build and run from the repo:
 
 ```sh
 pnpm build && pnpm build:tarball

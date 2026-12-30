@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -16,11 +16,42 @@ import {
   pickDesktopAsset,
   pruneDesktopUpdateCache,
   stageDesktopUpdate,
+  stageLocalDesktopUpdate,
   type DesktopUpdate,
 } from '../../src/lib/installation/desktop-update.js';
 import { latestReleaseVersion } from '../../src/lib/installation/releases.js';
 
 const sha256 = (data: string): string => createHash('sha256').update(data).digest('hex');
+
+it('verifies a local desktop archive and replaces the path while preserving an open old inode', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'puddle local app '));
+  const archive = join(dir, 'build.AppImage'),
+    target = join(dir, 'Puddle.AppImage');
+  try {
+    await writeFile(archive, 'source build');
+    await writeFile(`${archive}.sha256`, `${sha256('source build')}  build.AppImage\n`);
+    await writeFile(target, 'old build');
+    const old = await open(target, 'r');
+    try {
+      const staged = await stageLocalDesktopUpdate(archive, '1.2.3', {
+        cacheDir: join(dir, 'cache'),
+      });
+      await applyDesktopUpdate(staged, { targetPath: target, detach: false, relaunch: false });
+      expect(await readFile(target, 'utf8')).toBe('source build');
+      expect(await old.readFile('utf8')).toBe('old build');
+      expect(await readFile(archive, 'utf8')).toBe('source build');
+    } finally {
+      await old.close();
+    }
+    await writeFile(archive, 'changed since build');
+    await expect(
+      stageLocalDesktopUpdate(archive, '1.2.3', { cacheDir: join(dir, 'cache') }),
+    ).rejects.toThrow('checksum mismatch');
+    expect(await readFile(target, 'utf8')).toBe('source build');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 describe('isNewerVersion', () => {
   it('compares x.y.z numerically, not lexically', () => {

@@ -241,7 +241,11 @@ function writeMetadata() {
   }
   writeFileSync(join(stage, 'BUILD_VERSION'), `${displayVersion}\n`);
   writeFileSync(join(stage, 'VERSION'), `${version}\n`);
-  const releasePlan = readReleasePlan(repoRoot, version);
+  // Local source builds publish the code just compiled, even when the last
+  // official tag intentionally retained an older daemon or runtime component.
+  const releasePlan = args.includes('--local')
+    ? { format: 2, version, components: { frontend: version, daemon: version, runtime: version } }
+    : readReleasePlan(repoRoot, version);
   writeFileSync(join(stage, 'release-manifest-v2.json'), JSON.stringify(releasePlan) + '\n');
   writeFileSync(
     join(stage, 'release-manifest.json'),

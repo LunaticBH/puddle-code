@@ -3,6 +3,60 @@ import { argvFor, parseArgs } from '../../src/cli/args.js';
 import { CliError } from '../../src/lib/types.js';
 
 describe('argument parsing', () => {
+  it('builds and installs all four components from paths or Git without confusing release targets', () => {
+    for (const what of ['cli', 'daemon', 'runtime', 'desktop']) {
+      expect(parseArgs(['build', what])).toEqual({
+        cmd: 'source',
+        action: 'build',
+        what,
+        source: '.',
+      });
+      expect(parseArgs(['install', what, './checkout'])).toEqual({
+        cmd: 'source',
+        action: 'install',
+        what,
+        source: './checkout',
+      });
+    }
+    expect(
+      parseArgs([
+        'install',
+        'runtime',
+        'ssh://git@example.test/puddle.git',
+        'user@host',
+        '--ref',
+        'feature',
+      ]),
+    ).toEqual({
+      cmd: 'source',
+      action: 'install',
+      what: 'runtime',
+      source: 'ssh://git@example.test/puddle.git',
+      host: 'user@host',
+      ref: 'feature',
+    });
+    expect(parseArgs(['install', 'daemon', 'user@host', '--source', 'checkout'])).toMatchObject({
+      cmd: 'source',
+      host: 'user@host',
+      source: 'checkout',
+    });
+    expect(
+      parseArgs(['build', 'cli', '/path with spaces', '--out-dir', '/output path']),
+    ).toMatchObject({ source: '/path with spaces', outDir: '/output path' });
+    expect(parseArgs(['install', 'daemon', 'user@host'])).toEqual({
+      cmd: 'install',
+      what: 'daemon',
+      host: 'user@host',
+    });
+    for (const args of [
+      ['install', 'cli', '.', 'user@host'],
+      ['install', 'desktop', '.', 'user@host'],
+      ['build', 'frontend'],
+      ['install', 'daemon', '.', '--tarball', 'archive'],
+      ['build', 'cli', '.', '--source', 'elsewhere'],
+    ])
+      expect(() => parseArgs(args)).toThrow(CliError);
+  });
   it('parses launch: bare and local mean local, a host means SSH', () => {
     expect(
       parseArgs(['launch', '--port', '7500', '--no-browser', '--tarball', 'x.tar.gz']),
@@ -230,6 +284,22 @@ describe('argument parsing', () => {
       host: 'user@host',
     });
     expect(parseArgs(['install', 'desktop'])).toEqual({ cmd: 'install', what: 'desktop' });
+    expect(parseArgs(['install', 'desktop', 'local'])).toEqual({
+      cmd: 'install',
+      what: 'desktop',
+      host: 'local',
+    });
+    expect(parseArgs(['install', 'daemon', 'archive.tar.gz'])).toMatchObject({
+      cmd: 'source',
+      action: 'install',
+      source: 'archive.tar.gz',
+    });
+    expect(parseArgs(['install', 'desktop@1.2.3', 'Puddle.AppImage'])).toMatchObject({
+      cmd: 'source',
+      what: 'desktop',
+      version: '1.2.3',
+      source: 'Puddle.AppImage',
+    });
     expect(() => parseArgs(['install'])).toThrow(CliError);
     // The CLI installs itself via npm — the hint says so.
     expect(() => parseArgs(['install', 'cli'])).toThrow(CliError);

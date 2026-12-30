@@ -114,9 +114,13 @@ try {
   assert.equal(cliDisplayVersion(launcher), displayVersion);
   assert.match(run(launcher, ['--help']), /puddle launch/);
   const before = readlinkSync(join(installRoot, 'current'));
+  run(launcher, ['install', 'cli', archive, '--out-dir', join(temp, 'supplied package')]);
+  const supplied = readlinkSync(join(installRoot, 'current'));
+  assert.notEqual(supplied, before, 'a direct file replaces the same version');
+  assert.equal(cliDisplayVersion(launcher), displayVersion);
   run(launcher, ['upgrade', `cli@${version}`]);
   const after = readlinkSync(join(installRoot, 'current'));
-  assert.notEqual(after, before);
+  assert.notEqual(after, supplied);
   assert.ok(
     existsSync(join(installRoot, before, 'cli/public/index.html')),
     'keep assets for running frontends',
@@ -135,7 +139,7 @@ try {
   assert.equal(existsSync(installRoot), false);
   assert.equal(readFileSync(data, 'utf8'), 'retain daemon data');
   console.log(
-    'Standalone CLI: install, run, pinned/latest upgrade, failed upgrade and removal pass without system Node/npm.',
+    'Standalone CLI: install, direct-file replacement, run, pinned/latest upgrade, failed upgrade and removal pass without system Node/npm.',
   );
 } finally {
   rmSync(temp, { recursive: true, force: true });

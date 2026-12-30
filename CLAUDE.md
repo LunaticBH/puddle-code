@@ -199,6 +199,26 @@ uncommitted/unpushed work first. cli/desktop are client-machine only;
 `/Applications`, else `~/Applications`); Linux desktop stays in-app-update
 only (an AppImage has no fixed install path).
 
+Source commands use the same component names: `puddle build <cli|daemon|runtime|desktop>
+[path|git-url] [--ref <ref>] [--out-dir <path>]` builds only; `puddle install
+<component> <path|git-url> [user@host]` builds and replaces. `--source` resolves
+ambiguous relative paths. Local edits are included unless `--ref` requests a
+separate committed checkout. Shell orchestration lives in `cli/management/source*`;
+reusable build/checkouts live in `lib/installation/source/`. Reuse existing host
+updates, standalone installation and desktop swaps. Never run an installed daemon
+or desktop to validate this workflow: use isolated fixtures/build-only commands.
+Direct package files/HTTP(S) archive URLs skip building and warn about caller
+provenance. Read versions passively; renamed AppImages require `desktop@version`.
+Verify supplied checksum sidecars; without one, explicitly distinguish the
+locally recorded delivery digest from publisher authentication. Match CLI files
+to their existing npm/standalone channel and retain ordinary host update checks.
+Host archives explicitly use `build-tarball.mjs --local` to select the freshly
+built components instead of a retained official-release manifest. Normal release
+builds retain selective publication. Source builds need pnpm, Git and native tools;
+archives retain their checksums, and installation never bypasses compatibility or
+interruption approval. Browser frontends refresh explicitly; running runtimes stay
+pinned. Desktop is the Electron app, not a second name for the CLI/browser bundle.
+
 Standalone CLI installs live under `~/.local/share/puddle/cli` (XDG/`--prefix`
 overrides supported), with a `~/.local/bin/puddle` wrapper. CLI upgrade/removal
 uses the actual installation channel; daemon removal cannot delete the CLI.

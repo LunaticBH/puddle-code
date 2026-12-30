@@ -54,7 +54,21 @@ puddle upgrade [cli|daemon|runtime|desktop][@version] [user@host]
 puddle remove  <cli|daemon|desktop> [user@host]
 ```
 
-Square brackets describe optional arguments, angle brackets mark a required choice, and `|` means “choose one”; do not type them literally. An SSH destination applies to daemon and runtime components. The CLI and desktop are managed on your current machine. `puddle install cli` is not a command: use npm or `install.sh` for the initial CLI installation.
+Square brackets describe optional arguments, angle brackets mark a required choice, and `|` means “choose one”; do not type them literally. An SSH destination applies to daemon and runtime components. The CLI and desktop are managed on your current machine. `puddle install cli` without a source is not a release-install command: use npm or `install.sh` for the initial CLI installation.
+
+To replace a release installation with source code:
+
+```sh
+puddle install cli ./puddle
+puddle install daemon ./puddle
+puddle install runtime ./puddle
+puddle install desktop ./puddle
+puddle install daemon https://github.com/PerceptronV/puddle-code.git --ref main
+```
+
+These commands build and replace even the same package version. Local edits are included; `--ref` uses a temporary committed checkout. Builds require pnpm, Git and native build tools. `puddle build <component> [source]` only produces archives and defaults to the current directory. CLI includes the browser UI; desktop is the Electron app. Refresh browser frontends after replacing CLI, and quit the desktop before replacing it. Runtime installation changes future launches, preserving existing owners. Daemon updates retain their normal compatibility checks and interruption review. For a matching OS/architecture, add `user@host` after the source; otherwise build on that host.
+
+`install` also accepts packaged files and direct HTTP(S) archive URLs, with a warning that they are caller-supplied. Use the npm `.tgz` for an npm CLI, a standalone CLI archive for a standalone CLI, a host tarball for daemon/runtime, or a desktop ZIP/AppImage. Versions are read without launching the package; a renamed AppImage needs `puddle install desktop@X.Y.Z ./Puddle.AppImage`. A sibling `.sha256` is checked when available. Without a publisher checksum, the command warns and records a digest only to protect staging and delivery.
 
 For example:
 

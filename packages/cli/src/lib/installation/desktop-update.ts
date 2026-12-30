@@ -1,8 +1,18 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { access, chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import {
+  access,
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -211,31 +221,64 @@ export async function stageDesktopUpdate(
       );
     }
 
-    if (update.asset.name.endsWith('.zip')) {
-      // ditto preserves the bundle's symlinks, permissions and extended
-      // attributes — unzip(1) historically has not, and a subtly broken
-      // Electron .app fails codesign-less launch in odd ways.
-      const extractDir = join(dir, 'extract');
-      await run('/usr/bin/ditto', ['-x', '-k', archive, extractDir]);
-      const bundle = (await readdir(extractDir)).find((name) => name.endsWith('.app'));
-      if (bundle === undefined) {
-        throw new CliError('not_installed', 'the update zip contains no .app bundle');
-      }
-      logger.info(`staged ${update.version} at ${join(extractDir, bundle)}`);
-      return {
-        version: update.version,
-        kind: 'mac-app',
-        stagedPath: join(extractDir, bundle),
-        dir,
-      };
-    }
-    await chmod(archive, 0o755);
-    logger.info(`staged ${update.version} at ${archive}`);
-    return { version: update.version, kind: 'appimage', stagedPath: archive, dir };
+    return await unpackDesktopArchive(update.version, archive, dir, logger);
   } catch (e) {
     await rm(dir, { recursive: true, force: true });
     throw e;
   }
+}
+
+/** Local source archives use the same verification, extraction and replacement path. */
+export async function stageLocalDesktopUpdate(
+  archive: string,
+  version: string,
+  opts: { cacheDir?: string; logger?: Logger } = {},
+): Promise<StagedDesktopUpdate> {
+  if (!archive.endsWith('.zip') && !archive.endsWith('.AppImage'))
+    throw new CliError('bad_arguments', 'Desktop builds must be a zip or AppImage');
+  const cache = opts.cacheDir ?? join(clientHome(), 'cache', 'desktop');
+  await mkdir(cache, { recursive: true });
+  const dir = await mkdtemp(join(cache, 'local-'));
+  try {
+    const copy = join(dir, basename(archive));
+    await copyFile(archive, copy);
+    const expected = parseSums(await readFile(`${archive}.sha256`, 'utf8')).get(basename(archive));
+    if (!expected || (await fileSha256(copy)) !== expected)
+      throw new CliError('not_installed', `checksum mismatch for ${basename(archive)}`);
+    return await unpackDesktopArchive(version, copy, dir, opts.logger ?? silentLogger);
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function unpackDesktopArchive(
+  version: string,
+  archive: string,
+  dir: string,
+  logger: Logger,
+): Promise<StagedDesktopUpdate> {
+  if (archive.endsWith('.zip')) {
+    // ditto preserves the bundle's symlinks, permissions and extended
+    // attributes — unzip(1) historically has not, and a subtly broken
+    // Electron .app fails codesign-less launch in odd ways.
+    const extractDir = join(dir, 'extract');
+    await run('/usr/bin/ditto', ['-x', '-k', archive, extractDir]);
+    const bundle = (await readdir(extractDir)).find((name) => name.endsWith('.app'));
+    if (bundle === undefined) {
+      throw new CliError('not_installed', 'the update zip contains no .app bundle');
+    }
+    logger.info(`staged ${version} at ${join(extractDir, bundle)}`);
+    return {
+      version,
+      kind: 'mac-app',
+      stagedPath: join(extractDir, bundle),
+      dir,
+    };
+  }
+  await chmod(archive, 0o755);
+  logger.info(`staged ${version} at ${archive}`);
+  return { version, kind: 'appimage', stagedPath: archive, dir };
 }
 
 /**
@@ -357,8 +400,11 @@ function swapScript(staged: StagedDesktopUpdate, opts: ApplyOptions): string {
     `# Puddle desktop update ${staged.version} — swap once the app exits`,
     ...wait,
     `target=${q(opts.targetPath)}`,
-    `cp -f ${q(staged.stagedPath)} "$target" || exit 1`,
-    `chmod +x "$target"`,
+    `temporary="$target.puddle-update-$$"`,
+    `trap 'rm -f "$temporary"' EXIT`,
+    `cp ${q(staged.stagedPath)} "$temporary" || exit 1`,
+    `chmod +x "$temporary" || exit 1`,
+    `mv -f "$temporary" "$target" || exit 1`,
     `rm -rf ${q(staged.dir)}`,
     ...(opts.relaunch ? [`"$target" >/dev/null 2>&1 &`] : []),
     ``,
