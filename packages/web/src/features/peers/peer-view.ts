@@ -79,8 +79,13 @@ export const NO_CHAT_PEERS: ChatPeerFlags = {
 // ---- Settings, Sessions -------------------------------------------------
 
 const SCOPE = 'This setting applies to this computer only.';
+/**
+ * The same-user ceiling (roadmap 2.7, X24): the guard checks a token, never
+ * which process sent it, and host control issues authority to any process of
+ * the owner's OS user. So the rules here bind only chats that use the helper.
+ */
 const CEILING =
-  'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
+  "These rules bind only chats that use Puddle's peer tool. All chats run as you, so a chat that sets out to misuse this can read another chat's peer file and act as that chat, or open Puddle's host control and do anything you can in Puddle.";
 
 const LIMIT_LABELS: Record<PeerLimitKey, string> = {
   maxDepth: 'Most levels of chats below a chat you started',
@@ -100,7 +105,9 @@ export const PEER_SETTINGS_COPY = {
   on: `Chats of this profile can start chats on its other accounts, ask them, move to them and stop them. ${SCOPE} ${CEILING}`,
   off: `Chats of this profile cannot start or ask chats on other accounts. ${SCOPE} ${CEILING}`,
   limitsSummary: 'Limits',
-  limitsNote: 'Puddle sets no limit. An empty field means no limit.',
+  // The runaway bound of D25 (X24): host memory admission counts every new runtime.
+  limitsNote:
+    "Puddle sets no limit. An empty field means no limit. With none set, one chat can start as many chats as it likes. Then only your Stop, each account's own plan limit and this computer's room for new chats hold them back. Your own new chats share that room.",
   limits: Object.fromEntries(
     PEER_LIMIT_KEYS.map((key) => [key, { label: LIMIT_LABELS[key], placeholder: 'No limit' }]),
   ) as Record<PeerLimitKey, { label: string; placeholder: string }>,

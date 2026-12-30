@@ -341,6 +341,7 @@ packages/daemon/test/notebooks/notebook-kernels.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/notebooks/python-fixture.test.ts
+packages/daemon/test/peers/acceptance-gates.test.ts
 packages/daemon/test/peers/addressing.test.ts
 packages/daemon/test/peers/asks.test.ts
 packages/daemon/test/peers/control.test.ts
@@ -545,6 +546,7 @@ packages/daemon/test/sessions/exit-notices.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-options-effort.test.ts
+packages/daemon/test/sessions/launch-options.test.ts
 packages/daemon/test/sessions/launch-preflight.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/login-guard-refusal.test.ts

@@ -582,12 +582,13 @@ describe('the accounts section', () => {
 });
 
 describe('the settings row', () => {
-  it('says the setting is for this computer only and states the ceiling', () => {
+  it('says the setting is for this computer only and states the ceiling (X24)', () => {
     expect(PEER_SETTINGS_COPY.label).toBe('Let chats use other accounts');
     for (const text of [PEER_SETTINGS_COPY.on, PEER_SETTINGS_COPY.off]) {
       expect(text).toContain('This setting applies to this computer only.');
+      // Both ways around a grant (roadmap 2.7): another runtime's route file and host control.
       expect(text).toContain(
-        'A chat that sets out to misuse this can act as any other chat, because all chats run as you.',
+        "These rules bind only chats that use Puddle's peer tool. All chats run as you, so a chat that sets out to misuse this can read another chat's peer file and act as that chat, or open Puddle's host control and do anything you can in Puddle.",
       );
     }
     expect(PEER_SETTINGS_COPY.neverSkip).toBe(
@@ -599,6 +600,12 @@ describe('the settings row', () => {
   it('adds the peer clause to the "on" description of automatic continue', () => {
     expect(AUTO_CONTINUE_PEER_CLAUSE).toBe(
       'A chat another agent started waits for that agent instead.',
+    );
+  });
+
+  it('says what still bounds a tree when no limit is set (X24, D25)', () => {
+    expect(PEER_SETTINGS_COPY.limitsNote).toBe(
+      "Puddle sets no limit. An empty field means no limit. With none set, one chat can start as many chats as it likes. Then only your Stop, each account's own plan limit and this computer's room for new chats hold them back. Your own new chats share that room.",
     );
   });
 

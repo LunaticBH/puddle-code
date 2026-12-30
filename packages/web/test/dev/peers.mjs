@@ -30,7 +30,9 @@ const ID = {
 const NOTE = 'Pick up the docs pass at the section on settings. The tests already pass.';
 const PAIRED_NOTE = 'Answer with the one word: ready.';
 const CEILING =
-  'A chat that sets out to misuse this can act as any other chat, because all chats run as you.';
+  "These rules bind only chats that use Puddle's peer tool. All chats run as you, so a chat that sets out to misuse this can read another chat's peer file and act as that chat, or open Puddle's host control and do anything you can in Puddle.";
+const LIMITS_NOTE =
+  "Puddle sets no limit. An empty field means no limit. With none set, one chat can start as many chats as it likes. Then only your Stop, each account's own plan limit and this computer's room for new chats hold them back. Your own new chats share that room.";
 
 const WIDE = { width: 1440, height: 900 };
 
@@ -126,6 +128,8 @@ try {
       true,
       'the limits are there one frame after the click',
     );
+    // With no limit set, the note says what still bounds a tree (X24).
+    assert.equal(await settings.getByText(LIMITS_NOTE, { exact: true }).count(), 1);
     const fields = settings.locator('[data-peer-limit]');
     assert.equal(await fields.count(), 9);
     for (const field of await fields.all()) {
