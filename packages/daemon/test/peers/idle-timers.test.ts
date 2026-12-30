@@ -12,6 +12,10 @@
  * The second case failed first against `askFor`'s fixed 100 ms read: with
  * three open asks the results store is read at most once per 2 s per ask
  * after the first seconds (X30's settle event and doubling fallback).
+ *
+ * The third case failed first too, with 30 writes in 20 s: each of those
+ * reads also wrote the ask's row when nothing had changed, a cost the full
+ * Windows reading of the harness (XM0) found.
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -152,5 +156,42 @@ describe('the idle cost of peer control (X23)', () => {
     expect(x.openTimers()).toEqual([]);
     expect(x.openSleeps()).toEqual([]);
     expect(resultSettles(x.db).waiting()).toBe(0);
+  });
+
+  it('writes nothing on a read of an open ask whose state has not changed', async () => {
+    const x = (world = peerAskWorld(PORT, { askSleep: 'driven' }));
+    const me = x.chat(x.root);
+    const kids = [x.child(me), x.child(me), x.child(me)];
+    const token = await x.tokenOf(me);
+    let reads = 0;
+    const original = RuntimeObservationStore.prototype.turn;
+    vi.spyOn(RuntimeObservationStore.prototype, 'turn').mockImplementation(function (
+      this: RuntimeObservationStore,
+      runtimeId: string,
+      turn: number,
+    ) {
+      reads++;
+      return original.call(this, runtimeId, turn);
+    });
+    const askIds: string[] = [];
+    for (const kid of kids)
+      askIds.push(((await (await post(x, token, kid.id)).json()) as { ask_id: string }).ask_id);
+    await runFor(x, SETTLING_MS);
+    for (const askId of askIds) expect(x.row(askId)).toMatchObject({ status: 'running' });
+    const changes = () => (x.db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = { changes: changes(), reads };
+    await runFor(x, 20_000);
+    expect(reads - before.reads).toBeGreaterThan(0);
+    // Each read observes the child, but an unchanged state is not written again.
+    expect(changes() - before.changes).toBe(0);
+
+    // A changed state is still recorded: the child works, then waits on its owner.
+    x.sessions.setStatus(kids[0]!.id, 'running');
+    await runFor(x, 5_000);
+    expect(x.row(askIds[0]!)).toMatchObject({ status: 'running', child_busy: 1 });
+    x.sessions.setStatus(kids[0]!.id, 'waiting_input');
+    await runFor(x, 5_000);
+    expect(x.row(askIds[0]!)).toMatchObject({ status: 'waiting_owner', owner_waited: 1 });
+    for (const askId of askIds.slice(1)) expect(x.row(askId)).toMatchObject({ status: 'running' });
   });
 });

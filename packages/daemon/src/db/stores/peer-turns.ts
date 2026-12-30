@@ -224,19 +224,28 @@ export class PeerTurnStore {
     if (changed !== 1) throw new Error('Peer ask is no longer waiting to be sent');
   }
 
-  /** Records what the child looked like while the ask was open. False when settled. */
+  /**
+   * Records what the child looked like while the ask was open. True when a
+   * value changed. An open ask is read about once per 2 s (X30), so an
+   * unchanged row is not written again: an update that changes nothing still
+   * commits a write (peer agents X23).
+   */
   observe(askId: string, busy: boolean, waiting: boolean): boolean {
+    const b = busy ? 1 : 0;
+    const w = waiting ? 1 : 0;
+    const status = waiting ? 'waiting_owner' : 'running';
     return (
       this.db
         .prepare(
           `UPDATE peer_turns SET
           child_busy = MAX(child_busy, ?),
           owner_waited = MAX(owner_waited, ?),
-          status = CASE WHEN status = 'awaiting_ready' THEN status
-            WHEN ? THEN 'waiting_owner' ELSE 'running' END
-          WHERE ask_id = ? AND ${OPEN}`,
+          status = CASE WHEN status = 'awaiting_ready' THEN status ELSE ? END
+          WHERE ask_id = ? AND ${OPEN}
+            AND (child_busy < ? OR owner_waited < ?
+              OR (status != 'awaiting_ready' AND status != ?))`,
         )
-        .run(busy ? 1 : 0, waiting ? 1 : 0, waiting ? 1 : 0, askId).changes === 1
+        .run(b, w, status, askId, b, w, status).changes === 1
     );
   }
 

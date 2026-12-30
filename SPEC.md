@@ -1492,7 +1492,10 @@ committed row reads settled, so a write that rolled back wakes nothing. Nothing 
 queued for a turn nobody waits on. The woken ask still has a fallback read that
 starts at 100 ms and doubles to 2 s, so a missed event costs at most one 2 s wait
 and an open ask reads about once per 2 s. Puddlang and huddle asks pass no wake
-source and keep the 100 ms read. No caller passes one yet: peer asks (X13) will.
+source and keep the 100 ms read. Peer asks (X13) pass one. Each read of an open
+peer ask also observes whether the child works or waits on its owner, and writes
+its `peer_turns` row only when that changes, so an open ask commits no write per
+read (peer agents X23).
 Code-execution terminals use that same independent owner path, including their one-shot
 command followed by an interactive shell. Migration 034 stores each canonical
 managed run directory in `runtime_code_runs`, keyed by runtime id, atomically with
