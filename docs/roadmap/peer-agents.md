@@ -1551,7 +1551,6 @@ The rerun of real run 1 (XM18) and XM2, on Windows with Claude Code 2.1.303 and 
 
 Unchanged: no default in section 13. Open question 10 stays interactive, and the guide does not tell callers to prefer interactive until XM21 passes. Nothing here widens a provider's sandbox or approval policy, and Puddle still answers no permission, trust or terms question.
 
-
 ### 2026-12-23, real run 3
 
 Batch 14 built X40 to X43, X46 and X47. Before any live turn, a replay of real run 2's stored terminal logs through the daemon's own capture showed that X43's rules refuse every real Claude Code screen, for the two reasons X49 names. The run itself used a test build with both corrected and is recorded in the acceptance doc under "Real run 3, 2026-12-23". What changed here:

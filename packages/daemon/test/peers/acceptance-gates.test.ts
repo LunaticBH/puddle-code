@@ -13,11 +13,14 @@
  *   names an importer that a run paragraph ran. It must match an existing test
  *   file, and is not checked against a list, since several files can share it.
  * - Every peer test file (`daemon/test/peers/`, `web/test/peers/`, and the
- *   `peer-*` files of shared and connector) is named in the coverage.
+ *   `peer-*` files of shared and connector) is named in the coverage, by its
+ *   project path or by a bare or partial name that ends no other test file.
  *
  * It failed first with three daemon files named by path and in no list:
  * `sessions/launch-options.test.ts`, `sessions/transcript/service.test.ts`
- * and `storage/runtime-retention/inventory.test.ts`.
+ * and `storage/runtime-retention/inventory.test.ts`. Its bare name case
+ * failed first on the earlier rule, where any name ending a peer file named
+ * it.
  *
  * It reads only files of this repository and writes nothing.
  */
@@ -95,6 +98,19 @@ for (const pkg of GATED) {
   }
 }
 
+/**
+ * Whether `given` names `file`: by its project path, or by a bare or partial
+ * name that ends `file` and no other test file in `all`. A bare name shared
+ * with another file (a run paragraph's importer elsewhere) names neither.
+ */
+function namesFile(file: string, given: readonly string[], all: readonly string[]): boolean {
+  return given.some((name) => {
+    if (qualified(name) !== null) return qualified(name) === file;
+    const ends = all.filter((other) => other.endsWith(`/${name}`));
+    return ends.length === 1 && ends[0] === file;
+  });
+}
+
 const exempt = new Set(
   (outside.match(TEST_NAME) ?? []).map((name) => qualified(name) ?? `unqualified: ${name}`),
 );
@@ -156,9 +172,20 @@ describe('the acceptance document against the Windows gate lists (X24)', () => {
         /^packages\/(?:shared|connector)\/test\/peer-[^/]+$/.test(file),
     );
     expect(peerFiles.length).toBeGreaterThan(20);
-    const unnamed = peerFiles.filter(
-      (file) => !names.some((name) => qualified(name) === file || file.endsWith(`/${name}`)),
-    );
+    const unnamed = peerFiles.filter((file) => !namesFile(file, names, files));
     expect(unnamed).toEqual([]);
+  });
+
+  it('counts a bare name only when it ends exactly one test file', () => {
+    const all = [
+      'packages/connector/test/asks.test.ts',
+      'packages/daemon/test/peers/asks.test.ts',
+      'packages/daemon/test/peers/takeover.test.ts',
+    ];
+    // Another package's importer shares the bare name: it names neither file.
+    expect(namesFile(all[1]!, ['asks.test.ts'], all)).toBe(false);
+    expect(namesFile(all[1]!, ['peers/asks.test.ts'], all)).toBe(true);
+    expect(namesFile(all[1]!, ['daemon/test/peers/asks.test.ts'], all)).toBe(true);
+    expect(namesFile(all[2]!, ['takeover.test.ts'], all)).toBe(true);
   });
 });

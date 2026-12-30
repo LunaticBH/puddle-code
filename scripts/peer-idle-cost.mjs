@@ -35,7 +35,13 @@
 //
 // At the end it ends every chat through the daemon, stops the daemon as the
 // tests do (SIGTERM on Linux, a `stop` line on Windows), checks that no
-// process of its folder is left and removes the folder.
+// process of its folder is left and removes the folder. It never stops a
+// process by a PID it looked up: a process still left is only reported, and
+// the run then exits with status 1.
+//
+// On Windows the daemon's `USERPROFILE` is this run's folder, so its
+// `os.homedir()` and every reader of it stay inside the folder. The home lies
+// inside that profile, which spares it the ACL check (shared `security.ts`).
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
@@ -196,8 +202,8 @@ function daemonEnvironment() {
     windir: system,
     TEMP: process.env.TEMP ?? tmpdir(),
     TMP: process.env.TMP ?? tmpdir(),
-    // The real profile folder: a home inside it needs no permission check.
-    ...(process.env.USERPROFILE ? { USERPROFILE: process.env.USERPROFILE } : {}),
+    // This run's folder, never the real profile: the home inside it needs no ACL check.
+    USERPROFILE: folder,
   };
 }
 
@@ -701,21 +707,20 @@ try {
   } catch (error) {
     console.error(`warning: ${error.message}`);
   }
-  // Last resort: only processes whose command line names this run's folder.
-  const left = leftovers();
-  if (left.length > 0) {
-    console.error(`stopping ${left.length} leftover process(es) of ${folder}`);
-    for (const pid of left) {
-      try {
-        process.kill(pid);
-      } catch {
-        // Already gone.
-      }
-    }
-    await sleep(2_000);
+  // Report only: a PID looked up here could already name another process.
+  // Every graceful stop above has had its chance, so give a late exit time.
+  let still = leftovers();
+  if (still.length > 0) {
+    await sleep(5_000);
+    still = leftovers();
   }
-  const still = leftovers();
-  if (still.length > 0) console.error(`warning: still running: ${still.join(' ')}`);
+  if (still.length > 0) {
+    console.error(
+      `failed: ${still.length} process(es) naming ${folder} are still running: ${still.join(' ')}. ` +
+        'They were not stopped. End them yourself after checking what each is.',
+    );
+    process.exitCode = 1;
+  }
   for (let attempt = 0; attempt < 10; attempt++) {
     try {
       rmSync(folder, { recursive: true, force: true });
@@ -764,4 +769,4 @@ if (failed) {
   if (daemonLog) console.error(`daemon output:\n${daemonLog}`);
 }
 if (results.length > 0) print(results);
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : (process.exitCode ?? 0));

@@ -1,6 +1,7 @@
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { sessionSchema, uiStateSnapshotSchema, type WsClientMessage } from '@puddle/shared';
 import { Workspace } from '../../src/features/workspace/Workspace';
 import { HotkeysHost } from '../../src/features/shell/HotkeysHost';
@@ -89,6 +90,10 @@ export function mountChatToggleFixture() {
   let resumes = 0;
   let holdingResume = false;
   let resumeHeld: (() => void)[] = [];
+  // Whether a resume is refused because the conversation is live in the shell's placement,
+  // and the router's current path, so the check sees where a Resume navigates.
+  let resumeLive = false;
+  let path = '';
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body, signal) => {
@@ -117,6 +122,17 @@ export function mountChatToggleFixture() {
       if (method === 'POST' && route === `/api/sessions/${agent.id}/resume`) {
         resumes += 1;
         if (holdingResume) await new Promise<void>((resolve) => resumeHeld.push(resolve));
+        if (resumeLive)
+          return Response.json(
+            {
+              error: {
+                code: 'conversation_live',
+                message: 'This conversation is already running in another session',
+                details: { existing_session_id: shell.id, existing_project_id: project.id },
+              },
+            },
+            { status: 409 },
+          );
         return Response.json(allSessions[0]);
       }
       if (settings && method === 'GET' && route === `/api/sessions/${agent.id}/agent-settings`)
@@ -202,6 +218,13 @@ export function mountChatToggleFixture() {
     ),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function PathProbe() {
+    const { pathname } = useLocation();
+    useEffect(() => {
+      path = pathname;
+    }, [pathname]);
+    return null;
+  }
   // Status broadcasts reach the session rows, as the shell layout does in the app.
   wsManager.onStatus((event) => applySessionStatus(client, event));
   createRoot(document.getElementById('root')!).render(
@@ -209,6 +232,7 @@ export function mountChatToggleFixture() {
       <TooltipProvider>
         <NewSessionProvider>
           <MemoryRouter initialEntries={[`/project/${project.id}`]} useTransitions={false}>
+            <PathProbe />
             <HotkeysHost />
             <CommandPalette />
             <Routes>
@@ -273,6 +297,13 @@ export function mountChatToggleFixture() {
       resumeHeld = [];
       for (const resolve of waiting) resolve();
     },
+    /** Refuses resumes with 409 `conversation_live`, naming the shell's placement. */
+    resumeLive: (on: boolean) => {
+      resumeLive = on;
+    },
+    /** The router's current path. */
+    path: () => path,
+    project: project.id,
     /** A status broadcast for the agent session, as the daemon sends one. */
     status: (status: 'starting' | 'running' | 'waiting_input' | 'exited') => {
       allSessions[0] = sessionSchema.parse({ ...allSessions[0], status });

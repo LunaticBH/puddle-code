@@ -10,8 +10,10 @@ import { chromium } from '@playwright/test';
 // composer's, and no control overlaps it or another control of the composer's band. The terminal
 // view of the same session shows the pane's one Resume, uncovered. The two share one pending
 // state: a resume sent from the terminal's Resume, its reply held, leaves the chat's Resume
-// disabled, and one request reaches the host. Synthetic data only. Set SCREENSHOT_DIR to keep one
-// picture per layout, view and theme.
+// disabled, and one request reaches the host. When the host refuses a resume because the
+// conversation is live in another chat (409 conversation_live), the chat's Resume opens that chat
+// after one request. Synthetic data only. Set SCREENSHOT_DIR to keep one picture per layout, view
+// and theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -233,9 +235,26 @@ try {
     }, agent);
     assert.equal(await call('resumes'), before + 1, 'Nothing was sent twice');
 
+    // The conversation runs in another chat: the host refuses with 409 conversation_live, and the
+    // chat's Resume opens that chat, as the pane's Resume does. One request, never a second.
+    const { project, shell } = await page.evaluate(() => ({
+      project: window.chatToggleFixture.project,
+      shell: window.chatToggleFixture.shell,
+    }));
+    const live = `/project/${project}/session/${shell}`;
+    assert.notEqual(await call('path'), live, 'The live chat is not open yet');
+    await call('resumeLive', true);
+    const refused = await call('resumes');
+    await chatResume.click();
+    await page.waitForFunction((want) => window.chatToggleFixture.path() === want, live);
+    assert.equal(await call('resumes'), refused + 1, 'One resume request for the refusal');
+    await call('resumeLive', false);
+
     assert.deepEqual(errors, [], `${layout.name}: page errors`);
     await context.close();
-    console.log(`${layout.name}: one Resume per view in light and dark, one pending state.`);
+    console.log(
+      `${layout.name}: one Resume per view in light and dark, one pending state, live chat opened.`,
+    );
   }
 } finally {
   await browser.close();
