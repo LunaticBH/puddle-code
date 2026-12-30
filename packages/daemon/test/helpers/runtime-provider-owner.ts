@@ -16,6 +16,7 @@ import {
 } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
+import { startIdleProbe } from './idle-probe.js';
 
 const args = process.argv.slice(2);
 // As the real entry (runtime/index.ts): a Windows host-session owner reads its
@@ -68,6 +69,8 @@ const host = await RuntimeHost.start(
   ]),
 );
 started = host;
+// The idle cost harness (peer agents X23) reads this owner's own figures.
+startIdleProbe(args[1]!, `owner-${args[3]!}`);
 // Deterministically yield journal admission after the fixture controller's
 // command has entered the host. No gate exists in ordinary fixture runs.
 const flush = RuntimeJournal.prototype.flush;

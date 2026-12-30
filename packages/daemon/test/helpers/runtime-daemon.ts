@@ -18,6 +18,7 @@ import {
 } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
+import { startIdleProbe } from './idle-probe.js';
 
 // Only the isolated test home and sanitised fixture environment are used.
 const home = process.argv[3]!;
@@ -99,7 +100,10 @@ const daemon = await startDaemon({
     // The two share the id 'runtime-test': one declares the history search skill (M12a).
     existsSync(join(home, 'test-history-skill-adapter'))
       ? runtimeHistoryTestAdapter
-      : runtimeTestAdapter,
+      : existsSync(join(home, 'test-idle-probe'))
+        ? // The idle cost harness's chats call peers, which needs a signed-in account.
+          { ...runtimeTestAdapter, checkLoggedIn: async () => true }
+        : runtimeTestAdapter,
     runtimePresetTestAdapter,
     runtimeTerminalTestAdapter,
     runtimeMigrationTestAdapter,
@@ -122,6 +126,11 @@ const ready = (token: string) =>
     pid: process.pid,
   });
 ready(lease.token);
+// The idle cost harness (peer agents X23) reads this daemon's own figures and
+// asks for a fresh lease only when it calls the daemon, so no renewal timer runs.
+startIdleProbe(home, 'daemon', (request) => {
+  if (request.lease) ready(daemon.authority.create().token);
+});
 // Suites that drive one daemon for longer than a lease keep theirs alive,
 // reading each rotated token from the ready file.
 if (existsSync(join(home, 'test-renew-daemon-lease')))

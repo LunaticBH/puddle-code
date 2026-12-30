@@ -31,7 +31,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X20 OpenCode as target and caller | Not built | X1 (XF13), X18 |
 | X21 Gemini CLI and Antigravity | Not built | X11, X18, and the owner's answer to open question 4 |
 | X22 Web | Built (2026-12-29), automated tests and headless browser checks against the UI preview pass, see "X22, 2026-12-29". Real CLI: real run 7 (2026-12-29, Windows) ran its settings, list of started chats, Stop, Stop all, Hand back, takeover line and move markers against real chats. Linux browser checks run in WSL, desktop shell not run | X7, X12 to X17 |
-| X23 Idle cost on Windows and Linux | Being built: the test file passes, see "X23, 2026-12-30". The harness and XM0 follow | X13, X18, X30 |
+| X23 Idle cost on Windows and Linux | Being built: the test file passes and the harness runs, see "X23, 2026-12-30". XM0 follows | X13, X18, X30 |
 | X24 Ceiling, documentation and gate pass | Not built | X22, X23 |
 | X25 Optional MCP wrapper for Codex | Not built | X19, XF5 and XF16, and the owner's answer to open question 11 |
 | X26 Restart observation and disposal | Built, automated tests pass, see "X26, 2026-12-23". Real CLI: real run 5 (2026-12-23, Windows) passed XM11 for a restart of the daemon alone. Linux not run | X13 |
@@ -1774,7 +1774,7 @@ Not tested:
 
 ### X23, 2026-12-30
 
-Built so far: the test file. No product code, wire, migration or dependency change. `packages/daemon/test/peers/idle-timers.test.ts` runs in `peerAskWorld`, whose new `askSleep: 'driven'` option makes `askFor`'s own fallback read one of the world's sleeps, so the test ends it on a simulated clock. Each sleep now records the clock at its start, so the test ends the earliest due one first.
+Built so far: the test file and the harness. No product code, wire, migration or dependency change. `packages/daemon/test/peers/idle-timers.test.ts` runs in `peerAskWorld`, whose new `askSleep: 'driven'` option makes `askFor`'s own fallback read one of the world's sleeps, so the test ends it on a simulated clock. Each sleep now records the clock at its start, so the test ends the earliest due one first.
 
 - The guard, not failing first: with the setting on and three idle children no injected timer, sleep or settle waiter is armed, and with global `setTimeout` and `setInterval` faked no other timer is either. The same holds after each child has answered one ask and after the settled asks are read.
 - Failing first: three open asks run for 60 s of simulated time. After the first 5 s each child's results are read at most 29 times in the remaining 55 s, which is one read per 2 s and one more. The test counts the real `RuntimeObservationStore.turn` reads of the test database per runtime, so "the fake results store" of the plan is the real store on a temporary database. Each child got one `start-turn` and no more, and once the children answer nothing is left armed.
@@ -1782,6 +1782,16 @@ Built so far: the test file. No product code, wire, migration or dependency chan
 How it failed first, on Windows on 2026-12-30, with the test as committed. First, the wake source was dropped from `PeerAsks`' one `askFor` call, which leaves `askFor`'s fixed 100 ms read: the read count case failed with 550 reads against the bound of 29, and the guard failed too, since nothing ended those reads. Second, with the wake source back and `ASK_FALLBACK_MAX_MS` set to 100: the read count case failed with 550 reads against 29, and the guard passed. Both changes were undone before the commit.
 
 Runs on 2026-12-30. Windows 11, Node 24.14.1: the new file passed 2 of 2, and the eleven files that import `peerAskWorld` passed together, 171 tests. Linux in WSL (Ubuntu 24.04): the new file, `asks.test.ts` and `restart.test.ts` passed, 74 tests. The file is in `packages/daemon/test/windows-gate.txt`.
+
+The harness, `scripts/peer-idle-cost.mjs`. Run it by hand from the repository root, one run at a time: `node scripts/peer-idle-cost.mjs [--minutes <n>] [--settle-seconds <n>]`, ten minutes per state and 30 s of quiet before each by default. It bundles the test daemon, the test owner and `puddler` as `runtime-fixture.ts` does, starts the daemon in a temporary home with an environment built from nothing and port 0, and on Windows runs it under the tests' job host, as `windows-daemon.test.ts` does. Chats use the deterministic `runtime-test` fixture agent. The states are: the setting off with one chat, on with three idle children that chat started, and on with one open long ask to each child. `test-held-turn` in the account folder keeps an ask open with no timer of its own. It prints one table and one JSON line per state, ends every chat through the daemon, stops the daemon, checks that no process naming its folder is left and removes the folder.
+
+What it reads, per system:
+
+- Windows: CPU time and memory (working set and private bytes) of every process in the daemon's tree, from `Win32_Process`. CPU time comes in steps of 15.6 ms. Windows gives no per-process count of wake-ups, so that column prints "not readable".
+- Linux: CPU time and resident memory from `/proc`, and context switches summed over every thread. Voluntary switches are the wake-ups. Private bytes are not read.
+- Both: the daemon and each owner report their own CPU time, event-loop iterations (`performance.nodeTiming.uvMetricsInfo`), heap and the timers that keep their loop alive, through `packages/daemon/test/helpers/idle-probe.ts`. That probe is a directory watch that wakes them only when the harness asks, at the start and end of each state, so each probe adds about two loop iterations. The timer count leaves out unreferenced timers, such as the connection lease sweep, which the loop iterations still count. The fixture processes of the agents (the shell or Node prompt, the ConPTY helper and the sidecar) are summed as one group.
+
+The fixture changes: the test daemon writes a fresh connection lease only when the probe asks, so no renewal timer runs. With `test-idle-probe` in its home its `runtime-test` account reads as signed in, since a caller grant needs that. The fixture agent's ask stays open while `test-held-turn` exists. None of this changes a test that does not set those files.
 
 ## Not tested
 

@@ -44,10 +44,15 @@ class FixtureControl implements AgentControl {
           resolve(JSON.stringify({ complete: review >= 2, feedback: `review:${count}:${prompt}` }));
         else resolve(`reply:${count}:${prompt}`);
       };
-      const timer = setTimeout(
-        finish,
-        existsSync(join(this.context.account.config_dir, 'test-slow-turn')) ? 3000 : 300,
-      );
+      // `test-held-turn`: a long ask that only a cancel, input or disposal
+      // ends, with no timer of its own (the idle cost harness, peer agents X23).
+      const held = existsSync(join(this.context.account.config_dir, 'test-held-turn'));
+      const timer = held
+        ? undefined
+        : setTimeout(
+            finish,
+            existsSync(join(this.context.account.config_dir, 'test-slow-turn')) ? 3000 : 300,
+          );
       this.pending = { finish };
       signal.addEventListener('abort', abort, { once: true });
     });
