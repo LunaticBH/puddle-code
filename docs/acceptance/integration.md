@@ -2636,6 +2636,82 @@ Not verified:
 - The cause of the `continue-message.mjs` failure.
 - The web, daemon and CLI files outside the lists above on Windows.
 
+### Step 1: v0.5.13
+
+Merge commit `998c767c`, `merge(upstream): v0.5.13`. It joins the official repository up to `229c2813` (v0.5.12 and v0.5.13): agent command flags per profile and per account (migration 053, application 28.37, runtime `command_args`), embedded terminal file links and the package version 0.5.13.
+
+Migration 053 arrived with no conflict in `db/migrations/index.ts`. A fresh database ends at (53, 15).
+
+Conflict groups, 14 files:
+
+- Launch options (`sessions/service.ts`, `runtime/execution/agent.ts`, `codex/lifecycle/fork-viewer.ts`). Upstream passed the account's flags as `commandArgs`. The fork carries model, effort, the resume plan and the switch. Both kept. `sessions/command-flags.ts` resolves the flags for the account each launch runs on, in create, resume and the switch. The viewer takes upstream's prefix shape with the fork's arguments.
+- Accounts store and profiles route. Upstream added `command_flags` and `agent_command_defaults` with GET and PUT. The fork has peer access and its note. Both kept. The route also asks the adapter before it stores flags.
+- Protocol (`protocol.ts`, `PROTOCOL.md`, `shared/test/api.test.ts`). Upstream moved to 28.37. Ours kept at 28.119 with upstream's entry and comment line. Runtime protocol is 1.4 with its launcher helper.
+- Settings accounts. Upstream added a flags button and dialog. The fork restyled the row and added peer fields. The button joins the fork's row before Login.
+- `Terminal.tsx`. Upstream added embedded file links and passed the host name to Ripple. The fork has its terminal agent hint and past-chat links. Both kept.
+- `web/package.json`. Script entries joined: upstream's embedded file browser check sits in the fork's `test:preview`.
+- `agent-launch.test.ts`. The fork's Windows skip kept with upstream's flag assertions.
+- `CHANGELOG.md` and `CLAUDE.md`. Ours, with fork lines for the merged behaviour. Upstream's lines are in its archived v0.5.12 and v0.5.13 changelogs.
+
+Decisions, each written as a dated note in the plan:
+
+- Two adapter hooks hold the provider rules: `withoutLaunchOptionArgs` and `commandFlagIssue`. Their shared parser is `agents/command-options.ts`.
+- A session's own model or effort removes those options from each stored scope for that launch. The stored flags do not change.
+- The built-in Codex default is marked by a daemon-only count, `builtinCommandArgs`. A runtime below 1.4 goes without it, and stored flags refuse there with 409 `command_flags_unsupported`.
+- Codex refuses on save any option the remote permission filter removes. The viewer replays only the kept flags.
+- Antigravity takes flags first and refuses its managed list.
+- A new Windows chat counts the flags in its 24,000-character budget. Resume and the switch already check the whole command line.
+- The fork database fixtures: the read-only legacy file is built from a merged file at 52, starts of an earlier merged build (52, 1) to (52, 15) are added, and the two interruption loops get 180 seconds.
+- Upstream's embedded file links read POSIX paths only. Windows drive paths are a named follow-up.
+
+Where official did the same job, step 1:
+
+- Command flags per agent and per account: official as base with fork extras (model and effort removal, the Codex permission filter, the Antigravity list).
+- "Compare accounts" and differing command flags: named follow-up.
+- Two launch carriers, the typed model and effort and the raw flags: both kept, with the follow-up "one launch carrier".
+- The Windows length budget with flags set: checked and counted, with a test.
+
+Tests written first, and how they failed before the code. With empty stub modules 18 of 22 tests in the four new files failed on their assertions. The 4 that passed test upstream's own order, which the stubs kept. The route test failed with 200 instead of 400 while the adapter call was taken out. After the code all 24 passed.
+
+The fork database tests. New cases since P1: "official at 53" in the starting points and "refuses official 53 after a pre-merge fork build ran on it", the real mixed file of 1.7a. The merged starts now sit at (53, 1) to (53, 14), and fifteen starts of an earlier merged build at (52, 1) to (52, 15) were added. Every start ends at (53, 15). The first run failed 2 tests in `read-only.test.ts`, whose legacy fixture now held upstream's `accounts.command_flags` and read as mixed.
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | 8 files under `test/db/fork/` | 3 | First 90 passed, 2 failed, 1 skipped. After the fixture repair 92 passed. With the added starts 107 passed, 1 skipped |
+| Windows | The four new fork files and upstream's `agents/accounts/command-flags.test.ts`, with the launch, launcher, agent, Codex launch and session service files | 1 | 9 files passed, 1 skipped. 113 tests passed, 10 skipped |
+| Windows | `@puddle/shared`, whole project | 1 | 110 files passed, 1 skipped. 900 tests passed, 17 skipped |
+| Windows | 5 web files under `test/terminal/links/` | 1 | 114 passed |
+| Windows | Daemon gate list, 677 files, fifteen parts | 1 | 677 files passed. 7,701 tests passed, 146 skipped |
+| Linux in WSL | The new and changed daemon files with `test/db/fork/` | 1 | 13 files passed, 1 failed. 138 tests passed, 1 failed |
+| Linux in WSL | `interruptions.test.ts` alone | 1 | 17 passed |
+| Linux in WSL | 150 daemon files importing a changed module, three calls | 1 | 145 passed, 1 failed, 4 skipped |
+| Linux in WSL | `huddle/operations/dispatcher.test.ts` alone | 1 | 6 passed |
+| Linux in WSL | The 151st importer with three fork database files, after the timeout change | 1 | 4 files passed, 71 tests |
+| Linux in WSL | `@puddle/shared` and the web link files | 1 | 113 files passed, 3 skipped. 966 tests passed, 65 skipped |
+| Linux in WSL | `component-versions.test.ts` and `install-script.test.ts` | 1 | 35 passed |
+| Linux in WSL | Browser checks, headless Chromium | 1 | 62 of 64 passed |
+
+- Typecheck, lint and build exit 0 on Windows and on Linux.
+- The Linux failure among the new files: `interruptions.test.ts` "from ours 53", a throw inside every transaction, timed out at 60 seconds. Alone each loop took about 35 seconds. Upstream's 053 added one transaction to each loop. The two loops now get 180 seconds, and the file passed after that beside the other fork files.
+- The Linux importer failure: `huddle/operations/dispatcher.test.ts`, "Huddle adoption observation timed out", twice. It passed alone. It is a named flake from P2.
+- The new daemon test files joined `packages/daemon/test/windows-gate.txt`, which now lists 677 files.
+- The whole gate ran in fifteen parts, part 1 of 8 and fourteen parts of 16, which hold the same files. It took 38 minutes. P2's run at `7ae25bfd` had 671 of 672 files pass.
+- Outside the Windows gate: `component-versions.test.ts` and `install-script.test.ts` fail on Windows on POSIX installer steps, as before this step. They pass on Linux. Upstream's `packages/cli/ssh-test/control.test.ts` did not run: it needs a loopback OpenSSH server.
+- Browser checks: the 63 fork-added scripts and upstream's `embedded-file.browser.mjs` ran in six calls, `perf-popups.mjs` last. `continue-message.mjs` failed as before this step.
+- `past-chats-conversation.mjs` failed, which passed at P2. Its "reveal lines" case loses its line before the check reads it. Version 0.5.13 has a Frontend section in its archived changelog, so the preview opens a release note on first load, and the check closes it. Version 0.5.11 opens none. The case alone: 7 of 13 runs failed at the merge, 0 of 13 at the parent `bf3fc69a`, and 0 of 8 with the merged code under the version 0.5.11. Waiting for the note to leave the page before the check acts left 1 of 8 failing. That change was not kept. The cause is not found. It is left to the verify step.
+- `perf-popups.mjs` medians for mount and settle in milliseconds: Settings 58 and 107, New agent 33 and 101, Layouts 13 and 98, the host menu 23 and 103, with 17 frames and a worst frame of 17 ms.
+- The Linux load before the runs was 0.91, 0.34 and 0.19, with some disk pressure at 0.07 over ten seconds. The other session's collector loop was running and was not touched.
+- No test process was left on either system. The WSL leak check found no node process.
+
+Not verified:
+
+- Any real agent CLI. A remote Codex 0.154 resume with stored flags, `--disable tui_workspace` on every supported Codex version and on Windows, and Antigravity's flags were not run.
+- A live pre-merge 1.3 runtime owner. Only the launcher helper's tests cover it.
+- The command flags dialog in a browser, and its refusal on Save. No browser check opens it.
+- Windows drive paths in OSC 8 file URLs.
+- A whole Linux run, `pnpm test:e2e`, `pnpm test:ssh`, macOS and packaged builds.
+- The cause of the `past-chats-conversation.mjs` failure and of `continue-message.mjs`.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green seven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), and at `08b5e3d5` (see "P1: the fork's own migration track"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `74545460` is covered.
