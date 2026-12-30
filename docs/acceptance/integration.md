@@ -2438,9 +2438,29 @@ Not shown by this run: any fade frame by frame in a window on screen, the warnin
 
 Teardown: both sessions were stopped and archived, plain `teardown.mjs` stopped the daemon and the supervisor after each of the two starts, and no process naming the run folder and no listener on 7434 or 7453 was left. The sign-ins were kept.
 
+### Whole Windows daemon gate run and whole Linux run at `b91affaf` (2026-12-30)
+
+The tip also holds the second switch polish batch: the fast process table for the move check on Windows, the wider hiding of secrets in the move dialog's command list with the first rules kept as a floor, the recap note in the chat and the disabled menu row that keeps its dimmed look. The gate list grew by four files to 659.
+
+| System | Files | Tests | Result |
+| --- | --- | --- | --- |
+| Windows, daemon gate list, three parts | 659 of 659 passed | 7,490 passed, 144 skipped | Green |
+| Linux in WSL, whole test run, four parts | 1,414 passed, 9 failed, 43 skipped | 13,900 passed, 13 failed, 440 skipped | Three more failing files than at `2353c4d0`, which the tree before the batch fails too |
+| Linux in WSL, `pnpm test:e2e` | 9 passed, 1 failed, 6 skipped | 29 passed, 1 failed, 8 skipped | No new failing file |
+
+- Windows: 34 minutes, no failure. Typecheck and lint passed on Windows at this tip.
+- Linux: typecheck, lint and build exit 0. Six of the nine failed files were seen before: the three known ones (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`) and three huddle files named as flakes in earlier runs (`operations/dispatcher`, `operations/owner-mailbox`, `controller/controls`). The e2e failure is `e2e/updates/frontend-inspection.test.ts`, also seen in earlier runs.
+- Three files failed in a whole run for the first time. In `daemon test/huddle/controller/adoption.test.ts` (4 tests) and `daemon test/huddle/controller/removal.test.ts` (1 test) the test helper's 10 s wait for a huddle script to run timed out. In `daemon test/updates/worker/daemon/stop.test.ts` (1 test) a claim attempt got SQLite's `database is locked` where the test expects `HostClaimBusy`.
+- The batch changed no file under `runtime/`, `huddle/`, `updates/` or `security/`. Other work that does not belong to this repository ran on the same Linux machine from about nine minutes into the run and was still running after it. In the ten minutes after the run the kernel's pressure figures read tasks stalled on disk I/O for 14 to 31 per cent of the last five minutes.
+- Run alone under those conditions, the three files had at least one failure in each of 3 runs at the tip, with different tests failing each time. Then the tree of `a49bd2f3`, the tip before the batch, and the tip were run in turn, three runs each. The earlier tree failed in 3 of 3 runs (`adoption` once, `removal` twice) and the tip in 2 of 3 (`removal` once, `adoption` once). So the batch did not bring these failures. That the busy disk alone explains them was not shown: no run was made on a quiet machine.
+- The Linux clone takes the worktree's files by copy, so its own commit id is not the tip's. After the comparison the clone holds the tip's tree again, and the copy of the earlier tree was removed.
+- No test process was left on either system. The runs left 1,301 test homes and repositories and 623 empty IPC folders in the Linux temporary folder, which were removed afterwards.
+
+Not covered: macOS, the daemon test files outside the Windows gate list, the CLI, web and shared lists and the e2e harnesses on Windows, and a whole Linux run on a quiet machine at this tip. The hiding of secrets had three separate reviews, and each found faults that the next commit fixed. The last fix, `b91affaf`, has its own tests, a check kept outside the repository that compares it with the rules before the batch, and these runs behind it. It has no separate review.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green four times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `2353c4d0` is covered.
+- The whole Windows daemon gate list has been green five times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) and at `b91affaf` (see the run of 2026-12-30). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `b91affaf` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
