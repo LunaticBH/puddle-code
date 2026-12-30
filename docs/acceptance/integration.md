@@ -2504,9 +2504,78 @@ The tip also holds the batch after the second switch polish: one Resume control 
 
 Not covered: macOS, the daemon test files outside the Windows gate list, the CLI, web and shared lists and the e2e harnesses on Windows. No real agent ran for this batch. The steps a real Codex must show for X19 are listed in `docs/acceptance/peer-agents.md` under XM4.
 
+## Upstream merge batch (2026-12-30)
+
+This batch takes the official repository's changes into the fork by the plan in `docs/roadmap/upstream-merge.md`. Each step lands as its own commit on `integration`. No build of this batch is installed anywhere (rule 1.7a).
+
+### P1: the fork's own migration track
+
+Commit `08b5e3d5`, `feat(db): give the fork its own migration track`. It merges nothing.
+
+What was built:
+
+- The fork's fifteen migrations moved from `db/migrations/053` to `067` into `db/fork/migrations/` as F01 to F15. Their SQL did not change. `db/migrations/index.ts` holds the text of `0a8fd1f0` again.
+- The fork counter lives in `application_id` as `0x50460000 + n`, with "PF" in the high half. The value 0 means fork 0. Any other value belongs to another application and is refused.
+- `db/fork/` reads a file without writing before anything else. It keeps a copy of a legacy file, bridges it once and runs the fork track after upstream's migrations. `db.ts` gains five seam lines.
+- A legacy file has `application_id` 0, `user_version` 53 to 67 and the marker tables and columns of its counter. It is copied with `VACUUM INTO` to `puddle.db.before-fork-track-<n>` and verified. Then one immediate transaction moves it to upstream 52 and fork n minus 52.
+- Mixed, foreign and newer files are refused. The main file, its log and the journal mode stay as they were.
+- Every reader of the schema number compares both counters: the startup huddle check, update preflight and its fingerprint, shutdown checkpoints, adoption, restart recovery, the update worker, and the Windows CLI header reader and upgrade steps.
+- Release archives carry `FORK_CAPABILITIES.json` with both counters and the release version. `HOST_CAPABILITIES.json` states 67, so a pre-merge build can still move forward. A candidate without fork metadata never takes a database on the fork track.
+- A fresh database ends at upstream 52 and fork 15, since no upstream migration beyond 052 is in the tree yet.
+
+Decisions the plan did not hold, each written as a dated note in the plan:
+
+- `FORK_CAPABILITIES.json` also names its release version. A file naming another version is not support.
+- The comparison rules live in `packages/shared`, so the daemon and the Windows CLI read a schema the same way.
+- A schema keeps an optional single reading, for a legacy file and for an official file at 52 or below. A release without fork metadata takes only a file with a single reading.
+- Such a candidate is blocked with the existing code `candidate_schema_unknown`. The plan named `database_schema_unknown`, which in the code means the daemon could not read its own database.
+- A checkpoint without `fork_schema_version` holds the old single counter. The worker and hand-off recovery check it against the file, read without writing.
+- The restart recovery record gains an optional `database_fork_schema_version`.
+- `openDatabase` takes a test-only `steps` option, and upstream's `migrate()` calls its hooks. The plan named three seam lines in `db.ts`. There are five.
+- The kept copy is written as a `.partial` file first. A leftover partial file is removed at the next open.
+- No protocol number changes. The new file is passive release metadata, and the records are private files.
+- The Windows CLI reads a single counter of 53 to 67 as a legacy fork file, since no official database can exist on a Windows host.
+
+Tests written first, and how they failed before the code:
+
+- Starting points: 32 tests failed. The 15 legacy starts were refused as "not supported (maximum 52)", the merged starts kept extra tables and a fresh file ended at `application_id` 0.
+- The first seven new files: 46 tests in all seven failed.
+- The read-only file against the old startup huddle check: 2 failed. The old check refused a legacy file and let a newer fork counter through.
+- The CLI header reader tests against the old reader: 5 failed.
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | 57 daemon files that open a database or name its schema number, outside `test/db/fork/` | 3 | 591 passed, 2 skipped, each run |
+| Windows | 8 files under `test/db/fork/` | 3 | 90 passed, 1 skipped, each run |
+| Windows | 12 CLI files, with the header reader and upgrade steps | 3 | 176 passed, each run |
+| Windows | Daemon gate list, 672 files, six parts | 1 | 672 files passed, 7,654 tests passed, 146 skipped |
+| Windows | CLI gate list, 75 files, two parts | 1 | 75 files passed, 708 tests passed, 5 skipped |
+| Windows | `scripts/lib/host-archive/layout.test.mjs` | 1 | 13 passed |
+| Linux in WSL | 123 daemon files | 1 before the commit, 1 at it | At the commit: 118 files passed, 1 failed, 4 skipped. 1,171 tests passed, 2 failed, 13 skipped |
+| Linux in WSL | 15 CLI files | 1 before the commit, 1 at it | 226 passed both times |
+
+- Typecheck, lint and build on Windows each exit 0. Typecheck and lint ran again at the committed tree. After the build only documents changed.
+- The three-run sets hold every test that opens a database itself or names `DATABASE_SCHEMA_VERSION`, and the tests of helpers that name schema numbers. Tests that reach a database only through the common daemon fixtures ran in the whole gate.
+- The whole gate ran in six parts one after another, so each part fitted one call. It took 54 minutes. The list holds 672 files: 663 at `8b8e1f5f`, the transcript service file and the eight fork files.
+- The one Windows skip in the fork files is the file mode of the kept copy. Windows keeps no mode bits, and the test says so.
+- The Linux failure at the commit is the known `updates/continuity/legacy-transition.test.ts`, which fails with `account_env_unsupported` as before. The run before the commit also had the known `database is locked` in `updates/worker/daemon/stop.test.ts`. It passed alone twice.
+- Outside the gate, `huddle/operations/turn-store.test.ts` fails on Windows on a POSIX path, as before this step. It passes on Linux.
+- The Linux load was 0.00 to 0.06 with no stalled disk time before the runs.
+- No test process was left on either system. The Linux runs left 276 test homes and repositories and 325 empty IPC folders, which were removed afterwards.
+
+Not verified:
+
+- The packaged release test and `--fork-capabilities` through `build-tarball.mjs`. No release archive was built or run.
+- macOS.
+- The Windows CLI header reader against a real installed database, and a real legacy database from a home in use. Only seeded files were read.
+- A real host update across the bridge, and a pre-merge build reading a merged archive's `HOST_CAPABILITIES.json`. Only fixtures were used.
+- A real mixed file made by upstream migrations above 052. Those cases wait in the tests until step 1 brings the migrations, and have not run.
+- Another writer between the read-only and the read-write open.
+- A whole Linux run and the e2e harnesses at this commit.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green six times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `8b8e1f5f` is covered.
+- The whole Windows daemon gate list has been green seven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), and at `08b5e3d5` (see "P1: the fork's own migration track"). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `08b5e3d5` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
