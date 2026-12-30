@@ -7,7 +7,9 @@ import {
   readInstalledDaemonRuntimeCapabilities,
 } from '@puddle/shared/node/host-control';
 import { requireOwnedDatabase } from '../../db/paths.js';
-import { DATABASE_SCHEMA_VERSION } from '../../db/migrations/index.js';
+import { ceilingAdmits, schemaOfState, type DatabaseSchema } from '../../db/fork/compare.js';
+import { installedReleaseCeiling } from '../../db/fork/release.js';
+import { classifyDatabase } from '../../db/fork/tracks.js';
 import { readReleaseText } from '../releases/files.js';
 
 /** Compatibility only. Starting a controller must remain possible for interrupted owners' recovery. */
@@ -23,10 +25,15 @@ export async function inspectStartupHuddles(home: string, release: string): Prom
   const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 0 });
   try {
     db.exec('BEGIN');
-    const schema = db.pragma('user_version', { simple: true }) as number;
-    if (!Number.isSafeInteger(schema) || schema < 0 || schema > DATABASE_SCHEMA_VERSION)
+    // Both counters, classified read-only: a legacy single counter of 53 to 67
+    // reads as (52, n - 52), never as an upstream schema newer than this build.
+    let schema: DatabaseSchema;
+    try {
+      schema = schemaOfState(classifyDatabase(db));
+    } catch {
       throw new Error('Selected helper cannot inspect this application database');
-    if (schema < 43) return; // Huddle roles do not exist in historical schemas.
+    }
+    if (schema.upstream < 43) return; // Huddle roles do not exist in historical schemas.
     const rows = db
       .prepare(
         "SELECT substr(huddle_id, 1, 33) AS huddle_id, CASE WHEN typeof(huddle_capabilities) = 'text' AND length(CAST(huddle_capabilities AS BLOB)) <= 1024 THEN huddle_capabilities ELSE NULL END AS huddle_capabilities FROM runtime_bindings WHERE role = 'huddle' ORDER BY runtime_id LIMIT 4097",
@@ -38,7 +45,7 @@ export async function inspectStartupHuddles(home: string, release: string): Prom
     if (readReleaseText(join(release, 'VERSION'), 128).trim() !== host.version)
       throw new Error('Daemon capability version differs from the selected release');
     const roles = await readInstalledDaemonRuntimeCapabilities(release, host);
-    if (host.database_schema_version === undefined || host.database_schema_version < schema)
+    if (!ceilingAdmits(await installedReleaseCeiling(release, host), schema))
       throw new Error('Selected daemon cannot open the retained huddle database');
     for (const row of rows) {
       huddleIdSchema.parse(row.huddle_id);

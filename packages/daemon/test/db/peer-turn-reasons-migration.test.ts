@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it } from 'vitest';
 import { openDatabase, type Db } from '../../src/db/db.js';
-import { DATABASE_SCHEMA_VERSION, MIGRATIONS } from '../../src/db/migrations/index.js';
+import { DATABASE_SCHEMA_VERSION } from '../../src/db/migrations/index.js';
+// The old single-counter list: 053 to 067 are today's fork migrations 1 to 15.
+import { LEGACY_MIGRATIONS as MIGRATIONS } from '../helpers/db/fork.js';
 import { PeerTurnStore } from '../../src/db/stores/peer-turns.js';
 
 /**

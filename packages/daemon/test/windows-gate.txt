@@ -122,6 +122,14 @@ packages/daemon/test/db/agent-mode-migration.test.ts
 packages/daemon/test/db/compilation-defaults-migration.test.ts
 packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
+packages/daemon/test/db/fork/commute.test.ts
+packages/daemon/test/db/fork/compare.test.ts
+packages/daemon/test/db/fork/interruptions.test.ts
+packages/daemon/test/db/fork/kept-copy.test.ts
+packages/daemon/test/db/fork/legacy-sql.test.ts
+packages/daemon/test/db/fork/read-only.test.ts
+packages/daemon/test/db/fork/refusals.test.ts
+packages/daemon/test/db/fork/starting-points.test.ts
 packages/daemon/test/db/huddle-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/peer-access-migration.test.ts

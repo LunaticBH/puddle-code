@@ -28,6 +28,7 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 const COMMON = [
   'CONNECTOR_PROTOCOL',
   'DAEMON_RUNTIME_CAPABILITIES.json',
+  'FORK_CAPABILITIES.json',
   'HOST_CAPABILITIES.json',
   'LICENSE',
   'PROTOCOL',

@@ -11,6 +11,7 @@ import type {
 import { openDatabase } from '../../src/db/db.js';
 import { RuntimeStore } from '../../src/db/stores/runtimes.js';
 import { DATABASE_SCHEMA_VERSION } from '../../src/db/migrations/index.js';
+import { writeForkCapabilities } from './db/release.js';
 import { acquireRuntimeController } from '../../src/runtime/ownership/storage.js';
 import { prepareServiceReplacement } from '../../src/host/supervision/replacement.js';
 import { inspectRunningService } from '../../src/host/supervision/inspection.js';
@@ -77,6 +78,7 @@ export async function stoppedUpdateRecovery() {
   };
   const metadata = join(release, 'HOST_CAPABILITIES.json');
   writeFileSync(metadata, JSON.stringify(capabilities));
+  writeForkCapabilities(release, capabilities.version);
   const worker = accepted.store.claimExecution(accepted.operation, job.dispatch_id, job.preflight);
   const actions = new HostUpdateActions(home, job);
   const dbFile = join(home, 'puddle.db');

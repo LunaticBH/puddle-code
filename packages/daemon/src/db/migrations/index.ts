@@ -1,19 +1,4 @@
 import { migration052 } from './052-session-history.js';
-import { migration053 } from './053-runtime-limits.js';
-import { migration054 } from './054-auto-continue.js';
-import { migration055 } from './055-session-launch-options.js';
-import { migration056 } from './056-project-kind.js';
-import { migration057 } from './057-continue-pending.js';
-import { migration058 } from './058-auto-continue-redecisions.js';
-import { migration059 } from './059-session-unattended.js';
-import { migration060 } from './060-huddle-completed-stop.js';
-import { migration061 } from './061-peer-links.js';
-import { migration062 } from './062-peer-settings.js';
-import { migration063 } from './063-runtime-launch-origins.js';
-import { migration064 } from './064-peer-turns.js';
-import { migration065 } from './065-peer-cancel-requests.js';
-import { migration066 } from './066-peer-turn-reasons.js';
-import { migration067 } from './067-peer-moves.js';
 import { migration051 } from './051-huddle-recoveries.js';
 import { migration050 } from './050-huddle-session-operations.js';
 import { migration001 } from './001-initial.js';
@@ -126,21 +111,6 @@ export const MIGRATIONS: Migration[] = [
   migration050,
   migration051,
   migration052,
-  migration053,
-  migration054,
-  migration055,
-  migration056,
-  migration057,
-  migration058,
-  migration059,
-  migration060,
-  migration061,
-  migration062,
-  migration063,
-  migration064,
-  migration065,
-  migration066,
-  migration067,
 ];
 
 /** Highest application database migration understood by this daemon build. */

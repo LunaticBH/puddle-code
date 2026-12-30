@@ -14,6 +14,7 @@ import { readRuntimeController } from '../../runtime/ownership/storage.js';
 import { readRuntime } from '../../runtime-file.js';
 import { resolvePaths } from '../../paths.js';
 import { readUpdateAdoptionRequirements } from '../checkpoints/requirements.js';
+import { checkpointSchema, schemaFits } from '../../db/fork/compare.js';
 import { readHostUpdateAdoption } from '../checkpoints/adoption.js';
 import { HostUpdateVerificationBlocked } from './diagnostics.js';
 import { requireVerificationOperation } from './operation.js';
@@ -127,7 +128,7 @@ export async function verifyHostUpdateAdoption(
       observed.daemon.release_path !== release ||
       observed.daemon.node_path !== join(release, 'bin', 'node') ||
       observed.daemon.entry_path !== join(release, 'daemon', 'puddled.mjs') ||
-      observed.daemon.schema_version < requirements.schema ||
+      !schemaFits(requirements.schema, checkpointSchema(observed.daemon)) ||
       observed.daemon.controller.id === checkpoint.daemon.controller.id ||
       observed.daemon.controller.epoch <= checkpoint.daemon.controller.epoch ||
       authority.state !== 'ready' ||

@@ -18,6 +18,7 @@ import {
   syncPrivateDirectory,
 } from '@puddle/shared/node';
 import type { Db } from '../../db/db.js';
+import { checkpointFields, readDatabaseSchema } from '../../db/fork/compare.js';
 import type { RuntimeBinding, RuntimeStore } from '../../db/stores/runtimes.js';
 import { runtimeBindingIdentity } from '../../runtime/transport/connections.js';
 import { HostUpdateOperations } from '../operations/store.js';
@@ -110,7 +111,7 @@ export class HostUpdateCheckpointWriter {
         pid: process.pid,
         version: this.deps.version,
         controller: { id: controller.id, epoch: controller.epoch },
-        schema_version: this.deps.db.pragma('user_version', { simple: true }),
+        ...checkpointFields(readDatabaseSchema(this.deps.db)),
       },
       owners: [...owners.values()]
         .sort((a, b) => a.runtime_id.localeCompare(b.runtime_id))

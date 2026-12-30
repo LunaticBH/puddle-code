@@ -17,6 +17,7 @@ import {
   syncPrivateDirectory,
 } from '@puddle/shared/node';
 import type { Db } from '../../db/db.js';
+import { checkpointFields, readDatabaseSchema, schemaFits } from '../../db/fork/compare.js';
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import type { RuntimeReconciler } from '../../runtime/controller/reconcile.js';
 import type { RuntimeConnections } from '../../runtime/transport/connections.js';
@@ -119,8 +120,8 @@ export class HostUpdateAdoptionWriter {
         stage.digest
     )
       adoptionBlocked('daemon_release_changed');
-    const schemaVersion = this.deps.db.pragma('user_version', { simple: true }) as number;
-    if (schemaVersion < requirements.schema) adoptionBlocked('daemon_adoption_unconfirmed');
+    const schema = readDatabaseSchema(this.deps.db);
+    if (!schemaFits(requirements.schema, schema)) adoptionBlocked('daemon_adoption_unconfirmed');
     const owners = inspectAdoptionOwners(this.deps, requirements.owners);
     const record = hostUpdateAdoptionSchema.parse({
       format: 1,
@@ -135,7 +136,7 @@ export class HostUpdateAdoptionWriter {
         pid: process.pid,
         version: this.deps.version,
         controller,
-        schema_version: schemaVersion,
+        ...checkpointFields(schema),
         port,
         protocol: PROTOCOL_VERSION,
         release_path: release,

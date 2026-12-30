@@ -1,16 +1,20 @@
 import { existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import type { Db } from '../../../src/db/db.js';
-import { MIGRATIONS } from '../../../src/db/migrations/index.js';
+import { LEGACY_MIGRATIONS } from './fork.js';
 
-/** Seed an actual historical schema using its columns, not a downgraded user_version on today's tables. */
+/**
+ * Seed an actual historical schema using its columns, not a downgraded user_version on today's tables.
+ * Versions above 52 are the old single counter: a legacy fork file whose 53 to 67 are today's fork
+ * migrations 1 to 15, which the next open copies and bridges (SPEC §3, "Two migration tracks").
+ */
 export function writeHistoricalDatabase(source: Db, file: string, version: number): void {
   if (existsSync(file)) throw new Error('Historical fixture destination already exists');
   const target = new Database(file);
   const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
   try {
     target.pragma('foreign_keys = OFF');
-    for (const migration of MIGRATIONS.filter((m) => m.version <= version)) {
+    for (const migration of LEGACY_MIGRATIONS.filter((m) => m.version <= version)) {
       target.exec(migration.sql);
       target.pragma(`user_version = ${migration.version}`);
     }

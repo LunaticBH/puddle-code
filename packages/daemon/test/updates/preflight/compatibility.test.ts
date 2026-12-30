@@ -10,12 +10,16 @@ import { acquireHostClaim } from '../../../src/security/claims.js';
 import { HostUpdateCompatibility } from '../../../src/updates/preflight/compatibility.js';
 import { candidateFixture } from './helpers.js';
 import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { FORK_SCHEMA_VERSION } from '../../../src/db/fork/migrations/index.js';
+import { BUILD_DATABASE_SCHEMA, type DatabaseSchema } from '../../../src/db/fork/compare.js';
+import { writeForkCapabilities } from '../../helpers/db/release.js';
 
 function fixture(
   component: 'daemon' | 'runtime' = 'daemon',
   candidate = hostReleaseCapabilities('0.4.0', DATABASE_SCHEMA_VERSION),
+  fork?: { upstream: number; fork: number } | null,
 ) {
-  const f = candidateFixture(component, candidate);
+  const f = candidateFixture(component, candidate, fork);
   const binding: RuntimeBinding = {
     runtime_id: randomUUID(),
     incarnation: randomUUID(),
@@ -55,11 +59,11 @@ function fixture(
   const bindings = new Map([[binding.runtime_id, binding]]);
   const clients = new Map([[binding.runtime_id, client]]);
   const current = hostReleaseCapabilities('0.3.14');
-  const databaseSchemaVersion = vi.fn(() => DATABASE_SCHEMA_VERSION);
+  const databaseSchema = vi.fn((): DatabaseSchema => BUILD_DATABASE_SCHEMA);
   const inspector = new HostUpdateCompatibility({
     home: f.home,
     current,
-    databaseSchemaVersion,
+    databaseSchema,
     runtimes: {
       live: () => [...bindings.values()].filter((b) => b.state === 'running'),
       get: (id) => bindings.get(id) ?? null,
@@ -78,7 +82,7 @@ function fixture(
     inspect,
     current,
     inspector,
-    databaseSchemaVersion,
+    databaseSchema,
   };
 }
 
@@ -141,16 +145,52 @@ it.each(['missing', 'older'] as const)(
       target: 'daemon',
     });
     expect(result.database_schema_version).toBe(DATABASE_SCHEMA_VERSION);
+    expect(result.database_fork_schema_version).toBe(FORK_SCHEMA_VERSION);
     expect(f.binding.state).toBe('running');
     expect(f.store.read()?.phase).toBe('staged');
   },
 );
 
+// docs/roadmap/upstream-merge.md 1.5 and 1.6: both counters are compared, and a
+// candidate without FORK_CAPABILITIES.json is a pre-merge or official build.
+it.each([
+  ['an older fork ceiling', { upstream: DATABASE_SCHEMA_VERSION, fork: FORK_SCHEMA_VERSION - 1 }],
+  [
+    'an older upstream ceiling',
+    { upstream: DATABASE_SCHEMA_VERSION - 1, fork: FORK_SCHEMA_VERSION },
+  ],
+] as const)('blocks a candidate with %s', async (_case, pair) => {
+  const f = fixture('daemon', hostReleaseCapabilities('0.4.0', 999), pair);
+  expect((await f.inspect()).blockers).toContainEqual({
+    code: 'database_schema_incompatible',
+    target: 'daemon',
+  });
+  expect(f.binding.state).toBe('running');
+});
+
+it('blocks a pre-merge candidate whose single ceiling covers the old counter', async () => {
+  // A pre-merge build states 67 and no pair. It cannot know the fork track.
+  const f = fixture('daemon', hostReleaseCapabilities('0.4.0', 67), null);
+  expect((await f.inspect()).blockers).toContainEqual({
+    code: 'candidate_schema_unknown',
+    target: 'daemon',
+  });
+});
+
+it('refuses fork metadata that names another release as no support', async () => {
+  const f = fixture('daemon');
+  writeForkCapabilities(f.root, '9.9.9');
+  expect((await f.inspect()).blockers).toContainEqual({
+    code: 'candidate_unavailable',
+    target: 'daemon',
+  });
+});
+
 it('permits forward migrations but never infers database support from a newer release label', async () => {
   const forward = fixture('daemon', hostReleaseCapabilities('0.4.0', DATABASE_SCHEMA_VERSION + 1));
   expect((await forward.inspect()).blockers).toEqual([]);
   const unknown = fixture();
-  unknown.databaseSchemaVersion.mockImplementation(() => {
+  unknown.databaseSchema.mockImplementation(() => {
     throw new Error('Storage unreadable');
   });
   expect((await unknown.inspect()).blockers).toContainEqual({
@@ -158,11 +198,11 @@ it('permits forward migrations but never infers database support from a newer re
     target: 'daemon',
   });
   const runtime = fixture('runtime', hostReleaseCapabilities('0.4.0'));
-  runtime.databaseSchemaVersion.mockImplementation(() => {
+  runtime.databaseSchema.mockImplementation(() => {
     throw new Error('Must not inspect database for runtime selection');
   });
   expect((await runtime.inspect()).blockers).toEqual([]);
-  expect(runtime.databaseSchemaVersion).not.toHaveBeenCalled();
+  expect(runtime.databaseSchema).not.toHaveBeenCalled();
 });
 
 it('blocks an incompatible live runtime without contacting or retiring it', async () => {

@@ -11,6 +11,9 @@ import {
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { readRuntimeController } from '../../../src/runtime/ownership/storage.js';
 import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { BUILD_DATABASE_SCHEMA } from '../../../src/db/fork/compare.js';
+import { writeForkCapabilities } from '../../helpers/db/release.js';
+
 import { HostUpdateCompatibility } from '../../../src/updates/preflight/compatibility.js';
 import {
   HostUpdateCheckpointWriter,
@@ -24,6 +27,9 @@ import {
 import { inspectRecoveryDatabase } from '../../../src/updates/recovery/restart/database.js';
 import { acceptedCheckpointUpdate } from '../../helpers/update-checkpoint.js';
 import { huddleControllerFixture, until } from '../../helpers/huddle/controller.js';
+
+/** The candidate's FORK_CAPABILITIES.json pair (docs/roadmap/upstream-merge.md 1.6). */
+const ceiling = { kind: 'pair', ...BUILD_DATABASE_SCHEMA } as const;
 
 async function fixture() {
   const f = await huddleControllerFixture(true);
@@ -41,6 +47,7 @@ async function fixture() {
   const candidate = hostReleaseCapabilities('0.4.0', DATABASE_SCHEMA_VERSION);
   const roles = daemonRuntimeCapabilities('0.4.0');
   writeFileSync(join(root, 'HOST_CAPABILITIES.json'), JSON.stringify(candidate));
+  writeForkCapabilities(root, candidate.version);
   writeFileSync(join(root, 'DAEMON_RUNTIME_CAPABILITIES.json'), JSON.stringify(roles));
   const checkpoint = () => {
     new HostUpdateCheckpointWriter({ ...f, version: 'old' }, accepted.reference).commit(
@@ -64,23 +71,37 @@ it('retains huddle identity/contracts in mixed checkpoints and gates both record
     expect(
       checkpoint.owners.find((o) => o.identity.runtime_id === f.ordinaryRuntimeId)!.huddle,
     ).toBeUndefined();
-    expect(() => requireCheckpointCompatibility(f.candidate, checkpoint)).toThrow(
-      'checkpointed huddle',
-    );
-    expect(() => requireCheckpointCompatibility(f.candidate, checkpoint, f.roles)).not.toThrow();
+    expect(() =>
+      requireCheckpointCompatibility(f.candidate, checkpoint, undefined, ceiling),
+    ).toThrow('checkpointed huddle');
+    expect(() =>
+      requireCheckpointCompatibility(f.candidate, checkpoint, f.roles, ceiling),
+    ).not.toThrow();
     const incompatible = {
       ...f.roles,
       roles: { huddle: { ...HUDDLE_RUNTIME_CAPABILITIES, ledger: 2 } },
     };
-    expect(() => requireCheckpointCompatibility(f.candidate, checkpoint, incompatible)).toThrow(
-      'checkpointed huddle',
-    );
+    expect(() =>
+      requireCheckpointCompatibility(f.candidate, checkpoint, incompatible, ceiling),
+    ).toThrow('checkpointed huddle');
     const before = readFileSync(f.paths.dbFile);
-    const recovery = await inspectRecoveryDatabase(f.home, f.candidate, checkpoint, f.roles);
+    const recovery = await inspectRecoveryDatabase(
+      f.home,
+      f.candidate,
+      checkpoint,
+      f.roles,
+      ceiling,
+    );
     expect(recovery.owners.find((o) => o.huddle)?.huddle).toEqual(owner.huddle);
     expect(readFileSync(f.paths.dbFile)).toEqual(before);
     await expect(
-      inspectRecoveryDatabase(f.home, f.candidate, { ...checkpoint, owners: [] }, incompatible),
+      inspectRecoveryDatabase(
+        f.home,
+        f.candidate,
+        { ...checkpoint, owners: [] },
+        incompatible,
+        ceiling,
+      ),
     ).rejects.toThrow('checkpointed huddle');
     await expect(
       inspectRecoveryDatabase(
@@ -93,14 +114,15 @@ it('retains huddle identity/contracts in mixed checkpoints and gates both record
           ),
         },
         f.roles,
+        ceiling,
       ),
     ).rejects.toThrow('lost checkpointed runtime');
     const file = join(f.directory, 'huddle-owner.json');
     const retained = JSON.parse(readFileSync(file, 'utf8'));
     atomicPrivateJson(file, { ...retained, observation: 0, persistencePending: true });
-    await expect(inspectRecoveryDatabase(f.home, f.candidate, checkpoint, f.roles)).rejects.toThrow(
-      'persisted',
-    );
+    await expect(
+      inspectRecoveryDatabase(f.home, f.candidate, checkpoint, f.roles, ceiling),
+    ).rejects.toThrow('persisted');
     atomicPrivateJson(file, retained);
   } finally {
     await f.base.close();
@@ -113,7 +135,7 @@ it('preflights both roles with explicit daemon support and never treats missing 
     const inspector = new HostUpdateCompatibility({
       home: f.home,
       current: f.candidate,
-      databaseSchemaVersion: () => DATABASE_SCHEMA_VERSION,
+      databaseSchema: () => BUILD_DATABASE_SCHEMA,
       runtimes: f.runtimes,
       connections: f.base.connections,
     });

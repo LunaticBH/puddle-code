@@ -16,7 +16,11 @@ import { selectUpdateStage, verifyUpdateSelection } from './selection.js';
 import { awaitHostUpdateCompletion } from '../verification/completion.js';
 import { recordUpdateWorkerLifetime } from './lifetime.js';
 import { HostUpdateActions } from './actions.js';
-import { requireCheckpointCompatibility } from '../checkpoints/compatibility.js';
+import {
+  requireCheckpointCompatibility,
+  requireCheckpointDatabase,
+} from '../checkpoints/compatibility.js';
+import { stagedReleaseCeiling } from '../../db/fork/release.js';
 import { updateFailureMessage } from '../verification/diagnostics.js';
 
 /** One consumed worker transaction; uncertainty always retains its operation for inspection. */
@@ -38,6 +42,7 @@ export async function executeHostUpdate(
     throw new Error('Unsupported runtime update stage');
   const candidate = daemon ? await readStageCapabilities(home, daemon) : null;
   const roles = daemon ? await readStageDaemonRuntimeCapabilities(home, daemon) : null;
+  const ceiling = daemon ? await stagedReleaseCeiling(home, daemon, candidate!) : null;
   const worker = store.claimExecution(
     { id: job.operation_id, revision: job.dispatch_revision },
     job.dispatch_id,
@@ -48,15 +53,17 @@ export async function executeHostUpdate(
     await recordUpdateWorkerLifetime(home, job, worker.operation, execute);
     const actions = new HostUpdateActions(home, job);
     if (daemon) {
-      if (candidate!.database_schema_version === undefined)
-        throw new Error('Candidate database support is unknown');
+      // A candidate without fork metadata cannot know the fork track
+      // (docs/roadmap/upstream-merge.md 1.6).
+      if (ceiling?.kind !== 'pair') throw new Error('Candidate database support is unknown');
       await actions.run('stop-connector', async () => {
         await stopConnectorForUpdate(home, job, execute);
       });
       await actions.run('stop-daemon', async () => {
         handoff = await stopDaemonForUpdate(home, job, execute);
       });
-      requireCheckpointCompatibility(candidate!, handoff!.checkpoint, roles);
+      requireCheckpointCompatibility(candidate!, handoff!.checkpoint, roles, ceiling);
+      requireCheckpointDatabase(home, handoff!.checkpoint);
     }
     // Each selector is atomic. A failure between components retains the exact partial
     // result for recovery; never silently undo a selection or replay its installer.

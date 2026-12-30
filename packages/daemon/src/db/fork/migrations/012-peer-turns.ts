@@ -1,4 +1,6 @@
 /**
+ * Fork migration F12 (was migration 064).
+ *
  * Exact peer asks (SPEC §3, "peer_turns"; peer agents X13, roadmap 3.12). One
  * row per ask, written when the ask is accepted. Its runtime, turn, segment
  * and expected ref are filled inside the runtime turn admission transaction,
@@ -16,8 +18,8 @@
  * Like `peer_links`, the session and runtime ids are plain ids with no foreign
  * key: an ask's turn identity must outlive the chats and runtimes it names.
  */
-export const migration064 = {
-  version: 64,
+export const forkMigration012 = {
+  version: 12,
   name: 'peer-turns',
   sql: `
 CREATE TABLE peer_turns (

@@ -20,6 +20,7 @@ import {
   REMOTE_PROTOCOL_VERSION,
 } from '@puddle/shared';
 import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { writeForkCapabilities } from '../db/release.js';
 import { bundleDir } from '../runtime-fixture.js';
 import { fixtureStagingInstaller } from './remote/installer.js';
 import { loseRuntimeSelectionReply } from './selection-failure.js';
@@ -114,6 +115,7 @@ export async function continuityRelease(
     join(release, 'HOST_CAPABILITIES.json'),
     JSON.stringify(hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION)),
   );
+  writeForkCapabilities(release, version);
   const archive = join(root, 'release.tar.gz');
   await promisify(execFile)('/usr/bin/tar', ['-czf', archive, '-C', root, `puddled-v${version}`], {
     windowsHide: true,

@@ -1,6 +1,8 @@
 import { huddleControllerFixture } from '../../helpers/huddle/controller.js';
 import { hostReleaseCapabilities, daemonRuntimeCapabilities } from '@puddle/shared';
 import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { FORK_SCHEMA_VERSION } from '../../../src/db/fork/migrations/index.js';
+import { writeForkCapabilities } from '../../helpers/db/release.js';
 import { acquireInstallationLock } from '../../../src/host/installation/lock.js';
 import {
   existsSync,
@@ -423,13 +425,21 @@ async function huddleFixture() {
   const f = fixture('systemd', huddle.home);
   const host = hostReleaseCapabilities('0.4.0', DATABASE_SCHEMA_VERSION);
   const roles = daemonRuntimeCapabilities('0.4.0');
+  // FORK_CAPABILITIES.json beside it (docs/roadmap/upstream-merge.md 1.6).
+  const fork = { write: true, version: FORK_SCHEMA_VERSION };
   const metadata = () => {
     writeFileSync(join(f.root, 'VERSION'), '0.4.0\n');
     writeFileSync(join(f.root, 'HOST_CAPABILITIES.json'), JSON.stringify(host));
+    if (fork.write)
+      writeForkCapabilities(f.root, host.version, {
+        upstream: host.database_schema_version!,
+        fork: fork.version,
+      });
+    else rmSync(join(f.root, 'FORK_CAPABILITIES.json'), { force: true });
     writeFileSync(join(f.root, 'DAEMON_RUNTIME_CAPABILITIES.json'), JSON.stringify(roles));
   };
   metadata();
-  return { ...f, huddle, host, roles, metadata };
+  return { ...f, huddle, host, roles, fork, metadata };
 }
 
 it('starts a capable selected daemon without replaying live huddles or changing their application state', async () => {
@@ -454,6 +464,8 @@ it.each([
   'missing',
   'contracts',
   'database',
+  'fork-database',
+  'pre-merge-release',
   'version',
   'retained-contracts',
   'oversized',
@@ -465,6 +477,9 @@ it.each([
     try {
       if (failure === 'contracts') f.roles.roles.huddle!.ledger++;
       if (failure === 'database') f.host.database_schema_version!--;
+      if (failure === 'fork-database') f.fork.version--;
+      // A release without fork metadata cannot open a database on the fork track.
+      if (failure === 'pre-merge-release') f.fork.write = false;
       f.metadata();
       if (failure === 'missing') rmSync(join(f.root, 'DAEMON_RUNTIME_CAPABILITIES.json'));
       if (failure === 'version') writeFileSync(join(f.root, 'VERSION'), 'different');

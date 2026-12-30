@@ -1,4 +1,6 @@
 /**
+ * Fork migration F06 (was migration 058).
+ *
  * A second decision at a reset (SPEC §5, "Auto-continue"; continuity fix F17,
  * K13). When automatic continue refuses a limit only because no account has
  * capacity, it keeps one row here for that exact limit: the placement, the
@@ -13,8 +15,8 @@
  * the 30 minute guard. Null on rows written before this migration, which count
  * as before.
  */
-export const migration058 = {
-  version: 58,
+export const forkMigration006 = {
+  version: 6,
   name: 'auto-continue-redecisions',
   sql: `
 CREATE TABLE auto_continue_redecisions (

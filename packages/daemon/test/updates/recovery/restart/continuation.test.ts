@@ -1,5 +1,5 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
 import { runtimeControllerSchema } from '@puddle/shared';
@@ -10,6 +10,8 @@ import {
 } from '../../../../src/runtime/ownership/storage.js';
 import { acquireHostClaim } from '../../../../src/security/claims.js';
 import { DATABASE_SCHEMA_VERSION } from '../../../../src/db/migrations/index.js';
+import { FORK_SCHEMA_VERSION } from '../../../../src/db/fork/migrations/index.js';
+import { writeForkCapabilities } from '../../../helpers/db/release.js';
 import { startUpdateRecoveryWorker } from '../../../../src/updates/recovery/worker/supervisor.js';
 import { executeUpdateRecovery } from '../../../../src/updates/recovery/worker/execute.js';
 import { claimUpdateContinuation } from '../../../../src/updates/recovery/continuation.js';
@@ -69,21 +71,32 @@ it.each([false, true])(
   },
 );
 
-it('rejects a candidate compatible with the old checkpoint but unable to read later migrations', async () => {
-  const f = await fixture();
-  const checkpoint = JSON.parse(readFileSync(f.checkpoint, 'utf8'));
-  checkpoint.daemon.schema_version = DATABASE_SCHEMA_VERSION - 1;
-  atomicPrivateJson(f.checkpoint, checkpoint);
-  writeFileSync(
-    f.metadata,
-    JSON.stringify({ ...f.capabilities, database_schema_version: DATABASE_SCHEMA_VERSION - 1 }),
-  );
-  await expect(startUpdateRecoveryWorker(f.home, f.store.read()!, f.options)).rejects.toThrow(
-    'Current database schema',
-  );
-  expect(f.commands).toEqual([]);
-  expect(f.starts).toEqual([]);
-});
+// Both counters (docs/roadmap/upstream-merge.md 1.6): the checkpoint and the
+// candidate's FORK_CAPABILITIES.json pair are each one migration behind.
+it.each(['upstream', 'fork'] as const)(
+  'rejects a candidate compatible with the old checkpoint but unable to read later %s migrations',
+  async (counter) => {
+    const f = await fixture();
+    const older = {
+      upstream: DATABASE_SCHEMA_VERSION - (counter === 'upstream' ? 1 : 0),
+      fork: FORK_SCHEMA_VERSION - (counter === 'fork' ? 1 : 0),
+    };
+    const checkpoint = JSON.parse(readFileSync(f.checkpoint, 'utf8'));
+    checkpoint.daemon.schema_version = older.upstream;
+    checkpoint.daemon.fork_schema_version = older.fork;
+    atomicPrivateJson(f.checkpoint, checkpoint);
+    writeFileSync(
+      f.metadata,
+      JSON.stringify({ ...f.capabilities, database_schema_version: older.upstream }),
+    );
+    writeForkCapabilities(dirname(f.metadata), f.capabilities.version, older);
+    await expect(startUpdateRecoveryWorker(f.home, f.store.read()!, f.options)).rejects.toThrow(
+      'Current database schema',
+    );
+    expect(f.commands).toEqual([]);
+    expect(f.starts).toEqual([]);
+  },
+);
 
 it.each(['future', 'restored', 'missing'])(
   'refuses %s application storage without starting or migrating it',

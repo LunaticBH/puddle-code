@@ -77,6 +77,9 @@ interface Script {
   stop?: SupervisorServiceAnswer;
   ceiling?: number | null;
   runningCeiling?: number | null;
+  /** FORK_CAPABILITIES.json pairs; absent for pre-merge releases. */
+  forkCeiling?: { upstream: number; fork: number } | null;
+  runningForkCeiling?: { upstream: number; fork: number } | null;
   schema?: { running?: SchemaReading; stopped?: SchemaReading };
   proven?: boolean[];
   absent?: boolean;
@@ -103,6 +106,7 @@ function fake(script: Script = {}) {
     daemon: { name: '2.0.0~b' },
     runtime: { name: '2.0.0~b', release: '2.0.0' },
     ceiling: script.ceiling === undefined ? 40 : script.ceiling,
+    forkCeiling: script.forkCeiling ?? null,
   };
   const steps: WindowsUpgradeSteps = {
     installed() {
@@ -144,6 +148,7 @@ function fake(script: Script = {}) {
       return script.schema?.[state] ?? { known: true, version: 40 };
     },
     runningCeiling: () => (script.runningCeiling === undefined ? 40 : script.runningCeiling),
+    runningForkCeiling: () => script.runningForkCeiling ?? null,
     select: () => {
       if (!locked) throw new Error('selected without the lock');
       taken.push('select');
@@ -427,6 +432,100 @@ describe('quiescence decisions', () => {
     expect(() => requireCeiling(candidate, { known: true, version: 40 })).not.toThrow();
     expect(() => requireCeiling(candidate, { known: true, version: 41 })).toThrow(
       /database schema 40/,
+    );
+  });
+});
+
+/**
+ * Both migration counters (docs/roadmap/upstream-merge.md 1.5 and 1.6). A
+ * single counter of 53 to 67 is a legacy fork file. A release without
+ * FORK_CAPABILITIES.json is a pre-merge build, which takes only a database
+ * it reads by one number.
+ */
+describe('database pairs', () => {
+  const merged = { upstream: 52, fork: 15 };
+  const legacy: SchemaReading = { known: true, version: 67 };
+  const bridged: SchemaReading = { known: true, version: 52, fork: 15 };
+
+  it('moves a pre-merge host with a legacy file to a merged release', async () => {
+    const { steps, taken } = fake({
+      ceiling: 67,
+      forkCeiling: merged,
+      runningCeiling: 67,
+      schema: { running: legacy, stopped: legacy },
+    });
+    expect((await quiescentWindowsUpgrade(steps, request)).outcome).toBe('upgraded');
+    expect(taken).toContain('select');
+  });
+
+  it('refuses a pre-merge candidate on a database already on the fork track, before the stop', async () => {
+    const { steps, taken } = fake({
+      ceiling: 67,
+      runningCeiling: 67,
+      runningForkCeiling: merged,
+      schema: { running: bridged, stopped: bridged },
+    });
+    const error = await refusal(quiescentWindowsUpgrade(steps, request));
+    expect(error.message).toContain('does not know the fork database track');
+    expect(error.hint).toContain('FORK_CAPABILITIES.json');
+    expect(taken).not.toContain('stop-daemon');
+    expect(taken).toContain('discard');
+  });
+
+  it('refuses a candidate whose fork ceiling is below the running release, before the stop', async () => {
+    const { steps, taken } = fake({
+      ceiling: 67,
+      forkCeiling: { upstream: 52, fork: 14 },
+      runningCeiling: 67,
+      runningForkCeiling: merged,
+      schema: { running: bridged, stopped: bridged },
+    });
+    const error = await refusal(quiescentWindowsUpgrade(steps, request));
+    expect(error.message).toContain('supports database schema (52, 14)');
+    expect(error.message).toContain('schema (52, 15)');
+    expect(taken).not.toContain('stop-daemon');
+  });
+
+  it('bounds a running database schema from below on both counters', () => {
+    expect(lowerBound(legacy, 67, merged)).toEqual(bridged);
+    expect(lowerBound({ known: true, version: 52, fork: 3 }, 67, merged)).toEqual(bridged);
+    expect(lowerBound({ known: true, version: 56, fork: 15 }, 67, merged)).toEqual({
+      known: true,
+      version: 56,
+      fork: 15,
+    });
+    expect(lowerBound({ known: false, reason: 'x' }, 67, merged)).toEqual(bridged);
+    // Two single counters stay one number: a pre-merge release and its file.
+    expect(lowerBound({ known: true, version: 60 }, 67, null)).toEqual({
+      known: true,
+      version: 67,
+    });
+  });
+
+  it('compares a candidate pair with a legacy or bridged schema', () => {
+    const candidate = {
+      version: '2.0.0',
+      daemon: { name: 'x~y' },
+      runtime: null,
+      ceiling: 67,
+      forkCeiling: merged,
+    };
+    expect(() => requireCeiling(candidate, legacy)).not.toThrow();
+    expect(() => requireCeiling(candidate, bridged)).not.toThrow();
+    expect(() => requireCeiling(candidate, { known: true, version: 52, fork: 16 })).toThrow(
+      /schema \(52, 16\)/,
+    );
+    expect(() => requireCeiling(candidate, { known: true, version: 53, fork: 15 })).toThrow(
+      /database schema \(52, 15\)/,
+    );
+    // A pre-merge candidate reads a legacy file by its number, never a bridged one.
+    const premerge = { ...candidate, forkCeiling: null };
+    expect(() => requireCeiling(premerge, legacy)).not.toThrow();
+    expect(() => requireCeiling({ ...premerge, ceiling: 60 }, legacy)).toThrow(
+      /supports database schema 60, but this host's database is at schema 67/,
+    );
+    expect(() => requireCeiling(premerge, bridged)).toThrow(
+      /does not know the fork database track/,
     );
   });
 });

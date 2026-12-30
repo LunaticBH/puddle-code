@@ -14,6 +14,8 @@ import { verifyUpdateSelection } from '../../worker/selection.js';
 import type { claimHostUpdateRecovery } from '../claim.js';
 import { readRecoveryActions } from '../actions.js';
 import { inspectRecoveryDatabase } from './database.js';
+import { checkpointFields } from '../../../db/fork/compare.js';
+import { stagedReleaseCeiling } from '../../../db/fork/release.js';
 
 /** A new explicit start after confirmed loss, never inference from a failed adoption request. */
 export async function retainEndedUpdateRecovery(
@@ -69,10 +71,17 @@ export async function retainEndedUpdateRecovery(
       if (!stage) throw new Error('Missing daemon recovery stage');
       const candidate = await readStageCapabilities(home, stage);
       const roles = await readStageDaemonRuntimeCapabilities(home, stage);
+      const ceiling = await stagedReleaseCeiling(home, stage, candidate);
       const runtime = resolveInstalledRuntimeRelease(home);
       if (!candidate.supported_runtime_majors.includes(runtime.protocol.major))
         throw new Error('Candidate cannot launch the installed runtime');
-      const database = await inspectRecoveryDatabase(home, candidate, evidence.checkpoint, roles);
+      const database = await inspectRecoveryDatabase(
+        home,
+        candidate,
+        evidence.checkpoint,
+        roles,
+        ceiling,
+      );
       check();
       if (!(await serviceHasNoProcess(home, job.daemon_service, run)))
         throw new Error('Replacement daemon changed during recovery');
@@ -83,12 +92,22 @@ export async function retainEndedUpdateRecovery(
           checkpoint: evidence.digest,
           candidate,
           roles,
+          ceiling,
           runtime,
           database,
           selected: operation.stages.map((stage) => verifyUpdateSelection(home, stage)),
         }),
       );
-      return { fingerprint, database_schema_version: database.schema, owners: database.owners };
+      // A legacy file keeps the old single-counter shape, as its checkpoint does.
+      const schema = checkpointFields(database.schema);
+      return {
+        fingerprint,
+        database_schema_version: schema.schema_version,
+        ...(schema.fork_schema_version === undefined
+          ? {}
+          : { database_fork_schema_version: schema.fork_schema_version }),
+        owners: database.owners,
+      };
     };
     const restart = await inspect();
     return {

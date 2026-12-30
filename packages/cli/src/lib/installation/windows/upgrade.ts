@@ -1,4 +1,15 @@
-import type { HostInspection, SupervisorRuntime } from '@puddle/shared';
+import {
+  ceilingAdmits,
+  describeCeiling,
+  describeSchema,
+  legacySchema,
+  maxSchema,
+  LEGACY_SCHEMA_CEILING,
+  type DatabaseSchema,
+  type HostInspection,
+  type ReleaseCeiling,
+  type SupervisorRuntime,
+} from '@puddle/shared';
 import {
   WINDOWS_DAEMON_READY_MS,
   type SupervisorServiceAnswer,
@@ -55,10 +66,26 @@ export interface UpgradeCandidate {
   runtime: { name: string; release: string } | null;
   /** The candidate's SQLite migration ceiling; null when its metadata names none. */
   ceiling: number | null;
+  /**
+   * Its FORK_CAPABILITIES.json pair (docs/roadmap/upstream-merge.md 1.6). Absent
+   * or null for a pre-merge release, whose single `ceiling` then applies.
+   */
+  forkCeiling?: ForkCeiling | null;
 }
 
-/** The database schema as the steps read it, or why it is unknown. */
-export type SchemaReading = { known: true; version: number } | { known: false; reason: string };
+/** A release's database pair from FORK_CAPABILITIES.json. */
+export interface ForkCeiling {
+  upstream: number;
+  fork: number;
+}
+
+/**
+ * The database schema as the steps read it, or why it is unknown. `version`
+ * is `user_version`. `fork` is the fork track's counter from `application_id`,
+ * absent for a single-counter file (docs/roadmap/upstream-merge.md 1.5).
+ */
+export type SchemaReading =
+  { known: true; version: number; fork?: number } | { known: false; reason: string };
 
 /** The steps of a Windows upgrade; real ones in upgrade-steps.ts, injected in tests. */
 export interface WindowsUpgradeSteps {
@@ -85,6 +112,8 @@ export interface WindowsUpgradeSteps {
   schema(state: 'running' | 'stopped'): SchemaReading;
   /** The selected release's own migration ceiling, null when unknown. */
   runningCeiling(): number | null;
+  /** The selected release's FORK_CAPABILITIES.json pair, null for a pre-merge release. */
+  runningForkCeiling?(): ForkCeiling | null;
   /** Under the lock: publish the runtime default (when any), then the daemon. */
   select(candidate: UpgradeCandidate): void;
   /** One `--start-daemon` run of the selected release's helper. */
@@ -175,7 +204,14 @@ export async function quiescentWindowsUpgrade(
     // While the daemon runs its log may not be checkpointed: the selected
     // release's own ceiling (to which it migrated the database) and the file
     // header bound the schema from below. Read exactly once it has stopped.
-    requireCeiling(candidate, lowerBound(steps.schema('running'), steps.runningCeiling()));
+    requireCeiling(
+      candidate,
+      lowerBound(
+        steps.schema('running'),
+        steps.runningCeiling(),
+        steps.runningForkCeiling?.() ?? null,
+      ),
+    );
 
     logger.info(`stopping puddled ${installed.version}`);
     requireStopped(await steps.supervisor('stop-daemon'));
@@ -412,18 +448,49 @@ function provenV2(answer: SupervisorServiceAnswer, what: string) {
   return answer.reply;
 }
 
+/**
+ * A known reading as its pair. A single counter is a file made before the fork
+ * track existed: no official database exists on a Windows host, so 53 to 67
+ * are the fork's own old numbers, read as (52, n - 52).
+ */
+export function readingSchema(reading: { version: number; fork?: number }): DatabaseSchema {
+  if (reading.fork !== undefined) return { upstream: reading.version, fork: reading.fork };
+  return reading.version <= LEGACY_SCHEMA_CEILING
+    ? legacySchema(reading.version)
+    : { upstream: reading.version, fork: 0, single: reading.version };
+}
+
 /** The larger of what the database header shows and what the running release migrated to. */
-export function lowerBound(reading: SchemaReading, ceiling: number | null): SchemaReading {
+export function lowerBound(
+  reading: SchemaReading,
+  ceiling: number | null,
+  forkCeiling: ForkCeiling | null = null,
+): SchemaReading {
   const known = reading.known ? reading.version : null;
-  if (known === null && ceiling === null)
+  if (known === null && ceiling === null && forkCeiling === null)
     return { known: false, reason: reading.known ? 'unknown' : reading.reason };
-  return { known: true, version: Math.max(known ?? 0, ceiling ?? 0) };
+  // Single counters on both sides: a pre-merge release and a file it migrated.
+  if (forkCeiling === null && (!reading.known || reading.fork === undefined))
+    return { known: true, version: Math.max(known ?? 0, ceiling ?? 0) };
+  const running = forkCeiling ?? (ceiling === null ? null : readingSchema({ version: ceiling }));
+  const header = reading.known ? readingSchema(reading) : null;
+  const schema =
+    header === null ? running! : running === null ? header : maxSchema(header, running);
+  return { known: true, version: schema.upstream, fork: schema.fork };
+}
+
+/** The candidate's ceiling: its fork pair, else its single number. */
+function candidateCeiling(candidate: UpgradeCandidate): ReleaseCeiling | null {
+  if (candidate.forkCeiling) return { kind: 'pair', ...candidate.forkCeiling };
+  return candidate.ceiling === null ? null : { kind: 'single', version: candidate.ceiling };
 }
 
 /**
  * A daemon refuses a database newer than its own migrations, and a schema
  * migration is never rolled back. A candidate whose ceiling is below the
- * schema, or unknown, or a schema that cannot be read, refuses.
+ * schema, or unknown, or a schema that cannot be read, refuses. Both counters
+ * are compared. A candidate without fork metadata is a pre-merge build: it
+ * takes only a database it reads by one number, never one on the fork track.
  */
 export function requireCeiling(candidate: UpgradeCandidate, schema: SchemaReading): void {
   if (!schema.known)
@@ -432,17 +499,26 @@ export function requireCeiling(candidate: UpgradeCandidate, schema: SchemaReadin
       `the database schema of this host could not be read (${schema.reason})`,
       'inspect puddle logs, then upgrade again',
     );
-  if (candidate.ceiling === null)
+  const ceiling = candidateCeiling(candidate);
+  if (ceiling === null)
     throw new CliError(
       'upgrade_failed',
       `puddled ${candidate.version} does not state which database schema it supports`,
       'choose a release with HOST_CAPABILITIES.json database metadata',
     );
-  if (candidate.ceiling < schema.version)
+  const current = readingSchema(schema);
+  if (ceiling.kind === 'single' && current.single === undefined && current.fork > 0)
     throw new CliError(
       'upgrade_failed',
-      `puddled ${candidate.version} supports database schema ${candidate.ceiling}, but this ` +
-        `host's database is at schema ${schema.version}`,
+      `puddled ${candidate.version} does not know the fork database track, and this host's ` +
+        `database is at schema ${describeSchema(current)}`,
+      'choose a release with FORK_CAPABILITIES.json database metadata',
+    );
+  if (!ceilingAdmits(ceiling, current))
+    throw new CliError(
+      'upgrade_failed',
+      `puddled ${candidate.version} supports database schema ${describeCeiling(ceiling)}, but this ` +
+        `host's database is at schema ${describeSchema(current)}`,
       'a newer schema is never rolled back: choose a release at least as new',
     );
 }

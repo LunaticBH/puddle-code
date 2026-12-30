@@ -1,12 +1,14 @@
 /**
+ * Fork migration F02 (was migration 054).
+ *
  * Auto-continue claims (SPEC §5, "Auto-continue"), one row per usage limit the
  * coordinator decided on. The row is written before anything acts, so a daemon
  * restart never decides the same limit twice. No foreign key to
  * `runtime_limits`: that table keeps only a bounded tail of cleared rows, and a
  * claim must outlive its limit row for the per-session guards.
  */
-export const migration054 = {
-  version: 54,
+export const forkMigration002 = {
+  version: 2,
   name: 'auto-continue',
   sql: `
 CREATE TABLE auto_continue_attempts (

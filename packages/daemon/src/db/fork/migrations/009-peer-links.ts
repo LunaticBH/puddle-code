@@ -1,4 +1,6 @@
 /**
+ * Fork migration F09 (was migration 061).
+ *
  * Provenance of chats another chat started or continued (SPEC §3,
  * "peer_links"; peer agents X8). One row per child, continuation or adopted
  * chat, written in the session insert transaction, so a child never exists
@@ -7,13 +9,13 @@
  * The root and depth of a row never change: a trigger refuses any update of
  * the placement, profile, root, depth, kind or time. The only foreign key is
  * the row's own session, cascading only when that session row is deleted
- * (account or profile removal of archived chats, as migrations 053, 054 and
- * 058 do). No run, spawn or runtime table points here or is pointed at, so
+ * (account or profile removal of archived chats, as fork migrations F01, F02 and
+ * F06 (were 053, 054 and 058) do). No run, spawn or runtime table points here or is pointed at, so
  * nothing a run does deletes a row. `caller_session_id` and
  * `root_session_id` are plain ids, kept after those chats go.
  */
-export const migration061 = {
-  version: 61,
+export const forkMigration009 = {
+  version: 9,
   name: 'peer-links',
   sql: `
 CREATE TABLE peer_links (

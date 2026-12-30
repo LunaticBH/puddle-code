@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { hostReleaseCapabilities } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { DATABASE_SCHEMA_VERSION } from '../../../../src/db/migrations/index.js';
+import {
+  BUILD_DATABASE_SCHEMA,
+  legacySchema,
+  type ReleaseCeiling,
+} from '../../../../src/db/fork/compare.js';
+import { FORK_APPLICATION_BASE, LEGACY_CEILING } from '../../../../src/db/fork/counters.js';
+import { FORK_SCHEMA_VERSION } from '../../../../src/db/fork/migrations/index.js';
 import { RuntimeClient } from '../../../../src/runtime/transport/client.js';
 import {
   readRuntimeController,
@@ -36,6 +43,8 @@ async function fixture() {
     client,
     checkpoint,
     candidate: hostReleaseCapabilities('0.4.0', DATABASE_SCHEMA_VERSION),
+    // The candidate's FORK_CAPABILITIES.json pair (docs/roadmap/upstream-merge.md 1.6).
+    ceiling: { kind: 'pair', ...BUILD_DATABASE_SCHEMA } as ReleaseCeiling | null,
     async close() {
       await f.reconciler.close();
       client.close();
@@ -50,8 +59,14 @@ it('reads current committed runtime bindings without changing application storag
     const before = readFileSync(f.paths.dbFile);
     const controller = readRuntimeController(f.home);
     const pid = terminal(f.client.state!).pid!;
-    const result = await inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint);
-    expect(result.schema).toBe(DATABASE_SCHEMA_VERSION);
+    const result = await inspectRecoveryDatabase(
+      f.home,
+      f.candidate,
+      f.checkpoint,
+      undefined,
+      f.ceiling,
+    );
+    expect(result.schema).toEqual(BUILD_DATABASE_SCHEMA);
     expect(result.inventory).toMatch(/^[a-f0-9]{64}$/);
     expect(readRuntimeController(f.home)).toEqual(controller);
     expect(readFileSync(f.paths.dbFile)).toEqual(before);
@@ -69,9 +84,9 @@ it('sees committed WAL migrations instead of treating the main database file as 
     f.db.pragma(`user_version = ${DATABASE_SCHEMA_VERSION + 1}`);
     const main = readFileSync(f.paths.dbFile);
     const wal = readFileSync(`${f.paths.dbFile}-wal`);
-    await expect(inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint)).rejects.toThrow(
-      'Current database schema',
-    );
+    await expect(
+      inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint, undefined, f.ceiling),
+    ).rejects.toThrow('Current database schema');
     expect(readFileSync(f.paths.dbFile)).toEqual(main);
     expect(readFileSync(`${f.paths.dbFile}-wal`)).toEqual(wal);
   } finally {
@@ -101,9 +116,9 @@ it('includes runtime launches recorded after the original shutdown checkpoint', 
       protocol: { major: 99, minor: 0 },
       releasePath: directory,
     });
-    await expect(inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint)).rejects.toThrow(
-      'cannot adopt a current runtime',
-    );
+    await expect(
+      inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint, undefined, f.ceiling),
+    ).rejects.toThrow('cannot adopt a current runtime');
     process.kill(terminal(f.client.state!).pid!, 0);
   } finally {
     await f.close();
@@ -129,10 +144,69 @@ it.each(['protocol', 'cursor', 'identity', 'unknown-directory'])(
           .run(randomUUID(), f.binding.runtime_id);
       if (change === 'unknown-directory')
         mkdirSync(join(f.home, 'runtimes', randomUUID()), { mode: 0o700 });
-      await expect(inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint)).rejects.toThrow();
+      await expect(
+        inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint, undefined, f.ceiling),
+      ).rejects.toThrow();
       process.kill(terminal(f.client.state!).pid!, 0);
     } finally {
       await f.close();
     }
   },
 );
+
+// docs/roadmap/upstream-merge.md 1.6: restart recovery reads both counters
+// read-only, never migrates and never bridges. A legacy file is classified and
+// compared as its pair. A bridged file has the same schema as the legacy file
+// it came from, so rewriting its two header words back makes a legacy file.
+it('reads a legacy single-counter file as its pair without bridging or copying it', async () => {
+  const f = await fixture();
+  try {
+    f.db.pragma('wal_autocheckpoint = 0');
+    f.db.pragma('application_id = 0');
+    f.db.pragma(`user_version = ${LEGACY_CEILING}`);
+    const main = readFileSync(f.paths.dbFile);
+    const wal = readFileSync(`${f.paths.dbFile}-wal`);
+    const { fork_schema_version: _fork, ...daemon } = f.checkpoint.daemon;
+    const legacy = { ...f.checkpoint, daemon: { ...daemon, schema_version: LEGACY_CEILING } };
+    const result = await inspectRecoveryDatabase(f.home, f.candidate, legacy, undefined, f.ceiling);
+    expect(result.schema).toEqual(legacySchema(LEGACY_CEILING));
+    // A pre-merge candidate states 67 alone, and reads this legacy file itself.
+    await expect(
+      inspectRecoveryDatabase(f.home, f.candidate, legacy, undefined, {
+        kind: 'single',
+        version: LEGACY_CEILING,
+      }),
+    ).resolves.toMatchObject({ schema: legacySchema(LEGACY_CEILING) });
+    expect(readFileSync(f.paths.dbFile)).toEqual(main);
+    expect(readFileSync(`${f.paths.dbFile}-wal`)).toEqual(wal);
+    expect(existsSync(`${f.paths.dbFile}.before-fork-track-${LEGACY_CEILING}`)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  ['a newer fork counter in the log', 'fork'],
+  ['a pre-merge candidate on a bridged file', 'pre-merge'],
+  ['a candidate without database metadata', 'unknown'],
+] as const)('refuses %s without changing the file', async (_case, failure) => {
+  const f = await fixture();
+  try {
+    f.db.pragma('wal_autocheckpoint = 0');
+    if (failure === 'fork')
+      f.db.pragma(`application_id = ${FORK_APPLICATION_BASE + FORK_SCHEMA_VERSION + 1}`);
+    const main = readFileSync(f.paths.dbFile);
+    const ceiling: ReleaseCeiling | null =
+      failure === 'pre-merge'
+        ? { kind: 'single', version: LEGACY_CEILING }
+        : failure === 'unknown'
+          ? null
+          : f.ceiling;
+    await expect(
+      inspectRecoveryDatabase(f.home, f.candidate, f.checkpoint, undefined, ceiling),
+    ).rejects.toThrow();
+    expect(readFileSync(f.paths.dbFile)).toEqual(main);
+  } finally {
+    await f.close();
+  }
+});

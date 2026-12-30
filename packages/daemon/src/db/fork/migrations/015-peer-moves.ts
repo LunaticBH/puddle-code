@@ -1,4 +1,6 @@
 /**
+ * Fork migration F15 (was migration 067).
+ *
  * Peer moves (SPEC §3, "peer_moves"; peer agents X16, roadmap 3.16): one row
  * per move a chat scheduled for itself, run once after its turn ends.
  *
@@ -16,8 +18,8 @@
  *
  * Every row is kept: a failed move is recorded and never retried.
  */
-export const migration067 = {
-  version: 67,
+export const forkMigration015 = {
+  version: 15,
   name: 'peer-moves',
   sql: `
 CREATE TABLE peer_moves (

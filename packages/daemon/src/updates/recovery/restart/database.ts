@@ -11,7 +11,15 @@ import {
   type HostUpdateCheckpoint,
 } from '@puddle/shared';
 import { digest, privatePath } from '@puddle/shared/node';
-import { DATABASE_SCHEMA_VERSION } from '../../../db/migrations/index.js';
+import {
+  ceilingAdmits,
+  checkpointSchema,
+  schemaFits,
+  schemaOfState,
+  type DatabaseSchema,
+  type ReleaseCeiling,
+} from '../../../db/fork/compare.js';
+import { classifyDatabase } from '../../../db/fork/tracks.js';
 import { requireOwnedDatabase } from '../../../db/paths.js';
 import { RuntimeStore } from '../../../db/stores/runtimes.js';
 import { readRuntimeJson } from '../../../runtime/ownership/storage.js';
@@ -29,21 +37,24 @@ export async function inspectRecoveryDatabase(
   home: string,
   candidate: HostReleaseCapabilities,
   checkpoint: HostUpdateCheckpoint,
-  roles?: DaemonRuntimeCapabilities | null,
+  roles: DaemonRuntimeCapabilities | null | undefined,
+  ceiling: ReleaseCeiling | null,
 ) {
-  requireCheckpointCompatibility(candidate, checkpoint, roles);
+  requireCheckpointCompatibility(candidate, checkpoint, roles, ceiling);
   const path = join(home, 'puddle.db');
   requireOwnedDatabase(path);
   const db = new Database(path, { readonly: true, fileMustExist: true, timeout: 0 });
   try {
     db.exec('BEGIN');
-    const schema = db.pragma('user_version', { simple: true }) as number;
-    if (
-      !Number.isSafeInteger(schema) ||
-      schema < checkpoint.daemon.schema_version ||
-      schema > DATABASE_SCHEMA_VERSION ||
-      schema > candidate.database_schema_version!
-    )
+    // Both counters, classified read-only: never migrated, bridged or copied here.
+    // A legacy file reads as its pair (docs/roadmap/upstream-merge.md 1.6).
+    let schema: DatabaseSchema;
+    try {
+      schema = schemaOfState(classifyDatabase(db));
+    } catch {
+      schema = { upstream: Infinity, fork: Infinity };
+    }
+    if (!schemaFits(checkpointSchema(checkpoint.daemon), schema) || !ceilingAdmits(ceiling, schema))
       throw new Error(
         'Current database schema is not supported by this recovery worker and candidate',
       );
@@ -82,6 +93,7 @@ export async function inspectRecoveryDatabase(
           candidate,
           { ...checkpoint, owners: [runtimeCheckpointOwner(row)] },
           roles,
+          ceiling,
         );
         const launch = huddleBindingLaunch(home, row);
         try {

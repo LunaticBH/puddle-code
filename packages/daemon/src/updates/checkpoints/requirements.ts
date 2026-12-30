@@ -3,6 +3,7 @@ import type { HostUpdateOperation } from '@puddle/shared';
 import { canonicalHuddleJson } from '@puddle/shared';
 import { digest } from '@puddle/shared/node';
 
+import { checkpointSchema, maxSchema } from '../../db/fork/compare.js';
 import { readHostUpdateCheckpointEvidence } from './store.js';
 
 /** Recovery can encounter owners created after the original checkpoint; never drop their proof. */
@@ -11,7 +12,7 @@ export function readUpdateAdoptionRequirements(home: string, operation: HostUpda
   const owners = new Map(
     evidence.checkpoint.owners.map((owner) => [owner.identity.runtime_id, owner]),
   );
-  let schema = evidence.checkpoint.daemon.schema_version;
+  let schema = checkpointSchema(evidence.checkpoint.daemon);
   const restarts = readUpdateRecoveryAttempts(home, operation.id).attempts.filter(
     ({ job }) => job.daemon_restart,
   );
@@ -24,7 +25,13 @@ export function readUpdateAdoptionRequirements(home: string, operation: HostUpda
     )
       throw new Error('Restart requirements do not match this update');
     const restart = job.daemon_restart!;
-    schema = Math.max(schema, restart.database_schema_version);
+    schema = maxSchema(
+      schema,
+      checkpointSchema({
+        schema_version: restart.database_schema_version,
+        fork_schema_version: restart.database_fork_schema_version,
+      }),
+    );
     for (const owner of restart.owners) {
       const previous = owners.get(owner.identity.runtime_id);
       if (

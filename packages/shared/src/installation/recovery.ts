@@ -25,6 +25,9 @@ export const hostUpdateRecoveryJobSchema = z
       .object({
         fingerprint,
         database_schema_version: hostUpdateCheckpointSchema.shape.daemon.shape.schema_version,
+        /** Absent when the database was a legacy single-counter file at inspection. */
+        database_fork_schema_version:
+          hostUpdateCheckpointSchema.shape.daemon.shape.fork_schema_version,
         owners: hostUpdateCheckpointSchema.shape.owners,
       })
       .strict()

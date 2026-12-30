@@ -1,10 +1,12 @@
 /**
+ * Fork migration F01 (was migration 053).
+ *
  * Usage limits the runtime owners reported, one row per condition. At most one
  * row per owner is open (`cleared_at` null). A bounded tail of cleared rows stays
  * so a later coordinator can claim a condition by (runtime_id, limit_id).
  */
-export const migration053 = {
-  version: 53,
+export const forkMigration001 = {
+  version: 1,
   name: 'runtime-limits',
   sql: `
 CREATE TABLE runtime_limits (

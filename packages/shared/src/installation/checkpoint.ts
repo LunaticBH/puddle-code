@@ -27,6 +27,9 @@ export const hostUpdateCheckpointSchema = hostUpdateCheckpointReferenceSchema
         version: z.string().min(1).max(128),
         controller: runtimeControllerSchema.pick({ id: true, epoch: true }).strip(),
         schema_version: z.number().int().nonnegative().safe(),
+        // The fork counter (application_id's version). Absent on a pre-merge or
+        // official daemon's checkpoint, whose schema_version is a single counter.
+        fork_schema_version: z.number().int().nonnegative().safe().optional(),
       })
       .strip(),
     owners: z

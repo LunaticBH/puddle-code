@@ -1,5 +1,5 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { hostUpdateActionsSchema } from '@puddle/shared';
 import { atomicPrivateJson, digest } from '@puddle/shared/node';
@@ -9,6 +9,9 @@ import {
   readRuntimeController,
 } from '../../../src/runtime/ownership/storage.js';
 import { stoppedUpdateRecovery as fixture } from '../../helpers/update-recovery.js';
+import { writeForkCapabilities } from '../../helpers/db/release.js';
+import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { FORK_SCHEMA_VERSION } from '../../../src/db/fork/migrations/index.js';
 
 it('recovers the original controller hand-off after a lost stop reply without opening SQLite or issuing component commands', async () => {
   const f = await fixture();
@@ -53,6 +56,8 @@ it.each([
   'running',
   'unknown-schema',
   'old-schema',
+  'old-fork-schema',
+  'pre-merge-candidate',
 ] as const)(
   'retains recovery and releases all claims after invalid %s evidence',
   async (failure) => {
@@ -73,6 +78,8 @@ it.each([
       });
     if (failure === 'definition') f.state.definition += '# changed\n';
     if (failure === 'running') f.state.stopped = false;
+    // FORK_CAPABILITIES.json beside it states the pair (docs/roadmap/upstream-merge.md 1.6).
+    const fork = join(dirname(f.metadata), 'FORK_CAPABILITIES.json');
     if (failure === 'unknown-schema' || failure === 'old-schema') {
       writeFileSync(
         f.metadata,
@@ -81,6 +88,22 @@ it.each([
           database_schema_version: failure === 'unknown-schema' ? undefined : 0,
         }),
       );
+      if (failure === 'unknown-schema') rmSync(fork);
+      else
+        writeForkCapabilities(dirname(f.metadata), f.capabilities.version, {
+          upstream: 0,
+          fork: 0,
+        });
+    }
+    if (failure === 'old-fork-schema')
+      writeForkCapabilities(dirname(f.metadata), f.capabilities.version, {
+        upstream: DATABASE_SCHEMA_VERSION,
+        fork: FORK_SCHEMA_VERSION - 1,
+      });
+    // A pre-merge candidate states 67 alone and cannot know the fork track.
+    if (failure === 'pre-merge-candidate') {
+      writeFileSync(f.metadata, JSON.stringify({ ...f.capabilities, database_schema_version: 67 }));
+      rmSync(fork);
     }
     await expect(f.claim()).rejects.toThrow();
     expect(f.store.read()?.phase).toBe('recovery_required');

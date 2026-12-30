@@ -2,15 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  PROTOCOL_VERSION,
-  hostReleaseCapabilities,
-  daemonRuntimeCapabilities,
-} from '@puddle/shared';
+import { PROTOCOL_VERSION, daemonRuntimeCapabilities } from '@puddle/shared';
 import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { startDaemon } from './daemon.js';
 import { alreadyActiveExit } from './security/control.js';
-import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
+import { buildForkCapabilities, buildHostCapabilities } from './db/fork/compare.js';
 
 // Inlined by esbuild in release tarballs (scripts/build-tarball.mjs); dev tsc
 // builds fall back to reading the adjacent package.json.
@@ -30,7 +26,15 @@ const version = appVersion();
 // Passive candidate inspection must precede all daemon setup.
 if (process.argv.includes('--host-capabilities')) {
   if (process.argv.length !== 3) throw new Error('--host-capabilities takes no other arguments');
-  console.log(JSON.stringify(hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION)));
+  console.log(JSON.stringify(buildHostCapabilities(version)));
+  process.exit(0);
+}
+
+// The fork's database pair (docs/roadmap/upstream-merge.md 1.6). Older releases
+// do not know this flag, so build-tarball.mjs asks only the daemon it built.
+if (process.argv.includes('--fork-capabilities')) {
+  if (process.argv.length !== 3) throw new Error('--fork-capabilities takes no other arguments');
+  console.log(JSON.stringify(buildForkCapabilities(version)));
   process.exit(0);
 }
 

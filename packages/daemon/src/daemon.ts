@@ -97,7 +97,6 @@ import { followTranscriptContinuity } from './sessions/transcript/continuity.js'
 import { TranscriptFollowers } from './sessions/transcript/follower.js';
 import { RuntimeObservationStore } from './db/stores/runtime-observations.js';
 import { RuntimeStore } from './db/stores/runtimes.js';
-import { hostReleaseCapabilities } from '@puddle/shared';
 import { HostUpdateCompatibility } from './updates/preflight/compatibility.js';
 import { HostUpdateImpact } from './updates/preflight/impact.js';
 import { HostUpdateCapacity } from './updates/preflight/capacity.js';
@@ -115,7 +114,7 @@ import {
   releaseCollectionPause,
   stoppingLongWork,
 } from './updates/maintenance/daemon.js';
-import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
+import { buildHostCapabilities, readDatabaseSchema } from './db/fork/compare.js';
 import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
 import {
@@ -873,8 +872,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       connector: new HostUpdateConnector(paths.home),
       compatibility: new HostUpdateCompatibility({
         home: paths.home,
-        current: hostReleaseCapabilities(opts.version ?? '0.0.0', DATABASE_SCHEMA_VERSION),
-        databaseSchemaVersion: () => db.pragma('user_version', { simple: true }) as number,
+        current: buildHostCapabilities(opts.version ?? '0.0.0'),
+        databaseSchema: () => readDatabaseSchema(db),
         runtimes,
         connections: runtimeConnections,
       }),

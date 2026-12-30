@@ -1000,8 +1000,55 @@ says which Puddle he runs there.
 
 ## Decisions taken while merging
 
-None yet.
+2026-12-30, preparatory commit P1 (the fork's own migration track):
+
+- `FORK_CAPABILITIES.json` also carries `version`, the release it belongs to, as
+  `DAEMON_RUNTIME_CAPABILITIES.json` does. A file naming another version is never support. It is
+  written from the built daemon's passive `--fork-capabilities` flag.
+- The comparison rules live in `packages/shared/src/installation/fork-schema.ts`, so the daemon and
+  the Windows CLI read a schema the same way. `db/fork/compare.ts` re-exports them and adds the
+  build's own pair.
+- A schema carries an optional single reading: set for a legacy file and for an official file at 52
+  or below, the states a pre-merge build reads by one number. A release without fork metadata admits
+  only a state with a single reading. An official file above 52 has none, since a pre-merge fork build
+  would mix it.
+- A candidate without fork metadata on a database with fork tables is blocked with the existing code
+  `candidate_schema_unknown`. Section 1.5 named `database_schema_unknown`, which in the code means the
+  daemon could not read its own database.
+- A checkpoint without `fork_schema_version` holds the old single counter. The update worker and the
+  stopped hand-off recovery check it against the database file, classified read-only: a file with a
+  single reading must hold that same number, a file already bridged by a replacement must hold at least
+  the pair the bridge maps it to. Restart recovery classifies the file itself. Adoption compares the
+  open database's pair with the requirement.
+- The restart recovery record gains an optional `database_fork_schema_version`, left out when the file
+  was a legacy single-counter file at inspection. Its schema stays strict, so an older reader refuses a
+  record that holds it. Downgrade is unsupported (1.7).
+- `openDatabase` takes a tests-only `steps` option. Upstream's `migrate()` in `db.ts` calls its hooks
+  inside and after each transaction: two lines in a file upstream did not change in range. The tests
+  stop after every commit, throw inside every transaction and kill a child process through them.
+- The kept copy is written as `<copy name>.partial`. A leftover partial file is removed at the next
+  open. Anything else at that path refuses the open.
+- No protocol number changes. `FORK_CAPABILITIES.json` is passive release metadata, and the
+  checkpoint and restart records are private files. A bump would also break the renumbering of P2.
+- The Windows CLI reads a single counter of 53 to 67 as a legacy fork file. No official database can
+  exist on a Windows host, since only the fork runs there. Its reader keeps the name
+  `readSqliteUserVersion` while it now reads both header words.
+- Tests that run only on POSIX (startup, restart recovery, the update worker) ran on the Linux clone.
+  The Windows gate gains the eight files under `test/db/fork/`.
 
 ## Deviations
 
-None yet.
+2026-12-30, preparatory commit P1:
+
+- No upstream migration beyond 052 is in the tree yet, so a fresh database ends at (52, 15), not the
+  (56, 15) of the tables above. Those rows hold once step 1 brings 053 to 056. The tests take every
+  starting point from the lists, so they grow without edits.
+- Section 1.2 named three seam lines. `db.ts` has five: the read-only inspection, the unchanged-counter
+  recheck on the read-write connection, the legacy exception in upstream's ceiling check, the bridge and
+  the fork track.
+- Section 1.6 showed `FORK_CAPABILITIES.json` without `version` (see above).
+- `index.ts` prints `HOST_CAPABILITIES.json` through `buildHostCapabilities`, which calls
+  `hostReleaseCapabilities` with `max(DATABASE_SCHEMA_VERSION, 67)`.
+- The read-write connection rechecks both counters before upstream's check. Another process that
+  wrote the file between the two connections makes it refuse, and closing that connection may still
+  checkpoint the other writer's frames. The window is the time between two opens.

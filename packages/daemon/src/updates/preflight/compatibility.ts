@@ -19,6 +19,14 @@ import {
 } from '@puddle/shared/node/host-control';
 
 import { huddleBindingLaunch, requireHuddleState } from '../../runtime/huddle/ownership/binding.js';
+import {
+  BUILD_DATABASE_SCHEMA,
+  ceilingAdmits,
+  sameSchema,
+  type DatabaseSchema,
+  type ReleaseCeiling,
+} from '../../db/fork/compare.js';
+import { stagedReleaseCeiling } from '../../db/fork/release.js';
 import { runtimeCheckpointOwner } from '../checkpoints/store.js';
 
 type Protocol = HostReleaseCapabilities['application'];
@@ -45,6 +53,8 @@ export interface UpdateCompatibility {
   owners: Array<{ id: string; session: string; build: string; protocol: Protocol }>;
   inventory: string | null;
   database_schema_version?: number;
+  /** The fork counter beside it (docs/roadmap/upstream-merge.md 1.5). */
+  database_fork_schema_version?: number;
   daemon_roles?: DaemonRuntimeCapabilities | null;
 }
 
@@ -77,7 +87,8 @@ export class HostUpdateCompatibility {
     private readonly deps: {
       home: string;
       current: HostReleaseCapabilities;
-      databaseSchemaVersion(): number;
+      /** Both counters of the open database. */
+      databaseSchema(): DatabaseSchema;
       runtimes: Pick<RuntimeStore, 'live' | 'get'>;
       connections: Pick<RuntimeConnections, 'get'> & Partial<Pick<RuntimeConnections, 'getHuddle'>>;
     },
@@ -100,6 +111,7 @@ export class HostUpdateCompatibility {
     };
     let daemon = this.deps.current;
     let runtime = installedRuntime;
+    let ceiling: ReleaseCeiling | null = { kind: 'pair', ...BUILD_DATABASE_SCHEMA };
     const replacesDaemon = operation.targets.some((target) => target.component === 'daemon');
     for (const stage of operation.stages) {
       try {
@@ -107,6 +119,7 @@ export class HostUpdateCompatibility {
         result.candidates.push({ digest: stage.digest, capabilities });
         if (stage.record.component === 'daemon') {
           daemon = capabilities;
+          ceiling = await stagedReleaseCeiling(this.deps.home, stage, capabilities);
           result.daemon_roles = await readStageDaemonRuntimeCapabilities(this.deps.home, stage);
         } else runtime = capabilities.runtime;
       } catch {
@@ -124,13 +137,17 @@ export class HostUpdateCompatibility {
     // Changing the default runtime does not adopt or interrupt existing owners.
     if (!replacesDaemon) return result;
     try {
-      const schema = this.deps.databaseSchemaVersion();
-      if (!Number.isInteger(schema) || schema < 0 || schema > 2 ** 31 - 1)
-        throw new Error('Unknown database schema');
-      result.database_schema_version = schema;
-      if (daemon.database_schema_version === undefined)
+      const schema = this.deps.databaseSchema();
+      for (const value of [schema.upstream, schema.fork])
+        if (!Number.isInteger(value) || value < 0 || value > 2 ** 31 - 1)
+          throw new Error('Unknown database schema');
+      result.database_schema_version = schema.upstream;
+      result.database_fork_schema_version = schema.fork;
+      // A candidate without fork metadata is a pre-merge or official build. It
+      // cannot know the fork track, so it is never a target once fork tables exist.
+      if (ceiling === null || (ceiling.kind === 'single' && schema.fork > 0))
         result.blockers.push({ code: 'candidate_schema_unknown', target: 'daemon' });
-      else if (daemon.database_schema_version < schema)
+      else if (!ceilingAdmits(ceiling, schema))
         result.blockers.push({ code: 'database_schema_incompatible', target: 'daemon' });
     } catch {
       result.blockers.push({ code: 'database_schema_unknown', target: 'daemon' });
@@ -241,7 +258,10 @@ export class HostUpdateCompatibility {
   databaseMatches(observed: UpdateCompatibility): boolean {
     if (observed.database_schema_version === undefined) return true;
     try {
-      return this.deps.databaseSchemaVersion() === observed.database_schema_version;
+      return sameSchema(this.deps.databaseSchema(), {
+        upstream: observed.database_schema_version,
+        fork: observed.database_fork_schema_version ?? 0,
+      });
     } catch {
       return false;
     }

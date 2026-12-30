@@ -12,7 +12,11 @@ import {
   type SupervisorServiceAnswer,
   type WindowsInstallLock,
 } from '@puddle/shared/node/platform';
-import { hostReleaseCapabilitiesSchema, type HostInspection } from '@puddle/shared';
+import {
+  forkReleaseCapabilitiesSchema,
+  hostReleaseCapabilitiesSchema,
+  type HostInspection,
+} from '@puddle/shared';
 import { inspectHostLocally } from '../../auth/host-inspection.js';
 import { sleep } from '../../transport/net.js';
 import { CliError, type Logger, silentLogger } from '../../types.js';
@@ -245,6 +249,7 @@ export function windowsUpgradeSteps(
           daemon: { name: daemon.name },
           runtime,
           ceiling: releaseCeiling(daemon.path),
+          forkCeiling: releaseForkCeiling(daemon.path),
         };
       } catch (error) {
         discardCreated();
@@ -258,6 +263,10 @@ export function windowsUpgradeSteps(
     runningCeiling() {
       const selected = selectedRelease(layout, 'current');
       return selected === null ? null : releaseCeiling(selected.generation.path);
+    },
+    runningForkCeiling() {
+      const selected = selectedRelease(layout, 'current');
+      return selected === null ? null : releaseForkCeiling(selected.generation.path);
     },
     select(candidate) {
       if (lock === undefined) throw new Error('selection needs the install lock');
@@ -298,13 +307,38 @@ function refuseRecords(home: string): void {
 
 /** A release tree's SQLite migration ceiling from its HOST_CAPABILITIES.json, or null. */
 export function releaseCeiling(root: string): number | null {
-  const file = join(root, 'HOST_CAPABILITIES.json');
+  const parsed = hostReleaseCapabilitiesSchema.safeParse(
+    readMetadata(root, 'HOST_CAPABILITIES.json'),
+  );
+  return parsed.success ? (parsed.data.database_schema_version ?? null) : null;
+}
+
+/**
+ * A release tree's database pair from FORK_CAPABILITIES.json, or null
+ * (docs/roadmap/upstream-merge.md 1.6). A pre-merge release has none. Metadata
+ * that does not parse, or names another version than HOST_CAPABILITIES.json,
+ * is never support: the single ceiling then applies, which refuses any
+ * database already on the fork track.
+ */
+export function releaseForkCeiling(root: string): { upstream: number; fork: number } | null {
+  const fork = forkReleaseCapabilitiesSchema.safeParse(
+    readMetadata(root, 'FORK_CAPABILITIES.json'),
+  );
+  const host = hostReleaseCapabilitiesSchema.safeParse(
+    readMetadata(root, 'HOST_CAPABILITIES.json'),
+  );
+  if (!fork.success || !host.success || fork.data.version !== host.data.version) return null;
+  return fork.data.database;
+}
+
+/** A bounded metadata file of a release tree, parsed; undefined when absent or unreadable. */
+function readMetadata(root: string, name: string): unknown {
+  const file = join(root, name);
   try {
     const entry = lstatSync(file);
-    if (!entry.isFile() || entry.size > 32768) return null;
-    const parsed = hostReleaseCapabilitiesSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
-    return parsed.success ? (parsed.data.database_schema_version ?? null) : null;
+    if (!entry.isFile() || entry.size > 32768) return undefined;
+    return JSON.parse(readFileSync(file, 'utf8')) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
 }

@@ -13,6 +13,7 @@ import {
 } from '../../../../src/runtime/ownership/storage.js';
 import { hostReleaseCapabilities, runtimeStateSchema } from '@puddle/shared';
 import { DATABASE_SCHEMA_VERSION } from '../../../../src/db/migrations/index.js';
+import { writeForkCapabilities } from '../../../helpers/db/release.js';
 import { prepareServiceReplacement } from '../../../../src/host/supervision/replacement.js';
 import { inspectRunningService } from '../../../../src/host/supervision/inspection.js';
 import { stopDaemonForUpdate } from '../../../../src/updates/worker/daemon/stop.js';
@@ -126,6 +127,7 @@ it.each([false, true])(
           metadata,
           JSON.stringify({ ...capabilities, supported_runtime_majors: [99] }),
         );
+        writeForkCapabilities(release, capabilities.version);
         await expect(
           claimStoppedHostUpdateRecovery(f.home, operation, () => true, run),
         ).rejects.toThrow('checkpointed runtime');

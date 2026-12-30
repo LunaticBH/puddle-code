@@ -22,6 +22,7 @@ export const HOST_ARCHIVE_PLATFORMS = ['linux', 'darwin', 'win32'];
 const METADATA = [
   'CONNECTOR_PROTOCOL',
   'DAEMON_RUNTIME_CAPABILITIES.json',
+  'FORK_CAPABILITIES.json',
   'HOST_CAPABILITIES.json',
   'LICENSE',
   'PROTOCOL',

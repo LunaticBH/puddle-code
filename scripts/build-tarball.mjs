@@ -17,6 +17,7 @@
  *   ├── CONNECTOR_PROTOCOL # remote protocol, display-only in the component inventory
  *   ├── RUNTIME_PROTOCOL   # private daemon/runtime major.minor
  *   ├── HOST_CAPABILITIES.json # passive protocol compatibility declaration
+ *   ├── FORK_CAPABILITIES.json # the fork's database pair (upstream, fork), beside the strict file
  *   ├── DAEMON_RUNTIME_CAPABILITIES.json # explicit daemon adoption support for additional roles
  *   ├── RUNTIME_CAPABILITIES.json # optional runtime roles and their complete contracts
  *   ├── RUNTIME_AGENT_CAPABILITIES.json # agent launch support (model and effort, new conversation ids, account environment), open schema
@@ -361,6 +362,16 @@ function writeMetadata() {
   });
   if (JSON.parse(capabilities).version !== version) fail('host capability version mismatch');
   writeFileSync(join(stage, 'HOST_CAPABILITIES.json'), capabilities);
+  // HOST_CAPABILITIES.json is strict for older readers, so the fork's two
+  // migration counters travel in their own file (docs/roadmap/upstream-merge.md 1.6).
+  const forkCapabilities = execFileSync(...start('puddled', ['--fork-capabilities']), {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    maxBuffer: 32 * 1024,
+  });
+  if (JSON.parse(forkCapabilities).version !== version) fail('fork capability version mismatch');
+  writeFileSync(join(stage, 'FORK_CAPABILITIES.json'), forkCapabilities);
   const daemonRoles = execFileSync(...start('puddled', ['--daemon-runtime-capabilities']), {
     encoding: 'utf8',
     windowsHide: true,

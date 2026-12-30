@@ -1,16 +1,18 @@
 /**
+ * Fork migration F13 (was migration 065).
+ *
  * Every cancel request of a peer ask (SPEC §3, "peer_cancel_requests"; peer
- * agents X13 review). Migration 064 kept one cancel request id per ask on its
+ * agents X13 review). Fork migration F12 (was 064) kept one cancel request id per ask on its
  * `peer_turns` row, so a second cancel id of the same ask was answered but not
  * recorded, and observing it after a lost reply said `unknown_request` for a
  * request the daemon had handled. Each cancel request now has its own row,
  * keyed like every request id by the calling chat, with the outcome it was
- * answered. The rows of 064 are carried over and its two columns dropped.
+ * answered. The rows of F12 are carried over and its two columns dropped.
  *
  * Ids only, with no foreign key, as `peer_turns`.
  */
-export const migration065 = {
-  version: 65,
+export const forkMigration013 = {
+  version: 13,
   name: 'peer-cancel-requests',
   sql: `
 CREATE TABLE peer_cancel_requests (

@@ -10,6 +10,8 @@ export {
   readInstalledCapabilities,
   readStageDaemonRuntimeCapabilities,
   readInstalledDaemonRuntimeCapabilities,
+  readInstalledForkCapabilities,
+  readStageForkCapabilities,
 } from './installation/capabilities.js';
 export { readHostBootIdentity } from './installation/boot.js';
 export {

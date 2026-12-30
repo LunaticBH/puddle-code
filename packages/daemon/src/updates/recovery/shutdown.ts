@@ -4,7 +4,11 @@ import {
   readStageCapabilities,
   readStageDaemonRuntimeCapabilities,
 } from '@puddle/shared/node/host-control';
-import { requireCheckpointCompatibility } from '../checkpoints/compatibility.js';
+import {
+  requireCheckpointCompatibility,
+  requireCheckpointDatabase,
+} from '../checkpoints/compatibility.js';
+import { stagedReleaseCeiling } from '../../db/fork/release.js';
 import { claimStoppedDaemonUpdate } from '../verification/shutdown.js';
 import { readRecoveryActions } from './actions.js';
 import { claimHostUpdateRecovery } from './claim.js';
@@ -43,11 +47,13 @@ export async function retainStoppedUpdateRecovery(
     if (!stage) throw new Error('Missing daemon recovery stage');
     const candidate = await readStageCapabilities(home, stage);
     const roles = await readStageDaemonRuntimeCapabilities(home, stage);
+    const ceiling = await stagedReleaseCeiling(home, stage, candidate);
     recovery.check();
     handoff = await claimStoppedDaemonUpdate(home, job, recovery.check, run);
     if (!handoff)
       throw new Error('Daemon shutdown checkpoint or controller release is unconfirmed');
-    requireCheckpointCompatibility(candidate, handoff.checkpoint, roles);
+    requireCheckpointCompatibility(candidate, handoff.checkpoint, roles, ceiling);
+    requireCheckpointDatabase(home, handoff.checkpoint);
     recovery.check();
     let released = false;
     let controllerReleased = false;

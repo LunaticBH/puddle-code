@@ -3,6 +3,8 @@ import { open, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   hostReleaseCapabilitiesSchema,
+  forkReleaseCapabilitiesSchema,
+  type ForkReleaseCapabilities,
   daemonRuntimeCapabilitiesSchema,
   type DaemonRuntimeCapabilities,
   hostStageReceiptSchema,
@@ -78,6 +80,39 @@ export async function readInstalledDaemonRuntimeCapabilities(
   )
     throw new Error('Daemon runtime capabilities do not match the daemon');
   return value;
+}
+
+/**
+ * `FORK_CAPABILITIES.json` of an installed release (docs/roadmap/upstream-merge.md 1.6).
+ * Absent on official and pre-merge releases. Malformed or mismatched metadata is never support.
+ */
+export async function readInstalledForkCapabilities(
+  root: string,
+  host: HostReleaseCapabilities,
+): Promise<ForkReleaseCapabilities | null> {
+  let raw: unknown;
+  try {
+    raw = await readMetadata(root, 'FORK_CAPABILITIES.json');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  const value = forkReleaseCapabilitiesSchema.parse(raw);
+  if (value.version !== host.version) throw new Error('Fork capabilities do not match the release');
+  return value;
+}
+
+/** The staged daemon's fork metadata, read from its exact verified generation. */
+export async function readStageForkCapabilities(
+  home: string,
+  input: HostStageReceipt,
+): Promise<ForkReleaseCapabilities | null> {
+  const stage = hostStageReceiptSchema.parse(input);
+  const host = await readStageCapabilities(home, stage);
+  return readInstalledForkCapabilities(
+    join(home, 'bin', 'versions', stage.record.generation),
+    host,
+  );
 }
 
 async function readMetadata(root: string, name: string): Promise<unknown> {

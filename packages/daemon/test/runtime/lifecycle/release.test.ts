@@ -8,7 +8,6 @@ import { expect, it } from 'vitest';
 import {
   RUNTIME_PROTOCOL_VERSION,
   hostStageReceiptSchema,
-  hostReleaseCapabilities,
   hostUpdateWorkerLifetimeSchema,
   releaseManifestSchema,
   releaseRepositorySchema,
@@ -44,7 +43,7 @@ import { continuitySupervisor } from '../../helpers/update-continuity/release.js
 import { waitFor } from '../../helpers/daemon-fixtures.js';
 import { placement } from '../../helpers/runtime-placement.js';
 import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/release.js';
-import { DATABASE_SCHEMA_VERSION } from '../../../src/db/migrations/index.js';
+import { buildForkCapabilities, buildHostCapabilities } from '../../../src/db/fork/compare.js';
 import { verifyPackagedNotes } from '../../helpers/runtime/releases/notes.js';
 
 async function cleanupPackagedWorker(
@@ -235,19 +234,28 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
     };
     const before = readdirSync(f.home).sort();
     const protocol = `${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor}`;
+    // The strict file keeps its single field at 67 or above for pre-merge readers,
+    // and FORK_CAPABILITIES.json carries the pair (docs/roadmap/upstream-merge.md 1.6).
     expect(JSON.parse(readFileSync(join(stage, 'HOST_CAPABILITIES.json'), 'utf8'))).toEqual(
-      hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION),
+      buildHostCapabilities(version),
     );
-    expect(
-      JSON.parse(
-        execFileSync(join(stage, 'puddled'), ['--host-capabilities'], {
-          env,
-          encoding: 'utf8',
-          timeout: 5000,
-          windowsHide: true,
-        }),
-      ),
-    ).toEqual(hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION));
+    expect(JSON.parse(readFileSync(join(stage, 'FORK_CAPABILITIES.json'), 'utf8'))).toEqual(
+      buildForkCapabilities(version),
+    );
+    for (const [flag, expected] of [
+      ['--host-capabilities', buildHostCapabilities(version)],
+      ['--fork-capabilities', buildForkCapabilities(version)],
+    ] as const)
+      expect(
+        JSON.parse(
+          execFileSync(join(stage, 'puddled'), [flag], {
+            env,
+            encoding: 'utf8',
+            timeout: 5000,
+            windowsHide: true,
+          }),
+        ),
+      ).toEqual(expected);
     expect(readFileSync(join(stage, 'RUNTIME_PROTOCOL'), 'utf8').trim()).toBe(protocol);
     expect(
       execFileSync(join(stage, 'puddler'), ['--version'], {
