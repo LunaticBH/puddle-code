@@ -1912,8 +1912,11 @@ Not tested: the full Windows gate (the lead runs it after this workflow). The de
 
 Test files this coverage names by path that are in no Windows gate list, each with its reason. The gate check above accepts only these.
 
-- `packages/daemon/test/sessions/transcript/service.test.ts`: 26 of its 36 tests fail on Windows (two runs on 2026-12-30), all but two with "The transcript of this session cannot be read", because its fixtures' transcript is not located there. One more times out and one counts no build. It passes on Linux. Its peer cases are X12's and X16's markers.
-- `packages/daemon/test/storage/runtime-retention/inventory.test.ts`: 18 of its 23 tests fail on Windows, where its scans report `incomplete`, as they did before peer agents. Its peer case, X10's route file counted as metadata, passes there.
+- `packages/daemon/test/storage/runtime-retention/inventory.test.ts`: 18 of its 23 tests fail on Windows, where its scans report `incomplete`, as they did before peer agents. Its peer case, X10's route file counted as metadata, passes there. Read on 2026-12-30: the scan accepts an entry only when its owner is `process.getuid()` and its mode has no group or other bits. Windows gives neither, so the root itself counts as unsafe and the scan ends at once. No module of the daemon uses this scan yet, so nothing in the running product is affected. It needs a Windows owner check before anything is built on it.
+
+### Joined the Windows gate on 2026-12-30
+
+`packages/daemon/test/sessions/transcript/service.test.ts` left the list above. 26 of its 36 tests failed on Windows because the test's own set-up made a plain folder there where adoption leaves a link, so the service never found the transcript. The set-up now makes a junction on Windows, as the product does. 35 tests pass and 1 is skipped in five runs on Windows. The skipped case needs a file link, which Windows refuses without a privilege. The case for a store link that points outside the profiles folder now runs on Windows too. The file is in the daemon gate list.
 
 ## Not tested
 

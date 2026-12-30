@@ -69,7 +69,9 @@ const KEY = '-synthetic-project';
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const CODEX_SESSION = '22222222-2222-4222-8222-222222222222';
 const TERMINAL_SESSION = '33333333-3333-4333-8333-333333333333';
-const linkable = process.platform !== 'win32';
+// A folder link needs no privilege on Windows as a junction. A file link does.
+const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
+const fileLinkable = process.platform !== 'win32';
 
 let root: string;
 let home: string;
@@ -90,8 +92,7 @@ beforeEach(async () => {
   await mkdir(join(configDir, 'projects'), { recursive: true });
   await mkdir(storeDir, { recursive: true });
   // Adoption's layout: the account's project folder links into the profile store.
-  if (linkable) await symlink(storeDir, join(configDir, 'projects', KEY), 'dir');
-  else await mkdir(join(configDir, 'projects', KEY));
+  await symlink(storeDir, join(configDir, 'projects', KEY), DIR_LINK);
   db = openDatabase(join(root, 'puddle.db'));
   db.pragma('foreign_keys = OFF');
   events = new EventStore(db);
@@ -241,12 +242,12 @@ describe('TranscriptService', () => {
     );
   });
 
-  it.skipIf(!linkable)('refuses a store link that points outside the profiles folder', async () => {
+  it('refuses a store link that points outside the profiles folder', async () => {
     const outside = join(root, 'outside', KEY);
     await mkdir(outside, { recursive: true });
     await writeTranscript(2, join(outside, `${REF}.jsonl`));
     await rm(join(configDir, 'projects', KEY));
-    await symlink(outside, join(configDir, 'projects', KEY), 'dir');
+    await symlink(outside, join(configDir, 'projects', KEY), DIR_LINK);
     const error = await errorOf(new TranscriptService(deps()).page(SESSION, {}));
     expect(error.code).toBe('transcript_unavailable');
     expect(error.message).not.toContain(root);
@@ -268,7 +269,7 @@ describe('TranscriptService', () => {
     expect((await errorOf(service.locate(CODEX_SESSION))).code).toBe('transcript_unsupported');
   });
 
-  it.skipIf(!linkable)(
+  it.skipIf(!fileLinkable)(
     'refuses a transcript name that links to another file in the profile',
     async () => {
       const other = join(configDir, 'secret.json');
