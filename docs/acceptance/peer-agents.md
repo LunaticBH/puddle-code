@@ -31,7 +31,7 @@ This document records what actually ships and how it was verified. Each work pac
 | X20 OpenCode as target and caller | Not built | X1 (XF13), X18 |
 | X21 Gemini CLI and Antigravity | Not built | X11, X18, and the owner's answer to open question 4 |
 | X22 Web | Built (2026-12-29), automated tests and headless browser checks against the UI preview pass, see "X22, 2026-12-29". Real CLI: real run 7 (2026-12-29, Windows) ran its settings, list of started chats, Stop, Stop all, Hand back, takeover line and move markers against real chats. Linux browser checks run in WSL, desktop shell not run | X7, X12 to X17 |
-| X23 Idle cost on Windows and Linux | Not built | X13, X18, X30 |
+| X23 Idle cost on Windows and Linux | Being built: the test file passes, see "X23, 2026-12-30". The harness and XM0 follow | X13, X18, X30 |
 | X24 Ceiling, documentation and gate pass | Not built | X22, X23 |
 | X25 Optional MCP wrapper for Codex | Not built | X19, XF5 and XF16, and the owner's answer to open question 11 |
 | X26 Restart observation and disposal | Built, automated tests pass, see "X26, 2026-12-23". Real CLI: real run 5 (2026-12-23, Windows) passed XM11 for a restart of the daemon alone. Linux not run | X13 |
@@ -1771,6 +1771,17 @@ Not tested:
 - Update, 2026-12-29: real run 8 drew one real continue with this build on Windows, as one moved line with its Note. A real move after a switch by hand, and two real moves in a row, were not run.
 - A transcript window restored away from the end, where a move's switch can lie outside the window, was not run in a browser. Only the unit test of a move whose switch is missing covers it.
 - The desktop shell, a remote frontend and screen readers were not run.
+
+### X23, 2026-12-30
+
+Built so far: the test file. No product code, wire, migration or dependency change. `packages/daemon/test/peers/idle-timers.test.ts` runs in `peerAskWorld`, whose new `askSleep: 'driven'` option makes `askFor`'s own fallback read one of the world's sleeps, so the test ends it on a simulated clock. Each sleep now records the clock at its start, so the test ends the earliest due one first.
+
+- The guard, not failing first: with the setting on and three idle children no injected timer, sleep or settle waiter is armed, and with global `setTimeout` and `setInterval` faked no other timer is either. The same holds after each child has answered one ask and after the settled asks are read.
+- Failing first: three open asks run for 60 s of simulated time. After the first 5 s each child's results are read at most 29 times in the remaining 55 s, which is one read per 2 s and one more. The test counts the real `RuntimeObservationStore.turn` reads of the test database per runtime, so "the fake results store" of the plan is the real store on a temporary database. Each child got one `start-turn` and no more, and once the children answer nothing is left armed.
+
+How it failed first, on Windows on 2026-12-30, with the test as committed. First, the wake source was dropped from `PeerAsks`' one `askFor` call, which leaves `askFor`'s fixed 100 ms read: the read count case failed with 550 reads against the bound of 29, and the guard failed too, since nothing ended those reads. Second, with the wake source back and `ASK_FALLBACK_MAX_MS` set to 100: the read count case failed with 550 reads against 29, and the guard passed. Both changes were undone before the commit.
+
+Runs on 2026-12-30. Windows 11, Node 24.14.1: the new file passed 2 of 2, and the eleven files that import `peerAskWorld` passed together, 171 tests. Linux in WSL (Ubuntu 24.04): the new file, `asks.test.ts` and `restart.test.ts` passed, 74 tests. The file is in `packages/daemon/test/windows-gate.txt`.
 
 ## Not tested
 

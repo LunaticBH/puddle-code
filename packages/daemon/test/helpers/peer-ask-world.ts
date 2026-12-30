@@ -42,6 +42,8 @@ import { peerGrantWorld } from './peer-grant-world.js';
 
 export interface FakeSleep {
   ms: number;
+  /** The world's clock when the sleep began, so a test can end sleeps in due order. */
+  at: number;
   end(): void;
   ended: boolean;
   signal: AbortSignal;
@@ -100,6 +102,12 @@ export function peerAskWorld(
     turnFailureReasons?: AgentAdapter['turnFailureReasons'];
     /** The fake adapter's recognised level and model refusals (X4), as Codex declares them. */
     launchRefusal?: AgentAdapter['launchRefusal'];
+    /**
+     * `askFor`'s own fallback read. `never` (the default): it never ends by
+     * itself and only the settle event wakes it. `driven`: it is one of the
+     * world's sleeps, ended by `drive` or the test (peer agents X23).
+     */
+    askSleep?: 'never' | 'driven';
   } = {},
 ) {
   const w = peerGrantWorld(port);
@@ -113,6 +121,7 @@ export function peerAskWorld(
       if (signal.aborted) return reject(new Error('sleep aborted'));
       const entry: FakeSleep = {
         ms,
+        at: clock,
         ended: false,
         signal,
         end: () => {
@@ -236,11 +245,13 @@ export function peerAskWorld(
     { pendingIds: () => [] } as never,
     {} as never,
     () => true,
-    // askFor's own fallback read never ends by itself: the settle event wakes it.
-    (_ms, signal) =>
-      new Promise((_resolve, reject) =>
-        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
-      ),
+    options.askSleep === 'driven'
+      ? sleep
+      : // askFor's own fallback read never ends by itself: the settle event wakes it.
+        (_ms, signal) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+          ),
   );
   const adapter = {
     id: 'runtime-test',
