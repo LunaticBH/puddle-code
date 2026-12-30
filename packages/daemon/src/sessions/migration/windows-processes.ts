@@ -7,18 +7,24 @@ import {
 } from '@puddle/shared/node/platform';
 import { CONPTY_HELPER_IMAGE } from '../../pty/conpty-helper-path.js';
 import { windowsDisplayCommand, windowsProcessCommand } from '../../pty/foreground-process.js';
+import {
+  readSharedFastProcesses,
+  type FastProcessSource,
+  type FastProcessTable,
+} from './fast-processes.js';
 import type { ProcessRow } from './preflight.js';
 
 /**
  * The migration preflight's process table on a Windows host (SPEC §5,
- * "Migration preflight"). Windows has no `ps`, so it reads the shared hidden
- * PowerShell worker the port scanner and terminal monitors already use
- * (`listWindowsProcesses`), never a PowerShell of its own. Measured on a busy
- * Windows 11 machine (2026-12-09, about 426 processes, five rounds): 1.8 to
- * 1.9 s when the worker has to start and 0.49 to 0.56 s when it is already
- * running. The worker exits after 30 s idle. Nothing calls this on a timer:
- * the dialog's read and the one check per ended limited turn are its only
- * callers.
+ * "Migration preflight"). Windows has no `ps`. The table is read first
+ * through the daemon's helper for console reads (fast-processes.ts), which
+ * reports the rows the WMI `Win32_Process` query reports. Measured on
+ * Windows 11 (2026-12-29, about 450 processes): 15 to 19 ms warm, against
+ * 406 to 466 ms for the WMI query in a running PowerShell worker. On doubt
+ * it reads that query through the shared hidden PowerShell worker the port
+ * scanner and terminal monitors use (`listWindowsProcesses`), never a
+ * PowerShell of its own. Nothing calls this on a timer: the dialog's read
+ * and the one check per ended limited turn are its only callers.
  */
 
 /**
@@ -71,23 +77,96 @@ export function windowsProcessRows(
   return rows;
 }
 
+/**
+ * A fast read that takes longer counts as failed, and the WMI query is
+ * read instead: the helper's own start and answer bounds (conpty-jobs.ts)
+ * and a second for the hand-over, so a slow but working helper is never cut
+ * short. A working helper answers in milliseconds.
+ */
+export const WINDOWS_FAST_READ_TIMEOUT_MS = 15_000 + 5_000 + 1_000;
+
+/**
+ * How many fast reads one check makes before it reads the WMI query: another
+ * only when the last had a row it could not read, such as a process that
+ * exited while it was read. Measured on Windows 11 (2026-12-29): 1 table in
+ * 150 had such a row on a quiet machine, and 19 rows in 10 tables while four
+ * short-lived processes started for each table. A read takes about 16 ms,
+ * the WMI query about 450 ms.
+ */
+const FAST_ATTEMPTS = 3;
+
 export interface WindowsReadOptions {
-  /** The shared worker's table by default. */
+  /** The WMI query of the shared worker by default. */
   list?: (options: WindowsProcessListOptions) => Promise<readonly WindowsProcess[]>;
+  /**
+   * The fast table read first (fast-processes.ts); null reads only the
+   * WMI query. The daemon's helper by default, unless `list` is given: a
+   * caller that supplies the WMI table reads only that one.
+   */
+  fast?: FastProcessSource | null;
+  /** Bound on one fast read; WINDOWS_FAST_READ_TIMEOUT_MS by default. */
+  fastTimeoutMs?: number;
+  /** Bound on the WMI read; WINDOWS_READ_TIMEOUT_MS by default. */
   timeoutMs?: number;
   now?: () => number;
 }
 
 /**
  * One snapshot begun after this call (`fresh`), so it sees every process
- * started before the owner state the caller already holds. Rejects when the
- * worker fails or does not answer within the bound, waiting behind an
- * earlier query included. A late answer still fills the worker's short
- * cache, and the worker's own bounds end a start or a query that hangs.
+ * started before the owner state the caller already holds. The fast table
+ * first, read again when it had a row it could not read, up to
+ * FAST_ATTEMPTS times. On any other doubt (no helper, a failed or late
+ * answer, rubbish, or a last table still with an unread row) the WMI query
+ * of the shared worker is read instead,
+ * which rejects when the worker fails or does not answer within its bound,
+ * waiting behind an earlier query included. A late WMI answer still fills
+ * the worker's short cache, and the worker's own bounds end a start or a
+ * query that hangs.
  */
-export function readWindowsProcessTable(
+export async function readWindowsProcessTable(
   options: WindowsReadOptions = {},
 ): Promise<Map<number, ProcessRow>> {
+  const now = options.now ?? Date.now;
+  const fast =
+    options.fast !== undefined ? options.fast : options.list ? null : readSharedFastProcesses;
+  if (fast) {
+    const processes = await readFast(fast, options.fastTimeoutMs ?? WINDOWS_FAST_READ_TIMEOUT_MS);
+    if (processes) return windowsProcessRows(processes, now());
+  }
+  return readWmiTable(options);
+}
+
+/** A complete fast table, or null when the WMI query must be read instead. */
+async function readFast(
+  source: FastProcessSource,
+  timeoutMs: number,
+): Promise<readonly WindowsProcess[] | null> {
+  for (let attempt = 0; attempt < FAST_ATTEMPTS; attempt++) {
+    const table = await bounded(source, timeoutMs);
+    if (table === null) return null;
+    if (table.unread === 0) return table.processes;
+  }
+  return null;
+}
+
+/** The source's answer, or null when it fails or is later than `timeoutMs`. */
+function bounded(source: FastProcessSource, timeoutMs: number): Promise<FastProcessTable | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    source().then(
+      (table) => {
+        clearTimeout(timer);
+        resolve(table);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
+function readWmiTable(options: WindowsReadOptions): Promise<Map<number, ProcessRow>> {
   const timeoutMs = options.timeoutMs ?? WINDOWS_READ_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const list = options.list ?? listWindowsProcesses;

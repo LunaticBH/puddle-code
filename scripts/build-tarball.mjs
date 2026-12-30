@@ -477,10 +477,45 @@ function smokeTestWindows() {
     ],
     { cwd: join(stage, 'daemon'), stdio: 'pipe', timeout: 60_000, windowsHide: true },
   );
+  const table = smokeProcessTable(join(stage, 'bin', 'puddle-conpty.exe'));
   log(
     `smoke test passed: ${supervisor.trim()}; puddle-hidden.exe relays status 7; ` +
-      'sqlite and conpty load',
+      `sqlite and conpty load; puddle-conpty.exe reads ${table}`,
   );
+}
+
+/**
+ * Windows only: the ConPTY helper greets and answers the move dialog's
+ * process table request (`processes`, conpty-helper.cs) with a whole table
+ * that holds the process that asked, read in full. The asking process is the
+ * staged node, which ends the helper by closing its input once answered.
+ */
+function smokeProcessTable(helper) {
+  const script = [
+    "const { spawn } = require('node:child_process');",
+    "const { createInterface } = require('node:readline');",
+    "const child = spawn(process.argv[1], [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });",
+    'const fail = (why) => { console.log(why); child.kill(); process.exit(2); };',
+    "const timer = setTimeout(() => fail('no answer'), 30000);",
+    'let greeted = false;',
+    "createInterface({ input: child.stdout }).on('line', (line) => {",
+    "  if (!greeted) { greeted = line === 'ready 3'; if (!greeted) fail('greeted ' + line); child.stdin.write('1 processes\\n'); return; }",
+    "  if (!line.startsWith('1 ok [')) fail('answered ' + line.slice(0, 80));",
+    '  const rows = JSON.parse(line.slice(5));',
+    '  const self = rows.find((row) => row.p === process.pid);',
+    "  if (!self || self.u || typeof self.c !== 'string' || !self.c.includes('-e')) fail('no full row for the asking process');",
+    "  clearTimeout(timer); child.stdin.end(); console.log(rows.length + ' processes');",
+    '});',
+  ].join('\n');
+  const result = spawnSync(stagedNode, ['-e', script, helper], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  if (result.status !== 0) {
+    fail(`puddle-conpty.exe process table smoke test failed: ${(result.stdout ?? '').trim()}`);
+  }
+  return result.stdout.trim();
 }
 
 /* 5b — the stage holds exactly its platform's layout, and its PE files the architecture. */

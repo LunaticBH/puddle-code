@@ -210,7 +210,9 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    parent's counts as foreground; a root missing from the table contributes none. Listeners come
    from `netstat -ano`, matched by foreign address rather than the localised State column; the proxy
    dials `::1` for ports that listen only on IPv6 loopback. ConPTY is never resized to the size it
-   already has.
+   already has. The migration preflight reads its table first through the daemon's console-reading
+   ConPTY helper (`processes`, about 16 ms warm), which reports the rows the `Win32_Process` query
+   reports, and reads that query instead on any doubt (2026-12-29).
    **PTY teardown mirrors SIGHUP.** When a session's terminal ends, what is attached to its console
    ends; what left it — GUI programs and what they start, detached processes, processes in a
    console of their own (`Start-Process`, `start`) — outlives the session, as POSIX `nohup`,

@@ -628,18 +628,42 @@ function parseProcesses(body: string): readonly WindowsProcess[] {
     const { p, q, n, c, e, t } = entry as Record<string, unknown>;
     if (!isId(p) || !isId(q) || typeof n !== 'string') continue;
     processes.push(
-      Object.freeze({
+      windowsProcessEntry({
         pid: p,
         ppid: q,
         name: n,
-        command: n.replace(/\.exe$/i, '').toLowerCase(),
         commandLine: typeof c === 'string' ? c : null,
         createdAtMs: typeof t === 'number' && Number.isFinite(t) ? t : null,
-        executablePath: typeof e === 'string' && e !== '' ? e : null,
+        executablePath: typeof e === 'string' ? e : null,
       }),
     );
   }
   return Object.freeze(processes);
+}
+
+/**
+ * One row as every Windows table builds it, whatever it was read from: the
+ * derived `command`, and an empty path read as none. Another source of the
+ * same rows builds them here, so what is matched and fingerprinted cannot
+ * drift between sources.
+ */
+export function windowsProcessEntry(row: {
+  pid: number;
+  ppid: number;
+  name: string;
+  commandLine: string | null;
+  createdAtMs: number | null;
+  executablePath: string | null;
+}): WindowsProcess {
+  return Object.freeze({
+    pid: row.pid,
+    ppid: row.ppid,
+    name: row.name,
+    command: row.name.replace(/\.exe$/i, '').toLowerCase(),
+    commandLine: row.commandLine,
+    createdAtMs: row.createdAtMs,
+    executablePath: row.executablePath === '' ? null : row.executablePath,
+  });
 }
 
 function isId(value: unknown): value is number {

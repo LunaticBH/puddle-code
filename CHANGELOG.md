@@ -312,7 +312,7 @@ Past releases: see docs/changelogs/.
 - Stop a history import inside the chat being written when it is cancelled, paused, shut down or its profile deleted: the chat's temp file is removed and the chat is left for the next import.
 - Say in each import report what the export reader met (`members`: conversations read, members cut part-way or of the wrong shape, and members that could not be opened), check each member against its CRC-32, and fail an import that read no conversation with `history_import_unreadable` instead of completing it empty.
 - Refuse an import upload without Content-Length with 411 `length_required`, end one whose client sends no byte for 10 minutes with 408 `history_upload_idle` (time the daemon spends writing or checking what arrived does not count), and stop one with 507 `storage_full` as the free space runs out while its bytes arrive.
-- Start the Windows process table's worker while the move dialog's check reads the terminals' consoles, so a first check after a quiet minute answers about 0.1 to 0.2 s sooner (about 1.05 s instead of 1.2 s on the test machine).
+- Read the Windows process table for the move dialog's check through the console-reading helper instead of a WMI query, with the same rows, and fall back to the WMI query on any doubt, so a warm check answers in about 60 ms instead of about 590 ms, and a check after a quiet minute in about 0.25 s instead of 1 s, on the test machine.
 
 #### Fixed
 

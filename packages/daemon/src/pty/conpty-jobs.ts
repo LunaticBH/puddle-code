@@ -737,6 +737,18 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
     };
   }
 
+  /**
+   * One snapshot of the whole process table, begun when the helper takes
+   * the request up (conpty-helper.cs, `PuddleProcessTable`): the JSON array
+   * it wrote, not yet checked (sessions/migration/fast-processes.ts). Null
+   * when the helper is not available, fails the request or does not answer
+   * in time; an executable built before this request answers `error usage`.
+   */
+  async processTable(): Promise<string | null> {
+    const reply = await this.ask('processes');
+    return reply?.startsWith('ok [') ? reply.slice(3) : null;
+  }
+
   private console(
     id: string,
     rootCreatedAtMs: number | null,

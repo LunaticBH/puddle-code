@@ -8,13 +8,14 @@ import {
   type Session,
 } from '@puddle/shared';
 import { digest } from '@puddle/shared/node';
-import { isGuiSubsystem, peSubsystem, prepareWindowsProcesses } from '@puddle/shared/node/platform';
+import { isGuiSubsystem, peSubsystem } from '@puddle/shared/node/platform';
 import type { McpServerCommand } from '../../agents/adapter.js';
 import { isManagedHelperCommand } from '../../agents/managed-helpers.js';
 import type { RuntimeBinding } from '../../db/stores/runtimes.js';
 import { ApiError } from '../../http/errors.js';
 import { bornAfter } from '../../pty/foreground-process.js';
 import type { SessionServiceDeps } from '../service.js';
+import { prepareSharedFastProcesses } from './fast-processes.js';
 import {
   readSharedTerminalConsoles,
   type TerminalConsoleReader,
@@ -60,10 +61,12 @@ export interface PreflightOptions {
    */
   consoles?: TerminalConsoleReader | null;
   /**
-   * Windows only: starts the table's worker before the consoles are read, so
-   * its start overlaps that read (R2: about 0.2 s of a cold 1.2 s check).
-   * The snapshot itself still begins after the consoles. By default only
-   * where the table is the host's own, as for `consoles`.
+   * Windows only: starts the table's source before the consoles are read.
+   * That is the daemon's helper for console reads (fast-processes.ts), which
+   * the console read starts too, and no longer the WMI worker, which starts
+   * only when the fast table cannot be trusted. The snapshot itself still
+   * begins after the consoles. By default only where the table is the
+   * host's own, as for `consoles`.
    */
   prepareProcesses?: () => void;
 }
@@ -266,7 +269,7 @@ interface Listed extends MigrationPreflightProcess {
 
 type Inventory = { processes: Listed[] } | { reason: NonNullable<MigrationPreflight['reason']> };
 
-/** `ps` on Linux and macOS, the shared Win32_Process table on Windows. */
+/** `ps` on Linux and macOS; on Windows the fast table, or the shared Win32_Process query on doubt. */
 function defaultReader(platform: NodeJS.Platform): () => Promise<ProcessTable> {
   return platform === 'win32' ? () => readWindowsProcessTable() : readProcessTable;
 }
@@ -323,7 +326,9 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   const roots = state.terminals.filter((term) => term.exit_code === null && term.pid !== null);
   const platform = options.platform ?? process.platform;
   if (platform === 'win32')
-    (options.prepareProcesses ?? (options.readProcesses ? undefined : prepareWindowsProcesses))?.();
+    (
+      options.prepareProcesses ?? (options.readProcesses ? undefined : prepareSharedFastProcesses)
+    )?.();
   // Before the table, so that every member it names is in a table begun later.
   const read = await terminalConsoles(roots, stateReadAtMs, platform, options);
   if (read === 'root_gone') return { reason: 'inspection_failed' };

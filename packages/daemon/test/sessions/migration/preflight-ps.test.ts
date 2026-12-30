@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeState, Session } from '@puddle/shared';
 import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
+import type { FastProcessTable } from '../../../src/sessions/migration/fast-processes.js';
 
 /**
  * The exact `ps` call a Linux or macOS host receives from the migration
  * preflight. The Windows reader must leave it byte for byte as it is, and
- * Windows must read the shared process table instead of running `ps`.
+ * Windows must read the fast process table instead of running `ps`, and
+ * the shared WMI query only when the fast table cannot be trusted.
  */
 
 const calls: Array<{ file: string; args: readonly string[]; options: unknown }> = [];
@@ -52,11 +54,30 @@ vi.mock('@puddle/shared/node/platform', async (original) => ({
   listWindowsProcesses,
 }));
 
+/** The order in which the Windows reader asked its sources. */
+const asked: string[] = [];
+
 // The daemon's own ConPTY helper, standing in: this file's pids are made up,
 // and must never be looked up on the real host.
-const readSharedTerminalConsoles = vi.fn(
-  async (roots: readonly number[]) => new Map(roots.map((root) => [root, []])),
-);
+const readSharedTerminalConsoles = vi.fn(async (roots: readonly number[]) => {
+  asked.push('consoles');
+  return new Map(roots.map((root) => [root, []]));
+});
+
+// Its fast table, standing in the same way: the WMI rows above, whole.
+const readSharedFastProcesses = vi.fn(async (): Promise<FastProcessTable | null> => {
+  asked.push('fast');
+  return { processes: await listWindowsProcesses(), unread: 0 };
+});
+const prepareSharedFastProcesses = vi.fn(() => {
+  asked.push('prepare');
+});
+
+vi.mock('../../../src/sessions/migration/fast-processes.js', async (original) => ({
+  ...(await original<typeof import('../../../src/sessions/migration/fast-processes.js')>()),
+  readSharedFastProcesses,
+  prepareSharedFastProcesses,
+}));
 
 vi.mock('../../../src/sessions/migration/windows-consoles.js', async (original) => ({
   ...(await original<typeof import('../../../src/sessions/migration/windows-consoles.js')>()),
@@ -68,8 +89,11 @@ const { computeMigrationPreflight, readProcessTable } =
 
 afterEach(() => {
   calls.length = 0;
+  asked.length = 0;
   listWindowsProcesses.mockClear();
   readSharedTerminalConsoles.mockClear();
+  readSharedFastProcesses.mockClear();
+  prepareSharedFastProcesses.mockClear();
 });
 
 function input() {
@@ -114,8 +138,9 @@ describe('the POSIX process table of the migration preflight', () => {
     const preflight = await computeMigrationPreflight(input(), { platform });
     expect(calls).toEqual([POSIX_PS]);
     expect(listWindowsProcesses).not.toHaveBeenCalled();
-    // No console is read off Windows.
+    // No console and no fast table is read off Windows.
     expect(readSharedTerminalConsoles).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
     expect(preflight).toMatchObject({
       reason: null,
       processes: [{ pid: 101, term: 'agent', command: 'sleep 600', kind: 'process' }],
@@ -124,7 +149,7 @@ describe('the POSIX process table of the migration preflight', () => {
 });
 
 describe('the default reader on win32', () => {
-  it('reads each live terminal’s console, then one fresh snapshot of the shared Windows table, and runs no ps', async () => {
+  it('reads each live terminal’s console, then the fast table, and runs neither ps nor the WMI query', async () => {
     const before = Date.now();
     const preflight = await computeMigrationPreflight(input(), { platform: 'win32' });
     expect(readSharedTerminalConsoles).toHaveBeenCalledTimes(1);
@@ -134,6 +159,24 @@ describe('the default reader on win32', () => {
     ];
     expect(roots).toEqual([100]);
     expect(notAfterMs).toBeGreaterThanOrEqual(before);
+    expect(calls).toEqual([]);
+    // The fast table's own stand-in reads the rows above once; the WMI query is never asked.
+    expect(asked).toEqual(['prepare', 'consoles', 'fast']);
+    expect(listWindowsProcesses).toHaveBeenCalledTimes(1);
+    expect(listWindowsProcesses).toHaveBeenCalledWith();
+    expect(preflight).toMatchObject({
+      reason: null,
+      processes: [{ pid: 101, term: 'agent', command: 'ping -t localhost', kind: 'process' }],
+    });
+  });
+
+  it('reads one fresh snapshot of the WMI query when the fast table cannot be read', async () => {
+    readSharedFastProcesses.mockImplementationOnce(async () => {
+      asked.push('fast');
+      return null;
+    });
+    const preflight = await computeMigrationPreflight(input(), { platform: 'win32' });
+    expect(asked).toEqual(['prepare', 'consoles', 'fast']);
     expect(calls).toEqual([]);
     expect(listWindowsProcesses).toHaveBeenCalledTimes(1);
     expect(listWindowsProcesses).toHaveBeenCalledWith({ fresh: true });
@@ -149,5 +192,6 @@ describe('the default reader on win32', () => {
       readProcesses: async () => new Map(),
     });
     expect(readSharedTerminalConsoles).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
   });
 });

@@ -33,6 +33,7 @@
 // from 3000 (no longer running). A job (given the caller's pid) answers a job
 // that kills on close and allows no breakaway. A created (given the caller's
 // pid) answers 1700000000000 for its parent and unknown for anyone else.
+// A processes answers a table of two rows, its parent and itself.
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -128,6 +129,13 @@ function serve() {
       if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0])) reply('error usage');
       else if (mode === 'slow-start') reply('ok 0 0 0');
       else if (mode !== 'silent-job') reply(mode === 'unknown-job' ? 'unknown' : 'ok 1 1 0');
+    } else if (verb === 'processes' && mode !== 'no-console') {
+      // The whole table: this process and its parent, the process that asks.
+      // An executable built before `console` has no `processes` either.
+      const row = (p, q, n, c) => ({ p, q, n, t: 1700000000000, c, e: null });
+      reply(
+        `ok ${JSON.stringify([row(process.ppid, 1, 'node.exe', 'node test'), row(process.pid, process.ppid, 'node.exe', 'node fake')])}`,
+      );
     } else if (verb === 'classify') {
       const items = args.slice(1).flatMap((key) => {
         const [pid, created] = key.split('@').map(Number);

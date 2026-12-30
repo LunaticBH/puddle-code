@@ -66,6 +66,7 @@ export {
   listWindowsProcesses,
   prepareWindowsProcesses,
   windowsDescendantsOf,
+  windowsProcessEntry,
   windowsProcessOwnerSid,
   windowsProcessTree,
   WINDOWS_PROCESS_TABLE_QUERY_MS,

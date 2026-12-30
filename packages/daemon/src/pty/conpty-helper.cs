@@ -171,6 +171,7 @@ public static class PuddleConsoles
         if (f.Length == 3 && f[1] == "created") return Created(int.Parse(f[2]));
         if (f.Length == 5 && f[1] == "console") return ConsoleOf(f[2], int.Parse(f[3]), long.Parse(f[4]));
         if (f.Length == 4 && f[1] == "members") return Members(f[2], long.Parse(f[3]));
+        if (f.Length == 2 && f[1] == "processes") return PuddleProcessTable.Reply();
         return "error usage";
     }
 
@@ -1013,6 +1014,238 @@ public static class PuddleConsoles
         if ((limits.LimitFlags & KILL_ON_JOB_CLOSE) != 0) return "ok 1 1 " + (breakaway ? 1 : 0);
         if ((limits.LimitFlags & BREAKAWAY_OK) != 0 && (limits.LimitFlags & SILENT_BREAKAWAY_OK) == 0) return "ok 1 0 1";
         return "unknown";
+    }
+}
+
+// The process table as Windows' WMI provider reports it for Win32_Process,
+// read through the Windows API in a few milliseconds rather than half a
+// second (`processes`, read by sessions/migration/fast-processes.ts). One
+// NtQuerySystemInformation snapshot gives every process's pid, parent pid,
+// image name and creation time. The command line and the executable path
+// come from the process's own memory, as WMI reads them: the command line
+// from its process parameters and the path from the first module the loader
+// lists, through a handle with query and memory read rights. Where Windows
+// refuses that handle or that read, WMI reports neither, and nor does this.
+// A row it cannot read for any other reason (the process exited, its pid
+// was reused, a read failed partway) is kept and marked `"u":1`, so the
+// caller can tell a doubtful table from a complete one.
+public static class PuddleProcessTable
+{
+    [DllImport("ntdll.dll")]
+    static extern int NtQuerySystemInformation(int infoClass, IntPtr info, int length, out int returned);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+
+    const int SYSTEM_PROCESS_INFORMATION = 5, PROCESS_BASIC_INFORMATION = 0;
+    const uint STATUS_INFO_LENGTH_MISMATCH = 0xC0000004;
+    const uint QUERY_INFORMATION = 0x0400, VM_READ = 0x0010;
+    const int ACCESS_DENIED = 5;
+    const long UNIX_EPOCH = 116444736000000000L;
+    // The same bound as the WMI worker's answer (windows-process-table.ts), in characters.
+    const int MAX_ANSWER = 16 * 1024 * 1024;
+
+    // How one row was read: in full, withheld by Windows (no command line and
+    // no path, as WMI), or not known.
+    enum Read { Full, Withheld, Unknown }
+
+    public static string Reply()
+    {
+        // The layouts below are those of a 64-bit process (x64 and Arm64);
+        // a 32-bit helper leaves the table to WMI.
+        if (IntPtr.Size != 8) return "error platform";
+        int size = 1 << 20;
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                buffer = Marshal.AllocHGlobal(size);
+                int returned;
+                int status = NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buffer, size, out returned);
+                if (status == 0) break;
+                Marshal.FreeHGlobal(buffer);
+                buffer = IntPtr.Zero;
+                if ((uint)status != STATUS_INFO_LENGTH_MISMATCH || attempt >= 8) return "error snapshot";
+                size = Math.Max(size * 2, returned + 65536);
+            }
+            var json = new StringBuilder(256 * 1024);
+            json.Append("ok [");
+            int offset = 0;
+            for (bool first = true; ; first = false)
+            {
+                IntPtr at = new IntPtr(buffer.ToInt64() + offset);
+                // SYSTEM_PROCESS_INFORMATION on 64-bit Windows.
+                int next = Marshal.ReadInt32(at, 0);
+                long created = Marshal.ReadInt64(at, 32);
+                int nameBytes = (ushort)Marshal.ReadInt16(at, 56);
+                IntPtr nameBuffer = Marshal.ReadIntPtr(at, 64);
+                long pid = Marshal.ReadIntPtr(at, 80).ToInt64();
+                long parent = Marshal.ReadIntPtr(at, 88).ToInt64();
+                // WMI's name for the idle process, which has no image name.
+                string name = pid == 0 ? "System Idle Process"
+                    : nameBuffer == IntPtr.Zero ? "" : Marshal.PtrToStringUni(nameBuffer, nameBytes / 2);
+                string line = null, path = null;
+                Read read = pid == 0 ? Read.Withheld : Detail((int)pid, created, out line, out path);
+                if (!first) json.Append(',');
+                json.Append("{\"p\":").Append(pid).Append(",\"q\":").Append(parent).Append(",\"n\":");
+                Json(json, name);
+                json.Append(",\"t\":");
+                // A process Windows records no creation time for has none, as in WMI.
+                if (created == 0) json.Append("null");
+                else json.Append((created - UNIX_EPOCH) / 10000);
+                json.Append(",\"c\":");
+                if (line == null) json.Append("null"); else Json(json, line);
+                json.Append(",\"e\":");
+                if (path == null) json.Append("null"); else Json(json, path);
+                if (read == Read.Unknown) json.Append(",\"u\":1");
+                json.Append('}');
+                if (json.Length > MAX_ANSWER) return "error size";
+                if (next == 0) break;
+                offset += next;
+            }
+            json.Append(']');
+            return json.ToString();
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    // The command line and the executable path of the process the snapshot
+    // saw as `pid`, created at `created` (FILETIME).
+    static Read Detail(int pid, long created, out string line, out string path)
+    {
+        line = null;
+        path = null;
+        IntPtr handle = OpenProcess(QUERY_INFORMATION | VM_READ, false, pid);
+        if (handle == IntPtr.Zero)
+            return Marshal.GetLastWin32Error() == ACCESS_DENIED ? Read.Withheld : Read.Unknown;
+        try
+        {
+            long opened, exited, kernel, user;
+            // Another process holding the pid by now is not the one the snapshot saw.
+            if (!GetProcessTimes(handle, out opened, out exited, out kernel, out user) || opened != created)
+                return Read.Unknown;
+            long peb = PebAddress(handle);
+            if (peb < 0) return Read.Unknown;
+            // A process with no environment block (a minimal process) has neither.
+            if (peb == 0) return Read.Withheld;
+            int error;
+            byte[] pointer = ReadAt(handle, peb + 0x20, 8, out error);
+            if (pointer == null) return Failed(error);
+            long parameters = BitConverter.ToInt64(pointer, 0);
+            if (parameters == 0) return Read.Unknown;
+            // RTL_USER_PROCESS_PARAMETERS: CommandLine at 0x70.
+            byte[] block = ReadAt(handle, parameters + 0x70, 16, out error);
+            if (block == null) return Failed(error);
+            Read result = Text(handle, block, 0, out line);
+            if (result != Read.Full) { line = null; return result; }
+            result = LoaderPath(handle, peb, out path);
+            if (result != Read.Full) { line = null; path = null; }
+            return result;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    static Read Failed(int error)
+    {
+        return error == ACCESS_DENIED ? Read.Withheld : Read.Unknown;
+    }
+
+    // Its PEB's address, -1 when Windows will not say.
+    static long PebAddress(IntPtr handle)
+    {
+        IntPtr basic = Marshal.AllocHGlobal(48);
+        try
+        {
+            int returned;
+            if (NtQueryInformationProcess(handle, PROCESS_BASIC_INFORMATION, basic, 48, out returned) != 0) return -1;
+            return Marshal.ReadInt64(basic, 8);
+        }
+        finally { Marshal.FreeHGlobal(basic); }
+    }
+
+    // The main module's full name, from the head of the loader's
+    // load-order list, as psapi's GetModuleFileNameEx reads it: null while
+    // the list is empty (a process whose loader has not run yet).
+    static Read LoaderPath(IntPtr handle, long peb, out string path)
+    {
+        path = null;
+        int error;
+        byte[] pointer = ReadAt(handle, peb + 0x18, 8, out error);
+        if (pointer == null) return Failed(error);
+        long ldr = BitConverter.ToInt64(pointer, 0);
+        if (ldr == 0) return Read.Full;
+        byte[] head = ReadAt(handle, ldr + 0x10, 8, out error);
+        if (head == null) return Failed(error);
+        long first = BitConverter.ToInt64(head, 0);
+        if (first == 0 || first == ldr + 0x10) return Read.Full;
+        // LDR_DATA_TABLE_ENTRY: FullDllName at 0x48.
+        byte[] entry = ReadAt(handle, first + 0x48, 16, out error);
+        if (entry == null) return Failed(error);
+        return Text(handle, entry, 0, out path);
+    }
+
+    // A UNICODE_STRING at `at` in `block`, read from the process.
+    static Read Text(IntPtr handle, byte[] block, int at, out string text)
+    {
+        text = null;
+        int length = BitConverter.ToUInt16(block, at);
+        long address = BitConverter.ToInt64(block, at + 8);
+        if ((length & 1) != 0) return Read.Unknown;
+        if (length == 0)
+        {
+            text = "";
+            return Read.Full;
+        }
+        if (address == 0) return Read.Unknown;
+        int error;
+        byte[] bytes = ReadAt(handle, address, length, out error);
+        if (bytes == null) return Failed(error);
+        text = Encoding.Unicode.GetString(bytes);
+        return Read.Full;
+    }
+
+    static byte[] ReadAt(IntPtr handle, long address, int size, out int error)
+    {
+        error = 0;
+        var bytes = new byte[size];
+        IntPtr read;
+        if (ReadProcessMemory(handle, new IntPtr(address), bytes, new IntPtr(size), out read) && read.ToInt64() == size)
+            return bytes;
+        error = Marshal.GetLastWin32Error();
+        return null;
+    }
+
+    // A JSON string. A lone surrogate becomes U+FFFD, as the WMI worker's
+    // UTF-8 output turns it, so both tables carry the same text.
+    static void Json(StringBuilder json, string text)
+    {
+        json.Append('"');
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                json.Append(c).Append(text[++i]);
+                continue;
+            }
+            if (char.IsSurrogate(c)) c = '\uFFFD';
+            if (c == '"') json.Append("\\\"");
+            else if (c == '\\') json.Append("\\\\");
+            else if (c < 0x20 || c == 0x2028 || c == 0x2029) json.Append("\\u").Append(((int)c).ToString("x4"));
+            else json.Append(c);
+        }
+        json.Append('"');
     }
 }
 
