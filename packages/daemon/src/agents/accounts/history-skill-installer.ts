@@ -7,9 +7,9 @@ import type { PuddlePaths } from '../../paths.js';
 import type {
   AgentAdapter,
   HistorySkillContext,
-  HistorySkillOutcome,
   HistorySkillSharedCheck,
   HistorySkillState,
+  PeerInstructionsState,
 } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import { assertPuddleOwnedConfigDir, isPathWithin } from './owned-dir.js';
@@ -31,7 +31,13 @@ export interface AccountSkillInstallerDeps extends HistorySkillInstallerDeps {
   skills: readonly AccountSkill[];
 }
 
-type SkillHook = (enabled: boolean, context?: HistorySkillContext) => Promise<HistorySkillOutcome>;
+/** A skill folder's states, or an instruction file's (peer agents X19). Never on the wire. */
+export type AccountSkillState = HistorySkillState | PeerInstructionsState;
+
+type SkillHook = (
+  enabled: boolean,
+  context?: HistorySkillContext,
+) => Promise<{ readonly state: AccountSkillState; readonly logDetail: string | null }>;
 
 /**
  * One Puddle skill the installer keeps in Puddle-owned accounts (SPEC §5,
@@ -53,7 +59,7 @@ export interface AccountSkill {
    * `account N: <label> not installed: <state>` once per change of state, for
    * a skill with no report of its own. Absent: only a failure is logged.
    */
-  readonly reportSettled?: readonly HistorySkillState[];
+  readonly reportSettled?: readonly AccountSkillState[];
 }
 
 /** The past-chat search skill (M13), on the profile's `historySkill`. */
@@ -72,11 +78,14 @@ export const HISTORY_ACCOUNT_SKILL: AccountSkill = Object.freeze({
 /**
  * The peer skill (peer agents X18), through `peerGuidanceTarget`: on when the
  * profile's `peerControl` is on and the account may call (`full` or
- * `call_only`). Only a `skill` target is installed, and only one whose root
- * lies inside the account's config folder. Any other target, or none, installs
- * nothing and logs nothing. It has no report, so a settled state that keeps it
- * out while it is on is logged once (X18 review): an older shared-config link
- * at `puddle-peers` (`link_refused`) among them.
+ * `call_only`). A `skill` target is installed only when its root lies inside
+ * the account's config folder, and an `instructions` target with a writer
+ * (Codex's `AGENTS.md`, X19) only when its file does. An `argv` target, an
+ * `instructions` target with no writer, or none, installs nothing and logs
+ * nothing. It has no report, so a settled state that keeps it out while it is
+ * on is logged once (X18 review): an older shared-config link at
+ * `puddle-peers` (`link_refused`) and an owner's own `AGENTS.md`
+ * (`owner_file`) among them.
  */
 export const PEER_ACCOUNT_SKILL: AccountSkill = Object.freeze({
   label: 'peer skill',
@@ -84,6 +93,7 @@ export const PEER_ACCOUNT_SKILL: AccountSkill = Object.freeze({
     'link_refused',
     'blocked',
     'owner_skill',
+    'owner_file',
     'ledger_unreadable',
   ] as const),
   offered: (adapter: AgentAdapter) => adapter.peerGuidanceTarget !== undefined,
@@ -97,7 +107,14 @@ export const PEER_ACCOUNT_SKILL: AccountSkill = Object.freeze({
   },
   hook: (adapter: AgentAdapter, account: Account): SkillHook | null => {
     const target = adapter.peerGuidanceTarget?.(account) ?? null;
-    if (target === null || target.kind !== 'skill') return null;
+    if (target === null || target.kind === 'argv') return null;
+    if (target.kind === 'instructions') {
+      const reconcile = target.reconcile;
+      if (reconcile === undefined) return null;
+      if (!isPathWithin(account.config_dir, target.file))
+        throw new Error(`refusing ${target.file}: outside the account's config folder`);
+      return (enabled, context) => reconcile.call(target, enabled, context);
+    }
     if (!isPathWithin(account.config_dir, target.root))
       throw new Error(`refusing ${target.root}: outside the account's config folder`);
     return (enabled, context) => target.reconcile(enabled, context);
@@ -327,7 +344,7 @@ export class AccountSkillInstaller {
   ): Promise<void> {
     const failed = (detail: string) =>
       this.log(`account ${account.id}: ${skill.label} not updated: ${detail}`);
-    let outcome: HistorySkillOutcome;
+    let outcome: Awaited<ReturnType<SkillHook>>;
     let enabled: boolean;
     try {
       enabled = skill.enabled(this.deps.profiles, account);
@@ -349,7 +366,7 @@ export class AccountSkillInstaller {
     account: Account,
     skill: AccountSkill,
     enabled: boolean,
-    state: HistorySkillState,
+    state: AccountSkillState,
   ): void {
     if (!skill.reportSettled) return;
     const key = `${account.id}:${skill.label}`;

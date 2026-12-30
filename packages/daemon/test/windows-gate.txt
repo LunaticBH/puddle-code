@@ -71,6 +71,7 @@ packages/daemon/test/agents/codex/lifecycle/permissions.test.ts
 packages/daemon/test/agents/codex/lifecycle/signals.test.ts
 packages/daemon/test/agents/codex/login.test.ts
 packages/daemon/test/agents/codex/native-turns.test.ts
+packages/daemon/test/agents/codex/peer-guidance.test.ts
 packages/daemon/test/agents/codex/permissions.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts

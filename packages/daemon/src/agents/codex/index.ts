@@ -17,6 +17,7 @@ import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
 import { codexPromptsRestoreRefusal } from './permissions.js';
 import { CODEX_LOGIN_FOLDER, codexLoginHint } from './login.js';
+import { CODEX_PEER_INSTRUCTIONS_FILE, reconcileCodexPeerGuidance } from './peer-guidance.js';
 import { lastJsonlOutput } from '../notification-output.js';
 import {
   CODEX_LAUNCH_OPTIONS,
@@ -61,6 +62,13 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  * - Model and effort (peer agents X4, codex-cli 0.177.4): `-m <model>` and
  *   `-c model_reasoning_effort=<level>`, `-c` labelled deprecated there, on
  *   launch, resume, `exec` and `exec resume` (launch-options.ts).
+ * - Peer guidance (peer agents X19): `<CODEX_HOME>/AGENTS.md`, created only
+ *   when absent (peer-guidance.ts). The facts it rests on, XF5, XF6, XF7 and
+ *   XF9, were observed on codex-cli 0.177.4 on Windows (2026-12-21): the
+ *   prompt preview read a home `AGENTS.md` and showed `-c
+ *   developer_instructions` on a fresh launch only. No Codex version was run
+ *   for X19. No `-c developer_instructions` is passed, so launchArgs and
+ *   resumeArgs are unchanged by it.
  * - `codex resume [SESSION_ID] [PROMPT]` — both positional; also `--last`,
  *   `--all`. Flags are emitted before the positionals.
  * - Login runs the bare TUI (see loginArgs); `codex login status` **exits 1
@@ -108,6 +116,15 @@ export const codex: AgentAdapter = {
   // Windows PowerShell 5.1, which has no `&&`. So the live peer guide gives a
   // Codex chat on Windows only the PowerShell form, one call with no `&&`.
   windowsCommandShell: 'powershell',
+  // Peer agents X19: the pointer in `<CODEX_HOME>/AGENTS.md`, created only when
+  // absent, never over an owner's file, and removed only while it matches its
+  // ledger. The core runs it before every launch and resume (peer-guidance.ts).
+  peerGuidanceTarget: (account) => ({
+    kind: 'instructions',
+    file: join(account.config_dir, CODEX_PEER_INSTRUCTIONS_FILE),
+    reconcile: (enabled, context) =>
+      reconcileCodexPeerGuidance(account.config_dir, enabled, context),
+  }),
   // Peer agents X38: the Codex control's own texts and their reasons, such as
   // real run 1's "Human or native input interrupted the automated turn".
   turnFailureReasons: CODEX_TURN_FAILURE_REASONS,

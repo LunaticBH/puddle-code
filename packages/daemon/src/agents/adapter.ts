@@ -808,10 +808,35 @@ export interface HistorySkillOutcome {
 }
 
 /**
+ * The states of an agent's peer instruction file (peer agents X19), for the
+ * daemon log and tests only, never on the wire. `owner_file`: a file Puddle
+ * did not write holds the name, and it is never changed.
+ */
+export const PEER_INSTRUCTIONS_STATES = [
+  'installed',
+  'off',
+  'install_due',
+  'removal_due',
+  'edited',
+  'owner_file',
+  'ledger_unreadable',
+  'failed',
+] as const;
+export type PeerInstructionsState = (typeof PEER_INSTRUCTIONS_STATES)[number];
+
+export interface PeerInstructionsOutcome {
+  readonly state: PeerInstructionsState;
+  /** For the daemon log only, when state is 'failed'. Names a path at most. */
+  readonly logDetail: string | null;
+}
+
+/**
  * The place an agent reads the static peer guide (peer agents X18). `skill`:
  * a skill folder under `root` that `reconcile` installs, updates or removes,
- * with the history skill's outcome shapes. `instructions` and `argv` are
- * reserved for agents with no skill folder: the core installs nothing for them.
+ * with the history skill's outcome shapes. `instructions`: one file, `file`,
+ * that `reconcile` creates only when absent and removes only while it matches
+ * its ledger (Codex's `AGENTS.md`, X19). Without `reconcile` the core installs
+ * nothing for it. `argv` is reserved: the core installs nothing for it.
  */
 export type PeerGuidanceTarget =
   | {
@@ -819,7 +844,11 @@ export type PeerGuidanceTarget =
       readonly root: string;
       reconcile(enabled: boolean, context?: HistorySkillContext): Promise<HistorySkillOutcome>;
     }
-  | { readonly kind: 'instructions'; readonly file: string }
+  | {
+      readonly kind: 'instructions';
+      readonly file: string;
+      reconcile?(enabled: boolean, context?: HistorySkillContext): Promise<PeerInstructionsOutcome>;
+    }
   | { readonly kind: 'argv' };
 
 export interface AgentAdapter {
