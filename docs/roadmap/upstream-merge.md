@@ -998,6 +998,153 @@ Three facts the bridge rests on, checked by the lead with Git:
 Still open, for the owner: which kind of database his everyday home holds. Rule 1.7a stands until he
 says which Puddle he runs there.
 
+## Where official did the same job (added by the lead, 2026-12-30)
+
+The owner's instruction of 2026-12-30: official is merged into the fork, never the reverse. The fork
+must stay current with official. Official may have built something that does the same job as a fork
+feature, possibly better.
+
+Two read-only audits looked for such cases, one starting from each side. They read code and ran
+nothing. The lead confirmed four of their claims in Git: `checkDispatch` is a required member of
+`SessionCreationCaller` at the official head and the fork has none, `matchesLaunchOwner` exists at
+the official head and official's own account migration uses it, and `session-alerts.ts` arrives
+with v0.6.2. Every other case below is an audit finding. The step that owns it confirms it in the
+code before acting.
+
+### The rule
+
+- Where official does the same job as fork code, the official implementation is the base. Fork code
+  keeps only what it adds on top.
+- The merged tree never carries two implementations of one job.
+- Fork code stays beside official code only where the two do different jobs. The step says why
+  under "Decisions taken while merging".
+- The rule holds where Git reports no conflict. A fork file that merges cleanly can still be wrong
+  against the new official code. After resolving conflicts, each step reads the official changes of
+  its range against the fork features they touch.
+- Where this section and an earlier section of this plan differ, this section wins. The step
+  records the difference under "Deviations".
+- Each step reports every case below as one of: adopted official, official as the base with named
+  fork extras, both kept as different jobs, or left as a named follow-up.
+
+### Step 1 (v0.5.13)
+
+- Command flags per agent and per account. Official is the base, as section 4.1 says. The fork
+  keeps the session's own model and effort, the Codex permission filter and the managed list for
+  the fork's extra account kind.
+- "Compare accounts" reports command flags that differ between two accounts. A follow-up is
+  allowed if it does not fit the step. Record it.
+- Two carriers now reach a launch: the session's typed model and effort fields, and raw command
+  arguments. Both stay in this batch. Record a follow-up to decide on one carrier.
+- Windows: stored flags add to the command line. Check the Windows length budget with flags set.
+
+### Step 2 (v0.6.2)
+
+- Session marks. Official `sessionAlerts` is one list of per-session marks, drawn in the row, in
+  both session menus and in the phone list. The fork's limit mark and peer mark become entries in
+  that list. This replaces the fork's own drawing in `SessionRow` and overrides section 5 where it
+  places the mark by hand on `SessionRow` and `CollapsedSessionDot`.
+- The fork's status during a switch (`shownStatus`) is applied where official now presents status:
+  the session presentation helper, the status bar, the Attention island and the phone list. A
+  switch must not show as needing attention.
+- The sidebar session search is official's. The fork's peer caller text is matched through
+  official `filterSessionGroups`, not a second filter.
+- The redesigned Home and project switcher need a place for the fork's "New chat project" tile, its
+  "Claude app chats" tile and chat-kind projects. Place them and take a picture for the lead.
+- Window titles: the fork's routes use official `useDocumentTitle`.
+
+### Step 3 (v0.6.4)
+
+- Prompt times. Official `last_prompt_at`, `native_last_prompt_at` and `sessionPromptTime` are the
+  base for ordering. The fork's chat project home and its recency queries use them and drop their
+  own ordering where it does the same job.
+- Messages Puddle sends itself (the kept message on a continue, peer turns, scheduled chats). The
+  live value and the value read from the native transcript must agree for the same message. Trace
+  both paths. The lead's choice: such a send records a prompt time through official
+  `SessionService.recordPrompt`, because the transcript reader will count it anyway. If official
+  uses the prompt time for anything where a machine-sent message would be wrong, keep these sends
+  out of both paths and record why.
+- The chat composer's sends must reach official's prompt record. Confirm that the composer's paste
+  and its Enter pass the gateway input path and official `isTerminalSubmission`.
+- The fork's own line check in `observeInput` gives way to official `isTerminalSubmission`.
+- Storage notice. Official `StorageToast` is adopted. The fork's poll that runs only while the
+  window has focus moves into it. The fork's banner changes go.
+- Reboot recovery. Official is the base. The fork keeps its Shut down stop requests and the Windows
+  boot identity on top, as sections 4.3 and 6 say. Add a test with injected boot identities: a
+  session that was at its usage limit when the host restarted is not quietly resumed on the
+  exhausted account. It keeps its limit mark and goes through the fork's continue decision.
+- Windows and reboot recovery: the boot identity read can take many seconds. Bound it and keep it
+  off the path that answers the first request. The stopped-owner branch needs evidence that exists
+  on Windows.
+- The compact session overview keeps official's columns, as section 4.3 says.
+- SSH bulk channel. One audit reports that official already skips it on a Windows client in this
+  range. Confirm. If so, keep official's skip and add none of our own. This corrects section 6.
+- Worktree change notifications. Test on Windows that a watched worktree folder can still be
+  removed. Using the hints for the artifacts index is a follow-up.
+- Windows details of this range: an embedded file link must not turn a drive path into a wrong
+  path, the media thumbnail spawn and the build version `git` call hide their windows and keep the
+  environment they need.
+
+### Step 4 (the head)
+
+- Launch owner check. Official now prepares a runtime before a launch and compares through
+  `matchesLaunchOwner`. Every fork launch check compares against the prepared runtime where one
+  exists, through the official helper. The fork's own comparisons go. The places the audits name:
+  the account switch service, the continue source, and the three peer creation callers. Without
+  this change every account switch, continue with a kept message, automatic continue, peer start
+  and peer move is refused, and Git shows no conflict.
+- Tests for that: each of those five flows passes with a prepared runtime present, and each is
+  still refused when the owner really changed.
+- `SessionCreationCaller.checkDispatch` is required at the head. The three peer creation callers
+  implement it the way official's huddle spawn store does.
+- Sign-in checks. Official shares one check per account while it runs, and a comment there rejects
+  a cache. Official's sharing is the base. The owner requires instant popups, so the fork's short
+  positive answer stays on top only if a count in this step shows an extra probe on the fork's
+  flows without it. Record the count either way.
+- Native capabilities replace version cutoffs. The fork's version floors for its extra account
+  kinds build on official `foregroundProbe`. On Windows the probe runs through the fork's agent
+  spawn helper and its account probe counter, so npm shims work.
+- Agent panes that open at once with a draft. The chat composer's pending first message uses
+  official's draft where the two do the same job. The composer keeps its idle-screen check.
+- The Windows smoke check reads the version through official `readBuildVersion`.
+- Where the fork carries its own copy of a launch hand-off that official now provides, use
+  official's.
+
+### Already standing on official code
+
+No change needed. The account switch extends official `migrateSessionAccount`. The peer hand-over
+uses official `buildHandoffPrompt`. Peers use official `askFor` and `SessionCreationCaller` and
+share its turn numbering. Usage extends official `usageStats`. Limit detection reuses official
+`limitReached`. Shut down reuses official removal and supervision. History reads the official
+conversation catalogue.
+
+### Different jobs, both stay
+
+- Peer agents beside programme runs and huddle spawns. A peer outlives a restart and its caller,
+  and its caller is an agent holding a narrow grant.
+- Chat mode beside Ripple.
+- Search over past chats beside the sidebar session search.
+- Shut down beside reboot recovery.
+- Warm terminals beside SSH terminal continuations.
+- Shared agent configuration beside agent command defaults.
+- The chat transcript stream beside terminal history pages and pacing.
+
+### Follow-ups, not in this batch
+
+- One launch carrier for model, effort and flags.
+- The fork's Claude transcript reader against official's smaller readers.
+- A last prompt time for the fork's extra account kind that has none.
+- The artifacts index on worktree change hints.
+- A session at its usage limit across a real Windows restart, including Fast Startup.
+
+### Known before the merges
+
+- The browser check `continue-message.mjs` fails at the tip before step 1 and at its parent, the
+  same way both times: the automatic continue template field never becomes visible. It passed in
+  an earlier batch. The cause is not found. No merge step caused it. The verify step finds the
+  cause. If it is a product fault, the fix-up step repairs it with a failing test first.
+- `runtime/execution/agent.test.ts` timed out once in the whole Windows daemon gate at the P2
+  commit and passed alone three times. Treat one such timeout as a flake and rerun the file alone.
+
 ## Decisions taken while merging
 
 2026-12-30, preparatory commit P1 (the fork's own migration track):
