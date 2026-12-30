@@ -294,11 +294,24 @@ if (executable === 'puddler' || stageOnly === '1' || activate) {
   const protocol = fs.readFileSync(file, 'utf8').trim();
   if (!/^[0-9]+\.[0-9]+$/.test(protocol) || !protocol.split('.').every((part) => Number.isSafeInteger(Number(part))))
     throw Error('Invalid runtime protocol metadata');
-  expected = `${executable} ${version} (${executable === 'puddler' ? 'runtime protocol' : 'protocol'} ${protocol})`;
+  // BUILD_VERSION is presentation metadata; VERSION and protocol metadata retain
+  // their existing release-selection and compatibility meanings.
+  let displayVersion = version;
+  try {
+    const displayFile = path.join(root, 'BUILD_VERSION');
+    const displayStat = fs.lstatSync(displayFile);
+    if (!displayStat.isFile() || displayStat.size > 129) throw Error('Invalid build display metadata');
+    displayVersion = fs.readFileSync(displayFile, 'utf8').trim();
+    if (displayVersion.length > 128 || !/^\d+\.\d+\.\d+(?:\+[a-f0-9]+(?:\.dirty)?)?$/.test(displayVersion))
+      throw Error('Invalid build display metadata');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  expected = `${executable} ${displayVersion} (${executable === 'puddler' ? 'runtime protocol' : 'protocol'} ${protocol})`;
 }
 const result = spawnSync(path.join(root, executable), ['--version'], { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 });
 if (result.error || result.status !== 0 || (expected !== undefined && result.stdout.trim() !== expected)) {
-  process.stderr.write(String(result.error || result.stderr || 'Version smoke test failed'));
+  process.stderr.write(String(result.error || result.stderr || `Version smoke test failed: expected ${JSON.stringify(expected)}, received ${JSON.stringify(result.stdout.trim())}`));
   process.exit(1);
 }
 NODE

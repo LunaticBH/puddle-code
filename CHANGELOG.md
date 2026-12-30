@@ -20,6 +20,8 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Install source-built daemon and runtime archives using their display labels in smoke tests while preserving release identity and protocol checks.
+
 - Open terminal and Ripple file references containing spaces, punctuation and Unicode with Command/Ctrl-click.
 - Preserve 44px touch targets for mobile session creation buttons under compact typography.
 - Show the public Guide page name in the browser title using the shared page-and-host format.

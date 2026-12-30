@@ -89,7 +89,9 @@ jobs:
       # Self-smoke-tests the staged tree (puddled --version loads both native
       # modules), so the release packaging cannot rot between tags.
       - name: build the daemon tarball
-        run: pnpm build:tarball
+        run: |
+          pnpm build:tarball
+          node scripts/test-host-tarball.mjs
       - name: build and exercise standalone CLI without system Node or npm
         run: |
           pnpm build:cli-tarball
