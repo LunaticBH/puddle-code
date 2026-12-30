@@ -225,6 +225,31 @@ describe('migration preflight', () => {
     expect((await f.compute()).fingerprint).toBe(preflight.fingerprint);
   });
 
+  // Redaction changes only the text shown. The fingerprint was taken from the
+  // previous patterns on 2026-12-29, before the gaps were closed, and must not move.
+  it('keeps the fingerprint of commands the newer patterns hide', async () => {
+    const f = fixture();
+    const commands = [
+      'curl -H "X-Api-Key: S3CR3T" -u user:S3CR3T https://user:ab/cd@host/x',
+      'mysql -uroot -pS3CR3T app',
+      'tool --password=ab"cd run',
+    ];
+    f.setTable([
+      ...f.rows,
+      ...commands.map((command, index) => ({
+        pid: 140 + index,
+        parent: 200,
+        elapsed: 100,
+        command,
+      })),
+    ]);
+    const preflight = await f.compute();
+    expect(preflight.fingerprint).toBe(
+      '309acf1cac1fdf2c92cf153a768c78c7fe3104a9a0b4d5e5db1d04f3389fe556',
+    );
+    expect(JSON.stringify(preflight)).not.toContain('S3CR3T');
+  });
+
   it('reports a failed or incomplete process table instead of an empty list', async () => {
     const f = fixture();
     expect(await f.compute({ fail: true })).toMatchObject({
