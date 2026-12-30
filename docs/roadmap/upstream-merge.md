@@ -80,6 +80,7 @@ Why the header word and not a table:
 2. Journal mode, foreign keys and busy timeout, as upstream has them.
 3. If the file is a legacy fork database, the bridge (`db/fork/bridge.ts`) runs in one transaction:
    it sets `user_version = 52` and `application_id = 0x50460000 + (old − 52)`. It writes nothing else.
+   One copy of the file is kept first (1.2a).
 4. Upstream's `migrate()` runs unchanged on `user_version`.
 5. The fork track runs after it, each entry in its own transaction with the same foreign key
    handling, setting `application_id` instead of `user_version`.
@@ -89,6 +90,32 @@ upstream migration of the same build. An upstream migration never relies on ours
 
 `migrate: false` (host maintenance) requires both counters to equal this build's and the file not to
 be legacy. A legacy file is "not the current schema" and is refused there, as today.
+
+### 1.2a The kept copy before the bridge
+
+Added by the lead on 2026-12-30. A pre-merge build cannot undo the bridge. After it, upstream's 053 to
+056 run, and a pre-merge build then fails on its first migration (1.7). So a legacy fork database is
+copied once before the bridge runs.
+
+- The copy sits beside the database as `<database file name>.before-fork-track-<old user_version>`,
+  with the database's own private permissions.
+- SQLite itself makes it, from the read-only connection of step 1 (`VACUUM INTO`, or the backup
+  interface if that cannot run read-only). It therefore holds every committed WAL frame, and the
+  source is not written. It is written under a temporary name in the same folder and renamed when
+  complete. The bridge runs only after the copy reads back as the same legacy pair.
+- If the name already exists, no second copy is made and the open goes on. An earlier open made it
+  and stopped before or after the bridge.
+- If the copy cannot be written, the open is refused with the reason and nothing is changed. A
+  leftover temporary file is removed at the next open.
+- Puddle never reads the copy again and never deletes it. A purge removes it with the rest of the
+  home. The acceptance record says where it is and that it may be deleted by hand once the merged
+  build has been used.
+- Only the bridge makes a copy. An official database that gains the fork track stays openable by its
+  official build (1.7), so it needs none. `migrate: false` paths never bridge and never copy.
+- Tests: the copy opens as a legacy file with every row of every table. The copying leaves the main
+  file and its log unchanged. A folder that cannot take the copy gives a refusal and an unbridged
+  database. A stop in the middle of the copy leaves no file under the final name. A second open makes
+  no second copy.
 
 ### 1.3 Recognising a legacy fork database
 
@@ -424,6 +451,13 @@ Forms the pattern misses (checked 2026-12-30), which the pass must also cover:
 
 No direct `.minor >= n` comparison on the application protocol uses 37 to 109 today, so the seam in
 `supportsApplicationFeature` covers every gate.
+
+Records (added by the lead, 2026-12-30). The pass also rewrites the numbers in `docs/acceptance/`,
+`docs/reports/` and `docs/roadmap/`, so one number means one thing everywhere in the tree. Those
+documents also record what a build reported on a past date. Each of them that holds a rewritten number
+gains one dated line near its top. The line says that fork application minors 37 to 109 became 47 to
+119 on 2026-12-30, that numbers written before that date were rewritten in place, and that a build
+named in an earlier entry reported the old number, ten lower. Archived changelogs are not touched.
 
 ### 2.3 What each side sees
 
@@ -833,6 +867,11 @@ state, nothing polls or arms a timer while nothing is open. `perf-popups.mjs`, `
     to `docs/engineering/host/windows-native.md`. The name keeps "native" because upstream's "windows"
     documents are about desktop windows. `docs/reports/` moves to `docs/history/reports/`.
   - `docs/README.md` lists every fork document.
+  - Tests and scripts that read a document by its path move with it in the same commit (added by the
+    lead, 2026-12-30). Known readers: `packages/daemon/test/peers/acceptance-gates.test.ts`,
+    `scripts/check-windows-gates.mjs`, `scripts/lib/windows-gates/check.mjs`,
+    `scripts/acceptance/account-switching.mjs` and `scripts/acceptance/history-worker-systemd.mjs`. A
+    grep for `docs/` under `packages/*/test`, `packages/*/src` and `scripts/` finds any other.
 - CHANGELOG: one `[Unreleased]` under the shared headings and categories. In each category upstream's
   lines come first as upstream wrote them, then ours. Upstream's archived changelogs follow upstream's
   renames. The fork never released, so all our lines stay in `[Unreleased]`.
@@ -940,6 +979,24 @@ mismatch with `BUILD_VERSION`, and that upstream's source build already refuses 
 reboot resume and Shut down claims beyond reading `RuntimeStore.stopRequested` and the Shut down
 attempt, the paced transcript stream, the remaining step conflicts beyond the launch path files, and
 anything that needs a build, a browser or a real agent.
+
+## Read by the lead 2026-12-30
+
+The lead read the plan and its check whole before any merge. Added: the kept copy before the bridge
+(1.2a), the dated line on renumbered records (2.2) and the readers of documents by path (7). The
+preparatory commits P1 and P2 each get their own builder, and step 1 is then the merge alone.
+
+Three facts the bridge rests on, checked by the lead with Git:
+
+- No fork migration file from 053 to 067 was changed, renamed or removed after the commit that added
+  it. Every legacy fork database therefore has exactly the shape the pinned SQL makes.
+- The original Windows port branch holds a prefix of the base's migrations and none of its own. A
+  database it made opens as an official one below 52.
+- The history index is a separate file with its own `application_id`. Nothing on either side sets
+  that word on the main database today.
+
+Still open, for the owner: which kind of database his everyday home holds. Rule 1.7a stands until he
+says which Puddle he runs there.
 
 ## Decisions taken while merging
 
