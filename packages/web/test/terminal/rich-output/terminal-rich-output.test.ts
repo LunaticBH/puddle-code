@@ -280,6 +280,16 @@ describe('terminal rich output', () => {
     expect(scan('xᵢ - install dependencies').map(({ rawSource }) => rawSource)).toEqual([]);
   });
 
+  it('renders an absolute value with a spaced product and a floor in its subscript', () => {
+    const expression = 'rᵢ=|∇ _{θ} Lᵢ^⊤ Pₜ (θ _{⌊ t/2⌋}-θₜ )|';
+    const blocks = scan(`Use the historical-alignment reward:\n\n${expression}.\n\nContinue.`);
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual([expression]);
+    expect(blocks[0]?.source).toContain('L_{i}^{\\top} P_{t} (θ _{\\lfloor');
+    expect(blocks[0]?.source).toContain('\\rfloor }-θ_{t}');
+    expect(renderMathHtml(blocks[0]!.source, false)).not.toContain('katex-error');
+    expect(scan('Use xᵢ (some context).').map(({ rawSource }) => rawSource)).toEqual(['xᵢ']);
+  });
+
   it.each([
     ['f′(x) = x²', 'f^{\\prime}(x) = x^{2}'],
     ['f″(x) = 2', 'f^{\\prime\\prime}(x) = 2'],

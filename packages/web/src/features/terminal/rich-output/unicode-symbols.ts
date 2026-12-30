@@ -62,6 +62,14 @@ export const ROOT: Readonly<Record<string, string>> = {
   '∛': '\\sqrt[3]',
   '∜': '\\sqrt[4]',
 };
+export const DELIMITER_TEX: Readonly<Record<string, string>> = {
+  '⌊': '\\lfloor ',
+  '⌋': '\\rfloor',
+  '⌈': '\\lceil ',
+  '⌉': '\\rceil',
+  '⟨': '\\langle ',
+  '⟩': '\\rangle',
+};
 export const LARGE_OPERATORS: Readonly<Record<string, string>> = {
   '∑': '\\sum',
   '∏': '\\prod',
@@ -84,4 +92,5 @@ export const SYMBOL_SIGNAL =
   Object.keys(POSTFIX).join('') +
   Object.keys(ROOT).join('') +
   Object.keys(LARGE_OPERATORS).join('') +
-  '⌊⌋⌈⌉⟨⟩∅ℵ⁄¼-¾⅐-⅞↉';
+  Object.keys(DELIMITER_TEX).join('') +
+  '∅ℵ⁄¼-¾⅐-⅞↉';

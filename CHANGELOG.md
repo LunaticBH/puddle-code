@@ -25,6 +25,7 @@ Past releases: see docs/changelogs/.
 - Open terminal and Ripple file references containing spaces, punctuation and Unicode with Command/Ctrl-click.
 - Preserve 44px touch targets for mobile session creation buttons under compact typography.
 - Show the public Guide page name in the browser title using the shared page-and-host format.
+- Render complete terminal and Ripple equations with spaced scripted factors and floor or ceiling brackets inside scripts.
 - Render gradient norms written with plain double pipes as one formula, including subscripts and powers.
 - Render complete terminal equations with transposes, braced scripts, named functions, and semicolon-separated vectors.
 - Typeset terminal equations with Unicode modifier letters, Greek and mathematical letters, ASCII operators between operands, and complete drawn boxes around equations or stacked fractions.

@@ -1,12 +1,14 @@
 import { SCRIPT_CHARACTERS, unicodeScriptsToTex } from './unicode-scripts';
-import { ACCENT, isVulgarFraction, MATH_LETTER, POSTFIX } from './unicode-symbols';
+import { ACCENT, DELIMITER_TEX, isVulgarFraction, MATH_LETTER, POSTFIX } from './unicode-symbols';
 
 const ATOM = /(?:\d+(?:\.\d+)?|\p{L}|[∞…∅])/uy;
 const BASE = new RegExp(String.raw`^(?:[a-zA-Z∞…∅]|${MATH_LETTER})`, 'u');
 const UNICODE_SCRIPT = new RegExp(`[${SCRIPT_CHARACTERS}]+`, 'uy');
 const SCRIPT_ATOM = new RegExp(String.raw`(?:[a-zA-Z⊤\d]|${MATH_LETTER}|\\top\b)`, 'uy');
+const SCRIPT_DELIMITERS = Object.keys(DELIMITER_TEX).join('');
+const SCRIPT_DELIMITER = new RegExp(`[${SCRIPT_DELIMITERS}]`, 'gu');
 const SCRIPT_CONTENT = new RegExp(
-  String.raw`(?:[ a-zA-Z\d${SCRIPT_CHARACTERS}⊤_^.,;()[\]+*/=<>≠≤≥−-]+|${MATH_LETTER}|\\top\b)`,
+  String.raw`(?:[ a-zA-Z\d${SCRIPT_CHARACTERS}${SCRIPT_DELIMITERS}⊤_^.,;()[\]+*/=<>≠≤≥−-]+|${MATH_LETTER}|\\top\b)`,
   'uy',
 );
 const SCRIPT_SPACE = /[ \t]+(?=[_^]\{)/y;
@@ -64,7 +66,8 @@ export function readScripts(
         .slice(start, end)
         .replace(/_\{([a-zA-Z]{2,})\}/g, '_{\\mathrm{$1}}')
         .replace(/[\^_]⊤/g, (script) => `${script[0]}{\\top}`)
-        .replace(/⊤/g, '\\top '),
+        .replace(/⊤/g, '\\top ')
+        .replace(SCRIPT_DELIMITER, (delimiter) => DELIMITER_TEX[delimiter]!.trimEnd() + ' '),
     ),
   };
 }

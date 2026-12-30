@@ -123,18 +123,20 @@ try {
     const equation = 'sᵢ=w^{⊤}ReLU(W[ vᵢ; g; vᵢ⊙ g ]+b)+c';
     const product = 'g₁₂v_{i,12}';
     const bias = '+b₂∈ℝ⁶⁴';
+    const alignment = 'rᵢ=|∇ _{θ} Lᵢ^⊤ Pₜ (θ _{⌊ t/2⌋}-θₜ )|';
     await page.evaluate(
-      ([equation, product, bias]) => {
+      ([equation, product, bias, alignment]) => {
         window.rippleFixture.output(
-          `${equation}.\r\nThe product is ${product}.\r\nUse ${bias} here.\r\n`,
+          `${equation}.\r\nThe product is ${product}.\r\nUse ${bias} here.\r\n${alignment}.\r\n`,
         );
       },
-      [equation, product, bias],
+      [equation, product, bias, alignment],
     );
     for (const [source, label] of [
       [equation, /operatorname\{ReLU\}/],
       [product, /^g_\{12\}v/],
       [bias, /^\+b_\{2\}∈ℝ\^\{64\}$/],
+      [alignment, /^r_\{i\}=\\lvert .*\\lfloor.*\\rvert$/],
     ]) {
       const expression = page.locator(selector).filter({
         has: page.getByRole('math', { name: label }),
