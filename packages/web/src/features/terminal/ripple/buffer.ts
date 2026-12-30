@@ -1,6 +1,7 @@
 import type { IBuffer, ITheme } from '@xterm/xterm';
 import { rippleCellStyle, type RippleStyle } from './cell-style';
 import { readRow } from '../links/link-buffer';
+import { embeddedFileTarget } from '../links/embedded-file';
 import { terminalRichBlocks, type TerminalRichBlock } from '../rich-output/rich-output-buffer';
 import type { RipplePalette } from './xterm-style';
 import { rippleActions, rippleActionStyles, type RippleAction } from './interactions';
@@ -39,6 +40,7 @@ export function readRippleBuffer(
   },
   theme: ITheme = {},
   palette?: RipplePalette,
+  hostname?: string,
 ): RippleSnapshot {
   const last = Math.min(buffer.length, view?.last ?? buffer.length);
   // Reserve the newest rows even when a single row is extremely wide.
@@ -125,6 +127,19 @@ export function readRippleBuffer(
     return row.offset + index + (end ? 1 : 0);
   });
   styles = rippleActionStyles(styles, actions);
+  // Keep file URLs out of DOM navigation. Their labels use the same workspace
+  // action as printed paths, even when the label looks like a different path.
+  for (const style of styles) {
+    if (!style.href || !/^file:/i.test(style.href)) continue;
+    const target = embeddedFileTarget(style.href, hostname);
+    delete style.href;
+    if (!target) continue;
+    const { start, end } = style;
+    style.action = actions.length;
+    style.actionKind = 'file';
+    style.actionRole = 'link';
+    actions.push({ kind: 'file', start, end, candidates: [{ start, end, ...target }] });
+  }
   const parts: RipplePart[] = [];
   const addText = (from: number, to: number) => {
     const ranges = styles

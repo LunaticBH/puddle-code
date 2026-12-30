@@ -10,6 +10,17 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Private agent/terminal runtime protocol **1.4** joins upstream's runtime 1.3 and the fork's
+runtime 1.3 (2026-12-30, `docs/roadmap/upstream-merge.md` 2.4). Upstream's 1.3 added the
+optional `provider.command_args` of application 28.37. The fork's 1.3 added the Windows
+`challenge`, `proven` and shutdown messages. A 1.4 owner has both. A fork owner at 1.3 has no
+`command_args`, so the daemon refuses custom command flags for it with 409
+`command_flags_unsupported` before dispatch, and leaves out the built-in Codex default
+(`--disable tui_workspace`, sent when the profile stores no Codex default) instead of refusing.
+A profile default or account flag stored for Codex that sets a permission option a remote
+resume refuses is refused on PUT with 400, and so is an option Puddle manages for Antigravity.
+No application, database or remote-framing version changes beyond 28.37 and migration 053.
+
 Application **28.119** also moves the fork's own minors above upstream's (2026-12-30,
 `docs/roadmap/upstream-merge.md` 2.1 to 2.3). Upstream's 28.37 to 28.46 keep upstream's
 meaning. The fork's 28.37 to 28.109 became 28.47 to 28.119 in their old order, and every entry,
@@ -1603,6 +1614,13 @@ each account's own transcript retention (Claude Code's `cleanupPeriodDays`).
 `GET /api/profiles/:id/settings` now always returns it, and PATCH refuses a value
 outside the range with 400. Older clients ignore the key. No runtime, database or
 remote-framing version changes.
+Application **28.37** adds local/SSH GET and PUT
+`/api/profiles/:id/agents/:agent/command-flags/:scope`. Scope is `default` or a
+numeric account id belonging to that profile and adapter. Both return `{flags: string}`;
+PUT accepts the same shape. Blank text clears that scope. SQLite migration 053 stores
+profile defaults and per-account additions. Runtime **1.3** accepts optional
+`provider.command_args` in the private launch seed. Nonempty custom arguments
+require a supporting selected runtime before dispatch. Existing owners remain compatible.
 
 Application **28.36** adds optional private desktop notification-profile registration
 and an optional `profileId` on notification claims. The renderer capability-detects

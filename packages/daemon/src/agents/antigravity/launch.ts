@@ -4,6 +4,7 @@ import { atomicPrivateJson } from '@puddle/shared/node';
 import { getEnv } from '@puddle/shared/node/platform';
 import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import { mergeAgentEnv } from '../agent-process.js';
+import { managedOptionIssue, withoutValueOptions } from '../command-options.js';
 import { AgentLaunchError } from '../launch-error.js';
 import { versionAtLeast } from '../lifecycle-version.js';
 import type { CliVersion } from '../version-cache.js';
@@ -21,7 +22,12 @@ import { antigravityVersion, antigravityVersionRefusal } from './login.js';
  * stores.
  */
 export function antigravityLaunchArgs(opts: LaunchOpts): string[] {
-  return [...antigravityChoiceArgs(opts), ...(opts.prompt ? ['-i', opts.prompt] : [])];
+  return [
+    // The account's command flags first, as upstream's adapters place them (28.37).
+    ...(opts.commandArgs ?? []),
+    ...antigravityChoiceArgs(opts),
+    ...(opts.prompt ? ['-i', opts.prompt] : []),
+  ];
 }
 
 /** The stored model and effort, and the skip gate's flag: the same for headless turns. */
@@ -33,6 +39,39 @@ export function antigravityChoiceArgs(
     ...(opts.effort ? ['--effort', opts.effort] : []),
     ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
   ];
+}
+
+const LAUNCH_OPTION_NAMES = new Set(['--model', '--effort']);
+
+/** The command flags without `--model` or `--effort` when this launch passes its own. */
+export function antigravityWithoutLaunchOptionArgs(
+  args: readonly string[],
+  set: { model: boolean; effort: boolean },
+): string[] {
+  return withoutValueOptions(args, LAUNCH_OPTION_NAMES, (name) =>
+    name === '--model' ? set.model : set.effort,
+  );
+}
+
+/**
+ * The options Puddle sets for agy, which upstream's shared list does not know
+ * (upstream merge plan 4.1): the skip gate's flag, `--mode` (a permission mode,
+ * never passed, see above), the conversation, the prompt and the headless
+ * output options.
+ */
+const MANAGED = [
+  '--dangerously-skip-permissions',
+  '--mode',
+  '--conversation',
+  '-i',
+  '-p',
+  '--output-format',
+  '--json-schema',
+  '--disable-slash-commands',
+];
+
+export function antigravityCommandFlagIssue(args: readonly string[]): string | undefined {
+  return managedOptionIssue(args, MANAGED);
 }
 
 export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {

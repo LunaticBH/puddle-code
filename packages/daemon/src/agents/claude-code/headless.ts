@@ -17,6 +17,7 @@ export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
     env: claudeAccountEnv(context.account.config_dir),
     command: (ref, prompt, schema) => ({
       args: [
+        ...(context.opts.commandArgs ?? []),
         '--print',
         '--verbose',
         '--output-format',

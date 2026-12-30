@@ -1,5 +1,6 @@
 packages/daemon/test/agents/accounts/account-checks.test.ts
 packages/daemon/test/agents/accounts/carry-files.test.ts
+packages/daemon/test/agents/accounts/command-flags.test.ts
 packages/daemon/test/agents/accounts/history-skill-installer.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
 packages/daemon/test/agents/accounts/login-folder.test.ts
@@ -75,6 +76,7 @@ packages/daemon/test/agents/codex/peer-guidance.test.ts
 packages/daemon/test/agents/codex/permissions.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts
+packages/daemon/test/agents/command-flags-fork.test.ts
 packages/daemon/test/agents/continue-neutral.test.ts
 packages/daemon/test/agents/continue-seed.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
@@ -249,6 +251,7 @@ packages/daemon/test/http/agent-peer-read.test.ts
 packages/daemon/test/http/agents-routes.test.ts
 packages/daemon/test/http/app.test.ts
 packages/daemon/test/http/chat-projects-routes.test.ts
+packages/daemon/test/http/command-flags-routes.test.ts
 packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/continue-capacity-route.test.ts
@@ -475,6 +478,7 @@ packages/daemon/test/runtime/host-startup.test.ts
 packages/daemon/test/runtime/host.test.ts
 packages/daemon/test/runtime/launch-option-agents.test.ts
 packages/daemon/test/runtime/lifecycle/agent-capabilities.test.ts
+packages/daemon/test/runtime/lifecycle/command-flags.test.ts
 packages/daemon/test/runtime/lifecycle/default-launch.test.ts
 packages/daemon/test/runtime/lifecycle/installed-release.test.ts
 packages/daemon/test/runtime/lifecycle/launch-conversation.test.ts
@@ -546,6 +550,7 @@ packages/daemon/test/security/request-authority.test.ts
 packages/daemon/test/sessions/account-env-runtime.test.ts
 packages/daemon/test/sessions/artifacts/chat.test.ts
 packages/daemon/test/sessions/catalogue-work.test.ts
+packages/daemon/test/sessions/command-flags.test.ts
 packages/daemon/test/sessions/conversation-catalogue.test.ts
 packages/daemon/test/sessions/conversation-share.test.ts
 packages/daemon/test/sessions/creation/caller.test.ts

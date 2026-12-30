@@ -66,6 +66,13 @@ export function everyStart(): Start[] {
     starts.push({ kind: 'legacy', version });
   for (const m of FORK_MIGRATIONS.filter((m) => m.version < FORK_CEILING))
     starts.push({ kind: 'merged', upstream: UPSTREAM_CEILING, fork: m.version });
+  // A file of an earlier merged build: upstream entries arrived after it was
+  // made, so it sits below the upstream ceiling at any fork counter.
+  for (const m of MIGRATIONS.filter(
+    (m) => m.version >= LEGACY_BASE && m.version < UPSTREAM_CEILING,
+  ))
+    for (const f of FORK_MIGRATIONS)
+      starts.push({ kind: 'merged', upstream: m.version, fork: f.version });
   return starts;
 }
 

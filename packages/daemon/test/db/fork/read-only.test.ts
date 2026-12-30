@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { inspectStartupHuddles } from '../../../src/host/startup/huddles.js';
 import { readDatabaseFileSchema } from '../../../src/db/fork/inspect.js';
 import { legacySchema } from '../../../src/db/fork/compare.js';
-import { FORK_APPLICATION_BASE, LEGACY_CEILING } from '../../../src/db/fork/counters.js';
+import {
+  FORK_APPLICATION_BASE,
+  LEGACY_BASE,
+  LEGACY_CEILING,
+} from '../../../src/db/fork/counters.js';
 import { FORK_SCHEMA_VERSION } from '../../../src/db/fork/migrations/index.js';
 import {
   UPSTREAM_CEILING,
@@ -30,9 +34,10 @@ afterEach(() => {
 function legacyWithFrames(version = LEGACY_CEILING) {
   const s = scratch('puddle-fork-readonly-');
   dirs.push(s.remove);
-  // A merged file at the ceiling has the schema of a legacy 67 file, since the
-  // bridge changes only the two header words. Writing them back makes one.
-  build(s.file, { kind: 'merged', upstream: UPSTREAM_CEILING, fork: FORK_SCHEMA_VERSION });
+  // A merged file at (52, fork ceiling) has the schema of a legacy 67 file,
+  // since the bridge changes only the two header words. Writing them back makes
+  // one. Upstream entries above 52 (053 on) were never in a legacy file.
+  build(s.file, { kind: 'merged', upstream: LEGACY_BASE, fork: FORK_SCHEMA_VERSION });
   writeWithFrames(s.file, `PRAGMA application_id = 0; PRAGMA user_version = ${version};`);
   return s;
 }

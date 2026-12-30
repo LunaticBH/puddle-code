@@ -15,7 +15,7 @@ import {
 } from './rollout.js';
 import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
-import { codexPromptsRestoreRefusal } from './permissions.js';
+import { codexCommandFlagIssue, codexPromptsRestoreRefusal } from './permissions.js';
 import { CODEX_LOGIN_FOLDER, codexLoginHint } from './login.js';
 import { CODEX_PEER_INSTRUCTIONS_FILE, reconcileCodexPeerGuidance } from './peer-guidance.js';
 import { lastJsonlOutput } from '../notification-output.js';
@@ -23,6 +23,7 @@ import {
   CODEX_LAUNCH_OPTIONS,
   CODEX_SPEND_CAP,
   codexLaunchOptionArgs,
+  codexWithoutLaunchOptionArgs,
   codexLaunchRefusal,
 } from './launch-options.js';
 
@@ -160,10 +161,13 @@ export const codex: AgentAdapter = {
   // Peer agents X4: the stored model and effort, on every launch and every
   // resume, because a Codex chat does not keep them (launch-options.ts).
   launchOptions: CODEX_LAUNCH_OPTIONS,
+  withoutLaunchOptionArgs: codexWithoutLaunchOptionArgs,
+  commandFlagIssue: codexCommandFlagIssue,
   launchRefusal: codexLaunchRefusal,
 
   launchArgs(opts) {
     return [
+      ...(opts.commandArgs ?? []),
       ...(opts.skipPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
       ...codexLaunchOptionArgs(opts),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
@@ -173,6 +177,7 @@ export const codex: AgentAdapter = {
   resumeArgs(ref, opts) {
     // `resume [SESSION_ID] [PROMPT]`: flags first, then the positionals in order.
     return [
+      ...(opts.commandArgs ?? []),
       'resume',
       ...(opts.skipPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
       ...codexLaunchOptionArgs(opts),

@@ -30,6 +30,7 @@ import { acquireHostClaim } from '../../security/claims.js';
 import type { RuntimeConnections } from '../transport/connections.js';
 import type { RuntimeReconciler } from '../controller/reconcile.js';
 import { runtimeDirectory, readRuntimeJson } from '../ownership/storage.js';
+import { providerCommandArgs } from './command-flags.js';
 import { startRuntimeService } from './supervisor.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 import {
@@ -91,6 +92,11 @@ interface LaunchOptions {
    * placement's previous origin.
    */
   origin?: 'remote' | 'local';
+  /**
+   * How many leading `provider.command_args` are the built-in Codex default,
+   * which only a runtime that takes command flags receives (upstream merge 2.4).
+   */
+  builtinCommandArgs?: number;
 }
 
 /**
@@ -514,6 +520,7 @@ export class RuntimeLauncher {
       accountEnv,
       listedProvider,
       origin,
+      builtinCommandArgs,
     }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
@@ -526,6 +533,8 @@ export class RuntimeLauncher {
     const project = this.deps.projects.get(session.project_id);
     // Pin selectors before writing intent. Updating a default cannot change this launch.
     const selected = this.selectedRelease();
+    // Runtime 1.4 takes command flags; an older one goes without the built-in default.
+    provider = providerCommandArgs(provider, builtinCommandArgs ?? 0, selected);
     const config = { ...this.configuration, ...selected, environment: this.deps.environment };
     // The release pinned for this launch, not the one the caller checked.
     if (

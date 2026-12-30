@@ -1,4 +1,4 @@
-import { peerAccessSchema, type Account, type PeerAccess } from '@puddle/shared';
+import { commandFlagArgs, peerAccessSchema, type Account, type PeerAccess } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
 
@@ -115,6 +115,59 @@ export class AccountStore {
     const row = this.db.prepare(`SELECT * FROM accounts WHERE id = ?`).get(id) as Row | undefined;
     if (!row) throw ApiError.notFound('account', id);
     return toAccount(row);
+  }
+
+  commandFlags(profile: string, agent: string, accountId: number | null): string {
+    if (accountId !== null) {
+      const row = this.db
+        .prepare(
+          'SELECT command_flags AS flags FROM accounts WHERE id = ? AND profile_id = ? AND agent_type = ?',
+        )
+        .get(accountId, profile, agent) as { flags: string } | undefined;
+      if (!row) throw ApiError.notFound('account', accountId);
+      return row.flags;
+    }
+    const row = this.db
+      .prepare('SELECT flags FROM agent_command_defaults WHERE profile_id = ? AND agent_type = ?')
+      .get(profile, agent) as { flags: string } | undefined;
+    return row?.flags ?? (agent === 'codex' ? '--disable tui_workspace' : '');
+  }
+
+  setCommandFlags(profile: string, agent: string, accountId: number | null, flags: string): void {
+    if (accountId !== null) {
+      const result = this.db
+        .prepare(
+          'UPDATE accounts SET command_flags = ? WHERE id = ? AND profile_id = ? AND agent_type = ?',
+        )
+        .run(flags, accountId, profile, agent);
+      if (!result.changes) throw ApiError.notFound('account', accountId);
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO agent_command_defaults (profile_id, agent_type, flags) VALUES (?, ?, ?)
+        ON CONFLICT(profile_id, agent_type) DO UPDATE SET flags = excluded.flags`,
+        )
+        .run(profile, agent, flags);
+    }
+  }
+
+  commandArgs(account: Account): string[] {
+    return [null, account.id].flatMap((scope) =>
+      commandFlagArgs(this.commandFlags(account.profile_id, account.agent_type, scope)),
+    );
+  }
+
+  /**
+   * Whether the profile stored its own default flags for `agent`. Without a row
+   * Codex gets the built-in default, which goes only to a runtime that takes
+   * command flags (upstream merge plan 2.4).
+   */
+  storesCommandDefault(profile: string, agent: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM agent_command_defaults WHERE profile_id = ? AND agent_type = ?')
+        .get(profile, agent) !== undefined
+    );
   }
 
   /** Returns whether the stored flag changed (and the change was announced). */

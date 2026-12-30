@@ -58,8 +58,7 @@ export function ripplePalette(terminal: Terminal, agentType?: string): RipplePal
       if (cell.isInvisible()) return;
       const id = (cell as ExtendedCell).extended?.urlId;
       const uri = id ? core?._oscLinkService?.getLinkData(id)?.uri : undefined;
-      // Match the reader's existing link policy; never execute terminal URLs.
-      return uri && /^https?:\/\//i.test(uri) ? uri : undefined;
+      return uri && /^(?:https?:\/\/|file:\/)/i.test(uri) ? uri : undefined;
     },
   };
 }

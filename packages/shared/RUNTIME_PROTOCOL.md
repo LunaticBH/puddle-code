@@ -7,7 +7,7 @@ remain release gates; the legacy backend is an internal fixture override.
 The full delivery scope is tracked in
 [the persistent runtimes roadmap](../../docs/roadmap/persistent-runtimes.md).
 
-`RUNTIME_PROTOCOL_VERSION` is **1.1**, independently of application
+`RUNTIME_PROTOCOL_VERSION` is **1.4** (each minor is described in `PROTOCOL.md`), independently of application
 `PROTOCOL_VERSION`, `REMOTE_PROTOCOL_VERSION` and component release versions.
 Executable schemas are in `src/runtime/protocol.ts`; local record formats are in
 `src/runtime/storage.ts`. Do not reuse REST session/account schemas here.

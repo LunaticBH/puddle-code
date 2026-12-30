@@ -41,6 +41,7 @@ export function antigravityDriver(
     env: antigravityAccountEnv(context.account),
     command: (ref, prompt, schema) => {
       const args = [
+        ...(context.opts.commandArgs ?? []),
         '--output-format',
         'stream-json',
         '--disable-slash-commands',

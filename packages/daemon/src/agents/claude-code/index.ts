@@ -59,7 +59,11 @@ import { claudeArtifactChatPrompt } from './artifacts.js';
 import { claudeChatProjectSeed } from './chat-project.js';
 import { claudeContinueSeed } from './continue.js';
 import { claudeMemoryPlaces } from './memory.js';
-import { CLAUDE_LAUNCH_OPTIONS, claudeLaunchOptionArgs } from './launch-options.js';
+import {
+  CLAUDE_LAUNCH_OPTIONS,
+  claudeLaunchOptionArgs,
+  claudeWithoutLaunchOptionArgs,
+} from './launch-options.js';
 import {
   cachedTranscriptPath,
   locateClaudeTranscript,
@@ -484,6 +488,7 @@ export const claudeCode: AgentAdapter = {
 
   launchArgs(opts) {
     return [
+      ...(opts.commandArgs ?? []),
       '--session-id',
       opts.sessionId,
       ...launchSettingsArgs(opts.configDir, opts.sessionId),
@@ -495,6 +500,7 @@ export const claudeCode: AgentAdapter = {
 
   resumeArgs(ref, opts) {
     return [
+      ...(opts.commandArgs ?? []),
       '--resume',
       ref,
       ...launchSettingsArgs(opts.configDir, opts.sessionId),
@@ -505,6 +511,7 @@ export const claudeCode: AgentAdapter = {
   },
 
   launchOptions: CLAUDE_LAUNCH_OPTIONS,
+  withoutLaunchOptionArgs: claudeWithoutLaunchOptionArgs,
 
   loginArgs() {
     // The bare TUI, not `auth login` (decision 2026-08-05, verified 2.1.223):

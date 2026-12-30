@@ -39,6 +39,7 @@ export function Ripple({
   agentType,
   onOpenUri,
   onOpenFile,
+  hostname,
 }: {
   terminal: Terminal;
   stream: string;
@@ -46,6 +47,7 @@ export function Ripple({
   agentType?: string;
   onOpenUri(uri: string): void;
   onOpenFile?: (target: FileLinkTarget) => void;
+  hostname?: string;
 }) {
   const [snapshot, setSnapshot] = useState<RippleSnapshot>(() => ({
     text: '',
@@ -93,11 +95,12 @@ export function Ripple({
           input ? { ...view, last: input.first } : view,
           palette.theme,
           palette,
+          hostname,
         ),
         ...(input && { input }),
       };
     },
-    [terminal, agentType, updateView, nativeRows],
+    [terminal, agentType, updateView, nativeRows, hostname],
   );
   useRippleOverflow(viewport, snapshot, active && !collapsed);
   const theme = useSyncExternalStore(onThemeChange, currentTheme, currentTheme);

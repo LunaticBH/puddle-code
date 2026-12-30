@@ -87,7 +87,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 
 /** A `-c` key without quoting or spaces: `"sandbox_mode" ` → `sandbox_mode`. */
-function configKey(assignment: string): string {
+export function configKey(assignment: string): string {
   const equals = assignment.indexOf('=');
   return (equals < 0 ? assignment : assignment.slice(0, equals)).replace(/["'\s]/g, '');
 }
@@ -263,4 +263,24 @@ export async function codexPromptsRestoreRefusal(
   return codexDowngradeRefusal(
     await cliVersion('codex', ['--version'], { ...env, CODEX_HOME: account.config_dir }),
   );
+}
+
+/**
+ * The user's command flags (upstream's application 28.37) as a remote launch
+ * keeps them: `withoutRemotePermissionArgs` for 0.154+, which they lead in the
+ * terminal's arguments. The fork viewer replays this many before `resume`.
+ */
+export function remoteCommandArgs(args: readonly string[] | undefined, remote: boolean): string[] {
+  return remote ? withoutRemotePermissionArgs(args ?? []) : [...(args ?? [])];
+}
+
+/**
+ * Why `args` cannot be stored as Codex command flags beside upstream's shared
+ * list: an option a remote resume or fork refuses on 0.154+ (above), which a
+ * remote launch would leave out, so the flag would never apply.
+ */
+export function codexCommandFlagIssue(args: readonly string[]): string | undefined {
+  return withoutRemotePermissionArgs(args).length === args.length
+    ? undefined
+    : 'Puddle manages this Codex permission option, which a remote resume refuses.';
 }

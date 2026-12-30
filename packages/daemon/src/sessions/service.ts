@@ -95,6 +95,7 @@ import { buildConcurrentWorktreeNote, buildInterruptedResumeNote } from './onboa
 import type { AccountPreLaunch } from './pre-launch.js';
 import { launchPrompt, worktreeFreshness } from './launch-prompt.js';
 import { assertWindowsPromptFits } from './windows-prompt.js';
+import { launchCommandArgs } from './command-flags.js';
 import { assertWindowsResumeLaunch } from './migration/windows-continue.js';
 import { mergeAgentEnv } from '../agents/agent-process.js';
 import { providerResumeGuard } from './runtime/provider.js';
@@ -1001,14 +1002,17 @@ export class SessionService extends EventEmitter {
       : chat
         ? (input.prompt ?? '')
         : launchPrompt(settings, repo.onboarding_notes, input.prompt, worktree.created);
+    const fields = launchFields(adapter, launchChoice);
     const launchOpts = {
+      // The account's command flags (28.37), less what the session's own choice sets.
+      ...launchCommandArgs(this.deps.accounts, account, adapter, fields),
       worktreePath: worktree.worktreePath,
       sessionId,
       // A cleared template with no task prompt means no initial prompt at all.
       prompt: preamble === '' ? undefined : preamble,
       skipPermissions: skip,
       configDir: account.config_dir,
-      ...launchFields(adapter, launchChoice),
+      ...fields,
     };
     // Keep the durable placement for ownership/recovery, but do not offer an
     // unused launch in saved history. Explicit/onboarding prompts are real work.
@@ -1781,21 +1785,24 @@ export class SessionService extends EventEmitter {
   ): { launchOpts: LaunchOpts; args: string[] } {
     // The stored choice as it is now, not as the caller's snapshot saw it.
     const stored = this.deps.sessions.get(session.id);
+    const fields = launchFields(
+      adapter,
+      choice ?? {
+        model: stored.agent_model ?? null,
+        effort: stored.agent_effort ?? null,
+      },
+    );
     const launchOpts = {
       ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
+      // The launching account's own command flags (28.37), a switch's target included.
+      ...launchCommandArgs(this.deps.accounts, account, adapter, fields),
       worktreePath: session.worktree_path,
       sessionId: session.id,
       // A blank prompt sends nothing, like a cleared restart template.
       prompt: prompt?.trim() ? prompt : undefined,
       skipPermissions: skip,
       configDir: account.config_dir,
-      ...launchFields(
-        adapter,
-        choice ?? {
-          model: stored.agent_model ?? null,
-          effort: stored.agent_effort ?? null,
-        },
-      ),
+      ...fields,
     };
     const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
     return { launchOpts, args };
@@ -2536,7 +2543,17 @@ export class SessionService extends EventEmitter {
         );
       }
       if (agentMode === 'interactive')
-        assertWindowsPromptFits(input.prompts, this.deps.platform ?? process.platform);
+        assertWindowsPromptFits(
+          input.prompts,
+          this.deps.platform ?? process.platform,
+          // The account's command flags share the command line (upstream merge 4.1).
+          launchCommandArgs(
+            this.deps.accounts,
+            account,
+            adapter,
+            launchFields(adapter, launchChoice),
+          ).commandArgs,
+        );
       return { ok: true, account, adapter, skip, launchChoice };
     } catch (error) {
       if (error instanceof ApiError) return launchRefusal(error);
@@ -2963,11 +2980,15 @@ export class SessionService extends EventEmitter {
             ...(adapter.unsetEnv?.length ? { accountEnv: true } : {}),
             ...(adapter.runtimeProviderListed === true ? { listedProvider: adapter.id } : {}),
             ...(origin === undefined ? {} : { origin }),
+            ...(launchOpts?.builtinCommandArgs
+              ? { builtinCommandArgs: launchOpts.builtinCommandArgs }
+              : {}),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,
               mode,
               skip_permissions: opts.skipPermissions,
+              ...(launchOpts?.commandArgs?.length ? { command_args: launchOpts.commandArgs } : {}),
               ...(opts.prompt === undefined ? {} : { prompt: opts.prompt }),
               ...(mode === 'interactive' && adapter.detachedForks
                 ? { detached_forks: 1 as const, detached_fresh_chats: 1 as const }

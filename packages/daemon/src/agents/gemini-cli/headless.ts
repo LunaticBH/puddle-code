@@ -13,6 +13,7 @@ export function geminiDriver(context: LifecycleLaunchContext): HeadlessDriver {
     env: geminiAccountEnv(context.account),
     command: (ref, prompt, schema) => ({
       args: [
+        ...(context.opts.commandArgs ?? []),
         '--output-format',
         'stream-json',
         ...(ref ? ['--resume', ref] : ['--session-id', context.opts.sessionId]),

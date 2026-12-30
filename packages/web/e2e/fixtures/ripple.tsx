@@ -126,7 +126,7 @@ installBrowserTransport({
       const target = url.searchParams.get('path') ?? '';
       resolvedPaths.push(target);
       const found =
-        target === 'src/example.ts'
+        target === 'src/example.ts' || target === 'report.pdf'
           ? { kind: 'file', path: target }
           : target === '/outside/notes.md'
             ? { kind: 'file', path: 'notes.md', root: '/outside' }

@@ -73,6 +73,23 @@ it.skipIf(process.platform === 'win32')(
       writeFileSync(join(f.home, 'test-enable-runtime-launcher'), '');
       f.controller.release();
       await start();
+      const flagsUrl = `http://127.0.0.1:${ready!.port}/api/profiles/${f.profile.id}/agents/${f.account!.agent_type}/command-flags`;
+      const headers = {
+        authorization: `Bearer ${ready!.token}`,
+        'content-type': 'application/json',
+      };
+      for (const [scope, flags] of [
+        ['default', '--model "a model"'],
+        [f.account!.id, '--verbose'],
+      ] as const) {
+        const saved = await fetch(`${flagsUrl}/${scope}`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ flags }),
+        });
+        expect(saved.status).toBe(200);
+        expect(await (await fetch(`${flagsUrl}/${scope}`, { headers })).json()).toEqual({ flags });
+      }
       const session = await create(f.account!.id);
       const owner = f.runtimes.ownerOf(session.id)!;
       runtimeIds.add(owner.runtime_id);
@@ -80,6 +97,7 @@ it.skipIf(process.platform === 'win32')(
       expect(session.agent_session_ref).toBeNull(); // No catalogue guess before the exact hook.
       const directory = runtimeDirectory(f.home, owner.runtime_id);
       const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
+      expect(launch.provider?.command_args).toEqual(['--model', 'a model', '--verbose']);
       expect(launch.provider?.prompt).toContain('Keep this launch exactly once');
       const initial = runtimeStateSchema.parse(readRuntimeJson(join(directory, 'state.json')));
       const hook = readRuntimeJson(join(f.home, `${session.id}.signals.json`)) as {
@@ -135,6 +153,7 @@ it.skipIf(process.platform === 'win32')(
       const restoredLaunch = runtimeLaunchSchema.parse(
         readRuntimeJson(join(runtimeDirectory(f.home, restoredOriginal.runtime_id), 'launch.json')),
       );
+      expect(restoredLaunch.provider?.command_args).toEqual(launch.provider?.command_args);
       expect(restoredLaunch.provider?.resume_ref).toBe('launch-first');
       expect(restoredLaunch.provider?.prompt).toBeUndefined();
       expect(f.sessions.get(session.id).status).toMatch(/starting|running|waiting_input/);

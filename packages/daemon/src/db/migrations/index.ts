@@ -1,3 +1,4 @@
+import { migration053 } from './053-agent-command-flags.js';
 import { migration052 } from './052-session-history.js';
 import { migration051 } from './051-huddle-recoveries.js';
 import { migration050 } from './050-huddle-session-operations.js';
@@ -111,6 +112,7 @@ export const MIGRATIONS: Migration[] = [
   migration050,
   migration051,
   migration052,
+  migration053,
 ];
 
 /** Highest application database migration understood by this daemon build. */

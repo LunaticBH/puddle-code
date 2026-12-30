@@ -2,6 +2,8 @@ import { Hono, type Context } from 'hono';
 import {
   DEFAULT_BRANCH_PREFIX,
   createProfileRequestSchema,
+  commandFlagArgs,
+  commandFlagsSchema,
   patchProfileRequestSchema,
   patchProfileSettingsRequestSchema,
   continuePromptRefusal,
@@ -48,7 +50,7 @@ import {
   type DetachedFolder,
   type FolderOps,
 } from '../profile-folder.js';
-import { hexIdParam, parseBody } from '../validate.js';
+import { hexIdParam, idParam, parseBody } from '../validate.js';
 
 /**
  * The 409 message, for an older client that shows only it: the counts, and
@@ -429,6 +431,24 @@ export function profileRoutes(deps: {
         );
         if (!report) throw ApiError.notFound('shared item', `${body.category}/${body.name}`);
         return c.json<SharedConfigApplyResponse>({ accounts: [report] });
+      })
+      .get('/:id/agents/:agent/command-flags/:scope', (c) => {
+        const profile = deps.profiles.get(hexIdParam(c));
+        const agent = deps.adapters.get(c.req.param('agent'));
+        const account = c.req.param('scope') === 'default' ? null : idParam(c, 'scope');
+        return c.json({ flags: deps.accounts.commandFlags(profile.id, agent.id, account) });
+      })
+      .put('/:id/agents/:agent/command-flags/:scope', async (c) => {
+        const profile = deps.profiles.get(hexIdParam(c));
+        const agent = deps.adapters.get(c.req.param('agent'));
+        const account = c.req.param('scope') === 'default' ? null : idParam(c, 'scope');
+        const body = await parseBody(c, commandFlagsSchema(agent.id));
+        // The adapter's own refusals beside the shared list (upstream merge 4.1):
+        // Codex options a remote resume refuses (K25), Antigravity's managed flags.
+        const issue = agent.commandFlagIssue?.(commandFlagArgs(body.flags));
+        if (issue) throw ApiError.badRequest('invalid_request', `flags: ${issue}`);
+        deps.accounts.setCommandFlags(profile.id, agent.id, account, body.flags);
+        return c.json(body);
       })
       .get('/:id/settings', (c) => c.json(deps.profiles.getSettings(hexIdParam(c))))
       .patch('/:id/settings', async (c) => {

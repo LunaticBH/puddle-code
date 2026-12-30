@@ -100,12 +100,15 @@ function expectFinished(s: ReturnType<typeof seeded>) {
 }
 
 const counts: string[] = [];
+// Each loop opens the start once per transaction. A loaded Linux host took 35 s
+// alone and over 60 s beside the other fork files once upstream's 053 added a step.
+const LOOP_TIMEOUT = 180_000;
 afterAll(() => console.log(counts.join('\n')));
 
 describe.each(STARTS.map((start) => [label(start), start] as const))('from %s', (name, start) => {
   const steps = stepsFrom(start);
 
-  it('finishes after a stop following every commit', () => {
+  it('finishes after a stop following every commit', { timeout: LOOP_TIMEOUT }, () => {
     expect(steps.length).toBeGreaterThan(0);
     for (let k = 1; k <= steps.length; k++) {
       const s = seeded(start);
@@ -129,7 +132,7 @@ describe.each(STARTS.map((start) => [label(start), start] as const))('from %s', 
     counts.push(`${name}: ${steps.length} stop points after a commit, none lost`);
   });
 
-  it('finishes after a throw inside every transaction', () => {
+  it('finishes after a throw inside every transaction', { timeout: LOOP_TIMEOUT }, () => {
     for (let k = 1; k <= steps.length; k++) {
       const s = seeded(start);
       try {

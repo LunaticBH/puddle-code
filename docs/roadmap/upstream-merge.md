@@ -1131,6 +1131,8 @@ conversation catalogue.
 ### Follow-ups, not in this batch
 
 - One launch carrier for model, effort and flags.
+- "Compare accounts" does not report command flags that differ between two accounts.
+- Windows drive paths in OSC 8 file URLs, which upstream's embedded file links read as POSIX paths.
 - The fork's Claude transcript reader against official's smaller readers.
 - A last prompt time for the fork's extra account kind that has none.
 - The artifacts index on worktree change hints.
@@ -1209,6 +1211,41 @@ conversation catalogue.
   phrase of its feature. A floor from 37 to 46 passes only once `protocol.ts` holds upstream's entry for
   it, so step 1 needs no edit to the test.
 
+2026-12-30, step 1 (v0.5.13, 229c2813):
+
+- Two optional adapter hooks carry the provider rules, beside upstream's `managedOptions`:
+  `withoutLaunchOptionArgs(args, { model, effort })` and `commandFlagIssue(args)`. Each lives in the
+  agent's own folder. The option parsing they share is `agents/command-options.ts`, which reads
+  `--name value`, `--name=value`, `-x value`, `-xvalue` and `-x=value` and keeps everything after
+  `--`.
+- `sessions/command-flags.ts` resolves a launch's arguments for one account: the profile default,
+  then the account's own flags, each scope stripped of the model or effort options the session sets.
+  Create, resume and the switch all call it with the account the launch runs on.
+- The built-in Codex default is marked by a count, `builtinCommandArgs`, a daemon-only field of
+  `LaunchOpts` and of the launcher's options. It is the length of the default when the profile stores
+  no Codex default row (`AccountStore.storesCommandDefault`), else 0. `runtime/lifecycle/command-flags.ts`
+  drops `command_args` for a runtime below 1.4 when every argument is built-in, and refuses with 409
+  `command_flags_unsupported` when any stored argument is present.
+- Codex refuses on save any stored option that `withoutRemotePermissionArgs` would remove, compared by
+  length. The fork viewer replays the flags kept after that filter, so its prefix length counts those.
+- Antigravity's managed list: `--dangerously-skip-permissions`, `--mode`, `--conversation`, `-i`,
+  `-p`, `--output-format`, `--json-schema` and `--disable-slash-commands`. Its flags lead the
+  launch, resume and headless arguments, as upstream's do for the other agents.
+- The profiles route calls `commandFlagIssue` after upstream's shared validation, for both scopes,
+  and answers 400 `invalid_request` with the adapter's sentence. The web dialog shows it on Save.
+- Windows: a new chat counts the command flags inside the 24,000-character budget, with the
+  onboarding notes (`assertWindowsPromptFits`). Resume and the switch already check the whole command
+  line in the Windows resume plan, so they needed no change.
+- The settings dialog joins the account row: the flags button sits in the row's control group before
+  Login, beside the peer fields. Its feature check reads the section's existing version query.
+- `agent-launch.test.ts` keeps the fork's Windows skip and gains upstream's flag assertions.
+- `test/db/fork/read-only.test.ts` built its legacy 67 file from a merged file at the upstream
+  ceiling. With 053 in the tree that file holds `accounts.command_flags` and reads as mixed, so the
+  fixture now builds the merged file at 52. `helpers/db/fork.ts` gains the starts of an earlier
+  merged build, (52, 1) to (52, 15). `interruptions.test.ts` gives its two loops 180 seconds.
+- Upstream's embedded file links take POSIX paths only. A Windows drive path in an OSC 8 URL is not
+  read as a Windows path. Named follow-up below.
+
 ## Deviations
 
 2026-12-30, preparatory commit P1:
@@ -1225,3 +1262,14 @@ conversation catalogue.
 - The read-write connection rechecks both counters before upstream's check. Another process that
   wrote the file between the two connections makes it refuse, and closing that connection may still
   checkpoint the other writer's frames. The window is the time between two opens.
+
+2026-12-30, step 1 (v0.5.13, 229c2813):
+
+- The merge had 14 conflicts, not 15. `db/migrations/index.ts` merged cleanly, as P1 meant.
+- The plan's tables expected 053 to 056 in step 1. v0.5.13 brings only 053, so a fresh database ends
+  at (53, 15).
+- Section 4.1 asked that the dialog say a refused Codex option before saving. Upstream's dialog runs
+  only the shared validation, so the refusal comes from the route when the owner presses Save.
+- Section 4.1 named a test of a remote Codex 0.154 resume with `--add-dir /x` stored. No real Codex
+  runs in this batch. The tests cover the filter on the stored flags, the viewer's replay prefix and
+  the refusal on save.

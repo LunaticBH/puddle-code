@@ -32,6 +32,7 @@ export * from './peers/guide.js';
 export * from './api/history/skill.js';
 export * from './api/history/continue.js';
 export * from './api/agents/accounts.js';
+export * from './api/agents/command-flags.js';
 export * from './api/agents/agents.js';
 export * from './api/agents/launch-options.js';
 export * from './api/agents/shared-config.js';

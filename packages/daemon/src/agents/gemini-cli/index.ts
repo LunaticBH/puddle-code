@@ -139,6 +139,7 @@ export const geminiCli: AgentAdapter = {
 
   launchArgs(opts) {
     return [
+      ...(opts.commandArgs ?? []),
       '--session-id',
       // A new id in place of a chat that cannot resume (K22), else the placement's.
       opts.nativeSessionId ?? opts.sessionId,
@@ -150,6 +151,7 @@ export const geminiCli: AgentAdapter = {
 
   resumeArgs(ref, opts) {
     return [
+      ...(opts.commandArgs ?? []),
       '--resume',
       ref,
       ...(opts.skipPermissions ? ['--approval-mode', 'yolo'] : []),

@@ -66,6 +66,30 @@ describe.each(['darwin', 'win32'] as const)('real OpenSSH with platform=%s', (pl
   });
 });
 
+it('resolves a terminal file on the session host through the SSH tunnel', async () => {
+  const transport = ssh.transport();
+  await transport.open();
+  const lease = await acquireAuthority(transport);
+  const tunnel = await openTunnel(transport, daemon!.port, { sshBinary: ssh.binary });
+  try {
+    const name = 'Full report #1.pdf';
+    writeFileSync(join(hostHome, name), '%PDF-test');
+    const query = new URLSearchParams({ root: hostHome, path: join(hostHome, name), line: '7' });
+    const response = await fetch(
+      `http://127.0.0.1:${tunnel.localPort}/api/worktrees/00000000-0000-0000-0000-000000000000/resolve?${query}`,
+      {
+        headers: { authorization: `Bearer ${lease.credential()}` },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'file', path: name, line: 7 });
+  } finally {
+    lease.close();
+    await tunnel.close();
+    transport.dispose();
+  }
+});
+
 it('inspects legacy credentials only inside the remote helper', async () => {
   await daemon!.stop();
   // Prevent the afterAll cleanup from closing the same database a second time.

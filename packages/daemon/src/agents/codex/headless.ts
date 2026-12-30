@@ -11,6 +11,7 @@ export function codexDriver(context: LifecycleLaunchContext): HeadlessDriver {
     env: { CODEX_HOME: context.account.config_dir },
     command: (ref, prompt, schema) => ({
       args: [
+        ...(context.opts.commandArgs ?? []),
         'exec',
         ...(ref ? ['resume'] : []),
         '--json',

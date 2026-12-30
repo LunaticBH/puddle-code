@@ -17,7 +17,9 @@ import { prepareAntigravityHeadless } from './headless.js';
 import { ANTIGRAVITY_SIGNAL_SOURCE, installAntigravityHooks } from './hooks.js';
 import {
   ANTIGRAVITY_LAUNCH_OPTIONS,
+  antigravityCommandFlagIssue,
   antigravityLaunchArgs,
+  antigravityWithoutLaunchOptionArgs,
   prepareAntigravityLaunch,
 } from './launch.js';
 import { ANTIGRAVITY_LOGIN_FOLDER, ANTIGRAVITY_LOGIN_HINT, antigravitySignedIn } from './login.js';
@@ -170,9 +172,12 @@ export const antigravity: AgentAdapter = {
   runtimeAssets: () => ({ 'puddle-signal.mjs': ANTIGRAVITY_SIGNAL_SOURCE }),
 
   launchOptions: ANTIGRAVITY_LAUNCH_OPTIONS,
+  withoutLaunchOptionArgs: antigravityWithoutLaunchOptionArgs,
+  commandFlagIssue: antigravityCommandFlagIssue,
   launchArgs: antigravityLaunchArgs,
   resumeArgs(ref, opts) {
-    return ['--conversation', ref, ...antigravityLaunchArgs(opts)];
+    const { commandArgs, ...rest } = opts;
+    return [...(commandArgs ?? []), '--conversation', ref, ...antigravityLaunchArgs(rest)];
   },
   prepareLifecycleLaunch: prepareAntigravityLaunch,
   prepareHeadlessLaunch: prepareAntigravityHeadless,

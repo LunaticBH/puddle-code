@@ -77,6 +77,7 @@ export function providerLaunchOpts(launch: RuntimeLaunch, adapter: AgentAdapter)
   return {
     sessionId: launch.identity.session_id,
     worktreePath: launch.identity.canonical_worktree_path,
+    commandArgs: provider.command_args,
     skipPermissions: provider.skip_permissions,
     // Per-launch files the daemon wrote before dispatch (Claude's `--settings`).
     configDir: provider.config_dir,

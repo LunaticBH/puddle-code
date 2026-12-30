@@ -15,7 +15,7 @@ import {
 import { agentEffortSchema, agentModelSchema } from '../api/agents/launch-options.js';
 
 /** Private daemon ↔ runtime contract, independent of the application and remote protocols. */
-export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 3 } as const;
+export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 4 } as const;
 
 export const RUNTIME_LIMITS = {
   frameBytes: 8 * 1024 * 1024,
@@ -255,6 +255,15 @@ export const runtimeProviderLaunchSchema = z
     config_dir: path,
     mode: z.enum(['interactive', 'headless']),
     skip_permissions: z.boolean(),
+    command_args: z
+      .array(
+        z
+          .string()
+          .max(4096)
+          .refine((s) => !s.includes('\0')),
+      )
+      .max(128)
+      .optional(),
     prompt: z
       .string()
       .max(64 * 1024)

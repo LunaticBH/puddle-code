@@ -104,6 +104,7 @@ export const opencode: AgentAdapter = {
 
   launchArgs(opts) {
     return [
+      ...(opts.commandArgs ?? []),
       ...(opts.skipPermissions ? ['--auto'] : []),
       ...(opts.prompt !== undefined ? ['--prompt', opts.prompt] : []),
     ];
@@ -111,6 +112,7 @@ export const opencode: AgentAdapter = {
 
   resumeArgs(ref, opts) {
     return [
+      ...(opts.commandArgs ?? []),
       '--session',
       ref,
       ...(opts.skipPermissions ? ['--auto'] : []),

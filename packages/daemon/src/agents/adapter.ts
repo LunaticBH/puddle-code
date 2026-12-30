@@ -203,6 +203,13 @@ export interface LaunchOpts {
   sessionId: string;
   /** First prompt, already including any onboarding preamble. */
   prompt?: string;
+  commandArgs?: string[];
+  /**
+   * Daemon only, never read by an adapter: how many leading `commandArgs` are
+   * the built-in Codex default, which an older runtime goes without (upstream
+   * merge plan 2.4).
+   */
+  builtinCommandArgs?: number;
   skipPermissions: boolean;
   /**
    * The account's config dir, for adapters that pass per-launch files the
@@ -1279,6 +1286,20 @@ export interface AgentAdapter {
    * stored for this agent.
    */
   launchOptions?: AgentLaunchOptions;
+  /**
+   * `args` (the account's command flags) without the options that carry a
+   * model or an effort this launch sets itself (upstream merge plan 4.1). The
+   * stored flags are not changed. Absent: the flags pass as they are.
+   */
+  withoutLaunchOptionArgs?(
+    args: readonly string[],
+    set: { model: boolean; effort: boolean },
+  ): string[];
+  /**
+   * Why `args` cannot be stored as this agent's command flags, beside the
+   * shared managed list, or undefined. Absent: the shared list alone decides.
+   */
+  commandFlagIssue?(args: readonly string[]): string | undefined;
   loginArgs(): string[];
   /**
    * Guidance the login dialogue shows verbatim (protocol 13.1) — for a login

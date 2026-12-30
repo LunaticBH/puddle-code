@@ -22,6 +22,7 @@ import { CodexSignalQueue } from './lifecycle/signals.js';
 import {
   CODEX_REMOTE_PERMISSIONS,
   expectedThreadPermissions,
+  remoteCommandArgs,
   threadPermissionRefusal,
   withThreadPermissions,
   withoutRemotePermissionArgs,
@@ -625,7 +626,13 @@ export async function prepareCodexLifecycle(
 
   const remoteUrl = `ws://127.0.0.1:${proxyPort}`;
   const terminalCommand = forkViewer
-    ? forkViewer.command(remoteUrl, context.opts.worktreePath, unloadConfig, terminalArgs)
+    ? forkViewer.command(
+        remoteUrl,
+        context.opts.worktreePath,
+        unloadConfig,
+        terminalArgs,
+        remoteCommandArgs(context.opts.commandArgs, remotePermissions).length,
+      )
     : { args: codexRemoteArgs(remoteUrl, { opts: context.opts, args: terminalArgs }, unloadArgs) };
   return {
     ...(scriptedTurns ? { control } : {}),

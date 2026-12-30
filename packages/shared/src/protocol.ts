@@ -390,6 +390,7 @@ import { forkPeerLacksUpstreamFeature } from './fork/application-gap.js';
 // 28.34: optional display-only node labels in huddle layout metadata.
 // 28.35: compact project catalogues avoid transferring full session lists for dashboard counts.
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
+// 28.37: profile and account command flags for agent launches.
 // 28.37 to 28.46 belong to upstream. The fork's 28.47 to 28.119 were 28.37 to 28.109 before
 // 2026-12-30, and a peer at 28.47 to 28.118 never holds upstream's 37 to 46 (fork/application-gap.ts).
 // 28.47: profile setting transcriptRetentionDays, the agent transcript retention floor.

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { toastError } from '../../../lib/transport/errors';
-import type { Account, AgentType } from '@puddle/shared';
+import { supportsApplicationFeature, type Account, type AgentType } from '@puddle/shared';
 import { Button } from '../../../components/ui/button';
 import {
   Dialog,
@@ -32,6 +32,7 @@ import { loginWatchSupported, verifyAccounts, verifyDue } from '../../accounts/l
 import { accountImportCopy } from '../../accounts/account-import';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { CommandFlagsDialog, type CommandFlagScope } from './CommandFlagsDialog';
 import { SectionTitle, SettingRow } from '../parts';
 import { ParityPanel } from './parity/ParityPanel';
 import { supportsProfileParity } from './parity/parity';
@@ -154,6 +155,7 @@ function AccountRow({
   gateOpen,
   installed,
   peers = false,
+  onEditFlags,
 }: {
   account: Account;
   gateOpen: boolean;
@@ -161,6 +163,7 @@ function AccountRow({
   peers?: boolean;
   /** False when the agent's CLI is missing: logging in cannot possibly work. */
   installed: boolean;
+  onEditFlags?: () => void;
 }) {
   const login = useLoginFlow();
   const patch = usePatchAccount();
@@ -241,6 +244,17 @@ function AccountRow({
               }
             />
           </label>
+        )}
+        {onEditFlags && (
+          <Button
+            size="icon"
+            variant="ghost"
+            title={`Command flags for ${account.label}`}
+            aria-label={`Command flags for ${account.label}`}
+            onClick={onEditFlags}
+          >
+            <SlidersHorizontal />
+          </Button>
         )}
         <Button
           size="sm"
@@ -333,6 +347,11 @@ export function AccountsSection() {
   const accounts = useAccounts(profileId ?? undefined);
   const settings = useProfileSettings(profileId ?? undefined);
   const version = useDaemonVersion();
+  const flagsSupported = supportsApplicationFeature(version.data?.protocol, {
+    major: 28,
+    minor: 37,
+  });
+  const [flagScope, setFlagScope] = useState<CommandFlagScope | null>(null);
   const parity = supportsProfileParity(version.data?.protocol);
   useAccountsVerify(profileId ?? null, version.data?.protocol);
   const login = useLoginFlow();
@@ -374,6 +393,11 @@ export function AccountsSection() {
               }
               className="py-1"
             >
+              {flagsSupported && (
+                <Button size="sm" variant="ghost" onClick={() => setFlagScope({ agent })}>
+                  <SlidersHorizontal /> Default flags
+                </Button>
+              )}
               <span className="text-2xs text-fg-muted">{agent.id}</span>
             </SettingRow>
             <div className="flex flex-col gap-1.5">
@@ -384,6 +408,7 @@ export function AccountsSection() {
                   gateOpen={gateOpen && agent.capabilities.skip_permissions}
                   installed={installed}
                   peers={peers}
+                  onEditFlags={flagsSupported ? () => setFlagScope({ agent, account }) : undefined}
                 />
               ))}
               <div className="flex">
@@ -407,6 +432,14 @@ export function AccountsSection() {
       })}
       {login.state.phase !== 'idle' && (
         <LoginDialog flow={login.state} onClose={login.close} onExit={login.exited} />
+      )}
+      {flagScope && profileId && (
+        <CommandFlagsDialog
+          key={profileId}
+          profile={profileId}
+          scope={flagScope}
+          onClose={() => setFlagScope(null)}
+        />
       )}
       {addingTo !== null && profileId !== null && (
         <AddAccountDialog

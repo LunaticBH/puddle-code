@@ -1,5 +1,7 @@
 import type { AgentEffort, AgentLaunchOptions } from '@puddle/shared';
 import type { AgentLaunchRefusal, LaunchOpts } from '../adapter.js';
+import { withoutValueOptions } from '../command-options.js';
+import { configKey } from './permissions.js';
 
 /**
  * Codex model and effort for one launch (peer agents X4, roadmap 3.10).
@@ -33,6 +35,24 @@ export function codexLaunchOptionArgs(opts: Pick<LaunchOpts, 'model' | 'effort'>
     ...(opts.model ? ['-m', opts.model] : []),
     ...(opts.effort ? ['-c', `model_reasoning_effort=${opts.effort}`] : []),
   ];
+}
+
+const LAUNCH_OPTION_NAMES = new Set(['-m', '--model', '-c', '--config']);
+
+/**
+ * The account's command flags without the model options and the
+ * `model_reasoning_effort` assignment when this launch passes its own
+ * (upstream merge plan 4.1). Every other `-c` stays.
+ */
+export function codexWithoutLaunchOptionArgs(
+  args: readonly string[],
+  set: { model: boolean; effort: boolean },
+): string[] {
+  return withoutValueOptions(args, LAUNCH_OPTION_NAMES, (name, value) =>
+    name === '-m' || name === '--model'
+      ? set.model
+      : set.effort && value !== undefined && configKey(value) === 'model_reasoning_effort',
+  );
 }
 
 const FIVE: AgentEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];

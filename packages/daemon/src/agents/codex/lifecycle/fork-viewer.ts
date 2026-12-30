@@ -8,14 +8,16 @@ import type { LifecycleLaunchContext } from '../../adapter.js';
 // Each invocation inherits the original terminal directly, including SIGWINCH.
 // The replayed resume names no permission: the viewer needs Codex 0.172, which
 // refuses one remotely, and the bridge sets the session's on the request (K25).
-const viewer = `
+// A user's command flags lead the first launch's arguments, so the replay keeps
+// that many leading arguments (`prefixLength`) before `resume`.
+const viewer = (prefixLength: number) => `
 receipt=$1 endpoint=$2 workspace=$3 config=$4
 shift 4
 while :; do
   codex --remote "$endpoint" -C "$workspace" -c "$config" "$@" || exit "$?"
   [ -f "$receipt" ] || exit 0
   IFS= read -r ref < "$receipt" && rm -f "$receipt" || exit 1
-  set -- resume "$ref"
+  set -- ${Array.from({ length: prefixLength }, (_, i) => '"${' + (i + 1) + '}"').join(' ')} resume "$ref"
 done
 `;
 
@@ -32,13 +34,22 @@ export class CodexForkViewer {
     this.receipt = join(forkTarget.directory, 'codex-view-' + randomUUID());
   }
 
-  /** `args`: the first launch's, already without any permission override. */
-  command(remoteUrl: string, workspace: string, unloadConfig: string, args: readonly string[]) {
+  /**
+   * `args`: the first launch's, already without any permission override.
+   * `prefixLength`: how many of them are the user's command flags.
+   */
+  command(
+    remoteUrl: string,
+    workspace: string,
+    unloadConfig: string,
+    args: readonly string[],
+    prefixLength: number,
+  ) {
     return {
       binary: '/bin/sh',
       args: [
         '-c',
-        viewer,
+        viewer(prefixLength),
         'puddle-codex',
         this.receipt,
         remoteUrl,

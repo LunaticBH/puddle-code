@@ -1,5 +1,6 @@
 import type { AgentLaunchOptions } from '@puddle/shared';
 import type { LaunchOpts } from '../adapter.js';
+import { withoutValueOptions } from '../command-options.js';
 
 /**
  * Model and effort for one launch (chat mode C28).
@@ -29,6 +30,22 @@ export function claudeLaunchOptionArgs(opts: Pick<LaunchOpts, 'model' | 'effort'
     ...(opts.model ? ['--model', opts.model] : []),
     ...(opts.effort ? ['--effort', opts.effort] : []),
   ];
+}
+
+const LAUNCH_OPTION_NAMES = new Set(['--model', '--effort']);
+
+/**
+ * The account's command flags without `--model` or `--effort` when this
+ * launch passes its own (upstream merge plan 4.1), so one option never carries
+ * two values whose order would decide.
+ */
+export function claudeWithoutLaunchOptionArgs(
+  args: readonly string[],
+  set: { model: boolean; effort: boolean },
+): string[] {
+  return withoutValueOptions(args, LAUNCH_OPTION_NAMES, (name) =>
+    name === '--model' ? set.model : set.effort,
+  );
 }
 
 /** The pickers' catalogue: the help's aliases, then `haiku` (see above). */
