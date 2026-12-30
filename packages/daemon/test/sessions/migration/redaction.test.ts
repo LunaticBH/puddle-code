@@ -398,8 +398,9 @@ describe('command redaction after the second check of 2026-12-29', () => {
     ['x:token=;mysql -pS3CR3T', 'x:token=;mysql -p[redacted]'],
     ['curl -H Session:;mysql -pS3CR3T', 'curl -H Session:;mysql -p[redacted]'],
     ['iwr @{session=|redis-cli -a S3CR3T}', 'iwr @{session=|redis-cli -a [redacted]'],
-    ['TOKEN=;mysql -pS3CR3T', 'TOKEN=;mysql -p[redacted]'],
-    ['TOKEN=x;mysql -pS3CR3T', 'TOKEN=[redacted];mysql -p[redacted]'],
+    // The first rules hide `;mysql` as part of the value, so it stays hidden.
+    ['TOKEN=;mysql -pS3CR3T', 'TOKEN=[redacted] -p[redacted]'],
+    ['TOKEN=x;mysql -pS3CR3T', 'TOKEN=[redacted] -p[redacted]'],
     ['tool --password=;S3CR3T', 'tool --password=[redacted]'],
     // A flag-like word after a password flag goes with the word after it.
     ['docker login --password-stdin -p S3CR3T', 'docker login --password-stdin [redacted]'],
@@ -466,5 +467,70 @@ describe('command redaction after the second check of 2026-12-29', () => {
       redactCommand(input);
       expect(performance.now() - start, input.slice(0, 16)).toBeLessThan(100);
     }
+  });
+});
+
+describe('command redaction after the third check of 2026-12-30', () => {
+  it.each([
+    // What the first seven rules hid stays hidden, however the later rules
+    // read the quotes: a quoted stretch that takes in a later name and its
+    // opening quote of the other kind,
+    ['echo bearer b" key=\'" S3CR3T', 'echo bearer [redacted]'],
+    ["echo 'key='token=\"' S3CR3T", "echo 'key=[redacted]"],
+    // an inner value that takes a quoted stretch, so the outer quoted value
+    // closes at a later quote,
+    ['key=" -KEY=X"y" key="S3CR3T', 'key=[redacted]'],
+    ["tool -KeY - ' secret='S3CR3T", 'tool -KeY [redacted]'],
+    // and a URL userinfo that starts with `@`.
+    ['git clone x://@Authorization:@S3CR3T/r', 'git clone x://[redacted]'],
+    // A table read past its nested braces, for a key only the table counts.
+    [
+      "iwr https://h -Headers @{a=@{x=1}; Cookie='S3CR3T'}",
+      'iwr https://h -Headers @{a=@{x=1}; Cookie=[redacted]}',
+    ],
+    [
+      "iwr https://h -Headers @{Note=$(if($x){1}else{2}); Session='S3CR3T'}",
+      'iwr https://h -Headers @{Note=$(if($x){1}else{2}); Session=[redacted]}',
+    ],
+    // A name after a shell operator with dots between its parts.
+    ['cd /x;db.password=S3CR3T ./run', 'cd /x;db.password=[redacted] ./run'],
+  ])('%s', (command, redacted) => {
+    expect(redactCommand(command)).toBe(redacted);
+  });
+
+  it.each([
+    // A name after a shell operator or in a query that holds a credential
+    // word without being one.
+    'bash -c "total=0;passed=0;for t in tests/*.sh; do total=\\$((total+1)); done"',
+    'gh api "repos/team/app/commits?author=dev&per_page=5"',
+    'curl -s "http://localhost:3000/api/books?author=Austen&format=json"',
+    'curl "https://api.example.test/search?keyword=compass&page=1"',
+    'curl "http://localhost:8080/api/items?sortKey=name&order=asc"',
+  ])('keeps %s', (command) => {
+    expect(redactCommand(command)).toBe(command);
+  });
+
+  it('takes linear time with the first rules joined and dotted names', () => {
+    const fill = (unit: string, prefix = '', suffix = '') =>
+      (prefix + unit.repeat(32_767)).slice(0, 32_767 - suffix.length) + suffix;
+    const inputs = [
+      fill('key=" -KEY=X"y" '),
+      fill('bearer a"'),
+      fill('TOKEN=x;mysql '),
+      fill('a.', ';', 'token=x'),
+      fill(';a.b'),
+      fill('a.', '?', 'key=x'),
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      redactCommand(input);
+      expect(performance.now() - start, input.slice(0, 16)).toBeLessThan(100);
+    }
+  });
+
+  it('hides on purpose a value named keys after a shell operator or `?`', () => {
+    expect(redactCommand('wget "http://localhost:8000/export?keys=id,name&format=csv"')).toBe(
+      'wget "http://localhost:8000/export?keys=[redacted]"',
+    );
   });
 });

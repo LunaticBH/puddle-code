@@ -1119,3 +1119,10 @@ Taken 2026-12-05.
 - An empty value took the next operator and program, `--password-stdin -p value` showed `value`, and `pwsh -C mysql -pX` was shown. Plan: no value takes a listed program after an operator. A password flag may take one flag-like word before its value. `-C` counts as a head after `pwsh` or `powershell`.
 - CHANGELOG said a check waits at most 68 s in all, and the acceptance record understated the regressions and the worst timing. Plan: correct both.
 - Outcome. All done as planned, with no wire change. `x:token=["token"= value`, a program named by its path after an operator, chains of empty assignments and a few header forms stay open, written in SPEC and the doc comment, and a49bd2f3 shows each of them too. awk's `;token=$1` is accepted over-hiding. Details are in the acceptance record.
+
+2026-12-30, findings of the third check on the redaction:
+
+- Some markers that a49bd2f3 hid were still shown, all with unbalanced quotes, and two targeted fixes left most of them. Plan: run the seven rules of a49bd2f3 on their own as well and keep hidden every character they hide, joining the two results by each character's place in the command.
+- The operator rule hid ordinary names such as `;passed=0` and `?author=dev`. Plan: that rule needs a credential part in the name, as a header does, with dots allowed between parts.
+- The acceptance record's fuzz and failing-first numbers were wrong, and two nested table cases passed without the bracket counting. Plan: correct the numbers and add cases with keys only the table scan reads.
+- Outcome. All done as planned, with no wire change. The plural `keys` after an operator or `?` is accepted over-hiding, and `;mysql` after an assignment is hidden again as a49bd2f3 hid it. Details are in the acceptance record.

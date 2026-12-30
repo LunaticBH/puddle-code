@@ -9,6 +9,12 @@
  * starts only where no scheme character precedes it, a quoted stretch that must
  * close ends at the next quote, a program's command is scanned once, and a
  * PowerShell table is read to its end by one scan that counts its brackets.
+ *
+ * The seven rules the dialog first hid values with (FIRST_RULES) run on their
+ * own as well, and every character they hide stays hidden. The later rules read
+ * quotes in other ways, so without this they could show a value those hid.
+ * Each rule keeps, for each character, its place in the command (Shown), so
+ * the two results are joined in one more linear pass.
  */
 
 const REDACTED = '[redacted]';
@@ -45,6 +51,8 @@ const NAMES_SECRET = String.raw`(?=(?:[\w-]*[-_])?${HEADER_PART}(?![a-zA-Z0-9]))
 const HEADER_NAME = String.raw`${NAMES_SECRET}[\w-]+`;
 /** The same, starting with a word character, so that a `--flag` is never a key. */
 const BARE_KEY = String.raw`${NAMES_SECRET}\w[\w-]*`;
+/** The same with dots between its parts (`db.password`), for a shell or query name. */
+const PART_NAME = String.raw`(?=(?:[\w.-]*[-_.])?${HEADER_PART}(?![a-zA-Z0-9]))\w[\w.-]*`;
 /** The scheme word of an authorisation value, dropped with the value. */
 const SCHEME = `(?:${['bearer', 'basic', 'token', 'digest'].map(anyCase).join('|')})`;
 
@@ -177,6 +185,97 @@ const HEADER_FLAG = String.raw`(?:-H\s*|--header(?:\s+|=))`;
 const TABLE_BARE_KEY = new RegExp(String.raw`([{;]\s*${BARE_KEY}\s*=\s*)${TABLE_VALUE}`, 'g');
 
 /**
+ * A command as the rules rewrite it: its text, and for each character the
+ * place it had in the command, or -1 inside an inserted `[redacted]`. So the
+ * characters a set of rules hid can be told apart from those it kept.
+ */
+interface Shown {
+  readonly text: string;
+  readonly from: Int32Array;
+}
+
+function shown(text: string): Shown {
+  const from = new Int32Array(text.length);
+  for (let at = 0; at < from.length; at++) from[at] = at;
+  return { text, from };
+}
+const part = (input: Shown, start: number, end = input.text.length): Shown => ({
+  text: input.text.slice(start, end),
+  from: input.from.subarray(start, end),
+});
+
+function join(parts: readonly Shown[]): Shown {
+  let text = '';
+  for (const piece of parts) text += piece.text;
+  const from = new Int32Array(text.length);
+  let at = 0;
+  for (const piece of parts) {
+    from.set(piece.from, at);
+    at += piece.from.length;
+  }
+  return { text, from };
+}
+
+type Step = (input: Shown) => Shown;
+
+/** Each match of `pattern` in `text`, as `String.prototype.replace` finds them. */
+function matches(pattern: RegExp, text: string): RegExpExecArray[] {
+  if (!pattern.global) {
+    const match = pattern.exec(text);
+    return match ? [match] : [];
+  }
+  const found: RegExpExecArray[] = [];
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    if (match[0] === '') pattern.lastIndex++;
+    found.push(match);
+  }
+  return found;
+}
+
+/**
+ * Replaces the middle of each match of `pattern` by `[redacted]`: `keep` says
+ * how many characters of the match to keep at its start and at its end.
+ */
+const hideWithin =
+  (pattern: RegExp, keep: (match: RegExpExecArray) => readonly [number, number]): Step =>
+  (input) => {
+    const found = matches(pattern, input.text);
+    if (found.length === 0) return input;
+    let text = '';
+    const from = new Int32Array(input.text.length + found.length * REDACTED.length);
+    let at = 0;
+    let last = 0;
+    const copy = (end: number) => {
+      text += input.text.slice(last, end);
+      for (; last < end; last++) from[at++] = input.from[last]!;
+    };
+    for (const match of found) {
+      const [head, tail] = keep(match);
+      copy(match.index + head);
+      text += REDACTED;
+      from.fill(-1, at, at + REDACTED.length);
+      at += REDACTED.length;
+      last = match.index + match[0].length - tail;
+    }
+    copy(input.text.length);
+    return { text, from: from.subarray(0, at) };
+  };
+
+/** `$1[redacted]$2` and the like: what the replacement keeps of the match around `[redacted]`. */
+const replace = (pattern: RegExp, replacement: string): Step => {
+  // Each side as its literal length and the groups it names.
+  const side = (template = '') => ({
+    literal: template.replace(/\$\d/g, '').length,
+    groups: [...template.matchAll(/\$(\d)/g)].map(([, group]) => Number(group)),
+  });
+  const [before, after] = replacement.split(REDACTED).map(side);
+  const length = ({ literal, groups }: ReturnType<typeof side>, match: RegExpExecArray) =>
+    groups.reduce((sum, group) => sum + (match[group]?.length ?? 0), literal);
+  return hideWithin(pattern, (match) => [length(before!, match), length(after!, match)]);
+};
+
+/**
  * Where a PowerShell table whose `@` is at `start` ends: after the `}` that
  * closes it, counting nested braces (`@{a=@{...}}`, `$(if($x){1})`) outside
  * quotes, or the end of the line. A double-quoted string ends at its next
@@ -208,22 +307,20 @@ function tableEnd(text: string, start: number, backtick: boolean): number {
  * ends, so it runs to the later of the two readings: hiding too much is safer
  * than showing a key. Each character is read at most twice.
  */
-function tableKeys(text: string): string {
-  let shown = '';
+const tableBareKeys = replace(TABLE_BARE_KEY, `$1${REDACTED}`);
+function tableKeys(input: Shown): Shown {
+  const { text } = input;
+  const parts: Shown[] = [];
   let from = 0;
   for (let at = text.indexOf('@{'); at !== -1; at = text.indexOf('@{', from)) {
     const end = Math.max(tableEnd(text, at, false), tableEnd(text, at, true));
-    shown += text.slice(from, at) + text.slice(at, end).replace(TABLE_BARE_KEY, `$1${REDACTED}`);
+    parts.push(part(input, from, at), tableBareKeys(part(input, at, end)));
     from = end;
   }
-  return shown + text.slice(from);
+  if (parts.length === 0) return input;
+  parts.push(part(input, from));
+  return join(parts);
 }
-
-type Step = (text: string) => string;
-const replace =
-  (pattern: RegExp, replacement: string): Step =>
-  (text) =>
-    text.replace(pattern, replacement);
 
 const REDACTIONS: readonly Step[] = [
   // A whole quoted `"--password=a b"` or `"API_KEY=a b"` argument, up to its
@@ -314,10 +411,46 @@ const REDACTIONS: readonly Step[] = [
   // An assignment right after a shell operator (`cd /x;TOKEN=value`,
   // `(TOKEN=value ...)`) or a URL query's `?` or `&`. It runs last, so a
   // value it takes in can never hide a name that one of the patterns above
-  // needed.
+  // needed. Its name needs a credential part, as a header's does, with dots
+  // allowed between parts, so that `;passed=0` and `?author=x` stay shown.
   replace(
     new RegExp(
-      String.raw`((?<=[;&|(?])(?:\$env:)?${SECRET_NAME}\s*=\s*)(?![;&|(?])${LATER_VALUE}`,
+      String.raw`((?<=[;&|(?])(?:\$env:)?${PART_NAME}\s*=\s*)(?![;&|(?])${LATER_VALUE}`,
+      'gi',
+    ),
+    `$1${REDACTED}`,
+  ),
+];
+
+/** A value as the first rules read it: quoted, or unquoted up to a space or a quote. */
+const FIRST_VALUE = String.raw`(?:"${QUOTED_BODY}(?:"|$)|'[^']*(?:'|$)|[^\s'"]+)`;
+/**
+ * The seven rules the move dialog first hid values with. They run on their
+ * own, and whatever they hide stays hidden (see redactCommand), so that no
+ * rule above, which may read quotes in another way, shows what they hid.
+ */
+const FIRST_RULES: readonly Step[] = [
+  replace(new RegExp(String.raw`"(${ARGUMENT})${QUOTED_BODY}("|$)`, 'gi'), `"$1${REDACTED}$2`),
+  replace(new RegExp(String.raw`'(${ARGUMENT})[^']*('|$)`, 'gi'), `'$1${REDACTED}$2`),
+  replace(/(?<![a-z0-9+.-])([a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${REDACTED}@`),
+  replace(
+    new RegExp(String.raw`(authorization\s*:\s*)(?:${SCHEME}\s+)?${FIRST_VALUE}`, 'gi'),
+    `$1${REDACTED}`,
+  ),
+  replace(
+    new RegExp(String.raw`(\bbearer\s+)(?!\[redacted\])${FIRST_VALUE}`, 'gi'),
+    `$1${REDACTED}`,
+  ),
+  replace(
+    new RegExp(
+      String.raw`(\s(?:--?${SECRET_NAME}(?:[:=]|\s+)|/${SECRET_NAME}[:=]))${FIRST_VALUE}`,
+      'gi',
+    ),
+    `$1${REDACTED}`,
+  ),
+  replace(
+    new RegExp(
+      String.raw`((?<=^|[\s'"]|\[redacted\])(?:\$env:)?${SECRET_NAME}\s*=\s*)${FIRST_VALUE}`,
       'gi',
     ),
     `$1${REDACTED}`,
@@ -325,23 +458,47 @@ const REDACTIONS: readonly Step[] = [
 ];
 
 /**
+ * The text of `widened` with every character that `first` hid hidden too.
+ * Each run of hidden characters, `[redacted]` included, then shows as one
+ * `[redacted]`. When `first` hid nothing that `widened` shows, `widened` is
+ * returned as it is.
+ */
+function union(widened: Shown, first: Shown, length: number): string {
+  const kept = new Uint8Array(length);
+  for (const at of first.from) if (at >= 0) kept[at] = 1;
+  if (widened.from.every((at) => at < 0 || kept[at] === 1)) return widened.text;
+  let text = '';
+  let hiding = false;
+  for (let index = 0; index < widened.text.length; index++) {
+    const at = widened.from[index]!;
+    if (at >= 0 && kept[at] === 1) {
+      text += widened.text[index];
+      hiding = false;
+    } else if (!hiding) {
+      text += REDACTED;
+      hiding = true;
+    }
+  }
+  return text;
+}
+
+/**
  * Flags that are a password only for some programs (`-p` names a port for ssh
  * and psql, parents for mkdir and a prompt for claude), each from that tool's
  * own documentation. Each rule rewrites the rest of its program's command.
  */
-type ProgramRule = (rest: string) => string;
+type ProgramRule = Step;
 
 /** `-pVALUE`, glued: a bare `-p` asks for the password instead. */
-const glued = (flag: string): ProgramRule => {
-  const pattern = new RegExp(String.raw`(\s${flag})(?=\S)${SECRET_VALUE}`, 'g');
-  return (rest) => rest.replace(pattern, `$1${REDACTED}`);
-};
+const glued = (flag: string): ProgramRule =>
+  replace(new RegExp(String.raw`(\s${flag})(?=\S)${SECRET_VALUE}`, 'g'), `$1${REDACTED}`);
 
 /** `-p VALUE` or `-pVALUE`. A value that starts with `-` is the next flag. */
-const either = (flag: string): ProgramRule => {
-  const pattern = new RegExp(String.raw`(\s${flag}(?:\s+(?=[^\s-])|(?=\S)))${SECRET_VALUE}`, 'g');
-  return (rest) => rest.replace(pattern, `$1${REDACTED}`);
-};
+const either = (flag: string): ProgramRule =>
+  replace(
+    new RegExp(String.raw`(\s${flag}(?:\s+(?=[^\s-])|(?=\S)))${SECRET_VALUE}`, 'g'),
+    `$1${REDACTED}`,
+  );
 
 /**
  * A registry client's `login -p VALUE`: its other subcommands use `-p` for
@@ -351,7 +508,7 @@ const either = (flag: string): ProgramRule => {
  */
 const loginPassword = either('-p');
 const LOGIN = /^(?:\s+-[\w-]+(?:=\S*|\s+[^\s-]\S*)?)*\s+login(?=\s|$)/;
-const login: ProgramRule = (rest) => (LOGIN.test(rest) ? loginPassword(rest) : rest);
+const login: ProgramRule = (rest) => (LOGIN.test(rest.text) ? loginPassword(rest) : rest);
 
 /**
  * sshpass runs the command after its own options, which may use `-p` for a
@@ -360,7 +517,7 @@ const login: ProgramRule = (rest) => (LOGIN.test(rest) ? loginPassword(rest) : r
 const SSHPASS = new RegExp(
   String.raw`^((?:\s+-(?:[fdP]\s*\S+|[evhV]))*\s+-p(?:\s+|(?=\S)))${SECRET_VALUE}`,
 );
-const sshpass: ProgramRule = (rest) => rest.replace(SSHPASS, `$1${REDACTED}`);
+const sshpass: ProgramRule = replace(SSHPASS, `$1${REDACTED}`);
 
 /**
  * curl's `-u`, `-U`, `--user` and `--proxy-user` take `user:password`: what
@@ -371,24 +528,13 @@ const CURL_USER = new RegExp(
   String.raw`(\s(?:-[a-tv-zA-TV-Z]*[uU]|--(?:proxy-)?user)(?:\s+|=)?)(?:("[^":]*:)${QUOTED_BODY}("|$)|('[^':]*:)[^']*('|$)|([^\s"':]*:)${UNQUOTED})`,
   'g',
 );
-const curl: ProgramRule = (rest) =>
-  rest.replace(
-    CURL_USER,
-    (
-      _match,
-      flag: string,
-      dq?: string,
-      dqEnd?: string,
-      sq?: string,
-      sqEnd?: string,
-      plain?: string,
-    ) =>
-      dq !== undefined
-        ? `${flag}${dq}${REDACTED}${dqEnd}`
-        : sq !== undefined
-          ? `${flag}${sq}${REDACTED}${sqEnd}`
-          : `${flag}${plain}${REDACTED}`,
-  );
+const curl: ProgramRule = hideWithin(CURL_USER, ([, flag = '', dq, dqEnd, sq, sqEnd, plain]) =>
+  dq !== undefined
+    ? [flag.length + dq.length, dqEnd?.length ?? 0]
+    : sq !== undefined
+      ? [flag.length + sq.length, sqEnd?.length ?? 0]
+      : [flag.length + (plain?.length ?? 0), 0],
+);
 
 const rarHeaders = glued('-hp');
 const rarFiles = glued('-p');
@@ -432,18 +578,29 @@ const QUOTE_HEAD = new RegExp(
   'gi',
 );
 
-function programs(command: string): string {
-  const rewrite = (prefix: string, name: string, suffix: string, rest: string) =>
-    `${prefix}${name}${suffix}${PROGRAMS.get(name.toLowerCase())!(rest)}`;
-  return command
-    .replace(HEAD, (_match, prefix: string, name: string, suffix: string, rest: string) =>
-      rewrite(prefix, name, suffix, rest),
-    )
-    .replace(
-      QUOTE_HEAD,
-      (_match, prefix: string, _quote: string, name: string, suffix: string, rest: string) =>
-        rewrite(prefix, name, suffix, rest),
-    );
+/** Each head's program rule, on the rest of its command (the last group). */
+const heads =
+  (pattern: RegExp): Step =>
+  (input) => {
+    const parts: Shown[] = [];
+    let last = 0;
+    for (const match of matches(pattern, input.text)) {
+      const name = match[match.length - 3]!;
+      const rest = match[match.length - 1]!;
+      const end = match.index + match[0].length;
+      const rule = PROGRAMS.get(name.toLowerCase())!;
+      parts.push(part(input, last, end - rest.length), rule(part(input, end - rest.length, end)));
+      last = end;
+    }
+    if (parts.length === 0) return input;
+    parts.push(part(input, last));
+    return join(parts);
+  };
+const programHeads = heads(HEAD);
+const quotedProgramHeads = heads(QUOTE_HEAD);
+
+function programs(input: Shown): Shown {
+  return quotedProgramHeads(programHeads(input));
 }
 
 /**
@@ -457,14 +614,18 @@ function programs(command: string): string {
  * `;` (`awk '{a=1;token=$1}'` loses `$1}`), the rest of a URL query after a
  * credential value, the word after a flag-like word after a password flag
  * (`--password-stdin -u me` loses `-u me`), and the rest of the line after a
- * quoted stretch inside a value that ends in `=`, `:` or a space.
+ * quoted stretch inside a value that ends in `=`, `:` or a space. So does a
+ * name after a shell operator or `?` that is the plural of a credential word
+ * (`;keys=` and `?keys=`), and whatever the first rules took into a value
+ * (`TOKEN=x;mysql -pX` shows as `TOKEN=[redacted] -p[redacted]`).
  * Known gaps: a positional secret or a flag whose name says nothing, a header
  * value with spaces as `ps` shows it (only its first word goes), a header given
  * as httpie's `Name:value` or added with `.Add(...)`, a header whose name holds
  * no credential part (`X-Request-Sig`, `X-Signature`), a name glued from words
  * where the credential word is not at the end or a key or pass has an unlisted
- * prefix (`tokenuser`, `MonkeyKey`), an assignment glued after a `{` that opens
- * no table (`{TOKEN=x`), a quoted part glued before more of an unquoted value
+ * prefix (`tokenuser`, `MonkeyKey`), a name that starts with `-` or `.` after a
+ * shell operator or `?` (`;-token=x`), an assignment glued after a `{` that
+ * opens no table (`{TOKEN=x`), a quoted part glued before more of an unquoted value
  * (`ab"cd ef"gh` keeps ` ef"gh`, `TOKEN=""x` keeps `x`), a chain of empty
  * assignments (`TOKEN= KEY= x`, where the first takes the second's name), a
  * quoted key taken in as an empty value (`TOKEN= "Token"= x`), a URL password
@@ -477,5 +638,7 @@ function programs(command: string): string {
  * or not in the list above.
  */
 export function redactCommand(command: string): string {
-  return programs(REDACTIONS.reduce((text, step) => step(text), command));
+  const widened = programs(REDACTIONS.reduce((text, step) => step(text), shown(command)));
+  const first = FIRST_RULES.reduce((text, step) => step(text), shown(command));
+  return union(widened, first, command.length);
 }
