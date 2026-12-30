@@ -54,7 +54,9 @@ const open = (message) => {
       if (newline < 0) return;
       let result;
       try { result = JSON.parse(header.toString()); } catch { return socket.destroy(); }
-      if (!result.ok || result.op !== 'attach' || result.workerCliVersion !== '2.1.318') return socket.destroy();
+      if (result?.ok !== true || result.op !== 'attach' ||
+          (result.proto !== undefined && result.proto !== 1) ||
+          (result.attachId !== undefined && result.attachId !== message.attachId)) return socket.destroy();
       acknowledged = true; clearTimeout(timeout);
       process.stdout.write('\x1b[?1049h\x1b[2J\x1b[H');
       modes = Array.isArray(result.decModes) ? result.decModes.slice(0, 64).filter(mode => Number.isInteger(mode) && mode > 0 && mode < 10000) : [];

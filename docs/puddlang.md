@@ -21,7 +21,7 @@ public CLI installer once to add its launcher: older embedded installers may
 only install `puddle` or the former `puddlang` command. Subsequent upgrades manage
 both commands together.
 
-The host needs daemon application protocol **28.x**, **Node 22.21.1+**, and,
+The host needs daemon application protocol **28.x**, Node with `module.registerHooks` and `module.stripTypeScriptTypes`, and,
 for programme execution, the selected agent installed and logged in through Puddle.
 Bundled releases supply Node.
 Upgrade an older daemon with `puddle upgrade daemon [user@host]`. Start Puddle

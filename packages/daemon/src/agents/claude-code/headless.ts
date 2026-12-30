@@ -1,7 +1,6 @@
 import { inspectClaudeJob } from './jobs/store.js';
 import { AgentLaunchError } from '../launch-error.js';
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, type HeadlessDriver } from '../headless/codec.js';
 
@@ -71,7 +70,5 @@ export async function prepareClaudeHeadless(context: LifecycleLaunchContext) {
     throw new AgentLaunchError(
       'A Claude-owned background job requires its interactive attachment; refusing duplicate headless execution',
     );
-  if (!(await lifecycleVersionAtLeast('claude', ['--version'], [2, 1, 300], context.env)))
-    throw new Error('Claude Code 2.1.300+ is required for headless mode');
   return prepareHeadless(context, claudeDriver(context));
 }

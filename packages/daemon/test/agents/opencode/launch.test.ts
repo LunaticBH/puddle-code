@@ -46,7 +46,7 @@ printf '%s\\n' '{"type":"text","sessionID":"ses_fixture","part":{"text":"answer"
 }
 
 describe('OpenCode server lifetime', () => {
-  it.each(['1.18.10', '2.0.0', '2.2.5', '3.0.0'])(
+  it.each(['1.18.9', '2.0.0', '2.2.4', '2.2.5', '3.0.0'])(
     'keeps %s interactive launches private',
     async (version) => {
       const context = fixture(version);
@@ -56,13 +56,8 @@ describe('OpenCode server lifetime', () => {
           ...(!version.startsWith('1.') ? ['--standalone'] : []),
           ...context.args,
         ]);
-        if (version === '2.0.0' || version === '3.0.0') {
-          expect(context.reportLifecycleUnavailable).toHaveBeenCalledOnce();
-          expect(resource.control).toBeUndefined();
-        } else {
-          expect(context.reportLifecycleUnavailable).not.toHaveBeenCalled();
-          expect(resource.control).toBeDefined();
-        }
+        expect(context.reportLifecycleUnavailable).not.toHaveBeenCalled();
+        expect(resource.control?.ready).toBe(false);
       } finally {
         await resource.dispose();
       }
@@ -79,7 +74,7 @@ describe('OpenCode server lifetime', () => {
     await resource.dispose();
   });
 
-  it.each(['1.18.10', '2.0.0'])(
+  it.each(['1.18.9', '2.0.0'])(
     'uses the correct private-server mode for %s headless turns',
     async (version) => {
       const context = fixture(version);
@@ -102,6 +97,31 @@ describe('OpenCode server lifetime', () => {
       }
     },
   );
+
+  it('rechecks private server selection when the launch executable changes', async () => {
+    const context = fixture('1.18.9');
+    const first = await prepareOpenCodeInteractive(context);
+    expect(first.args).not.toContain('--standalone');
+    await first.dispose();
+    writeFileSync(join(context.opts.worktreePath, 'opencode'), '#!/bin/sh\necho 2.0.0\n');
+    const next = await prepareOpenCodeInteractive(context);
+    expect(next.args[0]).toBe('--standalone');
+    await next.dispose();
+  });
+
+  it('uses an advertised standalone flag when the build has no release banner', async () => {
+    const context = fixture('custom');
+    writeFileSync(
+      join(context.opts.worktreePath, 'opencode'),
+      `#!/bin/sh
+[ "$1" = "--help" ] || exit 1
+echo '  --standalone  private server'
+`,
+    );
+    const resource = await prepareOpenCodeInteractive(context);
+    expect(resource.args[0]).toBe('--standalone');
+    await resource.dispose();
+  });
 
   it('refuses an unverified version rather than attaching to an unknown server lifetime', async () => {
     const context = fixture('unknown');

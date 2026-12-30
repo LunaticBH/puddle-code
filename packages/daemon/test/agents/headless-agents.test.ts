@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { prepareHeadless } from '../../src/agents/headless/control.js';
 import { AgentLaunchError } from '../../src/agents/launch-error.js';
-import { claudeDriver } from '../../src/agents/claude-code/headless.js';
-import { codexDriver } from '../../src/agents/codex/headless.js';
-import { geminiDriver } from '../../src/agents/gemini-cli/headless.js';
+import { claudeDriver, prepareClaudeHeadless } from '../../src/agents/claude-code/headless.js';
+import { codexDriver, prepareCodexHeadless } from '../../src/agents/codex/headless.js';
+import { geminiDriver, prepareGeminiHeadless } from '../../src/agents/gemini-cli/headless.js';
 import { openCodeDriver } from '../../src/agents/opencode/headless.js';
 import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
 import {
@@ -21,6 +21,17 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 describe('native structured agent protocols', () => {
+  it.each([prepareClaudeHeadless, prepareCodexHeadless, prepareGeminiHeadless])(
+    'prepares %s without depending on a version banner',
+    async (prepare) => {
+      const resource = await prepare({ ...context, env: { PATH: '/no-version-probe' } });
+      try {
+        expect(resource.control?.ready).toBe(false);
+      } finally {
+        await resource.dispose();
+      }
+    },
+  );
   for (const item of fixtures) {
     it(`${item.name} extracts its exact result and resumes the same native conversation`, () => {
       const driver = item.driver(context);
@@ -72,6 +83,17 @@ describe('native structured agent protocols', () => {
 });
 
 describe('headless terminal ownership', () => {
+  it.each([prepareClaudeHeadless, prepareCodexHeadless, prepareGeminiHeadless])(
+    'prepares %s without depending on a version banner',
+    async (prepare) => {
+      const resource = await prepare({ ...context, env: { PATH: '/no-version-probe' } });
+      try {
+        expect(resource.control?.ready).toBe(false);
+      } finally {
+        await resource.dispose();
+      }
+    },
+  );
   for (const item of fixtures) {
     it(`${item.name} completes two turns through the real terminal driver`, async () => {
       const s = await bridge(item.records, 0, 0, item.driver(context));
@@ -173,7 +195,7 @@ describe('headless terminal ownership', () => {
         ...fakeAdapter(),
         scriptedTurns: true,
         prepareHeadlessLaunch: async () => {
-          throw new Error('Unsupported native version');
+          throw new Error('Structured output unavailable');
         },
       },
     });
@@ -185,7 +207,7 @@ describe('headless terminal ownership', () => {
     });
     await expect(
       f.service.create({ project_id: f.ids.project, account_id: f.ids.account }, 'headless'),
-    ).rejects.toThrow('Unsupported native version');
+    ).rejects.toThrow('Structured output unavailable');
     expect(f.ptys.liveCount()).toBe(0);
     expect(f.stores.sessions.list()).toEqual([
       expect.objectContaining({ agent_mode: 'headless', status: 'exited' }),

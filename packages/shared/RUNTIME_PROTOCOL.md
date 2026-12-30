@@ -387,7 +387,7 @@ These additions remain within the initial unshipped runtime 1.0 contract.
 The private launch may select a provider, its config directory, execution mode,
 permission choice and exact resume ref. It does not embed the application's
 mutable `Account` object. The runtime uses the shared built-in adapter registry;
-flags, version checks, native parsers and lifecycle resources remain provider-owned.
+flags, capability checks, native parsers and lifecycle resources remain provider-owned.
 Failed interactive integration launches with `native_sync: fallback`; failed or
 absent headless control refuses the launch and retains a failed final record.
 

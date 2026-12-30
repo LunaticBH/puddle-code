@@ -11,7 +11,6 @@ import {
 } from './lifecycle/thread-kind.js';
 import { CodexForkViewer } from './lifecycle/fork-viewer.js';
 import { CodexControl } from './control.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { CodexBridgeBudgets, CODEX_BRIDGE_LIMITS } from './lifecycle/limits.js';
 import { guardCodexReceiver, type CodexReceiverFlow } from './lifecycle/receiver.js';
 import { CodexSocketWrites, type CodexPacket } from './lifecycle/writes.js';
@@ -35,24 +34,10 @@ import {
 export async function prepareCodexLifecycle(
   context: LifecycleLaunchContext,
 ): Promise<LifecycleLaunchResource> {
-  // Exact turn injection/outputSchema verified against codex-cli 0.159.0.
-  const scriptedTurns = await lifecycleVersionAtLeast(
-    'codex',
-    ['--version'],
-    [0, 159, 0],
-    context.env,
-  );
-  // Codex 0.166+ retains an unsubscribed writer for 60 seconds by default.
-  // Release idle writers as soon as the managed view leaves a conversation.
-  // Native busy threads remain loaded until their work actually ends.
-  const immediateUnload = await lifecycleVersionAtLeast(
-    'codex',
-    ['--version'],
-    [0, 166, 0],
-    context.env,
-  );
+  // Both endpoints accept config overrides. Only an exact thread/closed or
+  // notLoaded acknowledgement lets us hand off a writer, never a timeout.
   const unloadConfig = 'thread_unload_delay_secs=0';
-  const unloadArgs = immediateUnload ? ['-c', unloadConfig] : [];
+  const unloadArgs = ['-c', unloadConfig];
   const appPort = await freePort();
   const appUrl = `ws://127.0.0.1:${appPort}`;
   const appServer = spawn(
@@ -104,13 +89,11 @@ export async function prepareCodexLifecycle(
   const sockets = new Set<WebSocket>();
   const control = new CodexControl(
     context.bufferAllowance,
-    scriptedTurns && context.receiveSignal ? context : undefined,
+    context.receiveSignal ? context : undefined,
   );
-  const forkViewer =
-    context.detachedFork &&
-    (await lifecycleVersionAtLeast('codex', ['--version'], [0, 172, 0], context.env))
-      ? new CodexForkViewer(context.detachedFork)
-      : null;
+  // A second app-server resuming the source gets a read-only view. Negotiate
+  // each handoff through the native creation, release and resume replies.
+  const forkViewer = context.detachedFork ? new CodexForkViewer(context.detachedFork) : null;
   let retainedSource: WebSocket | null = null;
   let owner: WebSocket | null = null;
   let disposed = false;
@@ -196,7 +179,7 @@ export async function prepareCodexLifecycle(
       void delivery.close().finally(() => deliveries.delete(delivery));
       client.terminate();
       if (transferring) {
-        // Codex 0.172 keeps the parent subscribed when its TUI displays the fork.
+        // Codex keeps the parent subscribed when its TUI displays the fork.
         // Hold that writer until the replacement client has resumed the same parent.
         retainedSource?.terminate();
         retainedSource = upstream;
@@ -342,7 +325,7 @@ export async function prepareCodexLifecycle(
             if (upstream.readyState === WebSocket.OPEN) {
               if (!writes.send(upstream, packet, closePair)) closePair();
             } else queue.push(packet);
-            // In 0.172 the fresh chat widget requests its workspace skills after installation.
+            // In 0.171 and 0.172 the fresh chat widget requests its workspace skills after installation.
             // This also covers a source retained by the TUI for pending interactive work.
             if (fresh && single?.method === 'skills/list') {
               fresh.adopted = true;
@@ -550,7 +533,7 @@ export async function prepareCodexLifecycle(
     ? forkViewer.command(remoteUrl, context, unloadConfig)
     : { args: codexRemoteArgs(remoteUrl, context, unloadArgs) };
   return {
-    ...(scriptedTurns ? { control } : {}),
+    control,
     // Remote mode delegates workspace creation to app-server. Keep `-C`
     // explicit as well as setting the sidecar cwd below: either endpoint may
     // otherwise fall back to the daemon's directory when a protocol request

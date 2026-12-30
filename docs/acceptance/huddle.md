@@ -2685,7 +2685,7 @@ Codex delivers identity/status in native frame order, finishing the old observat
 before switching the runtime segment. Each frame retains its observation position
 through capacity pauses, so resumption does not repeat the already-observed prefix.
 Legacy contexts retain loopback HTTP lifecycle delivery but do not advertise this
-Codex source; the existing 0.159+ exact-control version gate remains required.
+Codex source. Require a connected control channel bound to the exact thread before dispatch.
 No application/runtime/remote protocol or database/ledger format changes are added.
 
 Tests cover human/native turns, duplicate outcomes, early completion, both cancellation

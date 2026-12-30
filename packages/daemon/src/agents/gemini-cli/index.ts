@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { installGeminiLifecycleHooks } from './hooks.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 
 /** gemini-cli hardcodes this directory name under its (overridable) home. */
 const GEMINI_DIR = '.gemini';
@@ -130,7 +129,6 @@ export const geminiCli: AgentAdapter = {
     discover: (account) => discoverGeminiConversations(account.config_dir),
   },
   lifecycleSignals: true,
-  checkLifecycleSupport: () => lifecycleVersionAtLeast('gemini', ['--version'], [0, 53, 1]),
 
   discoverSessionRef(worktreePath, account) {
     const dir = chatsDir(account.config_dir, worktreePath);

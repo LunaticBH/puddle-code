@@ -85,6 +85,8 @@ export interface ConversationDiscoveryHooks {
 }
 
 export interface LifecycleLaunchResource {
+  /** Wait for the installed hook/plugin to bind its own native identity. */
+  awaitSessionStart?: boolean;
   /** Optional adapter-owned terminal driver for structured execution. */
   binary?: string;
   /** Optional exact message/reply control; never infer replies from PTY quietness. */
@@ -336,7 +338,7 @@ export interface AgentAdapter {
   conversationDiscovery?: ConversationDiscoveryHooks;
   /** The adapter has an exact lifecycle channel over the nonce-gated signal route. */
   lifecycleSignals?: boolean;
-  /** Per-launch installed-version capability probe for hook/plugin channels. */
+  /** Optional capability probe for hook/plugin channels. */
   checkLifecycleSupport?(account: Pick<Account, 'config_dir'>): Promise<boolean>;
   /** Optional launch capability required by an existing native execution owner. */
   resumeRuntimeProtocol?(

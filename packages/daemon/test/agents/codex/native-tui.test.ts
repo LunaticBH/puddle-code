@@ -88,10 +88,16 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each([
     async function start(ref?: string) {
       const events: AgentSignalRequest[] = [];
       const forks: Array<{ parent: string; child: string; kind: 'fresh' | 'fork' }> = [];
+      const opts = {
+        sessionId: randomUUID(),
+        worktreePath: work,
+        skipPermissions: false,
+        commandArgs: ['--disable', 'tui_workspace'],
+      };
       const owner = await prepareCodexLifecycle({
         account: { config_dir: config },
-        opts: { sessionId: randomUUID(), worktreePath: work, skipPermissions: false },
-        args: ref ? ['resume', ref] : [],
+        opts,
+        args: ref ? codex.resumeArgs(ref, opts) : codex.launchArgs(opts),
         env,
         signalNonce: 'a'.repeat(32),
         signalUrl: '',
@@ -137,9 +143,14 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each([
         }
       };
       await check(() => expect(native()).toBeDefined());
+      // A thread can bind before the TUI starts accepting keyboard input.
+      await check(() => expect(output).toContain('›'));
       const input = async (text: string) => {
+        const previous = output;
         terminal.write(text);
-        await sleep(150);
+        await check(() => expect(output).not.toBe(previous));
+        // Let Codex finish classifying the input as a burst before Enter.
+        await sleep(200);
         terminal.write('\r');
       };
       const turn = async (text: string) => {

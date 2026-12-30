@@ -72,12 +72,12 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
 }
 
 /** Pinned native-protocol fixture executable; never calls an installed provider. */
-export function writeCodexFixture(directory: string): void {
+export function writeCodexFixture(directory: string, version = '0.166.0'): void {
   const ws = createRequire(import.meta.url).resolve('ws');
   writeFileSync(
     join(directory, 'codex'),
     `#!${process.execPath}
-    if (process.argv.includes('--version')) { console.log('codex-cli 0.166.0'); process.exit(0); }
+    if (process.argv.includes('--version')) { console.log('codex-cli ' + ${JSON.stringify(version)}); process.exit(0); }
     const { WebSocketServer, WebSocket } = require(${JSON.stringify(ws)});
     if (process.argv.includes('--remote')) {
       const fs = require('node:fs'), path = require('node:path');

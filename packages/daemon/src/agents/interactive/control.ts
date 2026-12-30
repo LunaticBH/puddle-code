@@ -204,6 +204,7 @@ export function interactiveResource(
     context.bufferAllowance,
   );
   return {
+    awaitSessionStart: true,
     args: context.args,
     control,
     dispose: async () => {

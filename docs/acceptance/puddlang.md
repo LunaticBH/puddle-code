@@ -48,7 +48,7 @@ generation do not establish live TUI compatibility.
     stay explicit, children must terminate and a retained attached runtime must
     accept a later explicit ask. Terminating the transcript must stop its child.
 
-| Agent | Version baseline | Interactive live acceptance | Headless live acceptance |
+| Agent | Build inspected (no minimum implied) | Interactive live acceptance | Headless live acceptance |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.300 | Pending | Pending |
 | Codex | 0.159.0 | Pending | Pending |

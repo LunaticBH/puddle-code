@@ -1454,13 +1454,28 @@ export class SessionService extends EventEmitter {
             },
           },
         );
-        if (this.deps.sessions.get(sessionId).native_sync === 'fallback')
-          this.emit('notice', {
-            level: 'warning',
-            title: 'Conversation switching is not synchronised',
-            detail: `${adapter.displayName} will keep running, but in-agent conversation switches will stay in this terminal tab.`,
-            session: sessionId,
-          } satisfies NoticeEvent);
+        if (this.deps.sessions.get(sessionId).native_sync === 'fallback') {
+          const warn = () =>
+            this.emit('notice', {
+              level: 'warning',
+              title: 'Conversation switching is not synchronised',
+              detail: `${adapter.displayName} will keep running, but in-agent conversation switches will stay in this terminal tab.`,
+              session: sessionId,
+            } satisfies NoticeEvent);
+          // Hook-based CLIs first bind after the PTY starts. This grace period
+          // only delays the notice and never grants control or changes sync.
+          const owner = this.deps.runtimes?.ownerOf(sessionId);
+          if (adapter.lifecycleSignals && owner && mode === 'interactive') {
+            setTimeout(() => {
+              if (
+                this.shuttingDown ||
+                this.deps.runtimes?.ownerOf(sessionId)?.runtime_id !== owner.runtime_id
+              )
+                return;
+              if (this.deps.sessions.get(sessionId).native_sync === 'fallback') warn();
+            }, 10_000).unref();
+          } else warn();
+        }
       } catch (error) {
         if (
           !this.deps.runtimes?.ownerOf(sessionId) &&

@@ -13,18 +13,18 @@ node packages/cli/dist/index.js launch --foreground --tarball dist-release/puddl
 
 ## 0. What is already verified (do not redo)
 
-Pinned in each adapter's header comment: Claude Code lifecycle payloads
+The adapter comments record the builds tested. Claude Code lifecycle payloads
 **2.1.238**, codex-cli flags/storage/app-server **0.147.0**, opencode
 **1.18.10**, and @google/gemini-cli **0.53.1**. Codex's live idle status was
 verified against 0.146.0 and remains a pinned regression. The items below need
 real logged-in agents and remain manual even though their storage and lifecycle
 parsers have fixtures.
 
-Codex 0.166+ also has an opt-in offline native regression:
+Codex also has an opt-in offline native regression:
 `PUDDLE_NATIVE_CODEX_TEST=1 pnpm exec vitest run packages/daemon/test/agents/codex/native-switch.test.ts`.
 It uses synthetic history and checks simultaneous ownership after fork/new; it
 makes no model requests. Paid-turn and full TUI acceptance remain separate.
-OpenCode 2.2.5+ has an opt-in native TUI/runtime regression:
+OpenCode with the TUI plugin API has an opt-in native TUI/runtime regression:
 `PUDDLE_NATIVE_OPENCODE_BINARY=/absolute/path/to/opencode pnpm exec vitest run packages/daemon/test/agents/opencode/native-switch.test.ts`.
 It uses an isolated account and a loopback synthetic model server to verify new,
 forked and resumed conversations in independent owners, exact automated replies
@@ -32,7 +32,7 @@ and native catalogue ancestry. No paid provider is contacted. The V1 server
 loader and V2 TUI entry remain separate; `session.viewed` is never selection
 evidence. Installed-profile and busy-fork acceptance below remain separate.
 
-Claude 2.1.318 background forks have an opt-in native regression:
+Claude background forks have an opt-in native regression:
 `PUDDLE_NATIVE_CLAUDE_BINARY=/absolute/path/to/claude pnpm exec vitest run packages/daemon/test/agents/claude-code/native-jobs.test.ts`.
 It uses synthetic saved history and a loopback model server. It verifies separate
 composers, recovery with the same worker processes, copy-specific `/clear`, an
@@ -182,7 +182,7 @@ Run each case in a project that shares a registered repository/worktree with a
 second project. Keep two browser windows open for the multi-viewer checks.
 
 1. Start one top-level conversation for each agent and verify its placement
-   reports `native_sync: full`. For an unsupported CLI version or deliberately
+   reports `native_sync: full`. For a missing hook API or deliberately
    failed lifecycle bridge, verify the agent still starts directly, reports
    `fallback`, and shows one restrained warning; catalogue discovery must still
    work, but in-agent switches must not move the tab.
@@ -190,22 +190,22 @@ second project. Keep two browser windows open for the multi-viewer checks.
    original and new conversation must remain live in separate permanent Puddle
    terminal tabs in the same project/worktree; `/fork` must expose the source as
    parent. For a foreground creation that moves the TUI, the original resumes
-   under a different runtime without a new prompt. For managed Codex 0.172+ `/new`, `/clear` and `/fork`, leave a shell running in the source,
+   under a different runtime without a new prompt. For managed Codex `/new`, `/clear` and `/fork`, leave a shell running in the source,
    note its PID, then fork twice (including `/fork <name>`). The source should
    retain its PTY, shell PID, environment and branch ownership. Each fork should open in a separate permanent tab with the correct parent and accept its own next turn. Repeat with named and unnamed new and clear commands from a saved and a blank source. Both terminals should accept a first turn, and the fresh chat should have no parent or source messages. Closing a copy must leave the source and its shells usable.
    Type into both chats and verify independent responses, including immediate
    Codex reuse without an active-writer error. Repeat with the source initially
    a preview tab, and with a daemon disconnect during the native command.
    `/resume` instead switches placement and leaves its source exited.
-   Claude 2.1.212+ with agent view enabled uses `/fork` for a native background
+   Claude with agent view enabled uses `/fork` for a native background
    copy instead: verify that the original Puddle terminal retains its identity,
    input and status while the copy waits or runs. Its inherited hooks must not
-   rebind or complete the foreground conversation. On verified 2.1.318, the copy must attach automatically in another permanent
+   rebind or complete the foreground conversation. With supervisor protocol 1, the copy must attach automatically in another permanent
    Puddle tab. Closing a viewer or recovering its owner must preserve the worker;
    an explicit Puddle stop must end only that copy. After `/clear`, recover the new
    conversation and independently resume the saved old conversation. Native job
    launch IDs must not substitute for current conversation IDs. Unsupported
-   supervisor versions must refuse attachment without launching a duplicate.
+   supervisor protocols must refuse attachment without launching a duplicate.
    With runtime 1.0 selected, live background attachment must refuse before
    launch intent and explain the runtime upgrade requirement. Selecting runtime
    1.1 permits explicit attachment; existing 1.0 owners remain adoptable.

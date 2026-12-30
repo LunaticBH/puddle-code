@@ -31,6 +31,10 @@ Past releases: see docs/changelogs/.
 
 - Skip redundant Git fetches for shared checkouts, coalesce project refreshes and concurrent login checks, and detect ready runtimes sooner.
 
+#### Fixed
+
+- Allow Puddlang to run on hosts that provide the required Node module APIs regardless of the bundled Node patch release.
+
 ### Runtime
 
 #### Changed
@@ -39,5 +43,8 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep both Codex chats writable after `/fork`, `/new` and `/clear` on compatible builds including 0.171.0.
+- Allow compatible Claude Code, Codex, Gemini CLI and OpenCode builds to use native and headless integrations regardless of the release used to test them.
+- Accept compatible Claude background workers through supervisor protocol 1 without requiring a specific CLI patch release.
 - Wait briefly for host-memory ledger writer contention before launching a runtime, retaining exact launch ownership and rechecking authority before dispatch.
 - Wait briefly for unresolved host-memory admission when loading initial Huddle source, while retaining immediate refusal for exhausted capacity.

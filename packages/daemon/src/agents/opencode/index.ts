@@ -8,7 +8,6 @@ import { promisify } from 'node:util';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { installOpenCodePlugin, OPENCODE_PLUGIN_SOURCE } from './plugin.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { OPENCODE_V2_PLUGIN_SOURCE } from './v2-plugin.js';
 import { OPENCODE_V2_TURNS_SOURCE } from './v2-turns.js';
 import { openCodeDatabaseSessions } from './store.js';
@@ -221,11 +220,6 @@ export const opencode: AgentAdapter = {
         })),
   },
   lifecycleSignals: true,
-  checkLifecycleSupport: async () =>
-    ((await lifecycleVersionAtLeast('opencode', ['--version'], [2, 2, 5])) &&
-      !(await lifecycleVersionAtLeast('opencode', ['--version'], [3, 0, 0]))) ||
-    (!(await lifecycleVersionAtLeast('opencode', ['--version'], [2, 0, 0])) &&
-      (await lifecycleVersionAtLeast('opencode', ['--version'], [1, 18, 10]))),
 
   /**
    * UNVERIFIED against a live session (opencode needs a configured provider to

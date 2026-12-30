@@ -1,5 +1,5 @@
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { needsStandalone } from './server.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
 
@@ -57,17 +57,6 @@ export function openCodeDriver(
 }
 
 export async function prepareOpenCodeHeadless(context: LifecycleLaunchContext) {
-  const standalone = await lifecycleVersionAtLeast(
-    'opencode',
-    ['--version'],
-    [2, 0, 0],
-    context.env,
-    true,
-  );
-  if (
-    !standalone &&
-    !(await lifecycleVersionAtLeast('opencode', ['--version'], [1, 18, 10], context.env))
-  )
-    throw new Error('OpenCode 1.18.10+ is required for headless mode');
+  const standalone = await needsStandalone(context.env);
   return prepareHeadless(context, openCodeDriver(context, standalone));
 }

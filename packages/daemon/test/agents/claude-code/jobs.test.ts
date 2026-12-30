@@ -97,6 +97,19 @@ it('never retries an uncertain exact-job stop', async () => {
     await native.close();
   }
 });
+it.each([undefined, 2])(
+  'refuses supervisor protocol %s even on a familiar Claude build',
+  async (proto) => {
+    const native = await control((peer) =>
+      peer.end(JSON.stringify({ ok: true, op: 'ping', version: '2.1.318', proto }) + '\n'),
+    );
+    try {
+      await expect(claudeJobRequest(native, { op: 'ping' })).rejects.toThrow(/exact request/);
+    } finally {
+      await native.close();
+    }
+  },
+);
 it('validates bounded correlated native replies across chunks', async () => {
   const native = await control((peer) => {
     peer.write('{"ok":true,');

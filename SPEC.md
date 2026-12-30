@@ -804,23 +804,28 @@ bounded maintenance retires eligible completed jobs and collects only generation
 proved unused; ambiguous references and rollback pins remain retained. Native
 service-retirement, reboot and remaining recovery acceptance are still required.
 
+Provider release numbers recorded in this specification and in adapter comments
+identify tested builds. Check the required capability directly wherever possible.
+A version restriction requires evidence of the exact incompatibility, the narrowest
+affected range, and a reason a safe capability check is insufficient.
+
 The runtime agent state reports sidecar roots and hidden ports, and retains
-interactive fallback when installed-version checks fail. Provider version probes and
+interactive fallback when optional integrations are unavailable. Foreground-mode probes and
 Codex sidecars use the launch environment, including its executable search path,
 rather than relying on the service manager environment. Codex lifecycle cleanup
 waits for app-server exit and escalates to SIGKILL after 1.5 seconds if needed.
-If its bridge cannot start, Codex 0.164+ interactive fallback uses `--no-daemon`
+If its bridge cannot start, Codex interactive fallback checks help for `--no-daemon`
 and remains marked as degraded synchronisation. It must not attach to the shared
 Codex daemon, whose idle conversation retention can outlive the PTY and block an
 immediate restart. Existing shared-daemon conversations may still need their
-native inactivity grace period before a replacement can acquire them. New owned bridges on Codex 0.166+ use zero idle thread-unload delay in both TUI and app-server configuration; busy native work is never forcibly unloaded.
+native inactivity grace period before a replacement can acquire them. Managed Codex bridges request zero idle thread-unload delay in both TUI and app-server configuration; busy native work is never forcibly unloaded.
 OpenCode 2 interactive and headless launches similarly use `--standalone` to
 keep their server inside the runtime lifetime, including degraded interactive
-launches. OpenCode 2.2.5+ within major 2 uses a separate managed TUI plugin: the selected router state binds native identity, while durable inbox delivery, assistant-step and execution events correlate exact replies. Read watermarks and unrelated server activity never select a conversation. A managed blank/home route creates one native session before the first prompt, with navigation and cleanup fenced against late replies. The stable loader selects each owner's pinned helpers; older owners without V2 assets remain inert. Earlier V2 and unverified future majors retain fallback synchronisation. OpenCode 1 retains its existing private-server startup arguments;
-Claude Code and Gemini use their foreground CLI and hook-based integrations. Claude's native background copies carry `CLAUDE_JOB_DIR` and inherit the foreground hook nonce. Unattached copies' hooks remain inert. For the verified Claude 2.1.318 supervisor protocol, a newly discovered background fork of a managed live source attaches in a separate Puddle terminal; the original remains active. Catalogue metadata only proposes attachment: the normal admitted launcher verifies the account, exact job, native conversation, working directory and worker processes. Persist one attachment intent and never retry an uncertain launch automatically. Archived, historical, foreign-account and unrelated copies are not auto-attached.
+launches. OpenCode with the required router, session and event APIs uses a separate managed TUI plugin: the selected router state binds native identity, while durable inbox delivery, assistant-step and execution events correlate exact replies. Read watermarks and unrelated server activity never select a conversation. A managed blank/home route creates one native session before the first prompt, with navigation and cleanup fenced against late replies. The stable loader selects each owner's pinned helpers; older owners without V2 assets remain inert. Missing APIs leave synchronisation in fallback. OpenCode 1 retains its existing private-server startup arguments;
+Claude Code and Gemini use their foreground CLI and hook-based integrations. Claude's native background copies carry `CLAUDE_JOB_DIR` and inherit the foreground hook nonce. Unattached copies' hooks remain inert. For Claude supervisor protocol 1, a newly discovered background fork of a managed live source attaches in a separate Puddle terminal; the original remains active. Catalogue metadata only proposes attachment: the normal admitted launcher verifies the account, exact job, native conversation, working directory and worker processes. Persist one attachment intent and never retry an uncertain launch automatically. Archived, historical, foreign-account and unrelated copies are not auto-attached.
 
 The Claude viewer binds one native job through a private bounded terminal bridge; leaving that view cannot open Claude's agent picker and silently select another job. Detachment and owner recovery preserve the worker, while explicit session stop issues one verified native stop and checks worker exit. An unavailable or unsupported supervisor never permits duplicate foreground/headless execution. The supervisor's launch conversation ID remains distinct from the current conversation after `/clear`; native hook routing and fresh CLI observations resolve the latter. Per-job private routes select each owner's pinned helpers and nonce, preserving foreground V1 dispatch compatibility. Reattachment does not submit an interruption prompt or replay input. Because a native composer may retain a draft, automated input remains unavailable until a native turn establishes a clean boundary. Runtime 1.1 advertises this launch capability; the daemon checks the exact pinned runtime before dispatching a live-job resume. Major-1 adoption and existing IPC/retained-state shapes remain compatible, and ordinary launches do not require the feature. This integration does not imply installed-profile, paid-provider or cross-version acceptance.
-If a foreground-mode version probe is inconclusive, the adapter refuses launch;
+If a foreground-mode probe is inconclusive, the adapter refuses launch;
 both runtime and legacy composition preserve that refusal instead of invoking
 an unqualified CLI fallback. Ordinary unsupported hook integrations may still
 degrade without changing process ownership.
@@ -1186,9 +1191,9 @@ later shells. Missing pinned copies never fall back to mutable daemon hooks.
 Interactive launches retain adapter-declared preset conversation ids separately
 from resume refs. Providers that mint ids retain a bounded pre-launch snapshot in
 private context; explicit recovery excludes those ids and refuses ambiguous new
-candidates. Live rebinding uses only the owner's exact lifecycle journal. Installed
-version checks determine `native_sync`, including after offline switches; lifecycle
-events alone never promote a fallback owner. Confirmed failed launches reconcile
+candidates. Live rebinding uses only the owner's exact lifecycle journal. The owner
+determines `native_sync` from its prepared integration and native binding, including
+after offline switches. Controllers never infer support from journal events alone. Confirmed failed launches reconcile
 their final records without another dispatch. Headless launches leave new native
 identity unset until the first structured provider turn binds it.
 Migration 035 stores private `puddlang_runtime_turns` mappings from run/operation
@@ -2409,7 +2414,7 @@ explicit selection, run default, matching profile default or sole logged-in
 candidate; unavailable explicit/default choices never fall back.
 
 The runner imports `puddlang`, `zod` and Node built-ins, strips erasable TypeScript
-and stores the default export. Host Node 22.21.1+ is required. Source/results are
+and stores the default export. Host Node must provide `module.registerHooks` and `module.stripTypeScriptTypes`. Source/results are
 bounded to 256 KiB; defaults are 50 turns, 8 agents and one hour (caps 1,000, 32,
 24 hours). The host permits 16 active runs; each run allows 64 pending/4,096 total
 operations. Programmes have host OS authority, not a sandbox. See
@@ -2467,7 +2472,7 @@ placement consistency across these owners.
 
 A live agent is owned by an internal stable runtime identity, not by the placement currently shown in its URL. That runtime owns the agent PTY, shell PTYs, sidecars, captured environment, port roots, signal nonce, and an `activeSessionId`. A keyed mutex serialises native switches and REST resumes, and the daemon indexes runtimes by conversation so at most one Puddle runtime can own a native conversation.
 
-Adapters report exact top-level `SessionStart`/`SessionEnd` transitions through the nonce route. `/clear`, `/resume`, and `/fork` may switch placement; startup binds initial identity and `/compact` remains the same conversation. Reviews, ephemeral Codex threads, OpenCode children with `parentID`, and other child/subagent sessions are excluded. On a switch the daemon resolves or creates the target conversation placement in the **current project and current canonical worktree**, even when native metadata records another cwd. It preserves the target placement's Puddle title, clears `archived`, adopts the runtime's account, environment, permission and sync state, and transfers branch ownership. It then quiesces output, closes the old log/screen segment, marks the old placement `exited`, rebinds agent and shell PTYs to the target, starts the target segment, and forces a full TUI redraw. In managed Codex 0.172+ sessions, foreground `/fork`, `/new` and `/clear` keep the source runtime, writer, terminal segment, shells, environment and branch ownership. The source app-server creates and releases the destination. Forks inherit history and record the source as parent. Fresh chats have empty model context and no parent. The adapter saves empty managed roots through Codex before they need to resume. The display client reattaches to the source in the same PTY, and the daemon opens the exact child in its own placement and runtime. Attached and temporary Codex side chats stay inside the native UI. Other native creations that switch the foreground conversation retain both conversations: after confirmed placement adoption, the service records one exact source-resume intent and resumes the saved original in an independent runtime through the ordinary admission path, without an injected prompt. It rechecks the original identity and status before dispatch; uncertainty never retries a launch, and a failure leaves the new conversation intact with an explicit notice for the original. Native creations observed during initial owner adoption follow the same path after server composition. Ordinary `/resume` retains switch semantics. Durable events and `session-switched` tell every viewer what happened; only a viewer focused on the source follows automatically. Native creation pins both source and target terminal tabs so preview replacement cannot discard either; only the new conversation becomes focused.
+Adapters report exact top-level `SessionStart`/`SessionEnd` transitions through the nonce route. `/clear`, `/resume`, and `/fork` may switch placement; startup binds initial identity and `/compact` remains the same conversation. Reviews, ephemeral Codex threads, OpenCode children with `parentID`, and other child/subagent sessions are excluded. On a switch the daemon resolves or creates the target conversation placement in the **current project and current canonical worktree**, even when native metadata records another cwd. It preserves the target placement's Puddle title, clears `archived`, adopts the runtime's account, environment, permission and sync state, and transfers branch ownership. It then quiesces output, closes the old log/screen segment, marks the old placement `exited`, rebinds agent and shell PTYs to the target, starts the target segment, and forces a full TUI redraw. In managed Codex sessions with confirmed native handoff, foreground `/fork`, `/new` and `/clear` keep the source runtime, writer, terminal segment, shells, environment and branch ownership. The source app-server creates and releases the destination. Forks inherit history and record the source as parent. Fresh chats have empty model context and no parent. The adapter saves empty managed roots through Codex before they need to resume. The display client reattaches to the source in the same PTY, and the daemon opens the exact child in its own placement and runtime. Attached and temporary Codex side chats stay inside the native UI. Other native creations that switch the foreground conversation retain both conversations: after confirmed placement adoption, the service records one exact source-resume intent and resumes the saved original in an independent runtime through the ordinary admission path, without an injected prompt. It rechecks the original identity and status before dispatch; uncertainty never retries a launch, and a failure leaves the new conversation intact with an explicit notice for the original. Native creations observed during initial owner adoption follow the same path after server composition. Ordinary `/resume` retains switch semantics. Durable events and `session-switched` tell every viewer what happened; only a viewer focused on the source follows automatically. Native creation pins both source and target terminal tabs so preview replacement cannot discard either; only the new conversation becomes focused.
 
 If runtime A switches to conversation B while B already has a live runtime, A is stopped as an expected exit and B is focused instead. A remains visible and exited. When B's placement is in another project, the focused viewer navigates there and uses that project's layout, opening B as a preview only if absent. A REST resume of an already-live conversation returns `409 conversation_live` with structured `existing_session_id` and `existing_project_id`, allowing the same focus behaviour.
 
@@ -2557,7 +2562,7 @@ export interface AgentAdapter {
   displayName: string;
   binary: string; // executable name to resolve on PATH
   matchesProcess?(command: string): boolean; // advisory foreground-agent icon detection
-  scriptedTurns?: boolean; // adapter support; runtime/version checked separately
+  scriptedTurns?: boolean; // adapter support; runtime readiness checked separately
   capabilities: {
     resume: boolean; // can restore a conversation
     presetSessionId: boolean; // id can be chosen at launch
@@ -2708,9 +2713,8 @@ Two tiers, surfaced as one "Continue on…" action in the session menu (and offe
 
 Lifecycle launch resources may expose `AgentControl`: `ready` and
 `ask(prompt, signal, outputSchema?)`. All four provider folders own interactive
-and headless launch resources. Interactive is the default: Codex 0.159.0+ uses
-its TUI app-server proxy; Claude Code 2.1.300+, OpenCode 1.18.10+ and Gemini CLI
-0.53.1+ use native hooks/plugins with exact prompt hashes/turn markers and bounded
+and headless launch resources. Interactive is the default: Codex uses
+its TUI app-server proxy. Claude Code, OpenCode and Gemini CLI use native hooks/plugins with exact prompt hashes/turn markers and bounded
 assistant replies. Human input/native switches reject pending hook-driven asks;
 busy runtimes and existing drafts reject new asks. Claude/Gemini completion is a
 native hook boundary; other user hooks can request further work afterwards.

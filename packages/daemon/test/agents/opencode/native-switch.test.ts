@@ -12,7 +12,7 @@ import { opencode } from '../../../src/agents/opencode/index.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 
-/** Opt-in OpenCode 2.2.5+: real TUI/owners, isolated account, loopback synthetic inference. */
+/** Opt-in OpenCode TUI plugin: real TUI/owners, isolated account, loopback synthetic inference. */
 it.skipIf(!process.env['PUDDLE_NATIVE_OPENCODE_BINARY'])(
   'keeps new, forked and resumed conversations independently usable',
   async () => {

@@ -362,7 +362,11 @@ export class LegacySessionOwner {
             },
           });
           spawnArgs = lifecycleResource.args;
-          nativeSync = lifecycleUnavailable ? 'fallback' : 'full';
+          nativeSync = lifecycleUnavailable
+            ? 'fallback'
+            : lifecycleResource.awaitSessionStart
+              ? 'pending'
+              : 'full';
         } catch (error) {
           if (headless || error instanceof AgentLaunchError) {
             this.hooks.transition(sessionId, 'exited');

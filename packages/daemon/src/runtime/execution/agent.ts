@@ -173,8 +173,11 @@ export class RuntimeAgent {
               throw new Error('Native conversation could not be bound');
           },
         });
-        if (this.ref) this.resource.control?.lifecycle?.(this.ref, false);
-        this.nativeSync = this.lifecycleUnavailable ? 'fallback' : 'full';
+        // A preset or resumed ref does not establish that the CLI loaded its hooks.
+        if (!this.resource.awaitSessionStart) {
+          if (this.ref) this.resource.control?.lifecycle?.(this.ref, false);
+          this.nativeSync = this.lifecycleUnavailable ? 'fallback' : 'full';
+        }
       } else if (
         this.adapter.lifecycleSignals &&
         (await this.adapter.checkLifecycleSupport?.(account)) === true
@@ -183,7 +186,7 @@ export class RuntimeAgent {
       }
     } catch (error) {
       if (headless || error instanceof AgentLaunchError) throw error;
-      // Installed-version failures must still permit ordinary interactive use.
+      // Optional integration failures must still permit ordinary interactive use.
       this.nativeSync = 'fallback';
     }
     this.publish();
@@ -253,6 +256,12 @@ export class RuntimeAgent {
       }
       this.ref = ref;
     }
+    if (
+      lifecycle.event === 'session_start' &&
+      this.resource?.awaitSessionStart &&
+      !this.lifecycleUnavailable
+    )
+      this.nativeSync = 'full';
     this.resource?.control?.lifecycle?.(
       lifecycle.agent_session_ref,
       lifecycle.event === 'session_end',

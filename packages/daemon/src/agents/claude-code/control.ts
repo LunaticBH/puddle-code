@@ -6,7 +6,6 @@ import {
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { writeManagedHelper } from '../managed-helpers.js';
@@ -52,20 +51,6 @@ export function installClaudeTurnHooks(configDir: string): void {
 export async function prepareClaudeInteractive(context: LifecycleLaunchContext) {
   const job = await prepareClaudeJob(context);
   if (job) return job;
-  const supports = (minimum: readonly [number, number, number]) =>
-    lifecycleVersionAtLeast(
-      'claude',
-      ['--version'],
-      minimum,
-      context.env,
-      false,
-      context.account.config_dir,
-    );
-  if (!(await supports([2, 1, 300]))) {
-    if (await supports([2, 1, 238])) return { args: context.args, dispose() {} };
-    throw new Error('Claude Code lifecycle hooks are unavailable');
-  }
-  // StopFailure is version-gated; older normal TUIs keep their existing hooks.
   installClaudeTurnHooks(context.account.config_dir);
   return interactiveResource(context, context.account.config_dir, '\x1b');
 }

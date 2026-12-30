@@ -24,7 +24,6 @@ import { claudeConversationShare } from './share.js';
 import { installStatusHooks } from './hooks.js';
 import { installStatusLine, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput, lastJsonlValue, transcriptTimestamp } from '../notification-output.js';
 
@@ -282,15 +281,6 @@ export const claudeCode: AgentAdapter = {
       ? { major: 1, minor: 1 }
       : null;
   },
-  checkLifecycleSupport: (account) =>
-    lifecycleVersionAtLeast(
-      'claude',
-      ['--version'],
-      [2, 1, 238],
-      undefined,
-      false,
-      account.config_dir,
-    ),
 
   subscriptionUsage(account) {
     return fetchSubscriptionUsage(account);

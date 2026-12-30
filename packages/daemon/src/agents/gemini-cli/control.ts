@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import {
@@ -54,16 +53,5 @@ export function installGeminiTurnHooks(configDir: string): void {
 }
 
 export async function prepareGeminiInteractive(context: LifecycleLaunchContext) {
-  if (
-    !(await lifecycleVersionAtLeast(
-      'gemini',
-      ['--version'],
-      [0, 53, 1],
-      context.env,
-      false,
-      context.account.config_dir,
-    ))
-  )
-    throw new Error('Gemini CLI 0.53.1+ is required for interactive puddlang turns');
   return interactiveResource(context, join(context.account.config_dir, '.gemini'), '\x03');
 }

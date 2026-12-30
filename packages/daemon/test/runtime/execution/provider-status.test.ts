@@ -18,9 +18,9 @@ afterEach(async () => {
 
 describe('supervised provider status', () => {
   for (const [adapter, version] of [
-    [claudeCode, '2.1.300'],
-    [geminiCli, '0.53.1'],
-    [opencode, '1.18.10'],
+    [claudeCode, '2.1.237'],
+    [geminiCli, 'custom build'],
+    [opencode, '2.2.4'],
   ] as const) {
     it(`${adapter.id} keeps native turn status with the CLI only on the launch PATH`, async () => {
       const home = mkdtempSync(join(tmpdir(), 'puddle-provider-status-'));
@@ -70,7 +70,8 @@ describe('supervised provider status', () => {
       });
       cleanups.push(() => agent.close());
       const command = await agent.prepare();
-      expect(agent.state().native_sync).toBe('full');
+      expect(agent.state().native_sync).toBe('fallback');
+      expect(agent.control()?.ready).toBe(false);
       expect(command.env.PATH).toBe(bin);
       const send = async (body: Record<string, unknown>) => {
         const response = await fetch(command.env.PUDDLE_AGENT_SIGNAL_URL!, {
@@ -90,6 +91,7 @@ describe('supervised provider status', () => {
         source: 'exit',
       });
       expect(lifecycle).toHaveBeenCalledTimes(1);
+      expect(agent.state().native_sync).toBe('full');
       expect(agent.control()?.ready).toBe(true);
       const turn = { agent_session_ref: ref, turn_id: randomUUID() };
       await send({ ...turn, event: 'turn_start', prompt_hash: 'b'.repeat(64) });

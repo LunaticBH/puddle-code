@@ -173,7 +173,7 @@ it('atomically recovers native switches, environment and private turns without r
     ]);
     const switched = vi.fn();
     f.reconciler.on('session-switched', switched);
-    // A lifecycle observation alone cannot prove installed-version support.
+    // A lifecycle observation alone cannot prove owner integration readiness.
     f.sessions.setNativeSync(f.session.id, 'fallback');
     f.sessions.mergeEnv(f.session.id, { BEFORE_TRANSACTION: 'unchanged' }, []);
     f.db.exec(
