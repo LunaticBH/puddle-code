@@ -80,7 +80,7 @@ describe('the Sign in dialog flow (responsiveness L5)', () => {
   });
 });
 
-describe('the login watch in the dialog (K21, 28.73)', () => {
+describe('the login watch in the dialog (K21, 28.83)', () => {
   const ready = loginFlow(started, { type: 'settled', id: 1, stream: 'login-7' });
 
   it('says signed in when the host reports the sign-in of its account', () => {

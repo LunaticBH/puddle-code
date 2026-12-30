@@ -680,7 +680,7 @@ describe('preview tabs (VSCode-style ephemeral tabs)', () => {
   });
 });
 
-describe('terminal tab view (28.46)', () => {
+describe('terminal tab view (28.56)', () => {
   const setup = () => {
     const tree = makeLeaf([ed('a.ts'), term('s1'), term('s2')], tabRefKey(term('s1')));
     tree.previewKey = tabRefKey(term('s2'));

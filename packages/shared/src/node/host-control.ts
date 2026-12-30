@@ -79,7 +79,7 @@ export {
 } from './control/shutdown.js';
 
 /**
- * How a client checks that a host control server can read the home (28.62).
+ * How a client checks that a host control server can read the home (28.72).
  * Each channel's `open` carries a fresh challenge, and its first answer is
  * believed only when it is an `authority` with a valid proof.
  */
@@ -159,7 +159,7 @@ export class HostControlClient implements ConnectionAuthority {
     private readonly profile?: string,
     private readonly maintenance?: RemoteMaintenanceClaim,
     updateScope?: HostUpdateConnectionScope,
-    /** Windows (28.62): the server must prove it can read the home; see homeHostProof. */
+    /** Windows (28.72): the server must prove it can read the home; see homeHostProof. */
     private readonly serverProof?: ServerProof,
   ) {
     if (updateScope && (profile || maintenance))
@@ -183,7 +183,7 @@ export class HostControlClient implements ConnectionAuthority {
     if (available && !this.stopped && !this.paused) void this.establish().catch(() => {});
   }
   /**
-   * After a Shut down on request (28.57): stop re-establishing by itself. An explicit
+   * After a Shut down on request (28.67): stop re-establishing by itself. An explicit
    * establish() still makes one attempt. Nothing resumes on a timer.
    */
   pause(): void {
@@ -274,7 +274,7 @@ export class HostControlClient implements ConnectionAuthority {
       return Promise.reject(new Error('Host control is unavailable'));
     return this.maintenanceRequests.request(command);
   }
-  /** Host-wide Shut down (28.57) over this channel; never on a profile or update-only channel. */
+  /** Host-wide Shut down (28.67) over this channel; never on a profile or update-only channel. */
   hostShutdown(command: HostShutdownCommand): Promise<HostShutdownReply> {
     if (
       this.profile ||

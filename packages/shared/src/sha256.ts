@@ -1,7 +1,7 @@
 /**
  * SHA-256 of a text's UTF-8 bytes, as lowercase hex, synchronously and with no
  * platform API, so the chat can compare a record with a digest while it builds
- * its turns (application 28.67). Equal to Node's
+ * its turns (application 28.77). Equal to Node's
  * `createHash('sha256').update(text, 'utf8').digest('hex')`. Meant for short
  * texts such as a continue message, never for bulk data.
  */

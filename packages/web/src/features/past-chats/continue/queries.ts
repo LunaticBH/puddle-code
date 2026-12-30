@@ -16,7 +16,7 @@ import { api } from '../../../lib/transport/api';
 import { continuedProjectId } from './empty-chat';
 
 /**
- * The continue routes (application 28.85 and 28.86, memory and history M16b
+ * The continue routes (application 28.95 and 28.96, memory and history M16b
  * and M16d). Local and SSH only: the action never shows on a remote
  * transport. Every reply is parsed with its shared schema.
  */

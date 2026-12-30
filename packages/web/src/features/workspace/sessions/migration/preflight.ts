@@ -7,7 +7,7 @@ import {
 /**
  * How the dialog treats the host, from its version query. `checking` and `unknown` send
  * nothing: a failed version read is not an older host, since the switch would then skip a
- * review the host may offer. `legacy` keeps the flow from before 28.42.
+ * review the host may offer. `legacy` keeps the flow from before 28.52.
  */
 export type MigrationHost = 'checking' | 'unknown' | 'legacy' | 'preflight';
 
@@ -21,7 +21,7 @@ export function migrationHost(version: {
   return version.isError ? 'unknown' : 'checking';
 }
 
-/** What the migration dialog shows from a preflight (SPEC §5, protocol 28.42). */
+/** What the migration dialog shows from a preflight (SPEC §5, protocol 28.52). */
 export interface PreflightReview {
   /** A turn is in progress, so switching interrupts it and any subagents. */
   busy: boolean;

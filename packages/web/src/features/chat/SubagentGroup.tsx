@@ -17,7 +17,7 @@ import { SUBAGENT_TEXT, subagentNotice, subagentShown, subagentStoreKey } from '
 
 /**
  * Where subagent conversations may open (chat-mode C18): the session, whether
- * its host pages them (28.49), a value that changes when the session's own
+ * its host pages them (28.59), a value that changes when the session's own
  * conversation moved on, and whether this is already inside a subagent.
  * Without a provider no call offers its subagent. `onlyLine`, in a view with
  * no session (memory and history M10b), is the one line every subagent call
@@ -38,7 +38,7 @@ export const ChatSubagentContext = createContext<ChatSubagentScope | null>(null)
  * A subagent's own conversation under its call's result: one closed line
  * that opens to the subagent's turns. Nothing is asked of the host until that
  * line opens, as the details render only while open. A call still running,
- * or a host before 28.49, says so in one quiet line.
+ * or a host before 28.59, says so in one quiet line.
  */
 export function SubagentGroup({ tool }: { tool: ChatTool }) {
   const scope = useContext(ChatSubagentContext);

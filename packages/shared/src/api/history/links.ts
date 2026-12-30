@@ -1,6 +1,6 @@
 /**
  * The grammar of a link to a past chat (memory and history D12, application
- * 28.79). Data only: the daemon and the web share one parser and one
+ * 28.89). Data only: the daemon and the web share one parser and one
  * formatter, so neither ever guesses at another's form.
  *
  * - `puddle://chat/<profile>/<agent>/<ref>?m=<record uuid>`: an agent's

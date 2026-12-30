@@ -112,7 +112,7 @@ function seams(world: World): WindowsUpgradeSeams {
         ? ({
             t: 'inspection',
             port: 7434,
-            version: { version: world.version, protocol: { major: 28, minor: 62 } },
+            version: { version: world.version, protocol: { major: 28, minor: 72 } },
             liveSessions: world.liveSessions,
           } as HostInspection)
         : null,

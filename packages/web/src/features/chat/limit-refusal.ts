@@ -1,5 +1,5 @@
 /**
- * Why automatic continue did not move a session at its usage limit (28.67,
+ * Why automatic continue did not move a session at its usage limit (28.77,
  * K3), from the `auto_continue_reason` of the daemon's notice, for the chat's
  * limit banner. Kept in this window's memory only, newest per session, for
  * the latest sessions. Every window and the phone receive the same notice, so

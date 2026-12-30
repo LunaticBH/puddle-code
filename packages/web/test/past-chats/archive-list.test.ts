@@ -67,15 +67,15 @@ function reply(
 }
 
 describe('archive availability', () => {
-  it('hides the archive below 28.78 and the import below 28.77, and both remotely', () => {
-    expect(archiveOffered({ major: 28, minor: 77 }, false)).toBe(false);
-    expect(archiveOffered({ major: 28, minor: 78 }, false)).toBe(true);
-    expect(archiveOffered({ major: 28, minor: 79 }, false)).toBe(true);
-    expect(archiveOffered({ major: 28, minor: 78 }, true)).toBe(false);
+  it('hides the archive below 28.88 and the import below 28.87, and both remotely', () => {
+    expect(archiveOffered({ major: 28, minor: 87 }, false)).toBe(false);
+    expect(archiveOffered({ major: 28, minor: 88 }, false)).toBe(true);
+    expect(archiveOffered({ major: 28, minor: 89 }, false)).toBe(true);
+    expect(archiveOffered({ major: 28, minor: 88 }, true)).toBe(false);
     expect(archiveOffered(undefined, false)).toBe(false);
-    expect(importOffered({ major: 28, minor: 76 }, false)).toBe(false);
-    expect(importOffered({ major: 28, minor: 77 }, false)).toBe(true);
-    expect(importOffered({ major: 28, minor: 77 }, true)).toBe(false);
+    expect(importOffered({ major: 28, minor: 86 }, false)).toBe(false);
+    expect(importOffered({ major: 28, minor: 87 }, false)).toBe(true);
+    expect(importOffered({ major: 28, minor: 87 }, true)).toBe(false);
     expect(importOffered(null, false)).toBe(false);
   });
 });

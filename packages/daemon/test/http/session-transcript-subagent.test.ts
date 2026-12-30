@@ -24,7 +24,7 @@ import {
 } from '../helpers/claude-transcript.js';
 
 /**
- * `GET /api/sessions/:id/transcript?agent=<hex>` (protocol 28.49, chat-mode
+ * `GET /api/sessions/:id/transcript?agent=<hex>` (protocol 28.59, chat-mode
  * C18): a subagent's own conversation, paged from
  * `<store>/<ref>/subagents/agent-<hex>.jsonl` beside the session's transcript.
  * The real service runs against synthetic files in a test profile tree laid

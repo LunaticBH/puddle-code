@@ -15,11 +15,11 @@ const RECORD = '0000abcd-0000-4000-8000-00000000000f';
 const CHAT = `puddle://chat/${PROFILE}/claude-code/a-ref?m=${RECORD}`;
 const ARCHIVE = `puddle://archive/${PROFILE}/${RECORD}?m=3`;
 
-describe('history link resolve schemas (28.80)', () => {
+describe('history link resolve schemas (28.90)', () => {
   it('names the minor links arrived in', () => {
-    expect(HISTORY_LINKS_FEATURE).toEqual({ major: 28, minor: 80 });
+    expect(HISTORY_LINKS_FEATURE).toEqual({ major: 28, minor: 90 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_LINKS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 79 }, HISTORY_LINKS_FEATURE)).toBe(false);
+    expect(supportsApplicationFeature({ major: 28, minor: 89 }, HISTORY_LINKS_FEATURE)).toBe(false);
   });
 
   it('accepts one link the grammar names, parsed, and nothing else', () => {
@@ -79,7 +79,7 @@ describe('history link resolve schemas (28.80)', () => {
   });
 });
 
-describe('the conversation page query (28.80)', () => {
+describe('the conversation page query (28.90)', () => {
   const values: unknown[] = [
     {},
     { before: 'eyJ2IjoxfQ', limit: '200' },

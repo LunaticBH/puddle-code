@@ -79,7 +79,7 @@ const daemon = await startDaemon({
   version,
   ...(port !== undefined ? { port } : {}),
   exit: exitOnRequest,
-  // Windows only (28.62): the host-control `shutdown` request. The daemon has
+  // Windows only (28.72): the host-control `shutdown` request. The daemon has
   // stopped as it does on SIGTERM; independent runtimes keep running.
   onShutdown: (error) => {
     if (error !== undefined) {

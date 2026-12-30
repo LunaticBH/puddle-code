@@ -24,7 +24,7 @@ import { ClaudeTranscriptBuilder, textBlock } from '../helpers/claude-transcript
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
 /**
- * `GET /api/sessions/:id/transcript` (protocol 28.45, SPEC §6). The route
+ * `GET /api/sessions/:id/transcript` (protocol 28.55, SPEC §6). The route
  * parses the query with the shared schema, maps the service's errors to
  * their statuses and returns the page. The real service runs against a
  * synthetic transcript in a test profile tree laid out as adoption leaves it.

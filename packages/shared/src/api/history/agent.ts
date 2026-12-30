@@ -3,7 +3,7 @@ import { HISTORY_LINK_LIMITS, parseHistoryLink, type HistoryLink } from './links
 import { HISTORY_SEARCH_ROLES, historySearchQuerySchema } from './search.js';
 
 /**
- * Past-chat search for agents (application 28.83, memory and history M12b,
+ * Past-chat search for agents (application 28.93, memory and history M12b,
  * SPEC §6 "Agent history routes"). Two local routes outside `/api`, read with
  * a history grant's token (M12a) and nothing else:
  *
@@ -20,7 +20,7 @@ import { HISTORY_SEARCH_ROLES, historySearchQuerySchema } from './search.js';
  */
 
 /** The application minor the agent routes arrived in. */
-export const HISTORY_AGENT_FEATURE = { major: 28, minor: 83 } as const;
+export const HISTORY_AGENT_FEATURE = { major: 28, minor: 93 } as const;
 
 /** The reply version every agent route body carries as `v`. */
 export const AGENT_HISTORY_VERSION = 1;

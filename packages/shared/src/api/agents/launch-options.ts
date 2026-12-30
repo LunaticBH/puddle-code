@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * A session's model and effort (28.53, roadmap chat-mode C28). Puddle passes them
+ * A session's model and effort (28.63, roadmap chat-mode C28). Puddle passes them
  * to the agent as launch arguments on every launch and resume, so they never
  * change an account's own settings. Null means the agent's own default.
  */
@@ -19,7 +19,7 @@ export type AgentModel = z.infer<typeof agentModelSchema>;
 /**
  * The effort levels an agent can be launched with: the ones `claude --help`
  * lists for `--effort` (Claude Code 2.1.303), then `ultra` and `persistent`
- * (28.103, peer agents X4), which `codex debug models` lists for some Codex
+ * (28.113, peer agents X4), which `codex debug models` lists for some Codex
  * models on codex-cli 0.177.4 and a test workspace accepted. A level that only
  * a typed `/effort` offers is not a launch argument and is not here. Each
  * adapter's catalogue names the levels it takes, so no agent takes every one.
@@ -34,16 +34,16 @@ export const AGENT_EFFORTS = [
   'persistent',
 ] as const;
 /** The application minor `ultra` and `persistent` arrived in (peer agents X4). */
-export const CODEX_EFFORTS_FEATURE = { major: 28, minor: 103 } as const;
+export const CODEX_EFFORTS_FEATURE = { major: 28, minor: 113 } as const;
 export const agentEffortSchema = z.enum(AGENT_EFFORTS);
 export type AgentEffort = z.infer<typeof agentEffortSchema>;
 
 const agentEffortListSchema = z.array(agentEffortSchema).max(AGENT_EFFORTS.length);
 
 /**
- * An adapter's catalogue for the pickers on `GET /api/agents` (28.53). A model
+ * An adapter's catalogue for the pickers on `GET /api/agents` (28.63). A model
  * outside the list stays allowed: the list names common choices, not every one.
- * A model may carry its own `efforts` (28.94, peer agents X2) where the agent's
+ * A model may carry its own `efforts` (28.104, peer agents X2) where the agent's
  * levels differ per model. Without one the model takes the adapter's `efforts`.
  */
 export const agentLaunchOptionsSchema = z.object({
@@ -61,7 +61,7 @@ export const agentLaunchOptionsSchema = z.object({
 export type AgentLaunchOptions = z.infer<typeof agentLaunchOptionsSchema>;
 
 /**
- * The efforts an agent takes with `model` (28.94, peer agents X2): a listed
+ * The efforts an agent takes with `model` (28.104, peer agents X2): a listed
  * model's own list, else the adapter's. A model the catalogue does not list,
  * and the agent's own default model (null), take the union of every listed
  * level in the shared order, since which one the agent runs is not known here.
@@ -77,7 +77,7 @@ export function effortsFor(catalogue: AgentLaunchOptions, model: AgentModel | nu
 }
 
 /**
- * `PUT /api/sessions/:id/agent-settings` (28.54, roadmap chat-mode C29): the
+ * `PUT /api/sessions/:id/agent-settings` (28.64, roadmap chat-mode C29): the
  * session's whole choice. Both keys are required, so a body never leaves one
  * value unchanged by omission. Null clears it to the agent's own default.
  */
@@ -97,7 +97,7 @@ export const AGENT_SETTINGS_CHOICES = [
   'runtime_outdated',
 ] as const;
 
-/** `GET` and `PUT /api/sessions/:id/agent-settings` (28.54): the stored choice. */
+/** `GET` and `PUT /api/sessions/:id/agent-settings` (28.64): the stored choice. */
 export const agentSettingsSchema = z
   .object({
     model: agentModelSchema.nullable(),

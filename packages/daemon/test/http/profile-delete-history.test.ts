@@ -1,5 +1,5 @@
 /**
- * The profile deletion guard (memory and history M5, application 28.77): a
+ * The profile deletion guard (memory and history M5, application 28.87): a
  * profile holding conversations is not deleted without `history=delete`, the
  * 409 names both counts for an older client, and a confirmed deletion ends
  * the profile's running import and then its history worker before any row or

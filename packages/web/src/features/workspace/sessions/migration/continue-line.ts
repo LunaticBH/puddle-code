@@ -12,11 +12,11 @@ import { fetchTranscriptPage } from '../../../chat/queries';
 import { useProfileSettings } from '../../../../lib/queries/queries';
 
 /**
- * From 28.66 a switch by hand sends the profile's continue message when the
+ * From 28.76 a switch by hand sends the profile's continue message when the
  * session stopped mid-turn (SPEC §5, "Continue prompt"). An older host never
  * does, so the dialog says nothing about it there.
  */
-export const MANUAL_CONTINUE_FEATURE = { major: 28, minor: 66 } as const;
+export const MANUAL_CONTINUE_FEATURE = { major: 28, minor: 76 } as const;
 
 export function manualContinueSupported(
   protocol: { major: number; minor: number } | undefined,
@@ -25,10 +25,10 @@ export function manualContinueSupported(
 }
 
 /**
- * From 28.69 the switch also continues a running turn, and one whose newest
+ * From 28.79 the switch also continues a running turn, and one whose newest
  * record is a tool call with no result (K15). An older host sends nothing then.
  */
-export const RUNNING_CONTINUE_FEATURE = { major: 28, minor: 69 } as const;
+export const RUNNING_CONTINUE_FEATURE = { major: 28, minor: 79 } as const;
 
 export function runningContinueSupported(
   protocol: { major: number; minor: number } | undefined,
@@ -46,7 +46,7 @@ const STOPPED = 'The running turn is stopped, so nothing is sent.';
 
 /**
  * The dialog's line, by the daemon's own rule (`manualContinuePrompt`). On a
- * 28.69 host the transcript decides when it can: an unanswered or in-flight
+ * 28.79 host the transcript decides when it can: an unanswered or in-flight
  * turn sends the message unless it is blank, a finished one sends nothing even
  * while the status reads running, and when the transcript cannot say a running
  * turn sends. An older host sends nothing for a running turn or a tool call

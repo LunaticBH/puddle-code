@@ -77,7 +77,7 @@ export function profileRoutes(deps: {
     'enable' | 'checkProfile' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
   >;
   /**
-   * The profile's conversations for the deletion guard (28.77): their counts,
+   * The profile's conversations for the deletion guard (28.87): their counts,
    * and ending its history import and worker before the folder goes.
    */
   history?: {
@@ -154,7 +154,7 @@ export function profileRoutes(deps: {
     requireSharedConfig(profile.id);
     const account = deps.accounts.get(body.account_id);
     if (account.profile_id !== profile.id) throw ApiError.notFound('account', body.account_id);
-    // The digests the owner reviewed (28.40). A side left out is not checked.
+    // The digests the owner reviewed (28.50). A side left out is not checked.
     const expected = {
       account: body.expected_account_sha256,
       shared: body.expected_shared_sha256,
@@ -216,7 +216,7 @@ export function profileRoutes(deps: {
         const id = hexIdParam(c);
         const query = deleteProfileQuerySchema.safeParse(c.req.query());
         if (!query.success) throw ApiError.badRequest('invalid_query', 'Unknown deletion query');
-        // 409 while any of its sessions is non-archived, before anything else (28.77).
+        // 409 while any of its sessions is non-archived, before anything else (28.87).
         deps.removals.assertProfileDeletable(id);
         const platform = deps.platform ?? process.platform;
         const ops = deps.folderOps ?? nodeFolderOps;
@@ -231,7 +231,7 @@ export function profileRoutes(deps: {
             // first, so its profile's chats are seen and counted (X3).
             await restoreStrandedFolders(deps.paths.profilesDir, profileExists, { ops, platform });
             if (deps.history) {
-              // The conversations go with the folder, so they need the owner's yes (28.77).
+              // The conversations go with the folder, so they need the owner's yes (28.87).
               const counts = await deps.history.counts(id);
               const holds =
                 counts.conversations > 0 || counts.archived_chats > 0 || counts.importing === true;
@@ -391,7 +391,7 @@ export function profileRoutes(deps: {
         rmSync(join(deps.paths.profilesDir, profile.id, 'untitled', name), { force: true });
         return c.body(null, 204);
       })
-      // Shared profile config (protocol 28.39, SPEC §5). Replies name items and
+      // Shared profile config (protocol 28.49, SPEC §5). Replies name items and
       // states only, never file content. Each answers 409 while the setting is off.
       .post('/:id/shared-config/apply', async (c) => {
         const profile = deps.profiles.get(hexIdParam(c));
@@ -466,7 +466,7 @@ export function profileRoutes(deps: {
             if (windows) throw ApiError.badRequest('invalid_continue_prompt', windows);
           }
         }
-        // A chat folder the creation route would refuse is refused here too (28.55).
+        // A chat folder the creation route would refuse is refused here too (28.65).
         if (typeof patch.chatProjectsRoot === 'string') {
           const refusal = chatProjectsRootRefusal(patch.chatProjectsRoot);
           if (refusal) throw ApiError.badRequest('invalid_chat_projects_root', refusal);

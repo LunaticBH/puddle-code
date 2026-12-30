@@ -186,7 +186,7 @@ export async function withdrawWindowsShutdownExit(
 }
 
 /**
- * `--stop-services` on a native Windows home (28.64): the connector the supervisor parents,
+ * `--stop-services` on a native Windows home (28.74): the connector the supervisor parents,
  * then the daemon, then the supervisor itself. Each is recorded as started and then sent
  * once over the supervisor's proven pipe, and proven stopped by observation. A lost reply
  * is followed by observation only, never a second send. Nothing is killed. A survivor

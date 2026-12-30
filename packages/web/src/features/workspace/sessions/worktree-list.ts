@@ -12,7 +12,7 @@ import { browserTransport } from '../../../lib/transport/browser-transport';
 export const WORKTREE_LIST_STALE_MS = 10_000;
 
 /**
- * The lean view (28.63) skips a git status and a local-only read per worktree and the
+ * The lean view (28.73) skips a git status and a local-only read per worktree and the
  * orphan branches, none of which the new-session dialogue shows. It is local/SSH only: the
  * remote connector refuses the parameter, and an older or unknown host gets the full read.
  */

@@ -469,7 +469,7 @@ it('stops an SSH-attached daemon through its lease after suspending it', async (
 // One fixture per test: each runs a real host control in a temporary home, which takes
 // several seconds on Windows, so several in one test would not fit its timeout.
 it('offers nothing on an older daemon', async () => {
-  const older = await frontendShutdownFixture({ minor: 56 });
+  const older = await frontendShutdownFixture({ minor: 66 });
   expect(await older.engine.status(false)).toEqual({
     stopped_on_request: false,
     daemon_stop: 'unsupported',
@@ -501,7 +501,7 @@ it('offers nothing to a Windows home with no marker', async () => {
 });
 
 it('offers nothing with an older helper', async () => {
-  const helper = await frontendShutdownFixture({ application: { major: 28, minor: 56 } });
+  const helper = await frontendShutdownFixture({ application: { major: 28, minor: 66 } });
   const review = await helper.engine.review(allowed, live());
   await expect(helper.engine.start(request(review), allowed, live())).rejects.toMatchObject({
     status: 409,

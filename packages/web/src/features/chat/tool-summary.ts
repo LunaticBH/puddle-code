@@ -159,7 +159,7 @@ export function inputPreview(call: ToolCall): { text: string; cut: boolean } {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * Whether text was left out between a result's head and tail. A 28.48 host
+ * Whether text was left out between a result's head and tail. A 28.58 host
  * says so. An older one sends a size that counts `\r\n` as written while the
  * head and tail show `\n`, so the kept bytes are compared with it only when
  * there is a tail: a result with Windows line endings can then read as cut,

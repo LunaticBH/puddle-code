@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
 // The profile popover keeps one height while account usage arrives (roadmap responsiveness
-// L2, protocol 28.56). Each theme: the popover opens before any usage reply, then the reply
+// L2, protocol 28.66). Each theme: the popover opens before any usage reply, then the reply
 // comes while the host still reads the windows, then the host's account change event brings
 // the windows. The popover and every account row measure the same at all three points, and
 // the event reads only that account's usage again. The signed-in account also has turns the
-// host cannot place between accounts (28.72, K18): its token line counts them apart, uncut,
+// host cannot place between accounts (28.82, K18): its token line counts them apart, uncut,
 // with a hover. Set SCREENSHOT_DIR to keep a picture before and after the values arrive in
 // each theme.
 const browser = await chromium.launch({ headless: true });
@@ -61,7 +61,7 @@ try {
     await page.waitForTimeout(150);
     const replied = await measure();
     assert.equal(await popover.getByText('Reading usage').count(), 1);
-    // Turns shared with another account are counted on the same line, apart (28.72, K18).
+    // Turns shared with another account are counted on the same line, apart (28.82, K18).
     const tokens = popover.locator('[data-usage-line="tokens"]').first();
     assert.equal(
       await tokens.textContent(),

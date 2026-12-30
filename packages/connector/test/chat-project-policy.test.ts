@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * Chat project creation (protocol 28.55, roadmap chat-mode C30) writes a new
+ * Chat project creation (protocol 28.65, roadmap chat-mode C30) writes a new
  * folder on the host, so it stays local/SSH only. The remote table has no row
  * for it, and none is planned (roadmap section 8). The project list keeps
  * working and carries the new `kind` field.

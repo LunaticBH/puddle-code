@@ -1,6 +1,6 @@
 /**
  * What a host purge deletes of the profiles' conversations (memory and history
- * M5, 28.77), for the purge review: the agent transcripts in each profile's
+ * M5, 28.87), for the purge review: the agent transcripts in each profile's
  * transcript store and the chats in each profile's Claude app archive. Counts
  * only, never a name or a path.
  *

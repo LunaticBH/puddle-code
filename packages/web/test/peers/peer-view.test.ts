@@ -407,7 +407,7 @@ describe('the session menu', () => {
       session: session(CALLER),
       sessions: list(),
       settings: on,
-      protocol: v(108),
+      protocol: v(118),
       remote: false,
     });
     expect(menu.peerSwitch).toEqual({ label: 'Turn peers off for this chat', next: false });
@@ -419,7 +419,7 @@ describe('the session menu', () => {
         session: session(CALLER, { peer_control: false }),
         sessions: list(),
         settings: on,
-        protocol: v(108),
+        protocol: v(118),
         remote: false,
       }).peerSwitch,
     ).toEqual({ label: 'Turn peers back on for this chat', next: null });
@@ -429,7 +429,7 @@ describe('the session menu', () => {
         session: session(CALLER),
         sessions: list(),
         settings: off,
-        protocol: v(108),
+        protocol: v(118),
         remote: false,
       }).peerSwitch,
     ).toBeNull();
@@ -439,7 +439,7 @@ describe('the session menu', () => {
         session: session(GRANDCHILD),
         sessions: list(),
         settings: on,
-        protocol: v(108),
+        protocol: v(118),
         remote: false,
       }).stop,
     ).toBeNull();
@@ -448,25 +448,25 @@ describe('the session menu', () => {
       { session: session(CALLER, { kind: 'terminal' }) },
       { session: session(CALLER, { status: 'archived' }) },
       { remote: true },
-      { protocol: v(94) },
+      { protocol: v(104) },
     ]) {
       const result = peerMenu({
         session: session(CALLER),
         sessions: list(),
         settings: on,
-        protocol: v(108),
+        protocol: v(118),
         remote: false,
         ...input,
       });
       expect(result.peerSwitch).toBeNull();
       expect(result.stop).toBeNull();
     }
-    // The stop needs 28.100, the list 28.98, the switch 28.95.
+    // The stop needs 28.110, the list 28.108, the switch 28.105.
     const old = peerMenu({
       session: session(CALLER),
       sessions: list(),
       settings: on,
-      protocol: v(99),
+      protocol: v(109),
       remote: false,
     });
     expect(old.peerSwitch).not.toBeNull();
@@ -475,10 +475,10 @@ describe('the session menu', () => {
   });
 
   it('hides every owner control on a remote lease and below its minor', () => {
-    expect(peerOwnerOffered(v(108), false, { major: 28, minor: 108 })).toBe(true);
-    expect(peerOwnerOffered(v(107), false, { major: 28, minor: 108 })).toBe(false);
-    expect(peerOwnerOffered(v(108), true, { major: 28, minor: 95 })).toBe(false);
-    expect(peerOwnerOffered(undefined, false, { major: 28, minor: 95 })).toBe(false);
+    expect(peerOwnerOffered(v(118), false, { major: 28, minor: 118 })).toBe(true);
+    expect(peerOwnerOffered(v(117), false, { major: 28, minor: 118 })).toBe(false);
+    expect(peerOwnerOffered(v(118), true, { major: 28, minor: 105 })).toBe(false);
+    expect(peerOwnerOffered(undefined, false, { major: 28, minor: 105 })).toBe(false);
   });
 });
 

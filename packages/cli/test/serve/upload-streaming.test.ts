@@ -1,6 +1,6 @@
 /**
  * The frontend gateway streams a large /api request body to the daemon as it
- * arrives (memory and history M5, application 28.77): an export upload of
+ * arrives (memory and history M5, application 28.87): an export upload of
  * many GiB passes through it, so it must neither buffer the body nor cap it.
  * A real daemon fixture supplies the connection authority. The gateway is then
  * pointed at a stand-in daemon endpoint that counts what it received, so the

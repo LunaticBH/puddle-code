@@ -12,7 +12,7 @@ const PROFILE = '0123456789';
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 const RECORD = '11112222-3333-4444-8555-666677778888';
 
-describe('history link grammar (28.79)', () => {
+describe('history link grammar (28.89)', () => {
   it('round-trips both forms', () => {
     const links: HistoryLink[] = [
       { kind: 'chat', profile: PROFILE, agent: 'claude-code', ref: RECORD, message: UUID },

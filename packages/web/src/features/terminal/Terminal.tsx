@@ -288,14 +288,14 @@ function TerminalView({
   // while the version query is in flight, like every gate.
   const daemonProtocol = useDaemonVersion().data?.protocol;
   const daemonAnswersColours = daemonAnswersColourQueries(daemonProtocol);
-  // ≥28.46 a viewer whose container has no size (a warm terminal parked
+  // ≥28.56 a viewer whose container has no size (a warm terminal parked
   // behind its chat) attaches as an observer and never claims the PTY's size
   // until its first real fit. A ref: the attach reads it without re-attaching
   // when the version query settles. Off while the query is in flight.
   const observeSupportedRef = useRef(false);
   observeSupportedRef.current = supportsApplicationFeature(daemonProtocol, {
     major: 28,
-    minor: 46,
+    minor: 56,
   });
   // True while this viewer's attachment observes rather than owns the size.
   const observingRef = useRef(false);

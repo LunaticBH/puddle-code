@@ -55,7 +55,7 @@ const review = (): HostShutdownReview => ({
   connector: 'running',
 });
 
-describe('host shut down wire shapes (28.57)', () => {
+describe('host shut down wire shapes (28.67)', () => {
   it('carries each command over private host control', () => {
     const attempt_id = randomUUID();
     for (const command of [
@@ -228,11 +228,11 @@ describe('HostControlClient.hostShutdown', () => {
     const open = vi.fn(async () => new PassThrough());
     const host = new HostControlClient(open, false);
     cleanups.push(() => host.close());
-    host.version = { version: '0.4.0', protocol: { major: 28, minor: 56 } };
+    host.version = { version: '0.4.0', protocol: { major: 28, minor: 66 } };
     await expect(host.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
     const profile = new HostControlClient(open, false, undefined, '0123456789');
     cleanups.push(() => profile.close());
-    profile.version = { version: '0.4.0', protocol: { major: 28, minor: 57 } };
+    profile.version = { version: '0.4.0', protocol: { major: 28, minor: 67 } };
     await expect(profile.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
     expect(open).not.toHaveBeenCalled();
   });
@@ -300,7 +300,7 @@ describe('host helper output', () => {
     for (const refusal of ['service_unknown', 'attempt_exists', 'busy'])
       expect(hostShutdownServicesResultSchema.parse({ ...result, refusal }).refusal).toBe(refusal);
     expect(() => hostShutdownServicesResultSchema.parse({ ...result, pid: 1 })).toThrow();
-    // 28.64 raised the bound to four actions for Windows' stop-supervisor: a fifth is refused.
+    // 28.74 raised the bound to four actions for Windows' stop-supervisor: a fifth is refused.
     expect(() =>
       hostShutdownServicesResultSchema.parse({
         ...result,
@@ -326,9 +326,9 @@ describe('host helper output', () => {
   });
 });
 
-describe('Shut down on a native Windows host (28.64)', () => {
-  it('is a feature of 28.64, after the reviewed Shut down itself', () => {
-    expect(WINDOWS_SHUTDOWN_FEATURE).toEqual({ major: 28, minor: 64 });
+describe('Shut down on a native Windows host (28.74)', () => {
+  it('is a feature of 28.74, after the reviewed Shut down itself', () => {
+    expect(WINDOWS_SHUTDOWN_FEATURE).toEqual({ major: 28, minor: 74 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, WINDOWS_SHUTDOWN_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(HOST_SHUTDOWN_FEATURE, WINDOWS_SHUTDOWN_FEATURE)).toBe(false);
   });
@@ -354,7 +354,7 @@ describe('Shut down on a native Windows host (28.64)', () => {
     ).toThrow();
   });
 
-  it('says a supervisor was left after the stop, in a field older pages strip (28.65)', () => {
+  it('says a supervisor was left after the stop, in a field older pages strip (28.75)', () => {
     const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
     const status = {
       ...old,
@@ -368,7 +368,7 @@ describe('Shut down on a native Windows host (28.64)', () => {
       supervisor_left: false,
     });
     expect(() => frontendStatusSchema.parse({ ...old, supervisor_left: 'yes' })).toThrow();
-    // The status object is not strict: a 28.64 page's schema drops the field it does not know.
+    // The status object is not strict: a 28.74 page's schema drops the field it does not know.
     const older = frontendStatusSchema.omit({ supervisor_left: true });
     expect(older.parse(status)).toEqual({
       ...old,
@@ -377,7 +377,7 @@ describe('Shut down on a native Windows host (28.64)', () => {
     });
   });
 
-  it('marks a Windows connector Shut down leaves running in the frontend review (28.65)', () => {
+  it('marks a Windows connector Shut down leaves running in the frontend review (28.75)', () => {
     const kept = {
       ...review(),
       connector: 'running',
@@ -391,7 +391,7 @@ describe('Shut down on a native Windows host (28.64)', () => {
   });
 
   it("leaves the daemon's own review unchanged, which older CLIs parse strictly", () => {
-    // A CLI from 28.57 parses the daemon's review with this schema: no new supervisor value.
+    // A CLI from 28.67 parses the daemon's review with this schema: no new supervisor value.
     for (const supervisor of ['windows', 'windows_task', 'windows_detached', 'task'])
       expect(() => hostShutdownReviewSchema.parse({ ...review(), supervisor })).toThrow();
     expect(() =>

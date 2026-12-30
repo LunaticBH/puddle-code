@@ -322,7 +322,7 @@ describe('WebSocket terminal output batching', () => {
   });
 });
 
-describe('observe attaches (28.46)', () => {
+describe('observe attaches (28.56)', () => {
   it('replays a legacy terminal at its own size and never resizes it', async () => {
     const { ptys, send, attached } = fixture(undefined, undefined, undefined, { observe: true });
     await attached;

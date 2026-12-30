@@ -9,7 +9,7 @@ import {
 const fingerprint = 'a'.repeat(64);
 
 /**
- * Migration preflight (protocol 28.42): what stopping the session's owner would
+ * Migration preflight (protocol 28.52): what stopping the session's owner would
  * interrupt, with a fingerprint the migration rechecks inside its stop review.
  */
 describe('migration preflight schemas', () => {
@@ -83,7 +83,7 @@ describe('migration preflight schemas', () => {
     ).toThrow();
   });
 
-  it('carries the optional folder trust outlook of 28.70, and only its three values', () => {
+  it('carries the optional folder trust outlook of 28.80, and only its three values', () => {
     const base = { busy: false, processes: [], omitted: 0, reason: null, fingerprint };
     for (const folder_trust of ['trusted', 'carried', 'asks'] as const)
       expect(migrationPreflightSchema.parse({ ...base, folder_trust })).toEqual({
@@ -103,7 +103,7 @@ describe('migration preflight schemas', () => {
     expect(() => migrationPreflightQuerySchema.parse({ account_id: '1.5' })).toThrow();
   });
 
-  it('carries the optional refused downgrade of 28.76, asked for with permissions=1', () => {
+  it('carries the optional refused downgrade of 28.86, asked for with permissions=1', () => {
     const base = { busy: false, processes: [], omitted: 0, reason: null, fingerprint };
     for (const skip_downgrade_refused of [true, false])
       expect(migrationPreflightSchema.parse({ ...base, skip_downgrade_refused })).toEqual({

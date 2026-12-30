@@ -62,9 +62,9 @@ const entries = [
 ];
 
 describe('the prompt card (chat-mode C25)', () => {
-  it('answers only on a 28.51 host', () => {
-    expect(promptAnswers({ major: 28, minor: 51 })).toBe(true);
-    expect(promptAnswers({ major: 28, minor: 50 })).toBe(false);
+  it('answers only on a 28.61 host', () => {
+    expect(promptAnswers({ major: 28, minor: 61 })).toBe(true);
+    expect(promptAnswers({ major: 28, minor: 60 })).toBe(false);
     expect(promptAnswers({ major: 29, minor: 0 })).toBe(false);
     expect(promptAnswers(null)).toBe(false);
     expect(promptAnswers(undefined)).toBe(false);

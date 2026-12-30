@@ -21,7 +21,7 @@ export type RepositoryLock = <T>(repoRoot: string, run: () => Promise<T>) => Pro
 
 /**
  * Git's `safe.directory` refusal, reported as such on Windows (application
- * 28.59) instead of "not a git repository" or a bare git failure: a
+ * 28.69) instead of "not a git repository" or a bare git failure: a
  * repository on another drive, a USB disk or a share, or one created by an
  * elevated process, commonly belongs to another account there. Matched on the
  * config key, which git prints untranslated in the `git config --global --add

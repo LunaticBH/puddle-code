@@ -46,7 +46,7 @@ import { PeerAccountFields } from './peer-account-fields';
  * config dir to copy that in. One dialogue rather than a label field plus two
  * buttons — the two paths differ by a single optional input, so presenting them
  * as separate commands only asked the user to decide something twice. An agent
- * the host says imports nothing (K22, 28.74) offers no folder, and the example
+ * the host says imports nothing (K22, 28.84) offers no folder, and the example
  * folder is the agent's own.
  */
 function AddAccountDialog({
@@ -157,7 +157,7 @@ function AccountRow({
 }: {
   account: Account;
   gateOpen: boolean;
-  /** Shows the account's peer select and note (28.95, local and SSH only, peer agents X22). */
+  /** Shows the account's peer select and note (28.105, local and SSH only, peer agents X22). */
   peers?: boolean;
   /** False when the agent's CLI is missing: logging in cannot possibly work. */
   installed: boolean;
@@ -306,7 +306,7 @@ function AccountRow({
 const verified = new Map<string, number>();
 
 /**
- * Opening Settings, Accounts asks the host to check the shown accounts again (K21, 28.73). The
+ * Opening Settings, Accounts asks the host to check the shown accounts again (K21, 28.83). The
  * section shows the stored flags at once: the request is not awaited, and changed flags arrive
  * as account change events. At most once a minute per profile, and never over a remote
  * transport, whose lease cannot reach the route.

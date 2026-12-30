@@ -10,6 +10,17 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Application **28.119** also moves the fork's own minors above upstream's (2026-12-30,
+`docs/roadmap/upstream-merge.md` 2.1 to 2.3). Upstream's 28.37 to 28.46 keep upstream's
+meaning. The fork's 28.37 to 28.109 became 28.47 to 28.119 in their old order, and every entry,
+feature floor and test in this tree was rewritten in place, so each number below is the new
+one. No wire shape changes. A fork build from before the move reported the old number, ten
+lower. `supportsApplicationFeature` gains one rule from `fork/application-gap.ts`: for major 28
+a peer at 28.47 to 28.118 is a pre-merge fork build, so it never counts as holding a floor from
+28.37 to 28.46. A peer at 28.37 to 28.46, or at 28.119 or later, compares as before, and so does
+every fork floor. Until the upstream merges bring 28.37 to 28.46, no feature floor in this tree
+uses them. No runtime, database or remote-framing version changes.
+
 Unversioned, on runtime 1.2: an owner that detects usage limits sets `limit_events: 1`
 in its agent state and reports one current condition as the optional `limit` field of
 its state, `{id, segment_id, observed_at, source}` with `source` one of `screen`,
@@ -20,7 +31,7 @@ daemon strips the field and ignores the event, and a newer daemon reads an owner
 omits the field as reporting no limit. No runtime protocol bump, following the
 detached forks entry above.
 
-Unversioned, on 28.49 and runtime 1.2: the hook signal endpoint (`POST /agent-signal`,
+Unversioned, on 28.59 and runtime 1.2: the hook signal endpoint (`POST /agent-signal`,
 served by each runtime owner and by the daemon) accepts a fourth union member,
 `agentPromptSignalSchema`, sent by Claude Code's prompt hooks (chat mode C21). It is one
 flat object with `event` set to `prompt_open`, `prompt_close` or `prompt_notice`, the
@@ -28,7 +39,7 @@ flat object with `event` set to `prompt_open`, `prompt_close` or `prompt_notice`
 `preview_tool`, `preview_command`, `preview_paths`, `preview_paths_rest`, `preview_bytes`,
 `preview_target`, `preview_keys`, `fingerprint` and `subagent`. `subagent` is only ever
 `true` and marks a subagent's own call, sent with the call's identity and no preview or
-fingerprint. It was added before 28.49 was released and needs no bump either: the helper
+fingerprint. It was added before 28.59 was released and needs no bump either: the helper
 that sends it is pinned with the owner that reads it, an owner never makes such an open
 answerable, and the daemon's own endpoint does not keep prompts. Every preview field is a bounded
 string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from C21 accepts it with
@@ -36,7 +47,7 @@ string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from C21 accept
 daemon's own endpoint answers 404, and the helper ignores both. No member of the union
 changes, and no runtime or application version changes.
 
-Unversioned, on 28.49 and runtime 1.2 (chat mode C22): an owner whose launch installed
+Unversioned, on 28.59 and runtime 1.2 (chat mode C22): an owner whose launch installed
 prompt hooks sets `prompt_events: 1` in its agent state and reports the one permission
 prompt it believes is open as the optional `prompt` field of its state,
 `runtimePromptSchema`: `{id, segment_id, opened_at, kind, tool_name?, input_sha256?,
@@ -49,7 +60,7 @@ absent. An older daemon strips the field and ignores the event, and a newer daem
 owner that omits them as one that cannot report prompts. No runtime protocol bump,
 following the limit entry above.
 
-Unversioned, on 28.51 and runtime 1.2 (chat mode C24): an owner that can answer prompts
+Unversioned, on 28.61 and runtime 1.2 (chat mode C24): an owner that can answer prompts
 also sets `prompt_answers: 1` in its agent state. Only then does the daemon send the request
 `answer-prompt` with `placement`, `prompt_id` and `choice` (`approve` or `deny`). The owner
 replies `prompt-answer` with the same `prompt_id` and an `outcome`: `sent`, `prompt_changed`,
@@ -60,7 +71,7 @@ An older owner closes the connection on an unknown request, which is why the dae
 the flag first. An older daemon strips the flag. No runtime protocol bump, following the
 prompt entry above.
 
-Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
+Unversioned, on 28.50: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
 `POST /api/sessions/:id/runtime/restart` and `POST /api/sessions/:id/migrate` can
 answer 409 `retention_unconfirmed` for an agent session when the daemon cannot
 confirm the transcript retention floor in the launching account's settings. Nothing
@@ -68,13 +79,13 @@ changes: no worktree or placement is created, a restarted session keeps its runn
 owner, and a migrating session keeps running on its source account. No request or reply
 schema changes. An older daemon launches without the check.
 
-Unversioned, on 28.40: `POST /api/profiles/:id/shared-config/apply` can answer
+Unversioned, on 28.50: `POST /api/profiles/:id/shared-config/apply` can answer
 400 `invalid_shared_config` when the shared folder holds a settings overlay the
 daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
-Unversioned, on 28.84 (memory and history M16a): the 409 `account_logged_out` of
+Unversioned, on 28.94 (memory and history M16a): the 409 `account_logged_out` of
 `POST /api/sessions`, `POST /api/sessions/:id/resume`, `POST /api/sessions/:id/runtime/restart`,
 `POST /api/sessions/:id/migrate` and `POST /api/sessions/:id/handoff` gains
 `details: { login }`, `unanswered` when the sign-in check did not answer and `logged_out`
@@ -83,7 +94,7 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
-Application **28.109** (chat mode, finding R4) adds the transcript entry kind `recap`,
+Application **28.119** (chat mode, finding R4) adds the transcript entry kind `recap`,
 `{...common, kind: 'recap', text, cut}`, in `api/agents/transcript.ts`. `text` is 1 to 1024
 characters, cut to the notice bound, and `cut` says the agent's text was longer. The Claude
 projection gives it for the `system` record of subtype `away_summary` that Claude Code 2.1.303
@@ -93,7 +104,7 @@ know as `unknown`, as it read this record before, and no other peer parses trans
 The tail reads a recap as `other`, as it read the `unknown` row, so `transcriptTailKindSchema`
 is unchanged. No migration and no runtime protocol change.
 
-Application **28.108** (peer agents X22) adds a move's note for the owner. Additive: local/SSH
+Application **28.118** (peer agents X22) adds a move's note for the owner. Additive: local/SSH
 `GET /api/sessions/:id/peer/move/:move_id/note` answers `peerMoveNoteResponseSchema` in
 `api/peers/move.ts`, `{ move_id, note }`, for a move of that chat, and 404 `move_not_found` for any
 other move. The web reads it only when the owner opens the note under the move's `peer_move`
@@ -102,20 +113,20 @@ is unchanged. Profile access has no rule for it, so a remote lease gets its defa
 existing shape changes. An older daemon answers 404 for the route. `PEER_MOVE_NOTE_FEATURE` names
 the floor. No migration and no runtime protocol change.
 
-Application **28.106** (peer agents X17) adds the owner's hand back of a chat another chat
+Application **28.116** (peer agents X17) adds the owner's hand back of a chat another chat
 started. Additive: local/SSH `POST /api/sessions/:id/peer/hand-back`, with no body, answers
 the `Session` (`peerHandBackResponseSchema` in `api/peers/takeover.ts`). It clears the chat's
 takeover, and a chat not taken over changes nothing. It answers 404 for an unknown chat and
 409 `peer_no_caller` (`PEER_HAND_BACK_REFUSAL`) when no other chat started it. Profile access
 has no rule for it, so a remote lease gets its default deny. No existing shape changes. The
-optional `peer.owner_took_over` of a `Session` (28.98) is now set by the owner's free input to
+optional `peer.owner_took_over` of a `Session` (28.108) is now set by the owner's free input to
 the chat or his Resume, and cleared by hand back. The daemon writes two new event types,
 `peer_taken_over` ({by: input | resume} with `caller_id` or `chat_id`) and `peer_returned`
 (the same ids), on the chat and on its caller. Event types are free strings, and no client
 parses these two. An older daemon answers 404 for the route. `PEER_HAND_BACK_FEATURE` names
 the floor. No migration and no runtime protocol change.
 
-Application **28.107** (peer agents X16) adds the move of a chat. Additive: `POST /agent-peer/move`
+Application **28.117** (peer agents X16) adds the move of a chat. Additive: `POST /agent-peer/move`
 (`peerMoveRequestSchema` in `api/peers/move.ts`) schedules one move of the calling chat and answers
 `peerMoveResponseSchema`. `GET /agent-peer/requests/:id` gains the observe kind `move`, and the peer route
 refusals gain `same_chat`, `move_pending` and `stop_source_unsupported`. Local/SSH
@@ -125,11 +136,11 @@ the move, and it already did: older daemons answered it 404. A strict client tha
 replies or route errors meets the new kind and codes only from a daemon that schedules moves.
 The daemon writes `peer_move_scheduled` and `peer_move_done` events, and the transcript page query
 takes `peers=2`, which adds the marker kind `peer_move` (`transcriptEventSchema`) to the `peers=1`
-markers. A client of 28.98 to 28.106 asks with `peers=1` and never meets the kind, and a daemon before
-28.107 refuses `peers=2`, so a client asks for it only from 28.107.
+markers. A client of 28.108 to 28.116 asks with `peers=1` and never meets the kind, and a daemon before
+28.117 refuses `peers=2`, so a client asks for it only from 28.117.
 `PEER_MOVE_FEATURE` names the floor. Migration 067 adds `peer_moves`. No runtime protocol change.
 
-Application **28.105** (peer agents X47) adds a reason for a headless permission refusal.
+Application **28.115** (peer agents X47) adds a reason for a headless permission refusal.
 Additive: `PEER_ASK_REASONS` in `api/peers/asks.ts` gains `permission_needed`, before `other`, so
 `peerAskReasonSchema` takes it on the optional `reason` of a peer ask record and in the
 `peer_ask_settled` event. The daemon gives it to a failed ask whose retained result ends with
@@ -138,18 +149,18 @@ the account permissions", through the Claude Code adapter's `turnFailureReasons`
 unchanged, so an owner pinned before this release still writes it and gets the new reason. Only
 the daemon parses a reason with this schema. The helper parses no schema: helpers 1 and 2 print
 `reason: permission_needed`, and helpers 3 and 4 print it with their line for a reason they do
-not know. The web and the CLI read no reason. A daemon older than 28.105 reads a stored
+not know. The web and the CLI read no reason. A daemon older than 28.115 reads a stored
 `permission_needed` as `other`, as it reads any unknown stored reason.
 `PEER_PERMISSION_NEEDED_FEATURE` names the floor. No migration and no runtime protocol change.
 
-Unversioned, on 28.105 (peer agents X47): `PEER_HELPER_VERSION` becomes 5, so
+Unversioned, on 28.115 (peer agents X47): `PEER_HELPER_VERSION` becomes 5, so
 `RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 5` and a new runtime pins helper 5. It
 differs from helper 4 only in one fixed action line for the reason `permission_needed`, never under
 `--json`. Its requests and exit codes are unchanged. `PEER_SERVED_HELPERS` becomes
 `[1, 2, 3, 4, 5]`, so the probe lists helpers 1 to 5, and a chat that pinned an older helper keeps
 working.
 
-Application **28.104** (peer agents X46) adds a child that holds an unsent prompt. Additive:
+Application **28.114** (peer agents X46) adds a child that holds an unsent prompt. Additive:
 `PEER_ROUTE_ERRORS` in `api/peers/read.ts` gains `peer_prompt_unsent`, a 409 that
 `POST /agent-peer/chats/:id/asks` answers when the chat's latest sent ask on its current
 runtime failed with reason `not_acknowledged` and that runtime still publishes
@@ -160,35 +171,35 @@ written for that ask. `peerChatSchema` gains an optional
 `GET /api/sessions/:id/peers`, which share that schema. The web parses none of these with a
 schema. Helpers 1 to 3 print the refusal as `error peer_prompt_unsent: ...` with exit 5, as any
 other refusal, and print the new key as one `unsent_prompt: true` line. A client older than
-28.104 that parses the refusal with a closed code list sees an unknown code.
+28.114 that parses the refusal with a closed code list sees an unknown code.
 `PEER_PROMPT_UNSENT_FEATURE` names the floor. No migration and no runtime protocol change: the
 state is read from the existing `peer_turns` rows and the control state owners already publish.
 
-Unversioned, on 28.104 (peer agents X46): `PEER_HELPER_VERSION` becomes 4, so
+Unversioned, on 28.114 (peer agents X46): `PEER_HELPER_VERSION` becomes 4, so
 `RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 4` and a new runtime pins helper 4. It
 differs from helper 3 only in its fixed `not_acknowledged` action line and in one fixed action
 line after a `peer_prompt_unsent` refusal, never under `--json`. Its requests and exit codes are
 unchanged. `PEER_SERVED_HELPERS` becomes `[1, 2, 3, 4]`, so the probe lists helpers 1 to 4, and
 a chat that pinned an older helper keeps working.
 
-Application **28.103** (peer agents X4) adds Codex model and effort. Additive: `AGENT_EFFORTS`
+Application **28.113** (peer agents X4) adds Codex model and effort. Additive: `AGENT_EFFORTS`
 in `api/agents/launch-options.ts` gains `ultra` and `persistent` after the earlier five, so
 `agentEffortSchema` takes them wherever an effort travels: `POST /api/sessions`, `GET` and
 `PUT /api/sessions/:id/agent-settings`, `Session.agent_effort`, a catalogue's `efforts`,
 puddlang and huddle spawn options, the peer start, set and read shapes and the runtime provider
 launch. `GET /api/agents` now carries a Codex `launch_options` with per-model `efforts`. Only
 Codex lists the two levels: Claude Code and Antigravity keep their five, so the per-adapter check
-of 28.94 refuses them there and no stored value of another agent changes. A failed peer ask's
+of 28.104 refuses them there and no stored value of another agent changes. A failed peer ask's
 `error`, a code that was `turn_failed` or `limited`, may now also be `effort_unsupported` or
 `model_refused`, two codes already in `PEER_ROUTE_ERRORS`, when the Codex adapter recognises the
 provider's refusal. Such an ask carries no `reason`, as a `limited` one carries none, since the
 code says what to do. The text never crosses the wire. Who parses the new levels with a strict
-enum: a frontend older than 28.103 parses `GET` and `PUT /api/sessions/:id/agent-settings` with
+enum: a frontend older than 28.113 parses `GET` and `PUT /api/sessions/:id/agent-settings` with
 its own `agentSettingsSchema`, so that read fails for every Codex chat, whatever it holds. The
 Codex catalogue it now receives lists `ultra` and `persistent`, and `gpt-6.3-astra` lists seven
-levels, more than the older five-item limit. Before 28.103 the same read answered
+levels, more than the older five-item limit. Before 28.113 the same read answered
 `agent_unsupported` without a catalogue, so such a frontend showed no Codex picker either way,
-and the failed read has no error view. A client older than 28.103 that reads a Codex session
+and the failed read has no error view. A client older than 28.113 that reads a Codex session
 holding `ultra` or `persistent` fails that read too, and only a Codex chat can hold them. The
 web reads `GET /api/agents` without a schema, so that read is unaffected. A runtime owner from a
 release that does not list `codex` in `launchOptionAgents` never receives a Codex choice, because
@@ -196,21 +207,21 @@ X3's check refuses it before intent, and Claude Code and Antigravity never send 
 `CODEX_EFFORTS_FEATURE` names the floor. No migration and no runtime protocol change: the
 `agent_effort` column is free text, and an older daemon reads an unknown stored level as none.
 
-Application **28.102** (peer agents X38) adds the reason of a failed peer ask. Additive:
+Application **28.112** (peer agents X38) adds the reason of a failed peer ask. Additive:
 `peerAskRecordSchema` in `api/peers/asks.ts` gains an optional nullable `reason`, one code of
 the closed `PEER_ASK_REASONS` (`peerAskReasonSchema`): `prompt_replaced`, `input_interrupted`,
 `not_acknowledged`, `agent_ended`, `conversation_changed`, `control_lost`, `no_reply`,
 `reply_too_large`, `capacity`, `not_ready`, `agent_failed`, `cancelled` and `other`. A daemon
-of 28.102 sends it only when there is one: on a `failed` ask, and on one `interrupted` by
+of 28.112 sends it only when there is one: on a `failed` ask, and on one `interrupted` by
 something other than human input. Every other record leaves it out. The `peer_ask_settled`
 event gains the same code as `reason` when there is one. Only the daemon builds these records
 and the web reads neither. Helpers 1 and 2 print any scalar key they do not know, so they add
 one `reason: <code>` line to a failed or interrupted ask and nothing to any other. A reader of
-28.102 treats an absent `reason` on a failed or interrupted ask as unknown. `PEER_ASK_REASONS_FEATURE` names the floor. The database
+28.112 treats an absent `reason` on a failed or interrupted ask as unknown. `PEER_ASK_REASONS_FEATURE` names the floor. The database
 gains migration 066 (`peer_turns.reason`). No runtime protocol change: the reason is read from
 end texts older pinned owners already send, which never change.
 
-Unversioned, on 28.102 (peer agents X39): `PEER_HELPER_VERSION` becomes 3, so
+Unversioned, on 28.112 (peer agents X39): `PEER_HELPER_VERSION` becomes 3, so
 `RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 3` and a new runtime pins helper 3. It
 differs from helper 2 only in printing one fixed action line after a settled ask that did not
 complete and carries a `reason`, never under `--json`. Its requests and exit codes are
@@ -218,7 +229,7 @@ unchanged. `PEER_SERVED_HELPERS` becomes `[1, 2, 3]`, so the probe lists helpers
 and a chat that pinned helper 1 or 2 keeps working. No request or reply schema changes and no
 application, runtime or database version changes.
 
-Application **28.101** (peer agents X15) adds relay and report. Additive: two rows join the
+Application **28.111** (peer agents X15) adds relay and report. Additive: two rows join the
 local agent peer route table. `POST /agent-peer/relays`, caller scope, takes
 `peerRelayRequestSchema` in `api/peers/relay.ts` (`request_id`, `ask_id`, `chat_id`,
 `instruction`, optional `deadline_seconds`) and answers 202 `peerAskRecordSchema`, the new
@@ -233,13 +244,13 @@ key. `peerObserveResponseSchema` gains the kind `report`. Three codes join
 its own message, `PEER_REPORT_NOT_PERMITTED`, in the same error body. The probe now lists helpers 1 and 2 (`PEER_SERVED_HELPERS`).
 `PEER_RELAY_FEATURE` names the floor. No runtime or database version changes.
 
-Unversioned, on 28.101 (peer agents X15): `PEER_HELPER_VERSION` becomes 2, so
+Unversioned, on 28.111 (peer agents X15): `PEER_HELPER_VERSION` becomes 2, so
 `RUNTIME_AGENT_CAPABILITIES.json` writes `peerHelper: 2` and a new runtime pins helper 2. It
 differs from helper 1 only in sending `report` from `caller` scope, which helper 1 refuses
 before sending. A daemon serves both, so a chat that pinned helper 1 keeps working, and
 reports from caller scope after a restart.
 
-Application **28.100** (peer agents X14) adds set and stop. Additive: three rows join the
+Application **28.110** (peer agents X14) adds set and stop. Additive: three rows join the
 local agent peer route table, all caller scope, with strict bodies from `api/peers/control.ts`.
 `PUT /agent-peer/chats/:id/settings` takes `peerSetRequestSchema` (`request_id`, optional
 `model`, `effort` and `effort_optional`, `apply` of `now` or `next`, default `now`) and
@@ -254,7 +265,7 @@ owner route `POST /api/sessions/:id/peers/stop` takes no body and answers
 `PEER_ROUTE_ERRORS` already names. Helper 1 already sends these bodies. `PEER_CONTROL_FEATURE`
 names the floor. No runtime or database version changes.
 
-Application **28.99** (peer agents X13) adds exact asks. Additive: six rows join the local
+Application **28.109** (peer agents X13) adds exact asks. Additive: six rows join the local
 agent peer route table, all caller scope. `POST /agent-peer/chats/:id/asks` takes the strict
 `peerAskRequestSchema` (`request_id`, `prompt`, optional `deadline_seconds` of 60 or more)
 and answers 202 `peerAskRecordSchema`. `GET /agent-peer/asks/:id` answers the record, with
@@ -267,7 +278,7 @@ ask status, `not_sent` and `unknown` included. `PEER_ROUTE_ERROR_CODES` gains th
 below, with the error body unchanged. `whoami.open_asks` and `chats[].open_ask` now carry
 counts and ids, and `whoami` sends `left` for a set `maxOpenAsks` and `maxAsksPerDay`, with
 no shape change. A wait over the cap is the existing 400 `invalid_request`. Feature constant
-`PEER_ASKS_FEATURE` (28.99) is in `api/peers/asks.ts`. Migration 064 adds `peer_turns`. No
+`PEER_ASKS_FEATURE` (28.109) is in `api/peers/asks.ts`. Migration 064 adds `peer_turns`. No
 runtime protocol changes.
 
 | Status | Code                   | When                                                                     |
@@ -285,7 +296,7 @@ runtime protocol changes.
 | 409    | `waiting_owner`        | a cancel while the chat probably waits on its owner: nothing was written |
 | 409    | `uncertain`            | a cancel was claimed but its reply was lost: it is never sent again      |
 
-Application **28.98** (peer agents X12) adds start. Additive: two rows join the local
+Application **28.108** (peer agents X12) adds start. Additive: two rows join the local
 agent peer route table, `POST /agent-peer/chats` (a strict `peerStartRequestSchema` with
 no permission field, answering 201 `peerStartResponseSchema`) and `GET
 /agent-peer/chats/:id` (one `peerChatSchema` entry). `PEER_ROUTE_ERROR_CODES` gains the
@@ -295,11 +306,11 @@ start refusals below. The error body is unchanged, and `budget_exhausted` and
 local/SSH route `GET /api/sessions/:id/peers` answers `sessionPeersResponseSchema`.
 `transcriptEventSchema` gains the markers `peer_started` and `peer_started_by`, sent only
 to a page query with the new key `peers=1`, so a client parses them only after it asked.
-A daemon before 28.98 refuses that key as any unknown key. `whoami` now also sends `left`
+A daemon before 28.108 refuses that key as any unknown key. `whoami` now also sends `left`
 for a set `maxStartsPer10Min`, the chat's own starts in the last ten minutes. The field was
 already optional, so its shape is unchanged. A selected runtime release that does not name
 the agent answers `launch_options_unsupported` with 400 here, where create answers 409,
-since each peer route code has one status. Feature constant `PEER_START_FEATURE` (28.98) is
+since each peer route code has one status. Feature constant `PEER_START_FEATURE` (28.108) is
 in `api/peers/start.ts`. No runtime or database version changes.
 
 | Status | Code                         | When                                                                                  |
@@ -322,13 +333,13 @@ in `api/peers/start.ts`. No runtime or database version changes.
 | 429    | `start_rate_exceeded`        | the owner set `maxStartsPer10Min` and the caller reached it                           |
 | 409    | `start_failed`               | creation failed and no chat exists                                                    |
 
-Application **28.97** (peer agents X6) adds a model and effort on puddlang and huddle
+Application **28.107** (peer agents X6) adds a model and effort on puddlang and huddle
 spawns. Additive: the huddle parameter editor enum gains `model` and `effort`,
 `puddlangSpawnSchema` gains optional `model` (`agentModelSchema`) and `effort`
 (`agentEffortSchema`), and the existing local/SSH huddle Start and Apply routes gain one
-refusal code. The parameter schema belongs to huddle source that only a 28.97 host admits.
+refusal code. The parameter schema belongs to huddle source that only a 28.107 host admits.
 The Spawn agent template gains the two optional parameters. Feature constant
-`HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE` (28.97) is in `api/huddle/spawn-options.ts`. Start
+`HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE` (28.107) is in `api/huddle/spawn-options.ts`. Start
 and Apply also answer the existing `launch_options_unsupported` and `effort_unsupported`
 of session creation, with the same `details`. No reply or WS shape changes, and no
 migration is added.
@@ -344,18 +355,18 @@ A standalone puddlang `spawn` passes both to session creation, which answers the
 refusals before any session exists.
 
 Runtime: the optional huddle capability `spawnOptions` accepts 2, still valid only with
-`spawns: 1`, and 2 is advertised by default. 1 is skip alone (28.90). 2 is skip plus model
+`spawns: 1`, and 2 is advertised by default. 1 is skip alone (28.100). 2 is skip plus model
 and effort. A graph with a `model` or `effort` parameter needs 2 at launch, Apply and owner
 admission. An owner with 1 still runs a graph that only skips. An owner with 2 admits a
 spawn's `model` or `effort` only when it equals the node's binding of that editor, and its
 private `huddleSpawnRequestSchema` request then carries `model` and `effort`. Each is absent
 otherwise, never null, so every other request, its intent digest and its receipt keep their
-earlier shape. The huddle capability check is closed, so a 28.90 to 28.96 daemon does not
+earlier shape. The huddle capability check is closed, so a 28.100 to 28.106 daemon does not
 accept release or owner metadata that advertises `spawnOptions: 2`. The runtime protocol
 stays 1.3. The host records the spawn only when the created session stores the same model
 and effort.
 
-Application **28.96** (peer agents X11) adds the agent peer routes and their read shapes,
+Application **28.106** (peer agents X11) adds the agent peer routes and their read shapes,
 in `api/peers/read.ts`. Additive: no existing shape changes. The routes are outside `/api`,
 for the pinned peer helper alone (`PEER_ROUTES_FEATURE`). The helper sends
 `Puddle-Peer-Helper: <number>` and every reply after an accepted peer token carries
@@ -373,11 +384,11 @@ guide (`peerGuideResponseSchema`, served from X27), `peers` with its strict quer
 (`peerListQuerySchema`, `provider` and `all=1`) and reply (`peerListResponseSchema`, whose
 `models` is the adapter's catalogue or the string `any`), and `chats`
 (`peerChatsResponseSchema`). No value is null where null would not mean none, because the
-helper prints null as "none". This was settled before 28.96 shipped. Every reply is strict.
+helper prints null as "none". This was settled before 28.106 shipped. Every reply is strict.
 The helper ignores fields it does not know, so a later minor may add some. No runtime or
 database version changes.
 
-Application **28.95** (peer agents X7) adds the owner's peer settings. Additive throughout.
+Application **28.105** (peer agents X7) adds the owner's peer settings. Additive throughout.
 `profileSettingsSchema` gains `peerControl`, a boolean that defaults to false, and
 `peerLimits`, an object of nine optional whole-number limits of at least 1 (`maxDepth`,
 `maxChildren`, `maxLive`, `maxStartsPerDay`, `maxMovesPerDay`, `maxAsksPerDay`,
@@ -404,10 +415,10 @@ Only the write schemas check content: `peerLimitsUpdateSchema` and `patchAccount
 false and a `peerLimits` that is not an object as the defaults, and `accountSchema` takes any
 `peer_note` string and reads an unknown `peer_access` as `off`. So a value a later build
 stores never makes a profile or the account list unreadable after a rollback. This changes
-what a reader accepts, not what a writer sends, and was made before 28.95 shipped, so no
+what a reader accepts, not what a writer sends, and was made before 28.105 shipped, so no
 version moves.
 
-Unversioned, on 28.94 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILITIES.json`
+Unversioned, on 28.104 and runtime 1.3 (peer agents X29): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `promptAnswerKeepsTurn`, the literal 1, written by
 `puddler --agent-capabilities` as `PROMPT_ANSWER_KEEPS_TURN`. It says this release's owner
 keeps a running exact ask open when the owner approves the open permission dialog through
@@ -419,7 +430,7 @@ schema was already open, so an older daemon reads a newer file and ignores the f
 `answer-prompt` request and its `prompt-answer` reply are unchanged, so no application version
 changes, and no runtime protocol bump, following the K23 entry.
 
-Unversioned, on 28.94 and runtime 1.3 (peer agents X3): `RUNTIME_AGENT_CAPABILITIES.json`
+Unversioned, on 28.104 and runtime 1.3 (peer agents X3): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `launchOptionAgents`, at most 64 adapter ids of 1 to 64 characters,
 written by `puddler --agent-capabilities` as the adapters of that build that declare a
 `launchOptions` catalogue (today `claude-code` and `antigravity`). It names the agents whose
@@ -435,7 +446,7 @@ already open, so an older daemon reads a newer file and ignores the list. No req
 or error shape changes, so no application version changes, and no runtime protocol bump,
 following the K23 entry.
 
-Application **28.94** (peer agents X2) adds the per-adapter effort check. Additive: each model
+Application **28.104** (peer agents X2) adds the per-adapter effort check. Additive: each model
 entry of `agentLaunchOptionsSchema` (`GET /api/agents` and the agent settings reply) gains an
 optional `efforts`, the levels the agent takes with that model, for an agent whose levels
 differ per model. Model entries were never strict, so an older client strips the key and
@@ -450,7 +461,7 @@ client shows the message. No existing request, reply or WS shape changes. Only t
 Code and Antigravity catalogues exist yet, and both list every shared level, so no choice
 they accepted before is refused. No runtime capability or migration is added.
 
-Unversioned, on 28.93 and runtime 1.3 (peer agents X9): `RUNTIME_AGENT_CAPABILITIES.json`
+Unversioned, on 28.103 and runtime 1.3 (peer agents X9): `RUNTIME_AGENT_CAPABILITIES.json`
 gains an optional `peerHelper`, a positive integer, written by `puddler --agent-capabilities`
 as `PEER_HELPER_VERSION` (1). It is the number of the peer helper, `puddle-peer.mjs`, that
 this release's owner pins into every agent runtime beside the adapter's own helpers. The
@@ -460,10 +471,10 @@ release from before X9 omits the field and pins no helper. The file's schema was
 open, so an older daemon reads a newer file. No daemon route serves `/agent-peer` yet, so
 no application version changes, and no runtime protocol bump, following the K23 entry.
 
-Application **28.93** (artifacts and schedules A11) adds the latest run read. Additive: one
+Application **28.103** (artifacts and schedules A11) adds the latest run read. Additive: one
 new local/SSH route, `GET /api/huddle/:profile/sessions/:sid/runs`, with reply
 `huddleRunsSchema` in `api/huddle/runs.ts`, `{latest: {session_id} | null}`, and feature
-constant `HUDDLE_RUNS_FEATURE` (28.93). `latest` names the newest chat any owner of the huddle
+constant `HUDDLE_RUNS_FEATURE` (28.103). `latest` names the newest chat any owner of the huddle
 placement spawned, by the chat's creation time, skipping archived chats, or null. The daemon
 reads its own spawn mappings, so no owner connection, history page or ledger copy is needed.
 It refuses another profile (403 `profile_scope`), a placement that is not a huddle (400
@@ -471,7 +482,7 @@ It refuses another profile (403 `profile_scope`), a placement that is not a hudd
 existing request, reply or WS shape changes, and no runtime capability or migration is added.
 An older daemon answers 404, so a client asks only at this floor.
 
-Application **28.92** (artifacts and schedules A9) adds quiet huddle owner paging.
+Application **28.102** (artifacts and schedules A9) adds quiet huddle owner paging.
 Additive: the private owner requests `operation-page`, `spawn-page` and `lifecycle-page`
 accept an optional `unsettled: true`. With it the owner returns only prepared, dispatched
 or unknown operations, and on the spawn lane also spawns whose cleanup is pending. The
@@ -483,10 +494,10 @@ daemon sends the flag only to an owner that advertises it. An older daemon's clo
 capability schema refuses runtime metadata that advertises it. The runtime protocol stays
 1.3.
 
-Application **28.91** (artifacts and schedules A8) adds the huddle execution cleanup policy
+Application **28.101** (artifacts and schedules A8) adds the huddle execution cleanup policy
 `stop-completed`. Additive: the `execution.cleanup` enum of `huddleDefinitionSchema` gains
-`stop-completed`, with feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` (28.91). The
-policy belongs to huddle source that only a 28.91 host admits, so a client offers it only
+`stop-completed`, with feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` (28.101). The
+policy belongs to huddle source that only a 28.101 host admits, so a client offers it only
 at that floor. No route, reply or WS shape changes. The default stays `stop-owned`.
 
 Runtime: one new optional huddle capability, `completedCleanup: 1`, valid only with
@@ -504,14 +515,14 @@ schema is closed, so an older daemon does not accept release or owner metadata t
 advertises `completedCleanup`. The runtime protocol stays 1.3. Database migration 060 adds
 `huddle_runtime_spawns.completed_stop`, which marks a stop requested by this cleanup.
 
-Application **28.90** (artifacts and schedules A6) adds skip permissions on huddle spawns.
+Application **28.100** (artifacts and schedules A6) adds skip permissions on huddle spawns.
 Additive: the huddle parameter editor enum gains `permissions`, `puddlangSpawnSchema` gains
 optional `skip_permissions` (boolean), and the existing local/SSH huddle Start and Apply
-routes gain one refusal. The parameter schema belongs to huddle source that only a 28.90
+routes gain one refusal. The parameter schema belongs to huddle source that only a 28.100
 host admits. An older client reads the refusal through `errorResponseSchema` and shows its
 message. The schema of its `details` is `huddleSkipRefusalSchema` in
 `api/huddle/skip-permissions.ts`, with feature constant `HUDDLE_SKIP_PERMISSIONS_FEATURE`
-(28.90). No reply or WS shape changes, and no migration is added.
+(28.100). No reply or WS shape changes, and no migration is added.
 
 | Status | Code                           | When                                                                                                                |
 | ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
@@ -530,12 +541,12 @@ capability, so an older daemon does not accept release or owner metadata that ad
 again before creation and records the spawn only when the created session stores the same
 choice.
 
-Application **28.89** (artifacts and schedules A5) adds folder trust before huddle spawns.
+Application **28.99** (artifacts and schedules A5) adds folder trust before huddle spawns.
 Additive: one new refusal of the existing local/SSH huddle Start and Apply routes,
 `POST /api/huddle/:profile/sessions/:sid/start` and `.../apply`. Older clients already read
 any 409 through `errorResponseSchema` and show its message. The schema of its `details` is
 `huddleFolderTrustRefusalSchema` in `api/huddle/folder-trust.ts`, with feature constant
-`HUDDLE_FOLDER_TRUST_FEATURE` (28.89). No reply, request or WS shape changes, and no runtime
+`HUDDLE_FOLDER_TRUST_FEATURE` (28.99). No reply, request or WS shape changes, and no runtime
 capability or migration is added.
 
 | Status | Code                           | When                                                                                                          |
@@ -545,7 +556,7 @@ capability or migration is added.
 A node that binds an account and a worktree is checked for each pair whose agent has folder
 trust hooks. When the account has not accepted the folder, Start and Apply carry the answer
 of the most recently active logged-in account of the same agent that accepted it, as artifact
-chats do (28.88), or refuse. The check reads only and comes before anything is written, and
+chats do (28.98), or refuse. The check reads only and comes before anything is written, and
 the carry comes after every other refusal, inside the launcher's admission for Start. A node
 whose `mode` parameter resolves to `headless` is not checked for an agent that does not ask
 in headless launches (Claude Code). An agent whose answer cannot be read within the cap
@@ -553,11 +564,11 @@ refuses with the existing `huddle_execution_unsupported`. A spawn reads only the
 own answer and fails the run when it is missing, unless it is headless for such an agent.
 That failure is a worker error, not a wire shape.
 
-Application **28.88** (artifacts and schedules A3) adds artifact chats. Purely additive: a
+Application **28.98** (artifacts and schedules A3) adds artifact chats. Purely additive: a
 new route that no older client calls, and an older daemon answers it 404. Local/SSH only:
 the profile access middleware refuses the path for a remote lease and the connector has no
 row for it. Schemas are in `api/artifacts.ts`, beside the artifact link matcher. Feature
-constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
+constant `ARTIFACT_CHAT_FEATURE` (28.98). No UI calls the route yet.
 
 - `POST /api/projects/:id/artifacts/chats` takes `artifactChatSchema`, strict: `mode`
   (`publish`, `republish`, `update` or `save-live`), `worktree` (an absolute path, at most
@@ -583,7 +594,7 @@ constant `ARTIFACT_CHAT_FEATURE` (28.88). No UI calls the route yet.
 | 400    | `artifact_chat_unsupported` | the account's agent has no artifact chat prompt                                          |
 | 400    | `artifact_prompt_unsafe`    | Windows: the agent starts through cmd.exe and the title or label holds `%`, `!` or `"`   |
 | 404    | `not_found`                 | no such project or account                                                               |
-| 409    | `account_logged_out`        | the sign-in check said logged out or did not answer, `details.login` as on 28.84         |
+| 409    | `account_logged_out`        | the sign-in check said logged out or did not answer, `details.login` as on 28.94         |
 | 409    | `agent_launch_failed`       | the agent refused the launch, for example its version could not be read                  |
 | 409    | `folder_trust_required`     | `details.reason`: `no_source` (no account accepted the folder) or `busy` (target in use) |
 | 413    | `invalid_request`           | a body past 64 KiB                                                                       |
@@ -595,10 +606,10 @@ and `chat_project_shared`, 409 `chat_folder_off_branch`, the Windows prompt budg
 on the text the create sends, and 507 `storage_full`. A worktree changed between the checks
 and the create can still refuse after the carry.
 
-Application **28.87** (memory and history M18a) adds project memory. Purely additive.
+Application **28.97** (memory and history M18a) adds project memory. Purely additive.
 Local/SSH only: the profile access middleware refuses the paths for a remote lease and the
 connector has no row for them. Schemas are in `api/workspace/memory.ts`. Feature constant
-`PROJECT_MEMORY_FEATURE` (28.87). No UI calls these routes yet.
+`PROJECT_MEMORY_FEATURE` (28.97). No UI calls these routes yet.
 
 - `GET /api/projects/:id/memory` answers `projectMemoryListSchema`: `project_id`,
   `shared_config` and one entry per agent whose adapter has the `memoryPlaces` hook. An entry
@@ -642,11 +653,11 @@ connector has no row for them. Schemas are in `api/workspace/memory.ts`. Feature
 | 507    | `storage_full`       | the volume is full                                                                             |
 | 403    | `profile_scope`      | a remote lease                                                                                 |
 
-Application **28.86** (memory and history M16c and M16d) adds the continue operation. Purely
+Application **28.96** (memory and history M16c and M16d) adds the continue operation. Purely
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote
 lease, the daemon drops the event for remote leases and the connector has no row for any of
 them. Schemas are in `api/history/continue.ts`. Feature constant `HISTORY_CONTINUE_FEATURE`
-(28.86).
+(28.96).
 
 - `POST /api/profiles/:id/history/archive/:uuid/continue` takes
   `historyContinueStartRequestSchema`, `{ name, account_id }` and nothing else, at most 4 KiB
@@ -677,15 +688,15 @@ built_at } | null }`, read from the chat project's own `history/source.json`. Nu
   operation while it runs, its final state always sent. It carries no title, path or text.
 - `POST /api/profiles/:id/history/imports` can answer 409 `history_continue_running` while a
   continue of the profile runs.
-- The preflight's `running` (28.85) is now filled: true while a continue of the profile is
+- The preflight's `running` (28.95) is now filled: true while a continue of the profile is
   reserved or running. No change of type or meaning.
-- The preflight never answers 409 `history_archive_newer`, which the 28.85 entry lists: a
+- The preflight never answers 409 `history_archive_newer`, which the 28.95 entry lists: a
   newer chat file makes its cost `unknown` instead. No wire change.
 
-Application **28.85** (memory and history M16b) adds the continue preflight. Purely additive.
+Application **28.95** (memory and history M16b) adds the continue preflight. Purely additive.
 Local/SSH only: the profile access middleware refuses the path for a remote lease and the
 connector has no row for it. Schemas are in `api/history/continue.ts`. Feature constant
-`HISTORY_CONTINUE_PREFLIGHT_FEATURE` (28.85).
+`HISTORY_CONTINUE_PREFLIGHT_FEATURE` (28.95).
 
 - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=<n>` answers
   `historyContinuePreflightSchema`: `import_account_id`, `artifacts`, `cost`, `folder_trust`,
@@ -703,7 +714,7 @@ connector has no row for it. Schemas are in `api/history/continue.ts`. Feature c
 - `accountLoginDetailSchema` names the existing unversioned `details.login` of a 409
   `account_logged_out` (`logged_out` or `unanswered`).
 
-Application **28.84** (memory and history M14b) adds `GET /api/profiles/:id/history-skill`,
+Application **28.94** (memory and history M14b) adds `GET /api/profiles/:id/history-skill`,
 the history skill report: for each Claude account of the profile, in list order, one state of
 `installed`, `off`, `install_due`, `removal_due`, `edited`, `owner_skill`, `link_refused`,
 `blocked`, `ledger_unreadable`, `foreign` or `failed`, plus the profile's shared skills check
@@ -715,8 +726,8 @@ connector has no row for it. Schemas are in `api/history/skill.ts`. Feature cons
 `HISTORY_SKILL_FEATURE`. Clients show the `historySkill` setting (added in M12a's minor) only
 from this minor.
 
-Application **28.83** (memory and history M12b) adds the local agent history routes.
-Purely additive. Feature constant `HISTORY_AGENT_FEATURE` (28.83), schemas in
+Application **28.93** (memory and history M12b) adds the local agent history routes.
+Purely additive. Feature constant `HISTORY_AGENT_FEATURE` (28.93), schemas in
 `api/history/agent.ts`.
 
 - `GET /agent-history/search?q=&limit=` answers `agentHistorySearchResponseSchema`: up to
@@ -744,13 +755,13 @@ its status, and the probe answer above. A later minor may add fields. Widening a
 adding a value or changing a status needs `v: 2`. The owner's search, link, transcript and
 archive replies do not change. No runtime, database or remote-framing version changes.
 
-Application **28.82** (memory and history M12a) adds the profile setting `historySkill`,
+Application **28.92** (memory and history M12a) adds the profile setting `historySkill`,
 a boolean that defaults to `true`. GET now always returns it, and PATCH refuses a value
 that is not a boolean with 400. Older clients ignore the key. An older daemon keeps it as
 an unknown setting and does nothing with it. No runtime, database or remote-framing
 version changes.
 
-Application **28.81** (memory and history M10d) adds an optional one-shot `reveal: {cursor}`
+Application **28.91** (memory and history M10d) adds an optional one-shot `reveal: {cursor}`
 to the private desktop project route request and its `navigate-project` command
 (`desktopProjectRevealSchema`, a cursor of 1 to 1,024 characters), and the preload
 capability `windows.chatReveal`. The renderer sends a reveal only with that capability.
@@ -759,10 +770,10 @@ session opens there as a plain navigation. It is never persisted: not in the win
 the window state, the reopen record, an arrangement or a transfer record. No daemon,
 runtime, database or remote-framing version changes.
 
-Application **28.80** (memory and history M9b) adds past-chat links. Purely additive.
+Application **28.90** (memory and history M9b) adds past-chat links. Purely additive.
 Local/SSH only: the profile access middleware refuses both paths for a remote lease and the
 connector has no row for them. Schemas are in `api/history/resolve.ts` and
-`api/agents/transcript.ts`. Feature constant `HISTORY_LINKS_FEATURE` (28.80).
+`api/agents/transcript.ts`. Feature constant `HISTORY_LINKS_FEATURE` (28.90).
 
 - `GET /api/profiles/:id/history/resolve?link=<link>` answers `{result:'target', target}`, with
   the same target as a search hit, or `{result:'moved'}` (SPEC §6). The one `link` key is parsed
@@ -780,10 +791,10 @@ connector has no row for them. Schemas are in `api/history/resolve.ts` and
   A passing fault is 503 `history_busy` or `history_unavailable`. File read errors keep the
   session route's `transcript_*` codes.
 
-Application **28.79** (memory and history M9a) adds past-chat search. Purely additive.
+Application **28.89** (memory and history M9a) adds past-chat search. Purely additive.
 Local/SSH only: the profile access middleware refuses the path for a remote lease, the
 connector has no row for it, and both drop the new event for a remote lease. Schemas are in
-`api/history/search.ts`. Feature constant `HISTORY_SEARCH_FEATURE` (28.79).
+`api/history/search.ts`. Feature constant `HISTORY_SEARCH_FEATURE` (28.89).
 
 - `GET /api/profiles/:id/history/search?q=&scope=&project=&limit=&client=` answers
   `{conversations, coverage, cut, partial, project_cut}` (SPEC §6). Every control character of
@@ -805,9 +816,9 @@ connector has no row for it, and both drop the new event for a remote lease. Sch
   index builds and always when a window ends.
 - `api/history/links.ts` is a data-only parser and formatter for
   `puddle://chat/<profile>/<agent>/<ref>?m=<record uuid>` and
-  `puddle://archive/<profile>/<uuid>[?m=<n>]`. 28.80's resolve route uses it.
+  `puddle://archive/<profile>/<uuid>[?m=<n>]`. 28.90's resolve route uses it.
 
-Application **28.78** (memory and history M6) adds reads of the Claude app archive. Purely
+Application **28.88** (memory and history M6) adds reads of the Claude app archive. Purely
 additive. Local/SSH only: the profile access middleware refuses every path below for a remote
 lease and the connector has no row for them. Schemas are in `api/history/archive.ts`. A chat
 uuid that is not a lower-case uuid is 400 `invalid_chat` on every route, and a chat not in the
@@ -853,7 +864,7 @@ fixed sentences, never a title, text or path.
   unmarked with the artifact's file in it for a chat written before archive format 2, is 409
   `artifacts_held` until a later import writes the folder again.
 
-Application **28.77** (memory and history M5) adds Claude app export imports and the profile
+Application **28.87** (memory and history M5) adds Claude app export imports and the profile
 deletion guard. Local/SSH only: the profile access middleware refuses every path below for a
 remote lease, the connector has no row for them, and both new WS messages are dropped for every
 remote lease and by the connector.
@@ -906,13 +917,13 @@ remote lease and by the connector.
   is understandable. An older client cannot delete such a profile, the one break this minor
   accepts. An unknown query value is 400 `invalid_query`.
 - The selected host helper gains `--count-purge-history`, whose private output is the strict
-  `hostPurgeHistorySchema` (counts only). A CLI asks for it only from a 28.77 host, so an older
+  `hostPurgeHistorySchema` (counts only). A CLI asks for it only from a 28.87 host, so an older
   helper never receives the unknown action. Windows refuses it with the other purge actions.
 
 `HISTORY_IMPORT_FEATURE` names the minor for clients. No runtime, database or remote-framing
 version changes.
 
-Application **28.76** (K25 review) lets the migration dialog say when a switch by hand would be
+Application **28.86** (K25 review) lets the migration dialog say when a switch by hand would be
 refused for turning skip-permissions off. `GET /api/agents` gains an optional
 `skip_downgrade_check: true`, sent only for an agent whose host may refuse a resume or switch that
 turns skip-permissions off, because the agent keeps running a conversation with the permissions it
@@ -920,13 +931,13 @@ saved (Codex 0.154+). The agent object is not strict, so an older browser ignore
 `GET /api/sessions/:id/migrate/preflight` takes an optional `permissions=1` beside `account_id`,
 and only then does its reply carry an optional boolean `skip_downgrade_refused`, true when migrate
 would answer 409 `skip_downgrade_unsupported` before stopping anything. The reply schema is strict
-and a 28.70 browser already names a target, so the host sends the field only to a request that asks
-for it: an older browser never receives it. An older host ignores the query key, so a 28.76 browser
-asks only a 28.76 host and reads a missing field there as not refused. The field is not part of the
+and a 28.80 browser already names a target, so the host sends the field only to a request that asks
+for it: an older browser never receives it. An older host ignores the query key, so a 28.86 browser
+asks only a 28.86 host and reads a missing field there as not refused. The field is not part of the
 fingerprint, and migrate checks again. Local/SSH only, like the route. No runtime, database or
 remote-framing version changes.
 
-Unversioned, on 28.75 and runtime 1.3 (K23): `RUNTIME_AGENT_CAPABILITIES.json` gains an
+Unversioned, on 28.85 and runtime 1.3 (K23): `RUNTIME_AGENT_CAPABILITIES.json` gains an
 optional `providers`, the adapter ids the release's owner registers (at most 64, each 1 to 64
 characters), written by `puddler --agent-capabilities`. An agent added after releases began
 listing them launches only on a selected release that names it, because an owner without its
@@ -935,12 +946,12 @@ field and reads as listing none, so such an agent is refused with 409
 `agent_runtime_unsupported` before anything is written. The file's schema was already open, so
 an older daemon reads a newer file. No runtime protocol bump, following the C28 entry below.
 
-Application **28.75** (K23) adds an optional `single_account` object to each agent of
+Application **28.85** (K23) adds an optional `single_account` object to each agent of
 `GET /api/agents`, `{note}`, sent only for an agent that keeps one sign-in for the whole computer
 user outside its config dir. The note is the adapter's own sentence, 1 to 400 characters without
 control characters. A host holds at most one account of such an agent across every profile, and
 `POST /api/accounts` refuses another with 409 `single_account`, the note as its message, before it
-writes anything. The add-account dialog of a browser talking to a 28.75 host shows the note before
+writes anything. The add-account dialog of a browser talking to a 28.85 host shows the note before
 the name field. The agent object is not strict, so an older browser ignores the field, and the
 host refuses the second account all the same. Remote leases read it like the rest of the list.
 The same release adds the agent id `antigravity` (Antigravity CLI), the first agent to send the
@@ -948,18 +959,18 @@ field. Agent ids were always open strings in `GET /api/agents` and in every `age
 older browser parses it and shows the agent with its fallback person icon. No runtime, database
 or remote-framing version changes.
 
-Application **28.74** (K22) adds an optional `account_import` object to each agent of
+Application **28.84** (K22) adds an optional `account_import` object to each agent of
 `GET /api/agents`. A daemon sends it only for an agent whose accounts can be made by copying an
 existing config directory in (`import_dir` on `POST /api/accounts`), with an optional `example`
 folder that agent usually uses (`~/.claude` for Claude Code). The add-account dialog of a browser
-talking to a 28.74 host shows the folder field only for such an agent, with that example. An older
+talking to a 28.84 host shows the folder field only for such an agent, with that example. An older
 host omits the object for every agent, so the browser keeps the field without an example there,
 and the host still refuses an import it cannot do (`import_unsupported`). The agent object is not
 strict, so an older browser ignores the field. Remote leases read it like the rest of the list: it
 names a folder convention, not account content. No runtime, database or remote-framing version
 changes.
 
-Application **28.73** (K21) adds the login watch. The `account` message gains an optional
+Application **28.83** (K21) adds the login watch. The `account` message gains an optional
 `login_state` (`signed_in` or `refused`), sent when the daemon has verified how a login ended, so
 the login dialog can say "Signed in" and close by itself. It follows the plain flag change message,
 which still carries the change on its own. `POST /api/accounts/:id/login/close` tells the daemon
@@ -968,10 +979,10 @@ answers `{logged_in, login_state, running}`. `POST /api/accounts/verify {profile
 background re-check of the profile's accounts and answers 202 `{checking}`. Both routes are
 local/SSH only: profile access and the connector deny them to remote leases, and both drop
 `account` messages that carry `login_state`. The message is a loose object, so an older browser
-ignores the field. An older daemon has neither route, and a browser asks them only of a 28.73 host.
+ignores the field. An older daemon has neither route, and a browser asks them only of a 28.83 host.
 No runtime, database or remote-framing version changes.
 
-Application **28.72** (K18) changes what `agent_usage` counts in
+Application **28.82** (K18) changes what `agent_usage` counts in
 `GET /api/accounts/:id/usage` and adds an optional `agent_usage_shared` beside it, with the
 same totals. Every account of a profile reads the shared conversation store, so the daemon now
 credits each counted turn to the account that answered it, from its record of which account's
@@ -986,7 +997,7 @@ now without the shared turns, and ignores the new field. An older daemon sends n
 `agent_usage_shared` and counts every conversation an account reads as its own. No runtime,
 database or remote-framing version changes.
 
-Application **28.71** (K19) adds an optional `limit_model` to transcript error entries and to
+Application **28.81** (K19) adds an optional `limit_model` to transcript error entries and to
 the tail's `last_error` (`limitModelSchema`: a plain name of at most 32 characters such as
 `Fable`). The agent's adapter sets it on a `rate_limit` entry whose text names the model the
 limit is for ("You've reached your Fable limit"), and the tail copies it. An entry for an account
@@ -999,13 +1010,13 @@ remaining_percentage}]}` for every other account of the session's profile and ag
 `remaining_percentage` is null when the capacity is not known. The only query key is the
 optional `limit_model` of the limit the chat shows, refused when repeated or not a plain name.
 The reply is strict and new, so no older client reads it. An older daemon answers 404, so a
-client asks only a host on 28.71 or later. Profile access and the connector refuse
+client asks only a host on 28.81 or later. Profile access and the connector refuse
 the route to remote leases. Automatic continue reads the limit's model once per limit from the
 same tail and passes it to the held limit notification, whose body then starts "Fable limit
 reached." instead of "Usage limit reached." No runtime, database or remote-framing version
 changes.
 
-Application **28.70** adds an optional `account_id` query to
+Application **28.80** adds an optional `account_id` query to
 `GET /api/sessions/:id/migrate/preflight` (`migrationPreflightQuerySchema`) and an optional
 `folder_trust` (`trusted`, `carried` or `asks`) to its reply (`migrationPreflightSchema`). The
 reply carries the field only when the request named a target account of the session's profile
@@ -1017,14 +1028,14 @@ the source account's acceptance of the session's folder in an idle target before
 automatic continue never picks a target that would ask (SPEC §5, "Folder trust"). Neither
 changes a request, reply or event shape. No runtime, database or remote-framing version changes.
 
-Application **28.69** changes what `POST /api/sessions/:id/migrate` does, not its shapes (K15). A
+Application **28.79** changes what `POST /api/sessions/:id/migrate` does, not its shapes (K15). A
 switch by hand also sends the profile's continue message when the last entry on the active chain
 of the newest transcript page is a tool call with no result after it, or a reply whose
 `stop_reason` is `tool_use` (`lastTurnState` answers `in_flight`), whatever the session's status
 says, and when the page cannot say while the session's status is `running` and its owner does
 not report its turn control idle. The switch stops that turn and continues it on the other
 account. Any other reply still sends nothing, even while the status reads `running`. Before
-28.69 a running turn and a tool call with no result sent nothing. The message is checked before
+28.79 a running turn and a tool call with no result sent nothing. The message is checked before
 anything stops with the same codes as before. `LastTurnState` is a TypeScript type and never on
 the wire. No request, reply or event schema changes. The minor exists so a web client can tell,
 before the owner confirms, that the switch will continue a running turn: the web gates the
@@ -1032,7 +1043,7 @@ dialog's wording on `RUNNING_CONTINUE_FEATURE` (`workspace/sessions/migration/co
 and says for an older host that the running turn is stopped and nothing is sent. No runtime,
 database or remote-framing version changes.
 
-Application **28.68** adds an optional `continue_sha256` to the `resumed` marker of
+Application **28.78** adds an optional `continue_sha256` to the `resumed` marker of
 `transcriptEventSchema`, the lowercase SHA-256 hex digest of the trimmed continue message, never
 its text. Only the explicit Resume that sends the continue message a failed switch kept sets it.
 The daemon records `resumed` after that launch, before Claude writes the message, so the chat
@@ -1045,7 +1056,7 @@ field and shows the message as a bubble, as before, and a newer page reads its a
 older daemon the same way. The connector policy and profile filter need no change. No runtime,
 database or remote-framing version changes.
 
-Application **28.67** adds three optional fields for an account switch that should look as if it
+Application **28.77** adds three optional fields for an account switch that should look as if it
 never happened. `sessionSchema` and the WS `status` message gain `account_switching`, a session
 status: present only while a switch by hand or by automatic continue runs, from its decision
 until the new owner is bound, and set to the status the session showed at that decision. The
@@ -1058,14 +1069,14 @@ text. The daemon records the `migrated` event before the target's launch, and re
 transcript page leaves out with the marker it names. Every parser of these shapes is a plain
 `z.object` that strips unknown keys, so an older web client or CLI never receives a value its
 schema refuses, and a newer web client reads their absence from an older daemon as no switch in
-progress and no digest, showing the chat as before. A connector before 28.67 strips the status
+progress and no digest, showing the chat as before. A connector before 28.77 strips the status
 field on the way to a phone. The WS `notice` of a limit automatic continue refused or failed to move gains
 `auto_continue_reason` (at most 500 characters), the reason without the notice's advice, which
 the chat's limit banner shows. The limit notification is held while automatic continue decides,
 which changes what the notifier sends, not its shapes. The connector policy and profile filter
 need no change. No runtime, database or remote-framing version changes.
 
-Application **28.66** changes what `POST /api/sessions/:id/migrate` does, not its shapes. A
+Application **28.76** changes what `POST /api/sessions/:id/migrate` does, not its shapes. A
 switch by hand now sends the profile's continue message (`autoContinueTemplate`, "Continue." by
 default) as the resumed agent's first message when the newest transcript page's last entry on
 the active chain is a user message, a tool result or an API error row (`lastTurnState`), or, when
@@ -1078,12 +1089,12 @@ beforehand that a hook or status-row limit will send the message.
 The message is checked before anything stops with the codes automatic continue already answers
 (`400 invalid_continue_prompt`, `400 prompt_too_long`, `409 migration_unsupported`). No request,
 reply or event schema changes. The minor exists so a web client can tell, before the owner
-confirms, whether the switch will continue the interrupted turn: a host before 28.66 never sends
+confirms, whether the switch will continue the interrupted turn: a host before 28.76 never sends
 the message on this route. The web gates the dialog's line on `MANUAL_CONTINUE_FEATURE`
 (`workspace/sessions/migration/continue-line.ts`). No runtime, database or remote-framing version
 changes.
 
-Application **28.65** adds an optional `supervisor_left` boolean to `frontendStatusSchema`
+Application **28.75** adds an optional `supervisor_left` boolean to `frontendStatusSchema`
 (`GET /frontend/status`). A CLI sets it, beside `stopped_on_request`, when its last Shut down
 proved a Windows daemon stopped but not the exit of the home's resident supervisor, and clears
 it when Puddle runs again. The web reads it from the status read a dropped socket already makes,
@@ -1091,51 +1102,51 @@ so every window and every reload can say the supervisor did not exit. The status
 strict, so an older page drops the field, and only the web assets a CLI serves read it.
 `frontendShutdownReviewSchema` gains an optional `connector_kept: true`, sent with `windows` only
 when the connector is `running` but another process serves it, so Shut down leaves it running
-and the dialog says so. That review is strict, so a page loaded from a 28.64 build would refuse a
-review carrying the field. 28.64 was never released and no released page requests a Windows
+and the dialog says so. That review is strict, so a page loaded from a 28.74 build would refuse a
+review carrying the field. 28.74 was never released and no released page requests a Windows
 review, and the field is sent only in that one case. A development page from such a build must
 be reloaded by hand. No runtime, database or remote-framing version changes.
 
-Application **28.64** adds the shapes for Shut down on a native Windows host (shut down
+Application **28.74** adds the shapes for Shut down on a native Windows host (shut down
 P5). `frontendDaemonStopSchema` gains `windows`, and `frontendShutdownReviewSchema` gains an
 optional `windows_start`, `sign_in` or `launch`: what starts Puddle again once the home's
 resident supervisor has exited. Both travel only between a CLI and the web assets that CLI
-serves. A page loaded from a 28.57 to 28.63 development build on the same port would reject
+serves. A page loaded from a 28.67 to 28.73 development build on the same port would reject
 `windows` with its strict enum, but those minors were never released, so no released bundle
 parses either value, and a page from such a build must be reloaded by hand. (Corrected
 2026-12-08: this said no older peer parses them.) The selected helper's private output gains the
 supervisor values `windows_task` and `windows_detached`, the action `stop-supervisor` and a
-bound of four actions. Only the CLI parses it, and a CLI older than 28.64 never runs the
+bound of four actions. Only the CLI parses it, and a CLI older than 28.74 never runs the
 helper's shut down verbs on a Windows host, while a POSIX helper never sends the new values.
 The daemon's own review (`hostShutdownReviewSchema`, sent over host control) does not change:
-a CLI from 28.57 parses it with a strict enum, so a Windows daemon still reports its
+a CLI from 28.67 parses it with a strict enum, so a Windows daemon still reports its
 supervisor as `unknown` there. The supervisor's pipe contract does not change either. A
-client checks `WINDOWS_SHUTDOWN_FEATURE` (28.64) against the selected release before it runs
+client checks `WINDOWS_SHUTDOWN_FEATURE` (28.74) against the selected release before it runs
 the Windows verbs. On Windows, `stop-supervisor` in any state but `finished` means the supervisor
 is not proven gone, so the stop is incomplete even with the daemon stopped. A refused check
 before its send leaves it `planned`. A finished `stop-connector` with an unfinished
 `stop-supervisor` leaves remote access off until that supervisor next starts. No runtime,
 database or remote-framing version changes.
 
-The entry 28.63 carried the number 28.58 on the chat-mode branch before the two lines of
+The entry 28.73 carried the number 28.58 on the chat-mode branch before the two lines of
 work were joined, and no release was published with it.
 
-Application **28.63** adds `view=list` to `GET /api/repos/:id/worktrees` (roadmap
+Application **28.73** adds `view=list` to `GET /api/repos/:id/worktrees` (roadmap
 responsiveness L5). `repoWorktreesQuerySchema` allows only `view: 'list'`, and any other value
 or a repeated key is 400 `invalid_request`. Other query keys are still ignored. The reply is
 `repoWorktreeListResponseSchema`, `{worktrees}` with each entry's `path`, `branch` and
 `is_primary` and no `dirty` or `local_only`, read from one `git worktree list`. Without the
-parameter the reply is unchanged. A client checks `REPO_WORKTREE_LIST_FEATURE` (28.63) with
+parameter the reply is unchanged. A client checks `REPO_WORKTREE_LIST_FEATURE` (28.73) with
 `supportsApplicationFeature` before sending it. An older host ignores the parameter and sends
 the full reply, which the list schema also reads. The view is local/SSH only: the connector has
 no `view` key for the route and profile access refuses it, so a remote client sends no parameter.
 No runtime, database or remote-framing version changes.
 
-The five Windows entries 28.58 to 28.62 below carried the numbers 28.37 to 28.41 on
+The five Windows entries 28.68 to 28.72 below carried the numbers 28.37 to 28.41 on
 the windows-native branch before the two lines of work were joined, and no release
 was published with them.
 
-Application **28.62: proven host control and shutdown.** Any local user can serve a named
+Application **28.72: proven host control and shutdown.** Any local user can serve a named
 pipe whose name it has seen, so a Windows client now proves the daemon's private host
 control pipe before it trusts a reply. The host control request `open` gains an optional
 `challenge` (64 lower-case hex characters), and a new request `{t:'shutdown', challenge?}`
@@ -1151,7 +1162,7 @@ proof), ends the connection with `shutting_down`, revokes its control generation
 SIGTERM would (runtime owners keep running) and exits 0. Its control pipe closes only after
 SQLite has closed, because on Windows that pipe is the home's single-instance lock. A
 Windows daemon that finds the pipe already served exits 75. Clients send `shutdown` only
-to a Windows daemon at 28.62 or later (`HOST_SHUTDOWN_INTRODUCED`). The frontend launcher
+to a Windows daemon at 28.72 or later (`HOST_SHUTDOWN_INTRODUCED`). The frontend launcher
 pipe is private to one machine and changes without a bump of its own: a Windows client
 first sends `{t:'challenge', challenge}` and the launcher answers `{t:'proven', proof}` for
 scope `launcher-pipe:<path>`. The client releases its stored secret only after that proof.
@@ -1159,7 +1170,7 @@ A new launcher request `{t:'shutdown', secret?}` is answered `{t:'stopping'}` by
 frontend and closes the connection elsewhere. No error codes are added. Runtime protocol
 1.3, remote framing and database versions are unchanged.
 
-Application **28.61** adds two Windows-only refusals. A move across volumes first proves
+Application **28.71** adds two Windows-only refusals. A move across volumes first proves
 its source can go by renaming it to a sibling probe name and back; when renaming it back
 fails (another programme kept the probe name for about ten seconds, or a new entry appeared
 under the original name, which is never replaced), `POST /api/worktrees/:sid/transfer`
@@ -1175,7 +1186,7 @@ exist. A directory a row still names keeps answering `account_exists`. POSIX dae
 unchanged. Clients show the codes as they show any other error. No runtime, database or
 remote-framing version changes.
 
-Application **28.60** adds the host platform and the Windows file routes. `GET /api/host`
+Application **28.70** adds the host platform and the Windows file routes. `GET /api/host`
 gains an optional `platform` (the daemon's `process.platform`, such as `win32`, `linux` or
 `darwin`) and, on Windows hosts only, `osBuild` (the Windows build number, the third part of
 `os.release()`). An absent `platform` means an older daemon, which is a POSIX host. On a
@@ -1205,7 +1216,7 @@ send `platform` and are otherwise unchanged. Clients feature-detect `platform` a
 new codes as they show any other error. No runtime, database or remote-framing version
 changes.
 
-Application **28.59** adds two git refusals, sent only by Windows daemons. The error code
+Application **28.69** adds two git refusals, sent only by Windows daemons. The error code
 `unsafe_repository` (400) answers `POST /api/repos` and the source-control mutation routes
 under `/api/worktrees/:sid/git-*` when git refuses a repository through its `safe.directory`
 ownership check (common there for a repository on another drive, a share, or one created by
@@ -1220,7 +1231,7 @@ The existing refusal for a running session keeps no details. POSIX daemons never
 Clients show the message as they show any other error. No runtime, database or
 remote-framing version changes.
 
-Application **28.58** adds the error code `prompt_too_long` (400) to `POST /api/sessions`
+Application **28.68** adds the error code `prompt_too_long` (400) to `POST /api/sessions`
 and `POST /api/sessions/:id/handoff`, sent only by Windows daemons. An interactive agent
 there receives its first prompt as one command-line argument, and Windows caps a command
 line at 32,767 characters, so the daemon measures the prompt after the launch text it may
@@ -1268,7 +1279,7 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
-Application **28.57** adds the reviewed host Shut down (roadmap shutdown P1). All of its
+Application **28.67** adds the reviewed host Shut down (roadmap shutdown P1). All of its
 wire shapes are in `api/connection/host-shutdown.ts`. Private host control gains
 `{t:'host-shutdown', request_id, command}` and `{t:'host-shutdown-result', request_id,
 result}`. `command` is one of `review`, `stop-sessions` (`review_id`, `fingerprint`,
@@ -1292,17 +1303,17 @@ frontend route `/frontend/shutdown` uses `frontendShutdownReviewSchema`,
 output and never reach a browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and
 `{t:'host-stopping-cancelled', attempt_id}`, are host-wide like `host-updates-changed`,
 and the daemon's profile filter drops them for remote leases. A client checks
-`HOST_SHUTDOWN_FEATURE` (28.57) with `supportsApplicationFeature` before any of it.
+`HOST_SHUTDOWN_FEATURE` (28.67) with `supportsApplicationFeature` before any of it.
 `HostControlClient.hostShutdown` refuses an older host, a profile channel and an
 update-only channel before sending. An older client ignores the new optional fields and
-WS types. Shut down P4 adds, inside the unreleased 28.57, `detached` to
+WS types. Shut down P4 adds, inside the unreleased 28.67, `detached` to
 `frontendDaemonStopSchema` for a daemon started by an installer `nohup` marker, and the strict
 command `exit-daemon` (`attempt_id`). The daemon accepts it once, on the attempt's own
 channel after `services-stopping`, only when the marker is `nohup` and `puddled.pid` and
 `runtime.json` both name its own pid. It replies before running the SIGTERM close. No
 runtime, database or remote-framing version changes.
 
-Application **28.56** makes `GET /api/accounts/:id/usage` answer at once (roadmap
+Application **28.66** makes `GET /api/accounts/:id/usage` answer at once (roadmap
 responsiveness L2). The reply comes from what the daemon last read, and gains three optional
 fields that say how old it is. `agent_usage_at` is when the token totals were summed, null
 before the first scan has ended. `subscription.captured_at` is when the agent was asked for its
@@ -1317,7 +1328,7 @@ minutes. An older daemon omits the fields and waits for the agent, and an older 
 them. Remote leases cannot read the route: the connector has no row for it and profile access
 refuses it. No runtime, database or remote-framing version changes.
 
-Application **28.55** adds chat projects (chat mode C30). `projectSchema` gains `kind`,
+Application **28.65** adds chat projects (chat mode C30). `projectSchema` gains `kind`,
 `code` or `chat`, defaulting to `code`, so a reply from an older daemon reads as a code
 project. The local/SSH route `POST /api/projects/chat` takes
 `createChatProjectRequestSchema`, `{profile_id, name, parent?, abbrev?, colour?}`, strict,
@@ -1338,7 +1349,7 @@ branch. In a chat project an attachment reply carries no `uploads_tracked`, sinc
 setting: the connector has no row for the route, and profile access refuses both. Database
 migration 056 adds `projects.kind`. No runtime or remote-framing version changes.
 
-Application **28.54** adds the local/SSH route `GET` and `PUT
+Application **28.64** adds the local/SSH route `GET` and `PUT
 /api/sessions/:id/agent-settings` (chat mode C29). The `GET` reply and the `PUT` reply are
 `agentSettingsSchema`, `{model, effort, choose, launch_options?}`, where `choose` is
 `available`, `agent_unsupported` or `runtime_outdated` and the catalogue is present only for
@@ -1348,12 +1359,12 @@ the choice and never touches the agent. Refusals: 400 `launch_options_unsupporte
 session without an agent or a choice on an agent without a catalogue, 409
 `launch_options_unsupported` for a choice while the selected runtime release lacks
 `launchOptions: 1`. Clearing both is always accepted for an agent session. A client must
-check for 28.54 before calling it, since an older daemon answers 404. Remote leases cannot
+check for 28.64 before calling it, since an older daemon answers 404. Remote leases cannot
 reach it: the remote framing carries no `PUT`, the connector table has no row for the path,
 and profile access refuses both methods until C33. No database, runtime or remote-framing
 version changes.
 
-Application **28.53** adds a session's model and effort (chat mode C28). `sessionSchema`
+Application **28.63** adds a session's model and effort (chat mode C28). `sessionSchema`
 gains optional nullable `agent_model` and `agent_effort`, and `createSessionRequestSchema`
 gains optional `model` and `effort`. A model is a name or alias of at most 100 letters,
 digits, dots, underscores, brackets and hyphens that starts with a letter or digit. An
@@ -1374,7 +1385,7 @@ clears the choice, resumes once more without it and records the session event
 `launch_options_reset` with `{account_id, model, effort}`. Event types are open strings,
 so that event needs no version change.
 
-Unversioned, on 28.53 and runtime 1.2 (chat mode C28): the provider launch gains optional
+Unversioned, on 28.63 and runtime 1.2 (chat mode C28): the provider launch gains optional
 `model` and `effort` with the same rules, and an owner that passes them to its agent sets
 `launch_options: 1` in its agent state. An older owner strips both without an error, which
 is why the daemon reads the selected runtime release's own metadata before storing a
@@ -1384,7 +1395,7 @@ to later fields. `RUNTIME_CAPABILITIES.json` keeps its closed schema, since an o
 that selects a newer runtime must still read it. A missing, unreadable or mismatched file
 reads as unsupported. No runtime protocol bump, following the limit entry above.
 
-Application **28.52** adds chat attachments (chat mode C26). `pasteImageRequestSchema`
+Application **28.62** adds chat attachments (chat mode C26). `pasteImageRequestSchema`
 gains an optional `destination`, `pastes` (the default, `.puddle/pastes/`) or `uploads`.
 `POST /api/worktrees/:sid/upload` accepts `?destination=uploads`, which needs a session and
 refuses `dir` and `root` with 400 `invalid_destination`. In that mode the files land flat in
@@ -1393,7 +1404,7 @@ are never overwritten (`report-2.pdf`, 409 `upload_name_taken` after 1,000 tries
 capped at 64 MiB per file, 128 MiB and 20 files per request (413). A link or file named
 `uploads` is 409 `uploads_not_a_directory`. Both replies gain an optional `uploads_tracked`,
 present only in that mode, true when the repository tracks files under `uploads/` so the
-folder was not git-excluded. A client must check for 28.52 before naming a destination. An
+folder was not git-excluded. A client must check for 28.62 before naming a destination. An
 older daemon strips `destination` from a paste and writes into `.puddle/pastes/`, and
 ignores the query on an upload, which would then write into the worktree root and
 overwrite a same-named file. Remote leases cannot use it: the connector refuses any paste
@@ -1401,18 +1412,18 @@ body carrying `destination`, profile access refuses it again, and the multipart 
 route stays outside the remote table until C33. No database or remote-framing version
 changes.
 
-Application **28.51** adds the local/SSH route `POST /api/sessions/:id/prompt/answer`
+Application **28.61** adds the local/SSH route `POST /api/sessions/:id/prompt/answer`
 (chat mode C24). The body is `promptAnswerRequestSchema`, `{prompt_id, choice}` with
 `choice` `approve` or `deny` and no other key. The reply is `{sent: true}` once the runtime
 owner has typed the answer. Every refusal is the usual `{error: {code, message}}` with fixed
 wording. 409 `prompt_changed`, `prompt_not_on_screen`, `prompt_unchecked` and
 `prompt_unsupported` typed nothing. 502 `prompt_uncertain` means the answer may or may not
 have reached the terminal, and it was not sent again. A client never retries an answer. A
-client sends it only to a 28.51 host and only for the `pending_prompt` the session shows.
+client sends it only to a 28.61 host and only for the `pending_prompt` the session shows.
 Remote leases cannot use it: profile access and the connector both refuse the route until
 C33. No database or remote-framing version changes.
 
-Application **28.50** adds an optional `pending_prompt` field to session rows
+Application **28.60** adds an optional `pending_prompt` field to session rows
 (`sessionSchema`) and the WS server message `agent-prompt` (chat mode C23). The field is
 `sessionPromptSchema`: `{id, opened_at, kind, tool_name?, input_sha256?, input_bytes?,
 preview}`, the owner's prompt without its segment and screen fingerprint. It is computed on
@@ -1426,30 +1437,30 @@ leases receive neither: profile access drops the message and strips the field fr
 rows until C33, and the connector drops the message as well. No runtime, database or
 remote-framing version changes.
 
-Application **28.49** adds an optional `agent` query parameter to the local/SSH transcript route
+Application **28.59** adds an optional `agent` query parameter to the local/SSH transcript route
 `GET /api/sessions/:id/transcript` (`transcriptPageQuerySchema`). With it the page is a
 subagent's own conversation instead of the session's, named by the id the launching call's
 result carries (`tool_result.agent_id`, 1 to 64 lowercase hex characters,
 `transcriptAgentIdSchema`). `before`, `after` and `limit` work as before, and a cursor made for
 another conversation is 400 `transcript_cursor_invalid`. A subagent page carries no placement
 events and no conflict copies. A subagent with no file, or a file whose real path leaves the
-transcript's own subagent folder, is 404 `transcript_unavailable`. A daemon before 28.49
-refuses the key as 400 `transcript_invalid_request`, so a client sends it only to a 28.49 host.
+transcript's own subagent folder, is 404 `transcript_unavailable`. A daemon before 28.59
+refuses the key as 400 `transcript_invalid_request`, so a client sends it only to a 28.59 host.
 Local/SSH only: the connector and profile access refuse the route with or without it. The page
 schema does not change. No runtime, database or remote-framing version changes.
 
-Application **28.48** adds an optional `gap` boolean to `tool_result` transcript entries. It is
+Application **28.58** adds an optional `gap` boolean to `tool_result` transcript entries. It is
 true when text between `head` and `tail` was left out and false when the two meet, so a client
 joins them with nothing between. Before it, a client compared the kept bytes with `total_bytes`,
 which counts `\r\n` as written while `head` and `tail` show `\n`, so a whole result with Windows
 line endings read as cut. An older daemon omits the field, and a client then keeps that
-comparison. An older client strips it. Also on 28.48, before it was released, `command` entries
+comparison. An older client strips it. Also on 28.58, before it was released, `command` entries
 carry an optional `output_cut` and `compact_summary` markers an optional `detail_cut`, true when
 `output_head` or `detail` is only the head of the text. Without them a client reads a text that
 comes within three bytes of its bound as cut. No runtime, database or remote-framing version
 changes.
 
-Application **28.47** adds live transcript hints for chat mode. The WS client may send
+Application **28.57** adds live transcript hints for chat mode. The WS client may send
 `{t: 'subscribe-transcript', session}` and `{t: 'unsubscribe-transcript', session}` (a session of
 1 to 128 characters). The daemon then sends `{t: 'transcript-changed', session}` when complete
 lines were appended, and `{t: 'transcript-reset', session, reason}` with `reason` one of
@@ -1461,22 +1472,22 @@ once, in order: `{t: 'transcript-subscribed', session}` when it is followed (a r
 `{t: 'transcript-unavailable', session, reason}` with `reason` `busy` (the host's 64 followers or
 the connection's 16 are taken) or `refused` (`transcriptUnavailableReasonSchema`). A refusal names
 its session, so the client never shows it as a connection error, tries a `busy` one again later and
-keeps its activity fallback for that chat. These two replies were added before 28.47 was released,
+keeps its activity fallback for that chat. These two replies were added before 28.57 was released,
 so they share its number. The roadmap's `newer` field on `transcript-changed` was left out: a client never knows byte offsets
 and pulls from its own cursor. An older daemon answers both client messages with
-`malformed message`, so a client sends them only to a 28.47 host. Local/SSH only: the connector
+`malformed message`, so a client sends them only to a 28.57 host. Local/SSH only: the connector
 refuses both messages and the daemon refuses them for profile leases. No runtime, database or
 remote-framing version changes.
 
-Also on 28.47, which `events` an `after` page carries changed. A page that reaches the end now
+Also on 28.57, which `events` an `after` page carries changed. A page that reaches the end now
 holds the newest events with no lower bound, so a switch, migration or resume recorded since the
 client's last page arrives even when it is older than the new lines or comes with none. The
 client drops events older than its window and merges duplicates by `id`. The shape is unchanged.
 A client that does not filter would draw such an event at the top of its window, at its own time.
-This changed before 28.47 was released, so it shares its number: every released client speaks
+This changed before 28.57 was released, so it shares its number: every released client speaks
 28.36 or older and never reads transcript pages.
 
-Application **28.46** adds three optional fields for chat mode. A terminal tab ref
+Application **28.56** adds three optional fields for chat mode. A terminal tab ref
 (`tabRefSchema`, so also `ui_state` layout trees) may carry `view`, `chat` or `terminal`
 (`terminalTabViewSchema`). It is not part of tab identity. An older daemon or desktop shell
 strips it, and the tab reopens in the client's default view. The WS `attach` may observe:
@@ -1484,13 +1495,13 @@ strips it, and the tab reopens in the client's default view. The WS `attach` may
 either `observe: true` and no size or both `cols` and `rows`. The daemon never resizes the
 PTY for an observer, and the observer answers device queries only when no sized viewer is
 attached. An older daemon refuses an attach without a size, so a client sends one only to a
-28.46 host. A `replay` may carry `cols` and `rows` together (`wsTerminalSizeSchema`), and the
+28.56 host. A `replay` may carry `cols` and `rows` together (`wsTerminalSizeSchema`), and the
 daemon sends them on the replay that answers an observe attach when it knows the PTY's size.
 Remote leases may observe, since observing is narrower than a sized attach. No runtime,
 database or remote-framing version changes: the resize is skipped by the daemon's terminal
 controller, not the owner.
 
-Application **28.45** adds the local/SSH route `GET /api/sessions/:id/transcript`, which
+Application **28.55** adds the local/SSH route `GET /api/sessions/:id/transcript`, which
 answers with `transcriptPageSchema`: one page of the session's chat history with its entries
 (the `transcriptEntrySchema` union, including `tool_call.subagent` and `tool_result.agent_id`),
 `older` and `newer` cursors, `pending`, the leaf, the page's chain uuids, hidden counts by
@@ -1504,10 +1515,10 @@ or repeated key is 400 `transcript_invalid_request`. Errors are 404 `transcript_
 `transcript_busy` and 404 `not_found` for an unknown session. Entries and the page are not
 strict, so a newer daemon may add fields, and an entry of an unknown kind parses as `unknown`.
 The reply is at most 256 KiB. An older daemon answers the route with a plain 404 and no error
-code, so a client gates it on 28.45. The route is not in the remote allowlist. No
+code, so a client gates it on 28.55. The route is not in the remote allowlist. No
 runtime, database or remote-framing version changes.
 
-Application **28.44** adds two local/SSH routes. `GET /api/profiles/:id/parity?agent=<id>`
+Application **28.54** adds two local/SSH routes. `GET /api/profiles/:id/parity?agent=<id>`
 answers with `profileParitySchema`: per account of that agent in the profile, `logged_in` and
 `login_check` from a live login check that ignores API credentials in the daemon's environment,
 run only after the transcript retention floor is confirmed, `retention_days`, `usage` (the
@@ -1517,10 +1528,10 @@ digests only), and `connectors` (`not_checked`). `POST /api/profiles/:id/parity/
 answers with `connectorsCheckResponseSchema`: per account a connectors state, the connector names
 and the names another account has and this one lacks. Both carry `connectors_url`, null for an
 agent without connectors. Every object is strict. A missing `agent` is 400, an unknown profile or
-agent 404. An older daemon answers 404 on both routes, so a client gates them on 28.44. Neither is
+agent 404. An older daemon answers 404 on both routes, so a client gates them on 28.54. Neither is
 in the remote allowlist. No runtime, database or remote-framing version changes.
 
-Application **28.43** adds two profile settings. `autoContinue` (boolean, default false)
+Application **28.53** adds two profile settings. `autoContinue` (boolean, default false)
 turns on auto-continue for the profile on this host. `autoContinueTemplate` (string,
 optional) is the message a session moved by auto-continue receives. Absent means the
 built-in `DEFAULT_AUTO_CONTINUE_TEMPLATE`, an empty string sends none. `PATCH
@@ -1528,10 +1539,10 @@ built-in `DEFAULT_AUTO_CONTINUE_TEMPLATE`, an empty string sends none. `PATCH
 `autoContinueTemplate` whose first non-blank character is `-`, and stores nothing. The
 schema itself does not refuse such a value, so one an older daemon stored keeps the
 profile readable. An older daemon keeps both keys as unknown settings and does nothing
-with them, so a client gates the controls on 28.43. No runtime or remote-framing version
+with them, so a client gates the controls on 28.53. No runtime or remote-framing version
 changes.
 
-Application **28.42** adds the local/SSH route `GET /api/sessions/:id/migrate/preflight`,
+Application **28.52** adds the local/SSH route `GET /api/sessions/:id/migrate/preflight`,
 answered with `migrationPreflightSchema`: `busy`, `processes` (at most 64 entries of
 `{pid, term, command, kind, elapsed_seconds}`, `kind` one of `mcp` or `process`, commands
 with credential-like values replaced by `[redacted]`, MCP entries reduced to the executable
@@ -1540,18 +1551,18 @@ name, cut to 200 characters), `omitted`, `reason` (`unsupported_platform`, `runt
 `fingerprint`. `POST /api/sessions/:id/migrate` accepts an optional `expected_preflight`
 holding that fingerprint. The daemon recomputes it inside the stop review and answers 409
 `migration_review_changed` without stopping anything when it differs. A body without the
-field behaves as on 28.41. An older daemon answers 404 on the route and strips the field,
-so a client gates both on 28.42. The route is not in the remote allowlist. No runtime,
+field behaves as on 28.51. An older daemon answers 404 on the route and strips the field,
+so a client gates both on 28.52. The route is not in the remote allowlist. No runtime,
 database or remote-framing version changes.
 
-Application **28.41** adds an optional `limit_reached_at` timestamp to sessions,
+Application **28.51** adds an optional `limit_reached_at` timestamp to sessions,
 on the list and on the single-session GET. It is the time the runtime owner currently
 serving the placement observed that the session's account reached its usage limit.
 The daemon leaves it out when no limit is known, so a client reads absence and null
 alike as no limit. Older daemons never send it, and older clients strip it. No runtime,
 database or remote-framing version changes.
 
-Application **28.40** adds digests to shared config reports and optional
+Application **28.50** adds digests to shared config reports and optional
 expectations to adopt and reset. Each item may carry `account_sha256` and
 `shared_sha256`, the lower-case hex sha256 each side holds after the pass. null
 means that side has no file. A side Puddle does not read (a symlink, directory or
@@ -1559,11 +1570,11 @@ oversized entry) leaves its key out, as does an older daemon. The adopt and rese
 bodies accept optional `expected_account_sha256` and `expected_shared_sha256`, the
 digests the owner reviewed, with null for a side that had no file. When a side no
 longer holds its expected digest the action answers 409 `shared_item_changed` and
-writes nothing. A key left out is not checked, so older clients keep the 28.39
+writes nothing. A key left out is not checked, so older clients keep the 28.49
 behaviour. Digests only, never content. No runtime, database or remote-framing
 version changes.
 
-Application **28.39** adds three local/SSH routes for shared profile config.
+Application **28.49** adds three local/SSH routes for shared profile config.
 `POST /api/profiles/:id/shared-config/apply` applies the shared folder to every
 account of the profile. `POST .../adopt` and `POST .../reset` take
 `{account_id, category, name}` for one item of one account of that profile. Adopt
@@ -1579,14 +1590,14 @@ and 409 `shared_item_absent`, `shared_item_conflict`, `shared_item_changed`,
 write that fails after a file was replaced is not a refusal. The connector does not
 allow them. No runtime, database or remote-framing version changes.
 
-Application **28.38** adds the profile setting `sharedAgentConfig`, a boolean that
+Application **28.48** adds the profile setting `sharedAgentConfig`, a boolean that
 defaults to `false`. When it turns on, the daemon seeds the profile's shared agent
 folder and copies its files into every account of the profile.
 `GET /api/profiles/:id/settings` now always returns it, and PATCH refuses a value
 that is not a boolean with 400. Older clients ignore the key. No runtime, database or
 remote-framing version changes.
 
-Application **28.37** adds the profile setting `transcriptRetentionDays`, an
+Application **28.47** adds the profile setting `transcriptRetentionDays`, an
 integer from 1 to 36500 that defaults to 3650. It is the floor Puddle applies to
 each account's own transcript retention (Claude Code's `cleanupPeriodDays`).
 `GET /api/profiles/:id/settings` now always returns it, and PATCH refuses a value
@@ -3310,7 +3321,7 @@ start. An adopted daemon's exit status cannot be read, so its exit counts as a c
 crash is restarted after 1 s, doubling to 60 s, and a selector met missing or invalid on
 such a restart (an installer's change met half-way) waits out the same backoff, while an
 explicit start refuses it. Exit 0 (a requested stop) and exit 75 (the home's host pipe was
-already served) are never restarted. `stop-daemon` sends host control `shutdown` (application 28.62), asking again
+already served) are never restarted. `stop-daemon` sends host control `shutdown` (application 28.72), asking again
 while the daemon cannot take it yet, then ends the process by its handle after 20 s. The
 connector (`daemon\connector.mjs` of the same release, with an IPC channel, its output in
 `logs\connector.out.log`) runs only while `remote\supervised` exists, is never started

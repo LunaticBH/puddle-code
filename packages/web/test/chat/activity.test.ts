@@ -276,7 +276,7 @@ describe('chatActivity', () => {
     ).toEqual({ resetsAt: '2026-12-07T15:00:00.000Z' });
   });
 
-  it('names the model a limit was for while the tail holds that limit (28.71, K19)', () => {
+  it('names the model a limit was for while the tail holds that limit (28.81, K19)', () => {
     const error = (limit_model?: string) =>
       tail({
         last_kind: 'error',

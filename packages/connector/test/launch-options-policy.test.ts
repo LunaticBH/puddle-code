@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * A session's model and effort (protocol 28.53, roadmap chat-mode C28) are
+ * A session's model and effort (protocol 28.63, roadmap chat-mode C28) are
  * local/SSH only until the reviewed remote package C33. The creation schema
  * gained both fields, so its parse alone would now pass them: the connector
  * refuses any remote creation body that carries either key. Reads are not
@@ -49,7 +49,7 @@ it('keeps session and agent reads, and has no route to change a stored choice', 
       expect(() => request(method, path, { model: 'sonnet' }), `${method} ${path}`).toThrow();
 });
 
-it('denies the agent settings route (28.54) in both directions, and the runtime inspection', () => {
+it('denies the agent settings route (28.64) in both directions, and the runtime inspection', () => {
   // The remote framing carries no PUT at all, and the table has no row for
   // reading the settings or the runtime the chat's Apply inspects (C29, C33).
   const session = crypto.randomUUID();

@@ -51,7 +51,7 @@ export function computeTail(records: readonly (readonly TranscriptEntry[])[]): T
         error: entry.error,
         resets_at: entry.resets_at,
         at: entry.at,
-        // The model a usage limit was for (28.71), as the adapter named it.
+        // The model a usage limit was for (28.81), as the adapter named it.
         ...(entry.limit_model === undefined ? {} : { limit_model: entry.limit_model }),
       };
     }

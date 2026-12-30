@@ -13,10 +13,10 @@ import {
 import { chatAgentSession } from '../availability';
 
 /**
- * The minor that creates chat projects (28.55, chat-mode C30): `projects.kind`,
+ * The minor that creates chat projects (28.65, chat-mode C30): `projects.kind`,
  * `POST /api/projects/chat` and the `chatProjectsRoot` setting.
  */
-export const CHAT_PROJECTS_FEATURE = { major: 28, minor: 55 } as const;
+export const CHAT_PROJECTS_FEATURE = { major: 28, minor: 65 } as const;
 
 /**
  * Whether this window offers "New chat project". The route creates folders on
@@ -64,7 +64,7 @@ export function chatProjectRequest(input: {
   };
 }
 
-/** A project from a daemon before 28.55 has no kind and is a code project. */
+/** A project from a daemon before 28.65 has no kind and is a code project. */
 export function isChatProject(project: Pick<Project, 'kind'> | undefined): boolean {
   return project?.kind === 'chat';
 }

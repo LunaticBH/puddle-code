@@ -1,8 +1,10 @@
 # Artifacts panel and scheduled chats
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
+
 Status: design, 2026-12-14, nothing built. This is phase 4 of the continuity work. Phase 3 is `docs/roadmap/memory-and-history.md`. Both phases are built later, after other work, in an order not yet settled. A0 lands this design with an empty `docs/acceptance/artifacts-and-schedules.md` before any code.
 
-Branch: `integration`, which joins `chat-mode` and `windows-native` (`docs/acceptance/integration.md`). An earlier plan put A0 to A16 on `chat-mode` and A17 to A22 (the Windows huddle owner) on `windows-native`. Both lines now meet on `integration`, so scheduled chats work on Windows once A17 to A22 have landed there. The baseline is application protocol 28.76 (`packages/shared/src/protocol.ts:456`, `PROTOCOL_VERSION`), runtime protocol 1.3 (`packages/shared/src/runtime/protocol.ts:18`, `RUNTIME_PROTOCOL_VERSION`) and migration 058 (`packages/daemon/src/db/migrations/058-auto-continue-redecisions.ts`). The protocol minors, runtime capabilities and migrations this design plans carry no number here. Each takes the next free one when its package lands.
+Branch: `integration`, which joins `chat-mode` and `windows-native` (`docs/acceptance/integration.md`). An earlier plan put A0 to A16 on `chat-mode` and A17 to A22 (the Windows huddle owner) on `windows-native`. Both lines now meet on `integration`, so scheduled chats work on Windows once A17 to A22 have landed there. The baseline is application protocol 28.86 (`packages/shared/src/protocol.ts:456`, `PROTOCOL_VERSION`), runtime protocol 1.3 (`packages/shared/src/runtime/protocol.ts:18`, `RUNTIME_PROTOCOL_VERSION`) and migration 058 (`packages/daemon/src/db/migrations/058-auto-continue-redecisions.ts`). The protocol minors, runtime capabilities and migrations this design plans carry no number here. Each takes the next free one when its package lands.
 
 Every `path:line` was read on 2026-12-14 in the `integration` worktree at `aab1128e`. The design was first written against `a9812076` and then rebased onto `aab1128e`, which adds packages K20 to K25 (`docs/acceptance/integration.md`). Symbol names are given beside line numbers. Paths are under `packages/` unless they start with `docs/`, `scripts/` or a top-level file name. "Known" means read in code. "Docs" means stated in documentation and not run. "Inferred" means reasoned and not run. "Not checked" means nobody looked. "Planned" means stated in the phase 3 design and not built.
 
@@ -528,7 +530,7 @@ The Scheduled chat node already keeps replies out of its outputs (3.5).
 
 ## 9. Wire and database changes
 
-The baseline is application protocol 28.76. Each item below adds one additive application protocol minor in its package, taking the next free number when that package lands. Each has a `PROTOCOL.md` entry and a `SPEC.md` change in the same commit:
+The baseline is application protocol 28.86. Each item below adds one additive application protocol minor in its package, taking the next free number when that package lands. Each has a `PROTOCOL.md` entry and a `SPEC.md` change in the same commit:
 
 - `POST /api/projects/:id/artifacts/chats` with `artifactChatSchema` and its reply, plus the error `folder_trust_required` (A3). The artifact link matcher is already in `shared/src/api/artifacts.ts`, moved there by phase 3's M2 (not a wire change).
 - the error `huddle_folder_trust_required` on huddle Start and Apply (A5)
@@ -590,7 +592,7 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 
 **2026-12-20, A3 deviations.** Where the landed code or the build differs from the text above:
 
-- Application 28.88, the next after 28.87.
+- Application 28.98, the next after 28.97.
 - More refusal codes than `folder_trust_required`: 400 `invalid_artifact_file` and `invalid_artifact_link`, each with `details.reason`, and `artifact_chat_unsupported`. A worktree not registered for the project reuses `unknown_worktree`, and another profile's account reuses `foreign_account`. `folder_trust_required` carries `details.reason`, `no_source` or `busy`.
 - `publish` refuses a link. `republish` needs a link the matcher accepts, but the prompt never holds it.
 - The reply is `{ session }`, the ordinary session shape, with status 201.
@@ -625,7 +627,7 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 
 **2026-12-20, A5 deviations.** Where the landed code or the build differs from the text above:
 
-- Application 28.89, the next after 28.88. The refusal's `details` are `{reason, account_id}`, with `reason` `no_source` or `busy` as for A3. Its schema and the feature constant `HUDDLE_FOLDER_TRUST_FEATURE` are in a new `shared/src/api/huddle/folder-trust.ts`.
+- Application 28.99, the next after 28.98. The refusal's `details` are `{reason, account_id}`, with `reason` `no_source` or `busy` as for A3. Its schema and the feature constant `HUDDLE_FOLDER_TRUST_FEATURE` are in a new `shared/src/api/huddle/folder-trust.ts`.
 - A3's source helper is `sessions/migration/folder-trust-source.ts`, not part of `folder-trust.ts`. It gains a read-only `launchFolderTrust`, which `carryForLaunch` now calls before its write, so Start and Apply refuse before anything is written and carry after their own refusals.
 - The Start and Apply check is a new module, `huddle/execution/folder-trust.ts`. A node is checked when it binds an account and a worktree and the account's agent has folder trust hooks. It reads in the shared `source` path, and carries just before Start's launch and before Apply publishes its revision.
 - The spawn-time read is `ownFolderTrust`, the capped read of phase 3's M16a, so a config folder Puddle did not create, an unreadable record or one past the cap also fails the run. `HuddleAgentSpawns` gains `accounts` and `paths` dependencies.
@@ -637,7 +639,7 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 
 **2026-12-21, A6 deviations.** Where the landed code or the build differs from the text above:
 
-- Application 28.90, the next after 28.89. The refusal's `details` are `{reason, account_id}`, with `reason` `adapter`, `profile` or `account`, the first gate that refuses in that order, or `no_account` without an id when the node binds no account. Its schema and the feature constant `HUDDLE_SKIP_PERMISSIONS_FEATURE` are in a new `shared/src/api/huddle/skip-permissions.ts`.
+- Application 28.100, the next after 28.99. The refusal's `details` are `{reason, account_id}`, with `reason` `adapter`, `profile` or `account`, the first gate that refuses in that order, or `no_account` without an id when the node binds no account. Its schema and the feature constant `HUDDLE_SKIP_PERMISSIONS_FEATURE` are in a new `shared/src/api/huddle/skip-permissions.ts`.
 - One more refusal: a standalone puddlang programme refuses `skip_permissions: true` with 400 `skip_permissions_unsupported`, in `daemon/src/puddlang/operations.ts`, since it has no node binding and no Start to check it. `daemon/src/puddlang/client.ts` needed no change, because it forwards the options and takes their type from shared.
 - The evaluation is `skipRefusal`, new in `sessions/skip-permissions.ts`. `skipPermitted` now calls it, so the launch, the switch and huddles share one rule. `evaluateSkip` in `sessions/service.ts` is unchanged and still refuses a denied request at creation.
 - The private spawn request field is `skipPermissions`, in the request's camel case, and is present only when true. So every other request keeps its intent digest and receipt. The spawn store records the mapping only when the created session's stored choice equals the request.
@@ -678,7 +680,7 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 - The pending limit check is `AutoContinueStore.cleanupHold` (`auto-continue.ts:119`): an open limit that counts, undecided or with its switch under way, while the profile's automatic continue is on. A taken-over chat is one whose unattended mark (A7) is gone. The attention check is `RuntimeAttentionStore.claimed`.
 - The success path is `HuddleLedger.complete` (`ledger.ts:139`), called at `scheduler.ts:177` in place of `executions.finish`, so the completion and the cleanup request share one transaction. `halt` needed no change: it requests cleanup before it interrupts, so under this policy every running execution's agents are released.
 - The dispatcher keeps its deadline abort for cleanup tasks. The notification wait does not read the abort signal, only whether the owner connection is current.
-- The web inspector still offers two policies. Adding the third to `ExecutionSettings.tsx` with the 28.91 floor is left to a later package. The feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` is in `api/huddle/definitions.ts`.
+- The web inspector still offers two policies. Adding the third to `ExecutionSettings.tsx` with the 28.101 floor is left to a later package. The feature constant `HUDDLE_COMPLETED_CLEANUP_FEATURE` is in `api/huddle/definitions.ts`.
 
 **2026-12-21, A8 review.** Three points the review raised, settled:
 
@@ -690,7 +692,7 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 
 **2026-12-21, A9 deviations.** Where the landed code or the build differs from the text above:
 
-- The package takes application 28.92. The capability is named `quietPaging: 1`, with no dependency on other capabilities. The runtime protocol stays 1.3 and there is no migration.
+- The package takes application 28.102. The capability is named `quietPaging: 1`, with no dependency on other capabilities. The runtime protocol stays 1.3 and there is no migration.
 - Scans do not resume from the last cursor across sweeps. Each sweep still starts at cursor 0, because a ledger row keeps its ordinal when a later write changes it (the upsert in `state/database.ts`). A sweep that resumed past a row would miss its cleanup turning pending later. The quiet page makes a cursor-0 sweep cost the unsettled set, not the history, which keeps the work flat. Within a sweep the cursor resumes across scans and project changes, and the test shows that.
 - The lifecycle mailbox (`runtime/huddle/operations/lifecycle/mailbox.ts`), not named above, gets the same quiet page, since the dispatcher pages it in the same sweep.
 - Completed asks may still need a host acknowledgement after a lost reply or a restart. So the first sweep after attach, after a maintenance release and after an ask asks for a re-read reads the full ask lane, and later sweeps are quiet.
@@ -706,16 +708,16 @@ Every package carries its own `SPEC.md`, `CHANGELOG.md` and acceptance doc lines
 
 **2026-12-21, A11 deviations.** Where the landed code or the build differs from the text above:
 
-- Application 28.93, the next after 28.92. Section 9's baseline of 28.76 was out of date.
+- Application 28.103, the next after 28.102. Section 9's baseline of 28.86 was out of date.
 - `runtime_bindings.launch_session_id` has no index. So the query starts from the project's chats by `idx_sessions_project` and reaches each spawn mapping and owner binding by a unique key. Its plan has no full scan. No migration and no index are added. It also keeps only chats in the huddle's own project.
 - Ties in creation time fall back to insertion order.
 - The service method is `HuddleExecutionService.latestRun` in `huddle/execution/service.ts`, not named above. It uses the existing placement scope, so the read also refuses an ordinary chat (400 `not_huddle`) and an expired authority (401), and it answers for a stopped or archived huddle.
 - The test's 300 executions are spawn mappings and owner bindings written directly, with owner controls that throw on any use. No owner runs, so the file runs on Windows and is in its gate.
-- `shared/test/huddle/quiet-paging.test.ts` asserted the protocol was exactly 28.92. It now asserts 28.92 is supported.
+- `shared/test/huddle/quiet-paging.test.ts` asserted the protocol was exactly 28.102. It now asserts 28.102 is supported.
 
 **A12. Scheduled chat template and starter.** Goal: a huddle can be created as a schedule in one request. Files: `shared/src/huddle/templates/agents/scheduled-chat.ts`, `shared/src/huddle/templates/agents.ts`, `shared/src/huddle/templates/graphs/catalogue.ts` and a `scheduled-chat` starter, the create and install enums, the regenerated authoring kit. Wire: enum values, one additive application protocol minor. Docs: SPEC huddles, `PROTOCOL.md`, `docs/huddle.md` (Scheduled chat), CHANGELOG Daemon, acceptance line, both generator checks. Failing first: `shared/test/huddle/scheduled-chat.test.ts` covers the title "Morning brief, Sun 13 Dec" for a `scheduledAt` in Europe/London across a DST change, "Morning brief, Sun 13 Dec 08:00" with title time on, fixed interactive mode, one ask, a handle as the only output and no `turn` emission. `daemon/test/huddle/control/chat-project.test.ts` runs `HuddleService.create`, save and Start for the starter in a fresh chat project with an unborn `main`. Browser: no. Real Claude: nothing. Depends on A6, A8, and M0's result.
 
-Note, 2026-12-22 (peer agents X6). Huddle spawns take a model and effort on application 28.97. The capability is `spawnOptions: 2`, which means A6's skip plus model and effort, and an owner with 1 still runs a graph that only skips. X6 landed before A12, so A12 must add optional `model` and `effort` parameters, with the `model` and `effort` editors, to `puddle.agent.scheduled-chat` and pass them to `puddlang.spawn` as the Spawn agent template does.
+Note, 2026-12-22 (peer agents X6). Huddle spawns take a model and effort on application 28.107. The capability is `spawnOptions: 2`, which means A6's skip plus model and effort, and an owner with 1 still runs a graph that only skips. X6 landed before A12, so A12 must add optional `model` and `effort` parameters, with the `model` and `effort` editors, to `puddle.agent.scheduled-chat` and pass them to `puddlang.spawn` as the Spawn agent template does.
 
 **A13. Schedule graph model.** Goal: one pure module reads, writes and describes a schedule. Files: `web/src/features/schedules/schedule-graph.ts`. Wire: none. Docs: acceptance line. Failing first: `web/test/schedules/schedule-graph.test.ts` detects exactly the two-node shape and nothing else, round-trips each cadence, sets the limits in 3.10 with caps of daily occurrences plus 2, sets title time for intervals only, refuses an interval under 1 hour, and describes "every weekday at 08:00 Europe/London on Personal". Browser: no. Real Claude: nothing. Depends on A12.
 

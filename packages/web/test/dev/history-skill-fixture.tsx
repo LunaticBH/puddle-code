@@ -24,7 +24,7 @@ import { config, profile, version } from '../../src/dev/preview/data';
 import '../../src/styles/app.css';
 
 /**
- * Synthetic data only: Settings → Sessions with the history skill line (28.84,
+ * Synthetic data only: Settings → Sessions with the history skill line (28.94,
  * memory and history M14b). Two Claude Code accounts, `work` (1) and
  * `personal` (2), whose report states come from `state.scenario`, read at each
  * report request (`?scenario=` sets it at load, default `quiet`).

@@ -1036,6 +1036,32 @@ says which Puddle he runs there.
 - Tests that run only on POSIX (startup, restart recovery, the update worker) ran on the Linux clone.
   The Windows gate gains the eight files under `test/db/fork/`.
 
+2026-12-30, preparatory commit P2 (fork minors above upstream's):
+
+- The gap rule lives in `packages/shared/src/fork/application-gap.ts`. `protocol.ts` gains one import
+  line, one call inside `supportsApplicationFeature` and a two-line note before the 28.47 entry.
+- This plan is left out of the pass. It holds the mapping and upstream's own 37 to 46, so its old
+  numbers stay as the sections above were written.
+- Numbers that the two branches carried before their join on 2026-12-08 stay as written: the Windows
+  entries' 28.37 to 28.41 on `windows-native` and the lean list's 28.58 on `chat-mode`, in
+  `docs/acceptance/integration.md`, `docs/acceptance/windows-native.md`, `docs/roadmap/shutdown.md`,
+  `docs/roadmap/windows-native.md` and `packages/shared/PROTOCOL.md`. They never meant a feature on
+  this branch. The dated line of those four documents says so.
+- The dated line goes into the records under `docs/acceptance/` and `docs/roadmap/` only.
+  `docs/huddle.md`, `docs/puddlang.md` and `docs/windows.md` describe the current tree, so their
+  numbers moved without a line. `docs/reports/` held no number in range.
+- Section 2.2 listed two forms beyond `28.n` and `major: 28, minor: n`. The pass found five more, each
+  a peer version in a test or fixture: `{ minor: 56 }` in two shutdown fixtures, the `v(n)` helper of
+  `web/test/peers/peer-view.test.ts`, `protocol.minor >= n` in the migration preflight fixture,
+  `PROTOCOL_VERSION.minor` asserted against a literal in five shared tests, and
+  `major: PROTOCOL_VERSION.major, minor: n` once. Each moved by ten, so each still stands where it
+  stood among the fork floors.
+- The arbitrary `minor: 40` of the POSIX invariance fixture moved to 50 for the same reason. No POSIX
+  command changed.
+- The floor test compares each floor with a copy of the table and each protocol comment line with a
+  phrase of its feature. A floor from 37 to 46 passes only once `protocol.ts` holds upstream's entry for
+  it, so step 1 needs no edit to the test.
+
 ## Deviations
 
 2026-12-30, preparatory commit P1:

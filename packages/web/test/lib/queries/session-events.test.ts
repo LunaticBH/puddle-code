@@ -7,7 +7,7 @@ import {
   sessionPromptsOnConnection,
 } from '../../../src/lib/queries/session-events';
 
-it('applies an agent-prompt push to every cached row of its session (28.50)', () => {
+it('applies an agent-prompt push to every cached row of its session (28.60)', () => {
   const client = new QueryClient();
   const session = { id: 'session', status: 'waiting_input' };
   const other = { id: 'other', status: 'running', pending_prompt: null };

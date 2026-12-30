@@ -12,7 +12,7 @@ import { ApiError } from '../errors.js';
 import { hexIdParam, parseBody } from '../validate.js';
 
 /**
- * Project memory (application 28.87, memory and history M18a, SPEC §6).
+ * Project memory (application 28.97, memory and history M18a, SPEC §6).
  * Local and SSH only: `security/profile-access.ts` refuses these paths to a
  * remote lease and the connector has no row for them.
  *

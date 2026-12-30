@@ -9,7 +9,7 @@ import {
 import { effectiveSyncEntry } from '../../src/lib/settings/local-sync';
 
 /**
- * The peer agent switch and limits (application 28.95, roadmap peer agents X7)
+ * The peer agent switch and limits (application 28.105, roadmap peer agents X7)
  * act on this host's accounts, so they stay host-local as `autoContinue` does:
  * the settings export, the paste import and the machine-local sync mirror all
  * run through the manifest, and none of them may carry or apply either key.

@@ -1,5 +1,7 @@
 # Native Windows hosts and clients
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower. The numbers this document gives for the two branches before they were joined on 2026-12-08 did not change.
+
 Status: design, 2026-12-05. This is the plan for rebuilding the native Windows port on the branch
 `windows-native`, on top of upstream `main` at v0.5.10 (`5b4f5dd9`). It is not a claim that any of
 the behaviour below exists. What has actually been delivered and verified is recorded in
@@ -414,7 +416,7 @@ SSH, on a real host.
 
 #### Stage 4 work packages (planned 2026-12-07)
 
-Stage 3 ended at application 28.61 (28.40 before the branches were joined). Stage 4 is built in fourteen packages, each reviewed and
+Stage 3 ended at application 28.71 (28.40 before the branches were joined). Stage 4 is built in fourteen packages, each reviewed and
 checked on Windows and on Linux before the next starts:
 
 - **S4-1** CLI and connector tests runnable on Windows, their gate lists
@@ -426,7 +428,7 @@ checked on Windows and on Linux before the next starts:
 - **S4-3** The desktop's SSH stderr piped in askpass mode on Windows. This is its own package so
   it can be reverted alone.
 - **S4-4** Proven host control and launcher pipes, the `shutdown` request and daemon exit status 75
-  (application 28.62).
+  (application 28.72).
 - **S4-5** Installation primitives: the install lock, junction selectors with repair, receipts and
   the supervision marker.
 - **S4-6** The windowless launcher `puddle-hidden.exe` and an unsigned development host archive
@@ -693,7 +695,7 @@ Stage 4 raised these, and work continues on the stated default until one is answ
     Default: yes. The other choices are refusing every Windows daemon upgrade, or replacing the
     daemon under live sessions after consent, which needs proof of adoption that does not exist
     yet.
-12. **Do host control `challenge`, `proof`, `shutdown` and exit status 75 land as application 28.62
+12. **Do host control `challenge`, `proof`, `shutdown` and exit status 75 land as application 28.72
     in stage 4?** Default: yes, and the launcher's `shutdown` stays private with no bump.
 13. **Is piping the desktop's SSH stderr in askpass mode on Windows the right default (S4-3)?**
     Default: yes, and POSIX stays unchanged.
@@ -706,7 +708,7 @@ Stage 4 raised these, and work continues on the stated default until one is answ
     `HOST_CAPABILITIES.json`.
 17. **Public supervisor value `windows`, or the fork's `task_scheduler`?** Default: `windows`,
     because the resident supervisor parents the connector, not Task Scheduler. Proven host control became
-    28.62 when the branches were joined, and the connector takes its own later minor.
+    28.72 when the branches were joined, and the connector takes its own later minor.
 18. **May a home with no logon task enable remote access?** Default: no, as POSIX refuses `nohup`.
 19. **Removal that retains sessions leaves their owners without a supervisor until reinstall.**
     Default: accept. The other choice keeps the supervisor until no retained owner is left.

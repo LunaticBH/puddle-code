@@ -45,7 +45,7 @@ const changed = (error: unknown) =>
   error instanceof ApiError && error.code === 'history_archive_changed';
 
 /**
- * One archived chat, read-only (application 28.78, memory and history M7):
+ * One archived chat, read-only (application 28.88, memory and history M7):
  * its header, its table of links and artifacts, and its messages a page at a
  * time with at most 600 in the page. Opens at message 1, or at the message a
  * one-shot router state names.

@@ -34,7 +34,7 @@ What has not been verified or released yet is listed in
 | Session shells                          | PowerShell 7, else Windows PowerShell 5.1                                                      |
 | Daemon autostart and crash restart      | Supported: a per-user logon task starts a resident supervisor                                  |
 | Remote access connector                 | Supported locally and over SSH; the supervisor runs it                                         |
-| Shut down Puddle                        | Local host only (application 28.64+), refused over SSH                                         |
+| Shut down Puddle                        | Local host only (application 28.74+), refused over SSH                                         |
 | Desktop app                             | Supported (NSIS per-user installers, x64 and arm64)                                            |
 | Standalone CLI installer                | `install.ps1`                                                                                  |
 | Architectures                           | Native x64 and arm64 assets, chosen by the operating system's architecture                     |
@@ -313,22 +313,22 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
 /c` with strict quoting, refusing `%`, `!`, `"` and control characters. PTY command lines are
    built by Puddle and checked against the 32,767-character limit; an interactive agent's composed
    first prompt, after the launch text before it, may be at most 24,000 quoted characters
-   (`400 prompt_too_long`, application 28.58), and a hand-off briefing is composed to fit.
+   (`400 prompt_too_long`, application 28.68), and a hand-off briefing is composed to fit.
 10. **Environment.** Windows environment keys are case-insensitive: helpers set and read
     `Path`/`PATH` without duplicates. The agent search path is `;`-separated, expands `~` and
     `%VAR%`, and defaults to `~\.local\bin;%APPDATA%\npm;%LOCALAPPDATA%\pnpm;~\.bun\bin;~\scoop\shims`.
 11. **Paths on the wire.** Absolute host paths are native and canonical (`C:\Users\a\repo`).
     Root-relative paths always use `/`, and the daemon accepts either separator on input (including
-    `~\`). `GET /api/host` reports `platform` and `osBuild` (application 28.60). Browsing stops at a
+    `~\`). `GET /api/host` reports `platform` and `osBuild` (application 28.70). Browsing stops at a
     drive root, which lists the files the system holds open (`pagefile.sys`) without a size.
     Writes refuse names Windows cannot store (`invalid_name`), as do account labels; a rename or
     delete refused because the entry is open or access is denied answers `path_busy` with
     `details.cause`; a cross-drive move that cannot remove its source answers `source_not_removed`
-    (these three application 28.60), and `source_stranded` with `details.probe` when the source
-    could not be renamed back from its probe name (application 28.61); account creation removes a
+    (these three application 28.70), and `source_stranded` with `details.probe` when the source
+    could not be renamed back from its probe name (application 28.71); account creation removes a
     folder a deleted account left behind, answering `path_busy` while it cannot; pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
     and leaves it intact; a repository refused by git `safe.directory` answers `unsafe_repository`
-    (both application 28.59). `GET /resolve` never opens a UNC
+    (both application 28.69). `GET /resolve` never opens a UNC
     or device path outside the session's tree, and the UI never offers one as a terminal link.
 12. **Git.** `git.exe` is resolved on `PATH`, never run from a repository, and runs with long
     paths enabled (hidden when the daemon has no console, decision 20). Pathspec lists and commit
@@ -464,7 +464,7 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
 ## Shut down
 
 Settings → Host, the command palette and the host menu offer Shut down Puddle on a local Windows
-host with application 28.64 or later. It stops every session through the ordinary reviewed runtime
+host with application 28.74 or later. It stops every session through the ordinary reviewed runtime
 stop, then the connector if the supervisor runs it, the daemon and the supervisor itself, each
 through the supervisor's own verbs and journalled before it is sent. Nothing is killed. Afterwards
 Puddle's own processes have ended, and two things keep running. A remote access connector started

@@ -16,11 +16,11 @@ import {
 
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 
-describe('history archive schemas (28.78)', () => {
+describe('history archive schemas (28.88)', () => {
   it('names the minor the archive routes arrived in', () => {
-    expect(HISTORY_ARCHIVE_FEATURE).toEqual({ major: 28, minor: 78 });
+    expect(HISTORY_ARCHIVE_FEATURE).toEqual({ major: 28, minor: 88 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_ARCHIVE_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 77 }, HISTORY_ARCHIVE_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 87 }, HISTORY_ARCHIVE_FEATURE)).toBe(
       false,
     );
   });

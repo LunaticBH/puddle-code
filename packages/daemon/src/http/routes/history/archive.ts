@@ -1,5 +1,5 @@
 /**
- * Reading the Claude app archive (application 28.78, memory and history M6,
+ * Reading the Claude app archive (application 28.88, memory and history M6,
  * SPEC §6 "History archive"). Local and SSH only: the profile access
  * middleware refuses every path here for a remote lease, and the connector
  * has no row. Every id in a path is checked before any file is touched.
@@ -83,7 +83,7 @@ export function historyArchiveRoutes(deps: HistoryArchiveRouteDeps): Hono {
       const uuid = chatUuid(c);
       const q = query(c, historyArchivePageQuerySchema);
       c.header('cache-control', 'no-store');
-      // The header names the import account (28.85), or null when it cannot.
+      // The header names the import account (28.95), or null when it cannot.
       return c.json(
         await mapped(() => deps.historyArchive.page(profile, uuid, q, { importAccount: true })),
       );

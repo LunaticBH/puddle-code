@@ -67,7 +67,7 @@ export class AccountObservations {
       /** Kept login answers (D4): any exit of an account's login terminal clears its own. */
       loginAnswers?: Pick<LoginAnswers, 'clear'>;
       /**
-       * How a login ended (K21, 28.73): the daemon sends the `account`
+       * How a login ended (K21, 28.83): the daemon sends the `account`
        * message with its `login_state`, so the dialog can say so.
        */
       loginState?: (account: Account, state: LoginState) => void;

@@ -187,7 +187,7 @@ describe('tool results', () => {
     expect(resultPreview(result('a\nb', { total_bytes: 4 })).cut).toBe(false);
   });
 
-  it('falls back to the kept size on a host before 28.48, which sends no gap', () => {
+  it('falls back to the kept size on a host before 28.58, which sends no gap', () => {
     const head = 'a'.repeat(4096);
     const meets = resultPreview(result(head, { tail: 'z'.repeat(200), total_bytes: 4296 }));
     expect(meets).toEqual({ text: head + 'z'.repeat(200), cut: false, notes: [] });

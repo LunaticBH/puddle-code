@@ -4,7 +4,7 @@ import type { SessionPrompt } from '@puddle/shared';
 import { fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * Session rows carry the runtime owner's open prompt (protocol 28.50, roadmap
+ * Session rows carry the runtime owner's open prompt (protocol 28.60, roadmap
  * chat-mode C23). It is computed on every read from daemon memory, the same
  * way on the single GET and the list, and never stored.
  */

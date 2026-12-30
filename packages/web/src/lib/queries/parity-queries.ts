@@ -57,7 +57,7 @@ export function useCachedProfileParity(
 }
 
 /**
- * The parity report of one (profile, agent) (28.44). Each read starts the agent's login
+ * The parity report of one (profile, agent) (28.54). Each read starts the agent's login
  * check at most once a minute, and its usage probe at most every five minutes, for every
  * account. Owner actions fold their reply into this report rather than reading it. So it is read
  * only while `enabled` (the panel is open) and on an explicit refetch: no polling, no read on

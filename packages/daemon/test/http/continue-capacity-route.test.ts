@@ -13,7 +13,7 @@ import { continueCapacityRoutes } from '../../src/http/routes/continue-capacity.
 import { LeaseRegistry } from '../../src/security/leases.js';
 
 /**
- * `GET /api/sessions/:id/continue-capacity` (28.71, K19). The adapter is a
+ * `GET /api/sessions/:id/continue-capacity` (28.81, K19). The adapter is a
  * stand-in that starts nothing: its kept `/usage` reading is fixed, and the
  * test checks whether the route asked it to refresh a stale one.
  */

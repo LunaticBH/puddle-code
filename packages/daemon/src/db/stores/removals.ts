@@ -39,7 +39,7 @@ export class RemovalStore {
     return { config_dir: account.config_dir };
   }
 
-  /** The catalogue's conversations of the profile: one indexed count (28.77 deletion guard). */
+  /** The catalogue's conversations of the profile: one indexed count (28.87 deletion guard). */
   countConversations(profileId: string): number {
     return (
       this.db
@@ -63,7 +63,7 @@ export class RemovalStore {
   /**
    * The refusals of `deleteProfile`, with no write: 404 for an unknown
    * profile, 409 `profile_in_use` for a running programme or a non-archived
-   * session. The route runs them before its history check (28.77).
+   * session. The route runs them before its history check (28.87).
    */
   assertProfileDeletable(profileId: string): void {
     const profile = this.db.prepare(`SELECT id FROM profiles WHERE id = ?`).get(profileId) as

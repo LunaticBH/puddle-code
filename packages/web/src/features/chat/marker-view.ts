@@ -19,7 +19,7 @@ export interface MarkerView {
   text: string;
   /** When it happened, for the tooltip, or null when the transcript gave no time. */
   at: string | null;
-  /** More for the tooltip: the continue message a switch (28.67) or a Resume (28.68) sent. */
+  /** More for the tooltip: the continue message a switch (28.77) or a Resume (28.78) sent. */
   detail?: string;
 }
 
@@ -49,14 +49,14 @@ export function eventText(event: TranscriptEvent): string {
     }
     case 'resumed':
       return 'Resumed';
-    // Peer starts (28.98, X12), sent only to a page that asks with `peers=1`.
+    // Peer starts (28.108, X12), sent only to a page that asks with `peers=1`.
     case 'peer_started': {
       const on = [event.provider, event.account].filter((part) => part !== null).join(', ');
       return `Started ${event.title ?? 'a chat'}${on === '' ? '' : ` on ${on}`}`;
     }
     case 'peer_started_by':
       return `Started by ${event.caller_title ?? 'another chat'}`;
-    // A move (28.107, X16), sent only to a page that asks with `peers=2`.
+    // A move (28.117, X16), sent only to a page that asks with `peers=2`.
     // Its wording is X22's (`peers/peer-view.ts`). With no chat around it
     // the line names only the target. `PeerMoveMarker` adds the source.
     case 'peer_move':
@@ -91,7 +91,7 @@ export function markerView(item: ChatItem): MarkerView | null {
       glyph: eventGlyph(item.event),
       text: eventText(item.event),
       at: item.event.at,
-      // A switch (28.67) or a Resume (28.68) that sent a continue message
+      // A switch (28.77) or a Resume (28.78) that sent a continue message
       // quotes it once Claude wrote it. The line itself never changes.
       ...(item.folded ? { detail: foldedDetail(item.folded) } : {}),
     };
@@ -107,7 +107,7 @@ export function markerView(item: ChatItem): MarkerView | null {
 }
 
 /**
- * The tooltip line of a switch that sent its continue message (28.67): the
+ * The tooltip line of a switch that sent its continue message (28.77): the
  * message as Claude received it, on one line and cut at a bound.
  */
 function foldedDetail(entry: Extract<ChatItem, { kind: 'message' }>['entries'][number]): string {

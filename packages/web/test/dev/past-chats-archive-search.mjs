@@ -6,7 +6,7 @@ import { closeReleaseNotes } from './release-notes.mjs';
 import { assertOneEdge, historyTextEdges } from './history-edges.mjs';
 
 // The Claude app archive's message search in the UI preview (memory and history M11a,
-// protocol 28.79), against the synthetic replies of src/dev/preview/history-search.ts. In
+// protocol 28.89), against the synthetic replies of src/dev/preview/history-search.ts. In
 // light and dark, at 1440x900 and 390x844: Messages shows "Searching…" in the frame of its
 // click; the stale line follows a dropped socket; keys keep the active hit in view, hover
 // and focus show, and typing makes no long task; each synthetic reply shows its line; Retry

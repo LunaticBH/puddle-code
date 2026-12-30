@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Importing the Claude app's data export (application 28.77, memory and
+ * Importing the Claude app's data export (application 28.87, memory and
  * history M5, SPEC §6 "History imports"). Local and SSH only: a remote lease
  * is refused every route here and receives no history event.
  *
@@ -11,7 +11,7 @@ import { z } from 'zod';
  */
 
 /** The application minor the import routes and the deletion guard arrived in. */
-export const HISTORY_IMPORT_FEATURE = { major: 28, minor: 77 } as const;
+export const HISTORY_IMPORT_FEATURE = { major: 28, minor: 87 } as const;
 
 const GIB = 1024 * 1024 * 1024;
 
@@ -220,9 +220,9 @@ export const historyImportResponseSchema = z
 export type HistoryImportResponse = z.infer<typeof historyImportResponseSchema>;
 
 /**
- * What a host purge would delete of the profiles' conversations (28.77): the
+ * What a host purge would delete of the profiles' conversations (28.87): the
  * private output of the selected host helper's `--count-purge-history`, which
- * a CLI asks for only from a 28.77 host. Counts only, never a name or a path.
+ * a CLI asks for only from a 28.87 host. Counts only, never a name or a path.
  * Each count is bounded as the deletion guard's is, and `partial` says that
  * not every profile folder was counted, so the numbers are then a floor.
  */

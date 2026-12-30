@@ -39,7 +39,7 @@ export async function purgeRemovedHost(
   logger.warn(
     'Purge deletes managed worktrees, profiles, agent configuration and session history. Installation locks, private recovery records (including saved service definitions) and retained releases remain.',
   );
-  // Counts only, from a 28.77 host. An older host or an unreadable count names nothing more.
+  // Counts only, from a 28.87 host. An older host or an unreadable count names nothing more.
   const history = await countHostPurgeHistory(transport);
   if (history && (history.conversations > 0 || history.archived_chats > 0))
     logger.warn(purgeHistoryLine(history));

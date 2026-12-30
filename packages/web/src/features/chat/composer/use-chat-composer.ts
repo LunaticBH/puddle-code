@@ -64,11 +64,11 @@ export function useChatComposer({
   onSent?: () => void;
   /** The current launch waits in the terminal (C17, `activity.ts`). */
   waitingInTerminal?: boolean;
-  /** The host writes attachments into `uploads/` (28.52) and the transport is local (C27). */
+  /** The host writes attachments into `uploads/` (28.62) and the transport is local (C27). */
   attachments?: boolean;
-  /** The chat header offers "Use defaults" for a stored model and effort (28.54, C29). */
+  /** The chat header offers "Use defaults" for a stored model and effort (28.64, C29). */
   defaultsOffered?: boolean;
-  /** An account switch runs (28.67): Send waits and the draft stays. */
+  /** An account switch runs (28.77): Send waits and the draft stays. */
   switching?: boolean;
   /** The placement events shown, whose account switch markers end pending messages (F16). */
   events?: readonly TranscriptEvent[];

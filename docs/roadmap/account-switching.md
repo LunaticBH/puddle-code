@@ -1,5 +1,7 @@
 # Account switching without effort
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
+
 Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
@@ -291,13 +293,13 @@ Application protocol. Each package that changes a wire shape takes the next free
 
 | Version | Package | Change |
 | --- | --- | --- |
-| 28.37 | P2 | profile setting `transcriptRetentionDays` |
-| 28.38 | P4a | profile setting `sharedAgentConfig` |
-| 28.39 | P4b | `POST /api/profiles/:id/shared-config/apply`, `.../adopt` (`{ account_id, category, name }`), `.../reset`, new `packages/shared/src/api/agents/shared-config.ts` with `sharedConfigApplyResponseSchema` |
-| 28.40 | P10 | optional `limit_reached_at` on `sessionSchema` |
-| 28.41 | P11a | `GET /api/sessions/:id/migrate/preflight` with `migrationPreflightSchema`, optional `expected_preflight` on `migrateSessionRequestSchema` (`sessions.ts:182`), 409 code `migration_review_changed` |
-| 28.42 | P14b | profile settings `autoContinue` and `autoContinueTemplate` |
-| 28.43 | P15a | `GET /api/profiles/:id/parity` with `profileParitySchema`, `POST /api/profiles/:id/parity/connectors` |
+| 28.47 | P2 | profile setting `transcriptRetentionDays` |
+| 28.48 | P4a | profile setting `sharedAgentConfig` |
+| 28.49 | P4b | `POST /api/profiles/:id/shared-config/apply`, `.../adopt` (`{ account_id, category, name }`), `.../reset`, new `packages/shared/src/api/agents/shared-config.ts` with `sharedConfigApplyResponseSchema` |
+| 28.50 | P10 | optional `limit_reached_at` on `sessionSchema` |
+| 28.51 | P11a | `GET /api/sessions/:id/migrate/preflight` with `migrationPreflightSchema`, optional `expected_preflight` on `migrateSessionRequestSchema` (`sessions.ts:182`), 409 code `migration_review_changed` |
+| 28.52 | P14b | profile settings `autoContinue` and `autoContinueTemplate` |
+| 28.53 | P15a | `GET /api/profiles/:id/parity` with `profileParitySchema`, `POST /api/profiles/:id/parity/connectors` |
 
 Another branch of this job (`windows-native`) adds its own 28.x minors, so the `integration` branch renumbers these. None of these routes join the remote allowlist (`packages/connector/src/policy.ts`) in phase 1. They show host paths or start host processes, and a remote decision needs its own review.
 
@@ -318,16 +320,16 @@ Each package is one reviewable commit or a short series, built test first, with 
 Tests first: `packages/daemon/test/agents/accounts/owned-dir.test.ts` (a directory outside `profilesDir` is refused, a symlinked config dir is refused, a symlink inside pointing out is not followed). `packages/daemon/test/agents/accounts/json-file.test.ts` (unknown keys survive, a corrupt file aborts without change, the error text contains no file content, a concurrent change triggers a retry). Then route the three existing writers through the atomic write and keep `claude-hooks.test.ts` and `claude-statusline.test.ts` green. Harness: unit. Depends on nothing. Wire: none.
 
 **P2. Retention floor.**
-Tests first in `packages/daemon/test/agents/claude-code.test.ts`: `reconcileConfigDir` raises a lower `cleanupPeriodDays` to 3650, keeps a higher one, adds it when absent and leaves `hooks` and `statusLine` intact. `prepareConfigDir` writes the floor into a fresh dir, `importConfigDir` raises an imported low value. The validator refuses 0, negative numbers, strings and values above 36500 for the profile setting. A corrupt `settings.json` repaired by the existing writers still ends with the floor present. Route test in `packages/daemon/test/http/accounts-routes.test.ts`: the floor is on disk before `backfillAccount` runs. Profile settings PATCH applies a new value to every account. Harness: unit. Depends on P1. Wire: 28.37. Ships first among the behaviour packages because it prevents loss today.
+Tests first in `packages/daemon/test/agents/claude-code.test.ts`: `reconcileConfigDir` raises a lower `cleanupPeriodDays` to 3650, keeps a higher one, adds it when absent and leaves `hooks` and `statusLine` intact. `prepareConfigDir` writes the floor into a fresh dir, `importConfigDir` raises an imported low value. The validator refuses 0, negative numbers, strings and values above 36500 for the profile setting. A corrupt `settings.json` repaired by the existing writers still ends with the floor present. Route test in `packages/daemon/test/http/accounts-routes.test.ts`: the floor is on disk before `backfillAccount` runs. Profile settings PATCH applies a new value to every account. Harness: unit. Depends on P1. Wire: 28.47. Ships first among the behaviour packages because it prevents loss today.
 
 **P3. Memory-safe store merge.**
 Tests first in `packages/daemon/test/sessions/conversation-share.test.ts`: two real `memory/` directories merge recursively, a file conflict keeps both (the incoming one renamed with the account label), subagent directories merge. Then make `mergeDirInto` recursive. Harness: unit. Depends on nothing. Wire: none.
 
 **P4a. Shared folder, manager, adapter hook, ledger, and the CLAUDE.md seed and copy.**
-Tests first in a new `packages/daemon/test/agents/accounts/shared-config.test.ts`, modelled on `conversation-share.test.ts`: enabling seeds the folder once with exclusive create, the seed asset's sha256 equals the pinned digest, a new account receives the copy on create, boot repairs a deleted copy, a local edit is left alone and reported, nothing is written outside the profiles tree, an adapter without the hook is skipped. Includes `paths.profileSharedDir`, the `sharedAgentConfig` setting and its PATCH transition. Harness: unit. Depends on P1, P2. Wire: 28.38.
+Tests first in a new `packages/daemon/test/agents/accounts/shared-config.test.ts`, modelled on `conversation-share.test.ts`: enabling seeds the folder once with exclusive create, the seed asset's sha256 equals the pinned digest, a new account receives the copy on create, boot repairs a deleted copy, a local edit is left alone and reported, nothing is written outside the profiles tree, an adapter without the hook is skipped. Includes `paths.profileSharedDir`, the `sharedAgentConfig` setting and its PATCH transition. Harness: unit. Depends on P1, P2. Wire: 28.48.
 
 **P4b. Apply, adopt and reset routes with their schemas.**
-Tests first in a new `packages/daemon/test/http/shared-config-routes.test.ts`: apply returns a report and changes every account, adopt ("Make this the shared version") copies one account's file into the shared folder and propagates it, reset ("Use shared") overwrites one account copy, unknown categories and accounts of other profiles are refused, values never appear in responses. Schema tests in `packages/shared`. Harness: unit. Depends on P4a. Wire: 28.39.
+Tests first in a new `packages/daemon/test/http/shared-config-routes.test.ts`: apply returns a report and changes every account, adopt ("Make this the shared version") copies one account's file into the shared folder and propagates it, reset ("Use shared") overwrites one account copy, unknown categories and accounts of other profiles are refused, values never appear in responses. Schema tests in `packages/shared`. Harness: unit. Depends on P4a. Wire: 28.49.
 
 **P5. agents and output-styles copies.**
 Tests first in `shared-config.test.ts`: add, update and remove ledger-owned files, leave foreign files alone, a local edit is reported. Harness: unit. Depends on P4a. Wire: none (categories exist from P4b).
@@ -351,10 +353,10 @@ Tests first in the style of `packages/daemon/test/runtime/execution/provider-sta
 Tests first in `packages/daemon/test/runtime/controller/reconcile.test.ts`: the owner's `limit` field is observed into `runtime_limits`, a limit for a segment that is not the active one is refused, absence of the field means no limit, an older owner without the capability is parsed unchanged. Shared schema test for the optional field. Harness: unit and owner. Depends on P9a. Wire: optional runtime `limit` field and `limit_events: 1` (section 7). Database: migration 053.
 
 **P10. Session limit badge and notification.**
-Tests first: shared schema test for `limit_reached_at`, daemon projection test from `runtime_limits`, notification test that the alert offers "Continue on…", preview fixture with an agent session at its limit, and a browser script that checks the badge in light and dark themes. Harness: unit and preview. Depends on P9b. Wire: 28.40.
+Tests first: shared schema test for `limit_reached_at`, daemon projection test from `runtime_limits`, notification test that the alert offers "Continue on…", preview fixture with an agent session at its limit, and a browser script that checks the badge in light and dark themes. Harness: unit and preview. Depends on P9b. Wire: 28.50.
 
 **P11a. Preflight in the daemon.**
-Tests first: a unit test with an injected process snapshot (MCP entries marked, Puddle helpers and young processes left out of the fingerprint), an owner test where the fake agent starts a long `sleep` child and the preflight lists it, a fingerprint change between preflight and stop gives 409 `migration_review_changed`, win32 returns `unsupported_platform`. Harness: unit and owner. Depends on nothing. Wire: 28.41.
+Tests first: a unit test with an injected process snapshot (MCP entries marked, Puddle helpers and young processes left out of the fingerprint), an owner test where the fake agent starts a long `sleep` child and the preflight lists it, a fingerprint change between preflight and stop gives 409 `migration_review_changed`, win32 returns `unsupported_platform`. Harness: unit and owner. Depends on nothing. Wire: 28.51.
 
 **P11b. Preflight dialog.**
 Tests first: a `*-fixture.tsx` page and browser script showing the busy warning, the process list, "Switch anyway" sending the fingerprint and "Wait" closing without a request, in both themes. Harness: preview. Depends on P11a. Wire: none.
@@ -369,13 +371,13 @@ Tests first in `claude-statusline.test.ts`: a payload with `rate_limits` writes 
 Tests first in `packages/daemon/test/sessions/migration/auto-continue.test.ts`: picks the account with the largest minimum remaining capacity, excludes unknown usage and logged-out accounts, prefers a fresh status line snapshot over `/usage`, excludes accounts inside the one-hour limit window unless under 90 percent. Harness: unit with the PATH shim. Depends on P13. Wire: none.
 
 **P14b. Auto-continue coordinator with claim and guards.**
-Tests first in `auto-continue.test.ts`: off by default, ignores plain screen matches, waits for `waiting_input`, refuses when the preflight finds processes or returns `unsupported_platform` and emits one notice, claims before acting so a simulated restart does not switch twice, honours the 30-minute, three-per-day and switch-back guards, joins maintenance pause and drain. Harness: unit. Depends on P9b, P11a, P12, P14a. Wire: 28.42. Database: migration 054.
+Tests first in `auto-continue.test.ts`: off by default, ignores plain screen matches, waits for `waiting_input`, refuses when the preflight finds processes or returns `unsupported_platform` and emits one notice, claims before acting so a simulated restart does not switch twice, honours the 30-minute, three-per-day and switch-back guards, joins maintenance pause and drain. Harness: unit. Depends on P9b, P11a, P12, P14a. Wire: 28.52. Database: migration 054.
 
 **P14c. Owner-level run with two fake accounts.**
 Test first: the runtime daemon fixture with two fake accounts that share a store, a fake agent that emits a `StopFailure`-shaped limit signal, and the PATH shim for `auth status` and `/usage`. Expected: a migrated session that resumed on the other account with the template prompt. Harness: owner. Depends on P14b. Wire: none.
 
 **P15a. Parity route.**
-Tests first in a new `packages/daemon/test/http/parity-routes.test.ts` with the PATH shim: logged-in state from a scrubbed `auth status` (an `ANTHROPIC_API_KEY` in the daemon environment does not reach the shim), usage, retention, config states for every category, connectors `not_checked` until requested, values never present in the response. Harness: unit. Depends on P4b, P13. Wire: 28.43.
+Tests first in a new `packages/daemon/test/http/parity-routes.test.ts` with the PATH shim: logged-in state from a scrubbed `auth status` (an `ANTHROPIC_API_KEY` in the daemon environment does not reach the shim), usage, retention, config states for every category, connectors `not_checked` until requested, values never present in the response. Harness: unit. Depends on P4b, P13. Wire: 28.53.
 
 **P15b. Parity panel.**
 Tests first: preview fixtures for two accounts (one in sync, one with drift and a logged-out state) and a browser script that checks the islands, the actions and both themes. Harness: preview. Depends on P15a. Wire: none.
@@ -435,7 +437,7 @@ Taken 2026-12-05.
 
 **D9. Parity login check.** The parity check runs `claude auth status` with the same scrubbed environment as the usage probe, so a key in the daemon environment cannot describe the wrong login.
 
-**D10. Version numbers.** Each wire change takes the next free number on `chat-mode` as `PROTOCOL.md` requires, starting at application 28.37. The limit field follows upstream's precedent of optional runtime fields without a runtime bump, with 1.3 as the fallback. `windows-native` already uses runtime 1.3 and adds its own 28.x minors, so `integration` renumbers.
+**D10. Version numbers.** Each wire change takes the next free number on `chat-mode` as `PROTOCOL.md` requires, starting at application 28.47. The limit field follows upstream's precedent of optional runtime fields without a runtime bump, with 1.3 as the fallback. `windows-native` already uses runtime 1.3 and adds its own 28.x minors, so `integration` renumbers.
 
 **D11. Manual run.** The two-account run happens last, on `integration`, on the owner's Windows machine or in WSL with a throwaway `HOME`, because the installer writes a fixed systemd unit path. The script is made safe before it is handed over.
 
@@ -516,8 +518,8 @@ Taken 2026-12-05.
 
 2026-12-05, P4a review fixes:
 
-- The P4a note above that a later apply never writes the seed no longer holds. Settings sync can store the setting as on in a daemon older than 28.38, which keeps the unknown key and does nothing. After that host upgrades, no PATCH transition ever comes, so `enable()` never ran and no account got the standing rules. Now any apply that has to create the final `shared/<agent>` folder seeds it under the same mutex. A shared `CLAUDE.md` the owner deletes from an existing folder still stays deleted. If the seed fails, the new empty folder is removed so the next apply retries.
-- The Settings switch is shown only when the host reports application 28.38 or later (`features/settings/sections/shared-agent-config.ts`). Settings sync can still write the key to an older host, which is why the seeding fix above is needed as well.
+- The P4a note above that a later apply never writes the seed no longer holds. Settings sync can store the setting as on in a daemon older than 28.48, which keeps the unknown key and does nothing. After that host upgrades, no PATCH transition ever comes, so `enable()` never ran and no account got the standing rules. Now any apply that has to create the final `shared/<agent>` folder seeds it under the same mutex. A shared `CLAUDE.md` the owner deletes from an existing folder still stays deleted. If the seed fails, the new empty folder is removed so the next apply retries.
+- The Settings switch is shown only when the host reports application 28.48 or later (`features/settings/sections/shared-agent-config.ts`). Settings sync can still write the key to an older host, which is why the seeding fix above is needed as well.
 - An account copy is no longer replaced by a check followed by a rename. A missing copy is put in place with a hard link, which fails if a file appeared meanwhile. An existing copy is first renamed to a private `.CLAUDE.md.<random>.puddle-backup` and hashed, and the shared version goes in only when the backup holds what the ledger recorded. Otherwise the backup is moved back, or left beside the target when a new file took the name, and the item is reported as `local_change`. A write that reaches the backup through an open handle after it was hashed also keeps the backup. So a memory edit by a live Claude is never discarded, though it can leave a backup file next to `CLAUDE.md`. For P5: the hard link needs a filesystem with hard links (NTFS has them, FAT does not), and Windows rename and link behaviour with a file a live agent holds open was not checked.
 
 2026-12-05, P4b:
@@ -536,7 +538,7 @@ Taken 2026-12-05.
 
 - A ledger write that fails after adopt or reset replaced a file is no longer a 409. The reply used to say `corrupt_ledger` and sound like a refusal, though the file had already changed. Both sides now hold the same bytes, so the failure is logged, the reply reports the write, and the next apply records it. Adopt still applies the profile afterwards.
 - A ledger that another writer kept changing is 409 `ledger_contended`. Only a ledger that is not valid JSON is `corrupt_ledger`.
-- Adopt and reset can carry the digests the owner reviewed (protocol 28.40), `expected_account_sha256` and `expected_shared_sha256`, with null for a side that had no file. A side that no longer holds its digest is 409 `shared_item_changed` and nothing is written. Without them, a memory edit a live Claude made after the owner looked would be discarded by reset, or sent unseen to every account by adopt. Report items now carry `account_sha256` and `shared_sha256` so a client has digests to send back. They are null for a missing file and left out for an entry Puddle does not read. For P15b: the parity panel should always send both digests from the report the owner is looking at, and on `shared_item_changed` refresh the report rather than retry.
+- Adopt and reset can carry the digests the owner reviewed (protocol 28.50), `expected_account_sha256` and `expected_shared_sha256`, with null for a side that had no file. A side that no longer holds its digest is 409 `shared_item_changed` and nothing is written. Without them, a memory edit a live Claude made after the owner looked would be discarded by reset, or sent unseen to every account by adopt. Report items now carry `account_sha256` and `shared_sha256` so a client has digests to send back. They are null for a missing file and left out for an entry Puddle does not read. For P15b: the parity panel should always send both digests from the report the owner is looking at, and on `shared_item_changed` refresh the report rather than retry.
 
 2026-12-05, P5:
 
@@ -581,7 +583,7 @@ Taken 2026-12-05.
 - `cleanupPeriodDays` is refused in the overlay, like `hooks` and `statusLine`. The design let the overlay carry it through the value rule, but the retention floor ignores the ledger and already writes the value into every account without a ledger entry. An overlay value would then read as a local change in every existing account and never apply, and a floor raised later would turn it into a local change again. The profile's `transcriptRetentionDays` stays the one place to set it. The P2 note that the overlay validates `cleanupPeriodDays` through the strict rule no longer applies. The value check still runs on every other overlay key, and the core takes the rule function as a parameter, so it is tested with an injected rule. Today no other key has a rule.
 - `__proto__` is refused as an overlay key, and the merge defines data properties instead of assigning them, so a key can never change an object's prototype.
 - The report cannot say that a key was not validated. Report items are strict and P7 has no wire change, so SPEC names the one validated key instead.
-- The apply route's 400 is `invalid_shared_config`. It comes from a new optional `check(sharedDir)` adapter hook, run for every agent through `ProfileSharedConfig.checkProfile` before anything is written. It is recorded in `PROTOCOL.md` as an unversioned note on 28.40, because no request or reply schema changes. Boot, account creation and the turn-on path do not refuse: there the refused overlay is one `conflict` item and the account's other categories still sync.
+- The apply route's 400 is `invalid_shared_config`. It comes from a new optional `check(sharedDir)` adapter hook, run for every agent through `ProfileSharedConfig.checkProfile` before anything is written. It is recorded in `PROTOCOL.md` as an unversioned note on 28.50, because no request or reply schema changes. Boot, account creation and the turn-on path do not refuse: there the refused overlay is one `conflict` item and the account's other categories still sync.
 - The merge does not run before `installStatusLine` and `installStatusHooks` inside `reconcileConfigDir`. It runs in the shared-config step after the retention floor, as P4a placed it. Order does not matter for correctness, because the merge never writes `hooks`, `statusLine` or `cleanupPeriodDays`, and a test checks the installers' keys are deep-equal after it.
 - A value the account held before the overlay named its key is a local change and is never replaced, the same rule P4a applies to a foreign `CLAUDE.md`. A value found equal is recorded as not written, so dropping the key later leaves it in place, as P5 does for copies.
 - Values are compared by the sha256 of their JSON with object keys sorted, so Claude or an editor rewriting the file with another key order or spacing is not a local change. The ledger field is `settings: { "<key>": { "sha256", "written" } }`. No ledger version change: older builds keep the field through their read-modify-write.
@@ -598,7 +600,7 @@ Taken 2026-12-05.
 
 - The step runs once, at the start of each launch path, not right before the dispatch inside the spawn. Create runs it before the worktree and the placement exist, resume before the native ref is resolved, and migrate for the target before the source owner is stopped. So a refused floor changes nothing: no worktree, no placement row, no status change, and the source keeps running on its own account. Running it inside the spawn would have left a create placement stuck in `starting` or turned an interrupted session into `exited`. The cost is a short gap between the apply and the dispatch (worktree creation on create, the stop on migrate) in which another writer could touch the account. The owner's own turn hook writer still runs after the dispatch.
 - The step lives in `sessions/pre-launch.ts` (`AccountPreLaunch`), not under `agents/accounts/`, because it answers with an `ApiError` and reads session and runtime rows.
-- A refused floor is 409 `retention_unconfirmed`, recorded in `PROTOCOL.md` as an unversioned note on 28.40 like P7's 400, because no request or reply schema changes.
+- A refused floor is 409 `retention_unconfirmed`, recorded in `PROTOCOL.md` as an unversioned note on 28.50 like P7's 400, because no request or reply schema changes.
 - The failed-apply notice goes through the existing `notice` event (`Shared agent config not applied`, the error message as detail). Report items in `conflict` or `local_change` are not failures and raise nothing.
 - "Queued MCP changes" cannot be built before P16, which owns MCP sync. P8 builds the seam instead: the adapter's `apply` gets an optional third argument, `SharedApplyContext`, with `accountIdle`. Only the pre-launch step can pass true, when no runtime owner is bound to the account and no other session row on it has a live status (a row and its owner disagreeing counts as busy). Startup, account creation and the routes pass false. The Claude adapter ignores it until P16 queues `.claude.json` writes on it. The test checks the flag with a fake adapter.
 - Runtime restart (`SessionRuntimeService`) and orchestrated resume go through the same resume path, so they run the step too. Terminal sessions have no account and skip it. Startup, the usage route and account creation keep their own floor calls from P2 and P4a.
@@ -663,7 +665,7 @@ Taken 2026-12-05.
 
 2026-12-05, P10:
 
-- The field is application 28.41, not 28.40 as section 7 lists. 28.40 went to the P4b review fix, so every later number in that table moves up by one.
+- The field is application 28.51, not 28.50 as section 7 lists. 28.50 went to the P4b review fix, so every later number in that table moves up by one.
 - `limit_reached_at` is computed in the session store's own query, one correlated subquery in `SESSION_SELECT`, so every reader sees it, including the notification path, which reads sessions from the store and not through the service. It is left out when no limit is known rather than sent as null, so existing callers and tests that compare whole session objects see no change.
 - What counts, following the P9b notes: the open row of the owner the placement currently selects, naming the placement and the owner's active segment, on the session's own account, with the binding `prepared`, `running` or `exited`, no stop request, and the session not archived. Interrupted and failed owners never count. So a session whose owner crashed after a limit shows no badge, though the account is probably still limited. A screen match counts, since the badge only informs (section 3.6).
 - OS and browser notifications here carry no buttons. "Offers Continue on…" is built as the notification body naming the action, and the click opens the session as before. The body replaces the conversation preview, which already dropped the limit line itself.
@@ -681,7 +683,7 @@ Taken 2026-12-05.
 
 2026-12-05, P11a:
 
-- The wire change is application 28.42, not 28.41: P10 took 28.41.
+- The wire change is application 28.52, not 28.51: P10 took 28.51.
 - `processes` covers every live terminal of the owner, not only the agent terminal. A stop ends extra shells too, and a migration does not recreate them, so a dev server in a shell tab would otherwise die unlisted. Each entry names its terminal in a `term` field. Sidecars are not listed, since they are Puddle's own and start again.
 - The reply has two fields the design did not list: `omitted`, the number of entries past the 64-entry bound, and per entry `elapsed_seconds`. `reason` has two more values than `unsupported_platform`: `runtime_unavailable` (the owner cannot be inspected, or a live session has no independent owner) and `inspection_failed` (`ps` failed, or a terminal's root process is missing from the snapshot). `processes` is null exactly when a reason is given, never an empty list for an unknown state.
 - The fingerprint is not the restart inspection fingerprint plus processes. That one also binds the installed runtime release and exists only when a restart is available, neither of which matters to a migration. The preflight binds the session, the owner's identity and segment, its live terminal generations, `busy`, the reason and the long-lived `process` entries. `busy` is in it, so a turn that starts after the review gives 409. The cost is a 409 when a turn ends between the review and the confirm.
@@ -706,14 +708,14 @@ Taken 2026-12-05.
 - What counts as something to weigh: a running turn, any `process` entry, entries past the bound (their kind is unknown) and any `reason`. MCP entries alone do not, since they start again. The design named the busy turn and the process list only.
 - A 409 `migration_review_changed` keeps the dialog open, says nothing was stopped and reads the preflight again. The request is never retried, and the mutation has `retry: false`, because a lost reply may follow a switch that happened. A "Refresh" button reads the preflight again on request. The design did not say what the dialog does on 409.
 - The confirm stays disabled until the host's version is known, and while the preflight loads, refetches or has failed. Without that, a click while the version loads would send no fingerprint. A failed preflight shows a warning and no confirm, so a remote browser frontend, where the route is not allowlisted, can no longer press a confirm that then fails.
-- A host before 28.42 gets the previous flow: no preflight read and no fingerprint. A host whose version request failed is not treated as older, see the review note below.
+- A host before 28.52 gets the previous flow: no preflight read and no fingerprint. A host whose version request failed is not treated as older, see the review note below.
 - Section 3.6 says the manual dialog also shows each account's remaining capacity. P11b's entry lists only the preflight, and the usage data for it arrives with P13 and P15a, so it is not built here. The parity work or P14a should add it.
 - The title reads "Continue on <account>?" while the session is at its limit, matching the P10 menu label. P12 renames both for every session.
 - At phone width the dialog's grid column grew past the window, because three buttons that do not wrap and a truncated command set its minimum width. The dialog now has one shrinkable column and a wrapping footer, and commands wrap instead of truncating, since touch screens show no tooltip with the full text.
 
 2026-12-05, P11b review:
 
-- A failed `/api/version` read no longer counts as a host before 28.42. The P11b note above and the acceptance doc said an unknown version gets the previous flow, which on a 28.42 host sent the switch with no fingerprint and stopped a running turn or background job unseen, the case P11b exists for. SPEC already said the confirm stays disabled while the version has failed, so the code disagreed with it. The dialog now shows a warning and a Refresh that reads the version again, and offers no confirm until the version is read. A version read once keeps deciding after a later failed refetch. The rule lives in `migrationHost` in `migration/preflight.ts`, and the browser script has a `?version=fail` case.
+- A failed `/api/version` read no longer counts as a host before 28.52. The P11b note above and the acceptance doc said an unknown version gets the previous flow, which on a 28.52 host sent the switch with no fingerprint and stopped a running turn or background job unseen, the case P11b exists for. SPEC already said the confirm stays disabled while the version has failed, so the code disagreed with it. The dialog now shows a warning and a Refresh that reads the version again, and offers no confirm until the version is read. A version read once keeps deciding after a later failed refetch. The rule lives in `migrationHost` in `migration/preflight.ts`, and the browser script has a `?version=fail` case.
 
 2026-12-05, P12:
 
@@ -760,7 +762,7 @@ Taken 2026-12-05.
 
 2026-12-05, P14b:
 
-- The settings are application 28.43, not 28.42 as section 7 lists. P11a took 28.42.
+- The settings are application 28.53, not 28.52 as section 7 lists. P11a took 28.52.
 - The schema does not refuse a template that starts with `-`. `getSettings` parses the stored JSON strictly, so a refine would make a whole profile unreadable once an older host stored such a value. The settings route refuses a newly sent value with 400 `invalid_continue_prompt`, through `continuePromptRefusal` in `@puddle/shared`, which the migration now uses too. A stored one is refused with a notice at the first limit. `restartTemplate` is still not checked.
 - The preflight is not trusted on its fingerprint alone. The migration gained a `refuseInterruption` option: inside the stop review, holding the owner's control queue, it refuses when the recomputed preflight shows a running turn, any `process` entry whatever its age, entries past the bound or a `reason`. This closes the young-process gap the P11a note describes, up to the moment of the stop. To do it, the migration's `preflight` operation now returns the whole review instead of its fingerprint.
 - The preflight runs before target selection, not after it as section 3.6 orders them. It is cheap and starts nothing, while selection starts `claude auth status` and `/usage` in every other account. A blocked session therefore never probes the other accounts.
@@ -773,7 +775,7 @@ Taken 2026-12-05.
 - A failed migration's notice repeats the API error's fixed message, and a 409 `migration_review_changed` reads "Something started running before the switch, so nothing was stopped." Any other error is "The move failed." because its message may hold a path.
 - The coordinator closes at the start of daemon shutdown, with the synchronous closes, and a migration in progress then fails its authority check. In maintenance it pauses in the same layer as programmes, before the session service it calls, and drain waits for an active switch.
 - The tests are in a new `auto-continue-coordinator.test.ts`, beside P14a's `auto-continue.test.ts`, because they need the runtime database fixture and its cleanup rather than that file's fake `claude`.
-- Settings → Sessions has the switch and a "Continue on another account" launch text, shown from 28.43. P14b listed no UI work. It was not checked in the preview.
+- Settings → Sessions has the switch and a "Continue on another account" launch text, shown from 28.53. P14b listed no UI work. It was not checked in the preview.
 
 2026-12-05, P14b review:
 
@@ -794,7 +796,7 @@ Taken 2026-12-05.
 
 2026-12-06, P15a:
 
-- The routes are application 28.44, not 28.43 as section 7 lists. P14b took 28.43.
+- The routes are application 28.54, not 28.53 as section 7 lists. P14b took 28.53.
 - The scrubbed login check (D9) is a new optional adapter hook, `checkSubscriptionLogin`, beside `checkLoggedIn`, which is unchanged, so launches for owners who run on an API key are not refused. Continue target selection now uses it too, as the P14a note asked, through `liveLoginCheck` in the new `agents/accounts/account-checks.ts`. That module also holds the capacity rule and the bounded runner that `target.ts` used to keep to itself, so parity and selection read capacity the same way.
 - The design said a changed login result updates the stored flag. Only a positive answer does. A negative scrubbed answer may be an owner who launches on an API key, whom `checkLoggedIn` calls logged in, and lowering the flag there would show a working account as logged out.
 - The reply has fields the design did not list: `label`, `login_check` (why `logged_in` is null: `not_installed`, `retention_unconfirmed`, `unsupported` or `failed`), and per account `usage.remaining_percentage` and `usage.source`, which are the capacity the move dialog needs (P15b). Remaining capacity is reported only for a verifiably logged-in account, as selection reads it.
@@ -929,7 +931,7 @@ Taken 2026-12-05.
 
 - Section 3 said the manual path sends no prompt. A chat that stopped at a limit then sat idle after Continue on, with the owner's last message unanswered. The daemon now sends the continue message on a switch by hand when the session's owner recorded a limit or the last turn on the conversation's active chain is unanswered (a user message, a tool result or an API error row). It sends nothing after a turn that finished. No request field: the route asks for it, and auto-continue still passes its own message.
 - The last turn is read from the newest transcript page (16 entries) through the transcript service, bounded to two seconds inside the lifecycle lock. An unreadable or slow transcript sends nothing.
-- The decision needs no wire shape, but the dialog must not promise a continuation an older host would not send, so application 28.66 marks the behaviour (no schema change). The dialog derives its line from the session row it already has and the transcript route it already uses.
+- The decision needs no wire shape, but the dialog must not promise a continuation an older host would not send, so application 28.76 marks the behaviour (no schema change). The dialog derives its line from the session row it already has and the transcript route it already uses.
 - The dialog reads the newest transcript page once per opening, with no retry and no cache across openings, and keeps the line's room empty until the read and the profile settings answer, so the dialog does not change height. The line is advice: a turn that ends between the opening and the confirm can make the daemon decide otherwise.
 
 2026-12-10, K1 review (integration branch, what decides a switch by hand):
@@ -982,7 +984,7 @@ Taken 2026-12-05.
 
 2026-12-10, K5 (faults between the switch fixes, page side):
 
-- The K3 review note above, that a Resume's own marker is enough, did not hold for the Resume that sends a failed switch's kept message: Claude writes that message after the marker, so it showed as the owner's. That Resume now records the message's digest on its `resumed` event (protocol 28.68), and the chat folds the message there. An ordinary Resume carries none.
+- The K3 review note above, that a Resume's own marker is enough, did not hold for the Resume that sends a failed switch's kept message: Claude writes that message after the marker, so it showed as the owner's. That Resume now records the message's digest on its `resumed` event (protocol 28.78), and the chat folds the message there. An ordinary Resume carries none.
 - The fold also never takes a message this window sent itself, nor one written more than two minutes after its marker. A second window whose owner types exactly the continue message within two minutes of a switch whose target wrote nothing can still see it folded. It is never lost: the marker's tooltip quotes it.
 - "Not delivered before the move" is said only when no user record the page could not match sits between the send and the marker. Otherwise the message turns overdue as before. F16 assumed an unmatched message was undelivered.
 - The window title's count, the tab title's status and the dashboard's counts read the shown status. The host's catalogue aggregate still counts the stored status, so a refresh during a switch for another reason shows the old owner's stop.
@@ -1017,8 +1019,8 @@ Taken 2026-12-05.
 2026-12-12, K19:
 
 - Capacity counts the session's stored `agent_model`, which the switch passes as `--model`, not the model in the transcript or the status line. The brief asked for the switch's source so the two never disagree. A session on the account's default model (null) counts every window, even when its limit names Fable, because Puddle cannot read which model the default is.
-- The limit's model is read from the transcript tail only, through a new optional `limit_model` on a `rate_limit` error (28.71). The owner hook's limit and the runtime protocol are unchanged.
-- The banner's offer needed a capacity answer the browser could not compute, so 28.71 also adds `GET /api/sessions/:id/continue-capacity`, local and SSH only. It reads through the existing usage reader, which starts its own background `/usage` read for a stale account. That is the reader's existing work, now also started by a limit banner. It is listed under Decisions in the acceptance record.
+- The limit's model is read from the transcript tail only, through a new optional `limit_model` on a `rate_limit` error (28.81). The owner hook's limit and the runtime protocol are unchanged.
+- The banner's offer needed a capacity answer the browser could not compute, so 28.81 also adds `GET /api/sessions/:id/continue-capacity`, local and SSH only. It reads through the existing usage reader, which starts its own background `/usage` read for a stale account. That is the reader's existing work, now also started by a limit banner. It is listed under Decisions in the acceptance record.
 - A remote or older host keeps the earlier offer, the first signed-in account in the menu, since neither can answer the route.
 - The banner now keeps one height with or without its action. The moving and no-target banners are about 4 px taller than before as a result.
 
@@ -1041,7 +1043,7 @@ Taken 2026-12-05.
 
 - The brief suggested crediting turns from the switch events. The credit comes instead from Puddle's record of runtime owners: each owner's account, which never changes, and when it started and ended (`runtime_bindings`, with `runtime_segments` for the conversations native switches moved it to). Switch events alone miss a native resume that moves a placement to another account, catalogue placements of one conversation in several projects, and failed switches whose target never ran. An owner's life holds every conversation it held, so a record can be shared where an owner held another conversation part of the time. It is never credited to an account whose owner did not hold the conversation at its time.
 - A conversation no owner held is the account's own in its own folder and shared when read through a link into the store, where every account reads it. That includes conversations from before runtime owners and those Claude wrote outside Puddle in a project folder that was later adopted. Before K18 they counted in full for every account. The catalogue's preferred account is not used, since after adoption any account's scan may have found the conversation first.
-- 28.72 changes what `agent_usage` counts and adds `agent_usage_shared`. An older browser shows only the account's own turns, without the shared count.
+- 28.82 changes what `agent_usage` counts and adds `agent_usage_shared`. An older browser shows only the account's own turns, without the shared count.
 
 2026-12-13, K18 review fixes:
 

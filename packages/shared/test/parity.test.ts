@@ -7,7 +7,7 @@ import {
 } from '../src/index.js';
 
 /**
- * Profile parity (protocol 28.44): per account, the live login state, usage,
+ * Profile parity (protocol 28.54): per account, the live login state, usage,
  * effective transcript retention, shared config states and claude.ai
  * connectors. Names, states and digests only, so every object is strict.
  */

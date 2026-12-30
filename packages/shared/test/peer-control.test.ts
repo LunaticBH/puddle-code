@@ -13,17 +13,17 @@ import {
 } from '../src/index.js';
 
 /**
- * The set and stop shapes of the agent peer routes (application 28.100, peer
+ * The set and stop shapes of the agent peer routes (application 28.110, peer
  * agents X14). The helper sends fixed bodies (helper 1), so every body is
  * strict.
  */
 const chat = '00000000-0000-4000-8000-000000000002';
 
-describe('agent peer set and stop shapes (28.100)', () => {
-  it('arrives in application 28.100', () => {
-    expect(PEER_CONTROL_FEATURE).toEqual({ major: 28, minor: 100 });
+describe('agent peer set and stop shapes (28.110)', () => {
+  it('arrives in application 28.110', () => {
+    expect(PEER_CONTROL_FEATURE).toEqual({ major: 28, minor: 110 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_CONTROL_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 99 }, PEER_CONTROL_FEATURE)).toBe(false);
+    expect(supportsApplicationFeature({ major: 28, minor: 109 }, PEER_CONTROL_FEATURE)).toBe(false);
   });
 
   it('reads the helper’s set body and defaults apply to now', () => {

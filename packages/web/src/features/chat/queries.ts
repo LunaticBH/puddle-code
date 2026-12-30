@@ -18,13 +18,13 @@ import { takePendingChatReveal } from './reveal/pending';
 
 /**
  * Which peer markers a transcript page asks for (peer agents X22): `1` adds
- * peer starts (28.98), `2` moves too (28.107). Null asks for none.
+ * peer starts (28.108), `2` moves too (28.117). Null asks for none.
  */
 export type TranscriptPeers = '1' | '2' | null;
 
 /**
- * `GET /api/sessions/:id/transcript` (28.45) with only the keys the query
- * sets. `agent` (28.49, C18) asks for that subagent's own conversation.
+ * `GET /api/sessions/:id/transcript` (28.55) with only the keys the query
+ * sets. `agent` (28.59, C18) asks for that subagent's own conversation.
  * `peers` asks for peer markers, never on a subagent's page.
  */
 export function transcriptPagePath(
@@ -157,12 +157,12 @@ const emptySnapshot = () => EMPTY_CHAT_SNAPSHOT;
 
 /**
  * The chat transcript of one session (chat-mode C8, C11). Loads the newest
- * page once. With `hints` (a 28.47 host) it follows the transcript's own WS
+ * page once. With `hints` (a 28.57 host) it follows the transcript's own WS
  * hints, and still pulls when the session's status or agent session ref
  * changes, which the hints may not cover (a native switch, a turn ending).
  * While the transcript is not followed (no hints, a subscription not yet
  * confirmed, or one the daemon refused) it also pulls on every change of last
- * activity on the existing status stream, as before 28.47.
+ * activity on the existing status stream, as before 28.57.
  *
  * With `restoreCursor` (C15) a store that has loaded nothing yet opens at that
  * saved line instead of the newest page. A store another pane already loaded

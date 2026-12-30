@@ -13,11 +13,11 @@ import {
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 const coverage = { known: 3, caught_up: 2, parked: 1, building: false, stopped: 'window_closed' };
 
-describe('history search schemas (28.79)', () => {
+describe('history search schemas (28.89)', () => {
   it('names the minor search arrived in', () => {
-    expect(HISTORY_SEARCH_FEATURE).toEqual({ major: 28, minor: 79 });
+    expect(HISTORY_SEARCH_FEATURE).toEqual({ major: 28, minor: 89 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_SEARCH_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 78 }, HISTORY_SEARCH_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 88 }, HISTORY_SEARCH_FEATURE)).toBe(
       false,
     );
   });

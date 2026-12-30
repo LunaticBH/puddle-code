@@ -15,7 +15,7 @@ export function daemonUpdatePause(deps: {
    */
   historyContinues?: Participant;
   /**
-   * History imports (28.77). Paused with the clients, because a running upload
+   * History imports (28.87). Paused with the clients, because a running upload
    * holds client admission: pausing it ends the upload, so admission drains.
    * Release collection leaves them out (`releaseCollectionPause`).
    */

@@ -122,7 +122,7 @@ try {
     const command = page.locator('details[data-chat-item="acm16"]');
     await openWithEnter(command);
     assert.match(await command.innerText(), /Synthetic review output/);
-    // Its output was cut by the daemon (28.48), so it says the terminal holds the rest.
+    // Its output was cut by the daemon (28.58), so it says the terminal holds the rest.
     assert.equal(await command.locator('[data-chat-cut]').count(), 1);
     const error = page.locator('details[data-chat-item="ae17"]');
     assert.equal(await error.locator('summary').innerText(), 'Usage limit reached');

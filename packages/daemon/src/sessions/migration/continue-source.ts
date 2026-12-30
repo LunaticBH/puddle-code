@@ -28,7 +28,7 @@ import { resumeOnSource, type ResumeWording } from './stay.js';
  * session goes on there with the profile's continue message. Nothing moves:
  * no account change, no shared-store adoption, no account switch marker. The
  * chat shows the Resume marker, which names the message by digest and folds
- * it (28.68).
+ * it (28.78).
  *
  * It keeps the switch's safety (`migrateSessionAccount`): the exact account,
  * native conversation and model the decision was for, rechecked at every step
@@ -290,7 +290,7 @@ export async function continueOnSourceAccount(
       prompt,
     );
     // The Resume marker names the message by digest, never its text, so the
-    // chat folds it (28.68). No account changed: there is no switch marker.
+    // chat folds it (28.78). No account changed: there is no switch marker.
     const continued = prompt?.trim();
     deps.events.record(id, 'resumed', {
       was_interrupted: false,

@@ -1,11 +1,11 @@
 import { supportsApplicationFeature, type MigrationFolderTrust } from '@puddle/shared';
 
 /**
- * From 28.70 the preflight says, for a named target, whether the agent there
+ * From 28.80 the preflight says, for a named target, whether the agent there
  * asks whether to trust the session's folder (SPEC §5, "Folder trust"). An
  * older host sends nothing, so the dialog says nothing about it there.
  */
-export const FOLDER_TRUST_FEATURE = { major: 28, minor: 70 } as const;
+export const FOLDER_TRUST_FEATURE = { major: 28, minor: 80 } as const;
 
 export function folderTrustSupported(
   protocol: { major: number; minor: number } | undefined,

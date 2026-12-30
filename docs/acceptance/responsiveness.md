@@ -1,5 +1,7 @@
 # Acceptance: responsiveness, idle cost and shutdown
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
+
 The plan is `docs/roadmap/responsiveness.md`. This file records what was built, what was run and what could not be tested.
 
 ## Status
@@ -7,10 +9,10 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | package | state | notes |
 | --- | --- | --- |
 | L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
-| L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
+| L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.66. Continue target selection still waits on the probe (see the roadmap's Deviations) |
 | L3 one login check per account | built, checked in tests and the preview | no wire change. Continue target selection still checks live (see the roadmap's Deviations) |
 | L4 focus and the shell | built, review fixes in, checked in tests and the preview | no wire change. A change made by another client to a list no event covers shows on focus only for projects, repositories and accounts (see Focus opt-ins) |
-| L5 dialogs that open at once | built, checked in tests and the preview | protocol 28.63 (`view=list` on the repo worktrees route, local/SSH only). Sign in cannot be closed while its request is pending, and a busy session's first Continue on grows when its review answers (see the roadmap's Deviations). Review fixes checked |
+| L5 dialogs that open at once | built, checked in tests and the preview | protocol 28.73 (`view=list` on the repo worktrees route, local/SSH only). Sign in cannot be closed while its request is pending, and a busy session's first Continue on grows when its review answers (see the roadmap's Deviations). Review fixes checked |
 | L6 no pause and no blocked loop | not started | |
 | L7 the frontend server | not started | |
 | L8 idle daemon and owners | not started | |
@@ -261,7 +263,7 @@ The kept check is `packages/web/test/dev/perf-dialogs.mjs`, third in `test:previ
 
 Unit tests, each run first against the old code or before its module existed:
 
-- `shared/test/repo-worktrees.test.ts`: the `view=list` query and reply schemas and the 28.63 feature floor. `daemon/test/worktrees/worktree-prune.test.ts`: the lean view reads no Git status and no orphan branches, and a bad or repeated `view` answers 400. `daemon/test/security/profile-access.test.ts` and `connector/test/authority.test.ts`: `?view=list` is denied to remote leases.
+- `shared/test/repo-worktrees.test.ts`: the `view=list` query and reply schemas and the 28.73 feature floor. `daemon/test/worktrees/worktree-prune.test.ts`: the lean view reads no Git status and no orphan branches, and a bad or repeated `view` answers 400. `daemon/test/security/profile-access.test.ts` and `connector/test/authority.test.ts`: `?view=list` is denied to remote leases.
 - `web/test/workspace/sessions/worktree-list.test.ts`: the lean list's key, path and stale time.
 - `web/test/workspace/sessions/migration/review-state.test.ts` (7 cases): the Continue on review never confirms on a kept review or a failed recheck.
 - `web/test/accounts/login-flow.test.ts` (8 cases): the Sign in flow opens pending, refuses to close while pending, shows a failure and drops a stale reply. It failed before the module existed.

@@ -11,7 +11,7 @@ import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 import { peerGrantWorld } from '../helpers/peer-grant-world.js';
 
 /**
- * Model and effort on a standalone puddlang spawn (peer agents X6, 28.97).
+ * Model and effort on a standalone puddlang spawn (peer agents X6, 28.107).
  * The programme's options reach `SessionService.create`, which checks them as
  * it checks a start and stores them with the chat, so its launch and every
  * resume pass them.

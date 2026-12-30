@@ -7,7 +7,7 @@ import {
 } from '../src/index.js';
 
 /**
- * `GET /api/sessions/:id/continue-capacity` (protocol 28.71, K19): how much
+ * `GET /api/sessions/:id/continue-capacity` (protocol 28.81, K19): how much
  * each other account has left for the session's model, for the chat's limit
  * banner. Fixtures are synthetic.
  */

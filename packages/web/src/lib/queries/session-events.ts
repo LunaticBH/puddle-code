@@ -13,7 +13,7 @@ function patchSessions(client: QueryClient, patch: (session: Session) => Session
 }
 
 /**
- * A `status` push. Each one says whether an account switch runs (28.67), so
+ * A `status` push. Each one says whether an account switch runs (28.77), so
  * its absence ends one: the cached row keeps `account_switching` only while
  * the newest status carries it.
  */
@@ -33,7 +33,7 @@ export function applySessionStatus(client: QueryClient, event: StatusEvent): voi
 }
 
 /**
- * An `agent-prompt` push (28.50). Absent means unknown, so the field is
+ * An `agent-prompt` push (28.60). Absent means unknown, so the field is
  * removed rather than set to null, which would read as "none open".
  */
 export function applySessionPrompt(client: QueryClient, event: PromptEvent): void {

@@ -285,7 +285,7 @@ describe('WsManager', () => {
     }
   });
 
-  it('keeps why automatic continue did not move a session for its limit banner (28.67)', async () => {
+  it('keeps why automatic continue did not move a session for its limit banner (28.77)', async () => {
     const ws = await manager();
     // The module registry the manager was loaded from, so this is its store.
     const { toast } = await import('sonner');
@@ -333,7 +333,7 @@ describe('WsManager', () => {
   });
 
   it('drops a server message type it does not know and stays connected', async () => {
-    // How a browser older than 28.57 meets host-stopping and host-stopping-cancelled.
+    // How a browser older than 28.67 meets host-stopping and host-stopping-cancelled.
     const ws = await manager();
     const changed = vi.fn();
     ws.onHostUpdatesChanged(changed);
@@ -610,7 +610,7 @@ describe('WsManager', () => {
   });
 });
 
-describe('WsManager transcript subscriptions (28.47)', () => {
+describe('WsManager transcript subscriptions (28.57)', () => {
   function connect(socket: FakeWebSocket) {
     socket.emit('open', {});
     socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });

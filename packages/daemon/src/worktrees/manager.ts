@@ -106,7 +106,7 @@ export class WorktreeManager {
     repo: Repo;
     baseBranch?: string;
     /**
-     * A chat project's folder (28.55): only the clone itself on its own branch
+     * A chat project's folder (28.65): only the clone itself on its own branch
      * is offered. Anything else is refused before a branch or worktree exists.
      */
     chatFolder?: boolean;

@@ -6,11 +6,11 @@ import {
   supportsApplicationFeature,
 } from '../../src/index.js';
 
-describe('huddle folder trust refusal (28.89)', () => {
+describe('huddle folder trust refusal (28.99)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_FOLDER_TRUST_FEATURE).toEqual({ major: 28, minor: 89 });
+    expect(HUDDLE_FOLDER_TRUST_FEATURE).toEqual({ major: 28, minor: 99 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 88 }, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 98 }, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(
       false,
     );
   });

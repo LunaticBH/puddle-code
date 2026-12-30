@@ -5,7 +5,7 @@ import type { TerminalTabView } from '@puddle/shared';
  * it. `pin` says whether the gesture meant permanent or preview. `view` is
  * present only for a native switch: it carries the source tab's stored view
  * (undefined meaning the default), so a switch into another project's layout
- * still opens the conversation in the view the owner was reading (28.46).
+ * still opens the conversation in the view the owner was reading (28.56).
  */
 export interface PendingOpen {
   session: string;

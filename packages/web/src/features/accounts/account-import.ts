@@ -1,12 +1,12 @@
 import { supportsApplicationFeature, type AgentType } from '@puddle/shared';
 
 /**
- * The add dialog's optional existing folder (K22). A host from 28.74 names the
+ * The add dialog's optional existing folder (K22). A host from 28.84 names the
  * agents whose accounts can be copied from one, each with its own example
  * folder. An older host says nothing, so the dialog keeps the field without an
  * example and the host refuses an import it cannot do.
  */
-export const ACCOUNT_IMPORT_FEATURE = { major: 28, minor: 74 } as const;
+export const ACCOUNT_IMPORT_FEATURE = { major: 28, minor: 84 } as const;
 
 export interface AccountImportCopy {
   /** Whether the dialog offers the existing-folder field at all. */

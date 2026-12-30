@@ -79,14 +79,14 @@ const UNIONS = [
   'continued',
 ] as const;
 
-describe('the continue preflight schemas (28.85)', () => {
+describe('the continue preflight schemas (28.95)', () => {
   it('names the minor the preflight arrived in', () => {
-    expect(HISTORY_CONTINUE_PREFLIGHT_FEATURE).toEqual({ major: 28, minor: 85 });
+    expect(HISTORY_CONTINUE_PREFLIGHT_FEATURE).toEqual({ major: 28, minor: 95 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_CONTINUE_PREFLIGHT_FEATURE)).toBe(
       true,
     );
     expect(
-      supportsApplicationFeature({ major: 28, minor: 84 }, HISTORY_CONTINUE_PREFLIGHT_FEATURE),
+      supportsApplicationFeature({ major: 28, minor: 94 }, HISTORY_CONTINUE_PREFLIGHT_FEATURE),
     ).toBe(false);
   });
 
@@ -366,7 +366,7 @@ const valid = (value: unknown) => historyContinueSchema.safeParse(value).success
 
 describe('the continue operation shapes (M16d)', () => {
   it('names the minor the operation arrived in', () => {
-    expect(HISTORY_CONTINUE_FEATURE).toEqual({ major: 28, minor: 86 });
+    expect(HISTORY_CONTINUE_FEATURE).toEqual({ major: 28, minor: 96 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_CONTINUE_FEATURE)).toBe(true);
     expect(
       supportsApplicationFeature(

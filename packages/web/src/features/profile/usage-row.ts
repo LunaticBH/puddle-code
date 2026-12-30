@@ -2,7 +2,7 @@ import type { Account, AccountUsage } from '@puddle/shared';
 
 /**
  * The lines of one account row in the profile popover (roadmap responsiveness L2). The usage
- * reply comes at once from what the host last read (28.56), and the subscription windows can
+ * reply comes at once from what the host last read (28.66), and the subscription windows can
  * follow seconds later. A row reserves its lines from what it knows before the reply (the
  * account's login) and from what the reply says the agent reports, so values fill reserved
  * lines and nothing in the popover moves when they arrive.
@@ -19,7 +19,7 @@ export type UsageWindowSlot =
 export interface UsageRowLayout {
   /**
    * The token totals line: reserved when `slot`, filled when `text` is set. `title`, for a
-   * hover, spells out the turns shared with another account when there are any (28.72).
+   * hover, spells out the turns shared with another account when there are any (28.82).
    */
   tokens: { slot: boolean; text: string | null; title: string | null };
   /** The context fill line. */
@@ -94,7 +94,7 @@ export function usageRowLayout(
       : null;
 
   // Turns this account or another of the profile answered, where the host cannot tell which
-  // (28.72, K18). Counted apart from this account's own, never in them.
+  // (28.82, K18). Counted apart from this account's own, never in them.
   const shared = usage?.agent_usage_shared?.message_count ? usage.agent_usage_shared : null;
   const own = agentUsage && totalsText(agentUsage);
 

@@ -1,5 +1,5 @@
 /**
- * Claude app export imports (application 28.77, memory and history M5, SPEC
+ * Claude app export imports (application 28.87, memory and history M5, SPEC
  * §6 "History imports"). Local and SSH only: the profile access middleware
  * refuses every path here for a remote lease, and the connector has no row.
  *

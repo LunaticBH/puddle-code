@@ -21,7 +21,7 @@ export const SHARED_ROOTS: ReadonlySet<string> = new Set([
   'config',
   'compilation-settings',
   'compilation-defaults',
-  // The history skill report (28.84) follows a settings change in every window (T14).
+  // The history skill report (28.94) follows a settings change in every window (T14).
   'history-skill',
 ]);
 

@@ -79,13 +79,13 @@ const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter(
 );
 
 /**
- * The peer start events a page shows as markers (28.98, peer agents X12), only
+ * The peer start events a page shows as markers (28.108, peer agents X12), only
  * to a query with `peers=1`, so an older client never meets their kinds.
  */
 const PEER_MARKER_TYPES = Object.freeze(['peer_started', 'peer_started_by'] as const);
 
 /**
- * The move events a page shows as `peer_move` markers (28.107, peer agents
+ * The move events a page shows as `peer_move` markers (28.117, peer agents
  * X16), only to a query with `peers=2`, so a client asking with `peers=1`
  * never meets the kind.
  */
@@ -182,12 +182,12 @@ export interface TranscriptRing {
 }
 
 export interface TranscriptPageQuery {
-  /** A subagent's own conversation instead of the session's (28.49, chat-mode C18). */
+  /** A subagent's own conversation instead of the session's (28.59, chat-mode C18). */
   agent?: string;
   before?: string;
   after?: string;
   limit?: number;
-  /** `1` adds the peer start markers (28.98, peer agents X12), `2` the move markers too (28.107, X16). */
+  /** `1` adds the peer start markers (28.108, peer agents X12), `2` the move markers too (28.117, X16). */
   peers?: '1' | '2';
 }
 
@@ -679,7 +679,7 @@ export class TranscriptService {
 }
 
 /**
- * A move event as its `peer_move` marker (28.107, X16), or null for a record
+ * A move event as its `peer_move` marker (28.117, X16), or null for a record
  * without a valid move id, kind or status, which shows nothing.
  */
 function moveEvent(
@@ -768,7 +768,7 @@ function toEvent(
         id: row.id,
         at,
         marker: 'resumed',
-        // A Resume that sent a kept continue message (28.68).
+        // A Resume that sent a kept continue message (28.78).
         ...(row.type === 'resumed' &&
         typeof payload.prompt_sha256 === 'string' &&
         DIGEST.test(payload.prompt_sha256)

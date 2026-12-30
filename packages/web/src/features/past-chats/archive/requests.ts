@@ -17,7 +17,7 @@ import type { ListQuery } from './list-controller';
 import type { Range, RangeReply } from './ranges';
 
 /**
- * The archive's requests (application 28.77/28.78). Every one is local and
+ * The archive's requests (application 28.87/28.88). Every one is local and
  * SSH only: the views are hidden on a remote transport, and the raw replies
  * go through `apiFetchRaw`, which refuses one too. The daemon-free UI preview
  * answers through its installed transport, as `uploadAttachments` does.

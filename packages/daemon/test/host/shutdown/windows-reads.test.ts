@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostUpdateOperation } from '@puddle/shared';
 
 /**
- * The reads Shut down makes on a native Windows home (28.64), on any OS: the claims and
+ * The reads Shut down makes on a native Windows home (28.74), on any OS: the claims and
  * the marker are real files in a temporary home, the install lock and the update ledger
  * are stand-ins. Nothing is started or stopped.
  */

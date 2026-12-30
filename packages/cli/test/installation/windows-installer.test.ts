@@ -164,7 +164,7 @@ describe.runIf(process.platform === 'win32')('the local Windows installer', () =
       component: 'daemon',
       generation: result.generation,
       version: VERSION,
-      protocol: { major: 28, minor: 62 },
+      protocol: { major: 28, minor: 72 },
       archive_sha256: createHash('sha256').update(fixture.bytes).digest('hex'),
       checksum_verified: false,
     });

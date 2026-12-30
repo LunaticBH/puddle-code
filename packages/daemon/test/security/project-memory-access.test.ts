@@ -14,7 +14,7 @@ import { bearerAuth } from '../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../src/security/profile-access.js';
 
 /**
- * Project memory (application 28.87, memory and history M18a) is local and
+ * Project memory (application 28.97, memory and history M18a) is local and
  * SSH only. Profile access refuses its three routes to a remote lease, with
  * no change to `profile-access.ts`: these are guard tests, and the remote
  * cases passed before the routes existed. A local lease reaches each handler.

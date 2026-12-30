@@ -20,7 +20,7 @@ import {
 import { initialisePrivateHome, ipcPath, ipcProof } from '../../src/node/security.js';
 
 /**
- * Application 28.62: a Windows client sends a challenge with `open` (and
+ * Application 28.72: a Windows client sends a challenge with `open` (and
  * `shutdown`) and believes a host control server only once it answers with
  * the home's proof. These run on every OS with an injected platform and a
  * fake channel. POSIX frames stay byte for byte what they were.
@@ -68,7 +68,7 @@ const authority = (extra: object = {}) => ({
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-describe('host control schemas at 28.62', () => {
+describe('host control schemas at 28.72', () => {
   it('accepts the challenge, shutdown, proof and launcher frames, and still reads older ones', () => {
     const challenge = 'c'.repeat(64);
     expect(controlRequestSchema.parse({ t: 'open', challenge })).toEqual({ t: 'open', challenge });
@@ -91,7 +91,7 @@ describe('host control schemas at 28.62', () => {
     expect(launcherRequestSchema.parse({ t: 'challenge', challenge }).t).toBe('challenge');
     expect(launcherProvenSchema.parse({ t: 'proven', proof: 'd'.repeat(64) }).t).toBe('proven');
     expect(launcherShutdownResponseSchema.parse({ t: 'stopping' })).toEqual({ t: 'stopping' });
-    expect(HOST_SHUTDOWN_INTRODUCED).toEqual({ major: 28, minor: 62 });
+    expect(HOST_SHUTDOWN_INTRODUCED).toEqual({ major: 28, minor: 72 });
   });
 });
 
@@ -203,7 +203,7 @@ describe('HostControlClient with a server proof', () => {
 });
 
 describe('requestHostShutdown', () => {
-  it('sends nothing off Windows or to a peer below 28.62', async () => {
+  it('sends nothing off Windows or to a peer below 28.72', async () => {
     const at = home();
     let opened = 0;
     const connect = () => {
@@ -213,7 +213,7 @@ describe('requestHostShutdown', () => {
     for (const [platform, peer] of [
       ['linux', PROTOCOL_VERSION],
       ['darwin', PROTOCOL_VERSION],
-      ['win32', { major: 28, minor: 61 }],
+      ['win32', { major: 28, minor: 71 }],
       ['win32', { major: 27, minor: 99 }],
       ['win32', null],
     ] as const) {

@@ -219,7 +219,7 @@ export interface DaemonOptions {
    */
   exit?: () => void;
   /**
-   * Accepts the host-control `shutdown` request (28.62) on Windows: the daemon
+   * Accepts the host-control `shutdown` request (28.72) on Windows: the daemon
    * stops as `stop()` does, then calls this, with the error when stopping
    * failed (puddled's entry point then exits 0, or 1 after a failure).
    * Without it, and off Windows, the request is answered `invalid_control`.
@@ -541,7 +541,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       ptys,
       background: upkeep,
       loginAnswers,
-      // A login that keeps the flag true is handled as a changed login (28.56):
+      // A login that keeps the flag true is handled as a changed login (28.66):
       // the kept usage belonged to the old one. Bound late, set below.
       loginRenewed: (account) => accounts.onLoggedInChanged?.(account),
       // The login watch (K21). The gateway is built below, and logins open
@@ -1031,7 +1031,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     late.gateway = gateway;
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
-    // A changed login also makes the agent's kept usage wrong (28.56): it is dropped first.
+    // A changed login also makes the agent's kept usage wrong (28.66): it is dropped first.
     // A flag that changed to logged out also drops the kept login answer (D4).
     // A logout withholds the caller grant of every runtime on the account. It runs
     // first, and each listener on its own, so a throw elsewhere never skips it (X10).
@@ -1043,7 +1043,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         (account) => gateway.accountChanged(account),
       ),
     );
-    // Claude app export imports (28.77). Nothing starts here: the worker thread,
+    // Claude app export imports (28.87). Nothing starts here: the worker thread,
     // its timer and the history folders appear only when an import starts.
     // Workers keep Node's compiled code in this build's cache folder, and older
     // builds' folders are removed in the background (compile-cache.ts).
@@ -1066,7 +1066,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       continueRunning: (profile) => historyContinues?.running(profile) ?? false,
     });
     failedStartup.push(() => historyImports.close());
-    // Archive reads (28.78): pages run here, the list and offsets rebuilds in the same worker.
+    // Archive reads (28.88): pages run here, the list and offsets rebuilds in the same worker.
     const historyArchive = new HistoryArchive({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
@@ -1076,7 +1076,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       // The list shows only continued records whose chat project still exists (M16c).
       continuedProjects: continuedProjectsOf(projects),
     });
-    // Continue operations (M16c, on the wire in 28.86). Nothing starts here: a
+    // Continue operations (M16c, on the wire in 28.96). Nothing starts here: a
     // continue's work and its event timer run only once one is started.
     historyContinues = new HistoryContinues({
       profilesDir: paths.profilesDir,
@@ -1127,8 +1127,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         }),
     });
     failedStartup.push(() => historyIndex.close());
-    // Past-chat search (28.79): admission here, every index read in the worker.
-    // Link resolves and conversation pages (28.80) share its lifecycle.
+    // Past-chat search (28.89): admission here, every index read in the worker.
+    // Link resolves and conversation pages (28.90) share its lifecycle.
     const historySearch = new HistorySearch({
       profilesDir: paths.profilesDir,
       workers: historyWorkers,
@@ -1163,7 +1163,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       },
     });
     failedStartup.push(() => historySearch.close());
-    // Project memory (28.87, M18a): made again for each request, nothing kept.
+    // Project memory (28.97, M18a): made again for each request, nothing kept.
     const projectMemory = new ProjectMemory({
       paths,
       projects,
@@ -1254,7 +1254,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         transcripts,
         onboarding,
         projectMemory,
-        // Artifact chats (28.88, A3): checks, folder trust and the ordinary create.
+        // Artifact chats (28.98, A3): checks, folder trust and the ordinary create.
         artifactChats: {
           paths,
           projects,
@@ -1286,7 +1286,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       serverOptions: opts.http ?? {},
     });
     // An export upload may arrive for longer than Node's five-minute default
-    // (28.77). headersTimeout still bounds the headers, and a refused request
+    // (28.87). headersTimeout still bounds the headers, and a refused request
     // cannot hold its connection by trickling a body (X2 review).
     if ('requestTimeout' in server) {
       server.requestTimeout = 0;
@@ -1693,7 +1693,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         admission.close();
         terminalIO.close();
         // Ends uploads at once and imports inside the chat being written,
-        // removes their staging and ends every history worker thread (28.77).
+        // removes their staging and ends every history worker thread (28.87).
         // Started here, awaited only before admission drains: closing history
         // does file and thread work, and nothing may run ahead of the launcher's
         // close below, or a launch in flight slips past its fence.

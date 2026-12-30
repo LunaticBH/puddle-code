@@ -44,7 +44,7 @@ export interface DaemonLease {
   ensureRunning(): Promise<void>;
   /** Cleanly stop the daemon before closing the frontend's SSH connection. True once it exited. */
   stop(): Promise<boolean>;
-  /** Shut down on request: ensureRunning refuses from now on (28.57). */
+  /** Shut down on request: ensureRunning refuses from now on (28.67). */
   suspend(): void;
   /** True once suspended: nothing behind the forward is expected to answer. */
   readonly suspended: boolean;
@@ -60,7 +60,7 @@ export interface DaemonEndpoint {
   daemonLifetime: 'persistent' | 'frontend';
   /** Present only when daemonLifetime is `frontend`. */
   lease?: DaemonLease;
-  /** What this call's selected start did with a connector a Shut down stopped (28.57). */
+  /** What this call's selected start did with a connector a Shut down stopped (28.67). */
   connectorRestore?: HostShutdownRestoreResult['connector_restore'];
 }
 

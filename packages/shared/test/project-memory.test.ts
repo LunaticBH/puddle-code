@@ -22,9 +22,9 @@ const HASH = 'a'.repeat(64);
 
 describe('project memory shapes', () => {
   it('gates the feature on its own minor', () => {
-    expect(PROJECT_MEMORY_FEATURE).toEqual({ major: 28, minor: 87 });
+    expect(PROJECT_MEMORY_FEATURE).toEqual({ major: 28, minor: 97 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PROJECT_MEMORY_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 86 }, PROJECT_MEMORY_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 96 }, PROJECT_MEMORY_FEATURE)).toBe(
       false,
     );
   });

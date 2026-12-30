@@ -59,7 +59,7 @@ describe('past-chat search (memory and history M11a)', () => {
     expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor + 1), false)).toBe(true);
   });
 
-  it('is not offered below 28.79, before the version or on a remote transport', () => {
+  it('is not offered below 28.89, before the version or on a remote transport', () => {
     expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor - 1), false)).toBe(false);
     expect(searchOffered(null, false)).toBe(false);
     expect(searchOffered(undefined, false)).toBe(false);

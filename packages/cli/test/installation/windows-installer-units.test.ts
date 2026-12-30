@@ -123,7 +123,7 @@ describe('extraction', () => {
 describe('smoke test', () => {
   function tree(): string {
     const root = temp();
-    writeFileSync(join(root, 'PROTOCOL'), '28.62\n');
+    writeFileSync(join(root, 'PROTOCOL'), '28.72\n');
     writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
     return root;
   }
@@ -144,11 +144,11 @@ describe('smoke test', () => {
     ]);
     const wrong = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
       error: null,
-      stdout: 'puddled 1.2.3 (protocol 28.61)\n',
+      stdout: 'puddled 1.2.3 (protocol 28.71)\n',
       stderr: '',
     }));
     expect(wrong.ok).toBe(false);
-    expect(wrong.detail).toContain('expected: puddled 1.2.3 (protocol 28.62)');
+    expect(wrong.detail).toContain('expected: puddled 1.2.3 (protocol 28.72)');
   });
 
   it('refuses invalid protocol metadata without running anything', async () => {

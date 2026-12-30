@@ -1,8 +1,8 @@
 /**
- * Whether a viewer claims the PTY's size when it attaches (protocol 28.46). A
+ * Whether a viewer claims the PTY's size when it attaches (protocol 28.56). A
  * container with no size, such as a warm terminal in the hidden parking area,
  * would otherwise attach with xterm's default grid and shrink the PTY for every
- * other viewer. It observes instead. A host older than 28.46 refuses an attach
+ * other viewer. It observes instead. A host older than 28.56 refuses an attach
  * without a size, so there the viewer claims it as before.
  */
 export function attachGeometry(

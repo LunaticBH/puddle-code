@@ -9,7 +9,7 @@ import { peerMoveKindSchema, peerMoveStatusSchema } from '../peers/move-status.j
  * request ids, account ids, working directories or Git branches.
  *
  * `GET /api/sessions/:id/transcript` serves them in pages since application
- * protocol 28.45 (roadmap C5b).
+ * protocol 28.55 (roadmap C5b).
  *
  * Entries are not strict, so a newer daemon may add fields to a known kind.
  * An entry whose `kind` this build does not know parses as `unknown`, so a
@@ -64,7 +64,7 @@ const nullableText = (max: number) => z.string().max(max).nullable();
 
 /**
  * The model a usage limit was for, named for people by the agent's adapter
- * ("Fable", protocol 28.71, K19): a plain name of letters, digits, spaces,
+ * ("Fable", protocol 28.81, K19): a plain name of letters, digits, spaces,
  * dots, hyphens and underscores that starts with a letter or digit.
  */
 export const limitModelSchema = z
@@ -168,7 +168,7 @@ const toolResultEntrySchema = z.object({
    */
   cut: z.boolean(),
   /**
-   * True when text between `head` and `tail` was left out (28.48). False when
+   * True when text between `head` and `tail` was left out (28.58). False when
    * the two meet, so they join with nothing between them. Absent from older
    * hosts, whose `total_bytes` counts `\r\n` while `head` and `tail` show `\n`.
    */
@@ -196,7 +196,7 @@ const commandEntrySchema = z.object({
   name: nullableText(L.commandNameChars),
   args: nullableText(L.commandArgsBytes),
   output_head: nullableText(L.commandOutputBytes),
-  /** True when `output_head` is only the head of the output (28.48). Absent from older hosts. */
+  /** True when `output_head` is only the head of the output (28.58). Absent from older hosts. */
   output_cut: z.boolean().optional(),
 });
 
@@ -218,7 +218,7 @@ const markerEntrySchema = z.object({
   marker: transcriptMarkerSchema,
   detail: nullableText(L.markerDetailBytes),
   /**
-   * True when `detail` is only the head of a compaction summary (28.48). Sent
+   * True when `detail` is only the head of a compaction summary (28.58). Sent
    * on `compact_summary` markers only, and absent from older hosts.
    */
   detail_cut: z.boolean().optional(),
@@ -234,7 +234,7 @@ const errorEntrySchema = z.object({
   resets_at: nullableText(L.timestampChars),
   limit_type: nullableText(L.limitTypeChars),
   /**
-   * The model a usage limit was for, when the agent's text named one (28.71).
+   * The model a usage limit was for, when the agent's text named one (28.81).
    * Absent for an account-wide limit, one the adapter cannot place, any other
    * error and from older hosts.
    */
@@ -257,7 +257,7 @@ const noticeEntrySchema = z.object({
 
 /**
  * A short recap the agent wrote of where things stood, when a conversation was
- * taken up again after a pause (28.109, finding R4). `text` is cut to the
+ * taken up again after a pause (28.119, finding R4). `text` is cut to the
  * notice bound and `cut` says so. It is no message: never a reply, never the
  * owner's. An older browser reads the kind as `unknown`.
  */
@@ -381,14 +381,14 @@ export const transcriptTailSchema = z.object({
       error: z.enum(['rate_limit', 'server_error', 'authentication_failed', 'other']),
       resets_at: nullableText(L.timestampChars),
       at: nullableText(L.timestampChars),
-      /** The error entry's `limit_model` (28.71), absent when it has none. */
+      /** The error entry's `limit_model` (28.81), absent when it has none. */
       limit_model: limitModelSchema.optional(),
     })
     .nullable(),
 });
 export type TranscriptTail = z.infer<typeof transcriptTailSchema>;
 
-/** Bounds of a transcript page (protocol 28.45). */
+/** Bounds of a transcript page (protocol 28.55). */
 export const TRANSCRIPT_PAGE_LIMITS = Object.freeze({
   /** Largest `limit` a query may ask for, and the most entries a page holds. */
   entries: 200,
@@ -442,7 +442,7 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     from: nullableText(P.eventLabelChars),
     to: nullableText(P.eventLabelChars),
     /**
-     * The SHA-256 of the trimmed continue message the switch sent (28.67), never
+     * The SHA-256 of the trimmed continue message the switch sent (28.77), never
      * its text. The chat folds the user record right after the marker, when its
      * trimmed text has this digest, into the marker. Absent when the switch sent
      * nothing, and from older daemons.
@@ -457,7 +457,7 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     at: z.string().max(L.timestampChars),
     marker: z.literal('resumed'),
     /**
-     * The SHA-256 of the trimmed continue message this Resume sent (28.68),
+     * The SHA-256 of the trimmed continue message this Resume sent (28.78),
      * never its text: the message a failed switch kept. The chat folds the
      * user record right after the marker into it, as for an account switch.
      * Absent on an ordinary Resume, and from older daemons.
@@ -468,7 +468,7 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
       .optional(),
   }),
   /**
-   * In a caller, a child it started (28.98, peer agents X12): the child's title,
+   * In a caller, a child it started (28.108, peer agents X12): the child's title,
    * provider and account label, read when the page is built. Sent only to a
    * page query with `peers=1`, so an older client never meets it.
    */
@@ -480,7 +480,7 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     provider: nullableText(P.eventLabelChars),
     account: nullableText(P.eventLabelChars),
   }),
-  /** In a child, the caller that started it (28.98), by title only. Behind `peers=1`. */
+  /** In a child, the caller that started it (28.108), by title only. Behind `peers=1`. */
   z.object({
     id: count,
     at: z.string().max(L.timestampChars),
@@ -488,7 +488,7 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     caller_title: nullableText(P.eventLabelChars),
   }),
   /**
-   * In a chat, a move it scheduled for itself (28.107, peer agents X16): one
+   * In a chat, a move it scheduled for itself (28.117, peer agents X16): one
    * marker with `status: pending` when scheduled, and one with the final
    * status when it ends. `stops_source` is true for every continue. `move_id`
    * is what the owner's cancel takes. The target account's label and the new
@@ -547,10 +547,10 @@ export type TranscriptPageResponse = z.infer<typeof transcriptPageSchema>;
 
 /**
  * The page query: at most one of `before` and `after`, and a decimal `limit`
- * from 1 to 200. `agent` (28.49) pages a subagent's own conversation instead
+ * from 1 to 200. `agent` (28.59) pages a subagent's own conversation instead
  * of the session's, named by the id its launching call's result carries. Any
  * other key is refused, so a client never believes a parameter a daemon
- * ignored took effect. A daemon before 28.49 refuses `agent` the same way.
+ * ignored took effect. A daemon before 28.59 refuses `agent` the same way.
  */
 export const transcriptPageQueryBaseSchema = z.strictObject({
   agent: transcriptAgentIdSchema.optional(),
@@ -563,15 +563,15 @@ export const transcriptPageQueryBaseSchema = z.strictObject({
     .pipe(z.number().max(P.entries))
     .optional(),
   /**
-   * `1` adds the peer markers (28.98, peer agents X12). `2` adds the move
-   * marker `peer_move` too (28.107, X16). A daemon before 28.98 refuses the
-   * key and one before 28.107 refuses `2`, as any value it does not know, so
+   * `1` adds the peer markers (28.108, peer agents X12). `2` adds the move
+   * marker `peer_move` too (28.117, X16). A daemon before 28.108 refuses the
+   * key and one before 28.117 refuses `2`, as any value it does not know, so
    * a client asks for each only from that version.
    */
   peers: z.enum(['1', '2']).optional(),
 });
 
-/** The page query's one rule across keys. Shared with the conversation page (28.80). */
+/** The page query's one rule across keys. Shared with the conversation page (28.90). */
 const oneCursor = [
   (query: { before?: string; after?: string }) =>
     query.before === undefined || query.after === undefined,
@@ -582,7 +582,7 @@ export const transcriptPageQuerySchema = transcriptPageQueryBaseSchema.refine(..
 export type TranscriptPageQuery = z.infer<typeof transcriptPageQuerySchema>;
 
 /**
- * The conversation page's query (28.80): the page query without `agent` and
+ * The conversation page's query (28.90): the page query without `agent` and
  * `peers`, so a request carrying either is refused, as any unknown key is.
  * `.omit()` is taken before the refinement: zod refuses it on a refined object.
  */

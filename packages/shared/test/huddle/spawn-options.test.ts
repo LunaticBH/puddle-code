@@ -12,17 +12,17 @@ import {
 } from '../../src/index.js';
 
 /**
- * Model and effort on puddlang and huddle spawns (28.97, peer agents X6). The
+ * Model and effort on puddlang and huddle spawns (28.107, peer agents X6). The
  * huddle capability `spawnOptions: 2` means A6's skip plus model and effort.
  */
-describe('spawn options (28.97)', () => {
+describe('spawn options (28.107)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE).toEqual({ major: 28, minor: 97 });
+    expect(HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE).toEqual({ major: 28, minor: 107 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE)).toBe(
       true,
     );
     expect(
-      supportsApplicationFeature({ major: 28, minor: 96 }, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE),
+      supportsApplicationFeature({ major: 28, minor: 106 }, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE),
     ).toBe(false);
   });
 

@@ -388,7 +388,7 @@ describe('tool calls and results', () => {
     });
   });
 
-  it('says whether text was left out between the head and the tail (28.48)', () => {
+  it('says whether text was left out between the head and the tail (28.58)', () => {
     // 200 bytes after a full head: the tail starts where the head ends.
     const meet = `${'h'.repeat(4096)}${'t'.repeat(200)}`;
     expect(only(t.toolResult(toolResultBlock('toolu_meet', meet), null))).toMatchObject({
@@ -627,7 +627,7 @@ describe('markers', () => {
     });
   });
 
-  it('says when a compaction summary was cut to its head (28.48)', () => {
+  it('says when a compaction summary was cut to its head (28.58)', () => {
     const long = `Synthetic summary. ${'s'.repeat(17 * 1024)}`;
     const summary = only(t.user(long, { extra: { isCompactSummary: true } }));
     expect(summary).toMatchObject({ marker: 'compact_summary', detail_cut: true });
@@ -697,7 +697,7 @@ describe('commands and notices', () => {
     ).toMatchObject({ kind: 'command', name: null, output_head: 'boom' });
   });
 
-  it('says when a command output was cut to its head (28.48)', () => {
+  it('says when a command output was cut to its head (28.58)', () => {
     const long = 'o'.repeat(5000);
     const cut = only(t.user(`<bash-stdout>${long}</bash-stdout><bash-stderr></bash-stderr>`));
     expect(cut).toMatchObject({ kind: 'command', output_head: 'o'.repeat(4096), output_cut: true });

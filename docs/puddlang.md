@@ -125,7 +125,7 @@ logged-in account for that agent. An unavailable explicit/default account fails
 without fallback. Labels are scoped to profile and agent type; numeric selectors
 are account ids. Attaching retains the existing account.
 
-On a 28.97 host `spawn` also takes an optional `model` and `effort`, for example
+On a 28.107 host `spawn` also takes an optional `model` and `effort`, for example
 `spawn({ agent: 'claude-code', model: 'sonnet', effort: 'high' })`. They are checked as
 a start checks them, before any session exists. An agent with no model list refuses
 with `launch_options_unsupported`. An effort the agent does not take with the model

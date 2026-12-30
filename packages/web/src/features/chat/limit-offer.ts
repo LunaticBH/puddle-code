@@ -15,7 +15,7 @@ import {
  */
 
 /** The minor that answers `GET /api/sessions/:id/continue-capacity`. */
-export const CONTINUE_CAPACITY_FEATURE = { major: 28, minor: 71 } as const;
+export const CONTINUE_CAPACITY_FEATURE = { major: 28, minor: 81 } as const;
 
 /**
  * Whether the banner asks the host. Remote leases are not admitted to the

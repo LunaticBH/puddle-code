@@ -22,7 +22,7 @@ import {
  * "Peers" and a note of at most 280 characters, each prefilled with the
  * account's real value and never with suggested text. The select saves on
  * choice, the note on blur or Enter, and Escape puts the note back. Local and
- * SSH only, on a 28.95 host: the caller decides.
+ * SSH only, on a 28.105 host: the caller decides.
  */
 export function PeerAccountFields({ account }: { account: Account }) {
   const patch = usePatchAccount();

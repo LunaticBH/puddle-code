@@ -17,14 +17,14 @@ import type { TuiDraft } from '../../terminal/ripple/tui-draft';
 /**
  * The chat header's model and effort (chat-mode C29, roadmap 3.12). The
  * pickers store a choice through `PUT /api/sessions/:id/agent-settings`
- * (28.54), which never touches Claude. The choice reaches Claude on its next
+ * (28.64), which never touches Claude. The choice reaches Claude on its next
  * launch: Apply restarts it through the existing runtime inspection and
  * restart, and a stopped session takes it when it resumes. After an Apply the
  * first new assistant record's `model` is compared with the choice.
  */
 
 /** The minor that reads and stores a session's model and effort. */
-export const AGENT_SETTINGS_FEATURE = { major: 28, minor: 54 } as const;
+export const AGENT_SETTINGS_FEATURE = { major: 28, minor: 64 } as const;
 
 /** Remote leases may not read or change the choice until the remote review (C33). */
 export function chatAgentSettings(
@@ -73,7 +73,7 @@ const EFFORT_LABELS: Record<AgentEffort, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
-  // Codex levels (28.103). The picker offers only the levels a catalogue lists.
+  // Codex levels (28.113). The picker offers only the levels a catalogue lists.
   ultra: 'Ultra',
   persistent: 'Persistent',
 };

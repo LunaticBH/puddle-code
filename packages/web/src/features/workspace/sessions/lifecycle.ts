@@ -3,7 +3,7 @@ import { shownStatus } from './shown-status';
 
 /**
  * Session eligibility only; callers retain transport, pending and presentation
- * state. While an account switch runs (28.67) the session reads by the status
+ * state. While an account switch runs (28.77) the session reads by the status
  * it had when the switch was decided, and is never offered Resume: Puddle is
  * already starting it on the other account.
  */

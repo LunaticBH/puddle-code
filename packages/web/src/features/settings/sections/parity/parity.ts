@@ -10,7 +10,7 @@ import {
 } from '@puddle/shared';
 
 /** The application version that serves GET /api/profiles/:id/parity and the connectors check. */
-export const PROFILE_PARITY_FEATURE = { major: 28, minor: 44 } as const;
+export const PROFILE_PARITY_FEATURE = { major: 28, minor: 54 } as const;
 
 /** Whether the connected host compares a profile's accounts. Unknown reads as unsupported. */
 export function supportsProfileParity(

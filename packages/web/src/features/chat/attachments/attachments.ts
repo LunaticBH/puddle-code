@@ -2,11 +2,11 @@ import { ATTACHMENT_LIMITS, supportsApplicationFeature, UPLOADS_DIR } from '@pud
 
 /**
  * The minor that writes attachments into the worktree's own `uploads/`
- * (28.52, chat-mode C26). An older daemon ignores `destination` and would
+ * (28.62, chat-mode C26). An older daemon ignores `destination` and would
  * write into the worktree root, overwriting a file of the same name, so the
  * chat offers no attachments there.
  */
-export const ATTACHMENTS_FEATURE = { major: 28, minor: 52 } as const;
+export const ATTACHMENTS_FEATURE = { major: 28, minor: 62 } as const;
 
 /**
  * Whether the chat offers attachments. Remote leases may not name a

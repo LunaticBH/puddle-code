@@ -27,7 +27,7 @@ export type MigrationPreflightProcess = z.infer<typeof migrationPreflightProcess
 
 /**
  * Whether the agent on the target account will ask whether to trust the
- * session's folder (protocol 28.70, SPEC §5, "Folder trust"): `trusted` when
+ * session's folder (protocol 28.80, SPEC §5, "Folder trust"): `trusted` when
  * that account already accepted it, `carried` when the switch will record the
  * source account's acceptance there, `asks` when the agent will ask and the
  * chat waits in the terminal until someone answers.
@@ -36,9 +36,9 @@ export const migrationFolderTrustSchema = z.enum(['trusted', 'carried', 'asks'])
 export type MigrationFolderTrust = z.infer<typeof migrationFolderTrustSchema>;
 
 /**
- * The preflight's optional query (28.70): `account_id` names the switch's
+ * The preflight's optional query (28.80): `account_id` names the switch's
  * target, and the reply then carries `folder_trust` for it when the agent has
- * the question. With a target, `permissions=1` (28.76) also asks for
+ * the question. With a target, `permissions=1` (28.86) also asks for
  * `skip_downgrade_refused`. An older host ignores both.
  */
 export const migrationPreflightQuerySchema = z.object({
@@ -51,15 +51,15 @@ export const migrationPreflightQuerySchema = z.object({
 });
 
 /**
- * `GET /api/sessions/:id/migrate/preflight` (protocol 28.42, SPEC §5, §6).
+ * `GET /api/sessions/:id/migrate/preflight` (protocol 28.52, SPEC §5, §6).
  * `busy` means a turn is in progress. `processes` is null exactly when `reason`
  * says why the processes could not be listed. `omitted` counts entries left out
  * past the list bound. Send `fingerprint` back as `expected_preflight` on migrate.
- * `folder_trust` (28.70) is sent only when the request named a target account,
+ * `folder_trust` (28.80) is sent only when the request named a target account,
  * so a client that names none never receives it, and it is not part of the
- * fingerprint. `skip_downgrade_refused` (28.76, K25 review) is sent only when
+ * fingerprint. `skip_downgrade_refused` (28.86, K25 review) is sent only when
  * the request named a switch target and asked with `permissions=1`, since this
- * schema is strict and a 28.70 browser names a target without asking: true
+ * schema is strict and a 28.80 browser names a target without asking: true
  * when the switch would turn the session's skip-permissions off for an agent
  * that cannot put the prompts back, so migrate answers 409
  * `skip_downgrade_unsupported` before stopping anything. It is not part of the
@@ -87,7 +87,7 @@ export type MigrationPreflight = z.infer<typeof migrationPreflightSchema>;
 export const CONTINUE_CAPACITY_LIMITS = { accounts: 64 } as const;
 
 /**
- * The query of `GET /api/sessions/:id/continue-capacity` (28.71): the model of
+ * The query of `GET /api/sessions/:id/continue-capacity` (28.81): the model of
  * the limit the chat shows (`limit_model` of its tail's error), when it has one.
  * Any other key is refused.
  */
@@ -96,7 +96,7 @@ export const continueCapacityQuerySchema = z.strictObject({
 });
 
 /**
- * `GET /api/sessions/:id/continue-capacity` (28.71, SPEC §5, K19): how much
+ * `GET /api/sessions/:id/continue-capacity` (28.81, SPEC §5, K19): how much
  * capacity each other account of the session's profile and agent has left for
  * the session's model, from what the host already holds. `model` names the
  * model whose windows counted, null when every window did (an unknown model,

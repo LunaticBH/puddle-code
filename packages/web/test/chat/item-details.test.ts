@@ -103,7 +103,7 @@ describe('command details', () => {
     expect(item.kind === 'command' && commandDetails(item)).toBeNull();
   });
 
-  it('says an output the daemon cut is shown in part (28.48)', () => {
+  it('says an output the daemon cut is shown in part (28.58)', () => {
     const cut = itemOf(e.command('c', 1, '!', 'ls', 'head of it', { output_cut: true }));
     expect(cut.kind === 'command' && commandDetails(cut)).toMatchObject({ outputCut: true });
     // The output of a named command arrives in a later record, with its own flag.
@@ -119,7 +119,7 @@ describe('command details', () => {
     expect(whole.kind === 'command' && commandDetails(whole)).toMatchObject({ outputCut: false });
   });
 
-  it('reads an output that fills its bound as cut on a host before 28.48', () => {
+  it('reads an output that fills its bound as cut on a host before 28.58', () => {
     const full = itemOf(e.command('c', 1, '!', 'ls', 'x'.repeat(4094)));
     expect(full.kind === 'command' && commandDetails(full)).toMatchObject({ outputCut: true });
     const short = itemOf(e.command('c', 1, '!', 'ls', 'x'.repeat(4092)));
@@ -128,12 +128,12 @@ describe('command details', () => {
 });
 
 describe('compaction summary details', () => {
-  it('says a summary the daemon cut is shown in part (28.48)', () => {
+  it('says a summary the daemon cut is shown in part (28.58)', () => {
     const summary = (detail: string, extra = {}) =>
       e.marker('s', 1, 'compact_summary', detail, extra);
     expect(markerDetailCut(summary('Short', { detail_cut: true }))).toBe(true);
     expect(markerDetailCut(summary('Short', { detail_cut: false }))).toBe(false);
-    // A host before 28.48 sends no flag: a summary that fills its 16 KiB bound reads as cut.
+    // A host before 28.58 sends no flag: a summary that fills its 16 KiB bound reads as cut.
     expect(markerDetailCut(summary('s'.repeat(16 * 1024 - 2)))).toBe(true);
     expect(markerDetailCut(summary('Short'))).toBe(false);
   });

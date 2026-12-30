@@ -12,9 +12,9 @@ import {
 describe('the continue line of the Continue on dialog', () => {
   const base = { busy: false, turn: 'unknown' as const, template: 'Continue.' };
 
-  it('needs a host on 28.66 or later', () => {
-    expect(manualContinueSupported({ major: 28, minor: 66 })).toBe(true);
-    expect(manualContinueSupported({ major: 28, minor: 65 })).toBe(false);
+  it('needs a host on 28.76 or later', () => {
+    expect(manualContinueSupported({ major: 28, minor: 76 })).toBe(true);
+    expect(manualContinueSupported({ major: 28, minor: 75 })).toBe(false);
     expect(manualContinueSupported(undefined)).toBe(false);
   });
 
@@ -62,7 +62,7 @@ describe('the continue line of the Continue on dialog', () => {
   });
 
   it('says on an older host that a running tool call is stopped with nothing sent (K15)', () => {
-    // A host before 28.69 reads a call with no result as finished.
+    // A host before 28.79 reads a call with no result as finished.
     expect(continueLine({ ...base, turn: 'in_flight' })).toEqual({
       state: 'waits',
       text: 'The running turn is stopped, so nothing is sent.',
@@ -80,11 +80,11 @@ describe('the continue line of the Continue on dialog', () => {
 });
 
 /**
- * K15: from 28.69 a switch by hand also continues a running turn, and one whose
+ * K15: from 28.79 a switch by hand also continues a running turn, and one whose
  * newest record is a tool call with no result, on the other account. The line
  * says so in plain words before the owner confirms.
  */
-describe('the continue line on a host that continues a running turn (28.69)', () => {
+describe('the continue line on a host that continues a running turn (28.79)', () => {
   const base = {
     busy: false,
     turn: 'unknown' as const,
@@ -94,9 +94,9 @@ describe('the continue line on a host that continues a running turn (28.69)', ()
   };
   const continued = 'The running turn is stopped, then continued on a by sending “Continue.”';
 
-  it('needs a host on 28.69 or later', () => {
-    expect(runningContinueSupported({ major: 28, minor: 69 })).toBe(true);
-    expect(runningContinueSupported({ major: 28, minor: 68 })).toBe(false);
+  it('needs a host on 28.79 or later', () => {
+    expect(runningContinueSupported({ major: 28, minor: 79 })).toBe(true);
+    expect(runningContinueSupported({ major: 28, minor: 78 })).toBe(false);
     expect(runningContinueSupported(undefined)).toBe(false);
   });
 

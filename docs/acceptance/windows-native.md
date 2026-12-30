@@ -1,5 +1,7 @@
 # Native Windows hosts and clients
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower. The numbers this document gives for the two branches before they were joined on 2026-12-08 did not change.
+
 Status, 2026-12-05: stage 1 (shared platform layer) is built on `windows-native` and verified on
 Windows 11 x64. Its Linux run shows no regression against upstream. No later stage has been started. Upstream base: v0.5.10
 (`5b4f5dd9`). Design intent is in [the roadmap](../roadmap/windows-native.md). This document
@@ -12,7 +14,7 @@ of what has to be re-established. What the fork implemented or tested does not c
 on `windows-native`.
 
 Application protocol numbers in this document use the joined numbering. The Windows minors
-28.58 to 28.62 were 28.37 to 28.41 on `windows-native` before it was joined with chat mode, so
+28.68 to 28.72 were 28.37 to 28.41 on `windows-native` before it was joined with chat mode, so
 the commits named here carry the earlier numbers. No release was published with them.
 
 ## What `windows-native` holds
@@ -1630,7 +1632,7 @@ Built on top of `1da270cf`, carrying fork commits `469de242`, `a4471f4c`, `7c37f
 - Catalogue (`sessions/conversation-catalogue.ts`): on Windows the native cwd's worktree and the
   listed worktrees are compared through `canonicalHostPath`/`sameHostPath`, while the placement
   lookup key stays the `canonical_worktree_path` SessionStore writes for the inserted path.
-- Wire: application 28.58 (`prompt_too_long`, Windows daemons only), with `PROTOCOL.md`, the
+- Wire: application 28.68 (`prompt_too_long`, Windows daemons only), with `PROTOCOL.md`, the
   shared test, SPEC (§5 hand-off and shared store, §6 `POST /api/sessions` and hand-off) and the
   changelog.
 
@@ -1861,7 +1863,7 @@ the fork tip `fork/windows-port`), merged with upstream's abort, timeout and clo
 - `worktree-git.ts`: `gitRelativePath` works in `path.posix` and reads either separator on
   Windows, so `file-at`, `index-file` and `git-original` no longer refuse every path there.
   `worktrees/search.ts` drops the carriage return of CRLF matches on Windows.
-- Wire: application 28.59 (`unsafe_repository`, and the `worktree_busy` open-handle cause, both
+- Wire: application 28.69 (`unsafe_repository`, and the `worktree_busy` open-handle cause, both
   Windows daemons only), with `PROTOCOL.md`, the shared test, SPEC (§6 repos and source-control
   routes, §8 prune), `docs/windows.md` decisions 11 and 12 and the changelog.
 
@@ -1958,7 +1960,7 @@ the file routes into `files/tree.ts`, `files/download.ts` and `files/upload.ts`:
   go and answers `409 source_not_removed` when the copy succeeded but the source stayed. A
   case-only rename of one entry is allowed, copying into a drive root keeps the whole name, and
   `GET /resolve` never opens a UNC or device path outside the session's tree.
-- Wire: application 28.60, with `PROTOCOL.md`, the shared test, SPEC (§6 host, accounts and file
+- Wire: application 28.70, with `PROTOCOL.md`, the shared test, SPEC (§6 host, accounts and file
   routes), `docs/windows.md` decision 11 and the changelog.
 
 Tests:
@@ -2002,7 +2004,7 @@ fields yet (stage 5).
 Six findings from the review of `2d12b043..4ab442a2`, each behavioural one fixed with a test that
 failed before the fix:
 
-- `d19e523b` (application 28.61): creating an account on Windows removes a folder no account row
+- `d19e523b` (application 28.71): creating an account on Windows removes a folder no account row
   names any longer (such as a deleted account's, still held by its just-killed login terminal), and
   answers `409 path_busy` with its cause while it still cannot, instead of `account_exists`. A
   folder a row still names keeps `account_exists`. Concurrent creates of one label, and a create
@@ -2487,7 +2489,7 @@ listed under S4-2 and S4-3 are still open. Nothing was run on macOS.
 
 ### S4-4 Proven host control and launcher pipes, shutdown, exit 75 and entry hygiene
 
-Built on top of `133745b8`. One revertible code commit, `ad89c795`, at application 28.62. It
+Built on top of `133745b8`. One revertible code commit, `ad89c795`, at application 28.72. It
 carries the fork's clean Windows CLI exit from `8ff93b35`.
 
 - Shared: host control `open` gains an optional `challenge`, and a new request `shutdown` asks the
@@ -2497,7 +2499,7 @@ carries the fork's clean Windows CLI exit from `8ff93b35`.
   client sends the challenge and refuses any reply without the home's proof for scope `host`. It
   then destroys the channel and sends nothing more. `requestHostShutdown` sends one challenged
   `shutdown` and reports `stopping`, `unavailable`, `refused`, `foreign`, `silent`, `absent` or
-  `unsupported`. It connects only to a Windows daemon at 28.62 or later.
+  `unsupported`. It connects only to a Windows daemon at 28.72 or later.
 - Daemon: a challenged request is answered with the proof. `shutdown` is accepted only on Windows
   once the daemon is ready. It ends the connection with `shutting_down`, revokes the control
   generation, runs `daemon.stop()` and exits 0. Runtime owners keep running. On Windows the control
@@ -2514,7 +2516,7 @@ carries the fork's clean Windows CLI exit from `8ff93b35`.
 - Connector: `upstream.ts` and `updates/maintenance.ts` pass the proof, and the entry calls
   `disableCurrentDirectorySearch()`.
 - The daemon's update adoption check passes the proof too.
-- PROTOCOL.md, SPEC and the CHANGELOG describe 28.62. The runtime protocol stays 1.3.
+- PROTOCOL.md, SPEC and the CHANGELOG describe 28.72. The runtime protocol stays 1.3.
 
 Tests:
 
@@ -2522,7 +2524,7 @@ Tests:
   byte for byte (`{"t":"open"}`), a proven Windows server, and refusals of no proof, a wrong
   proof, another scope's proof, an error without a proof and an older protocol. Each refusal
   writes one frame only. A silent server gets nothing more. `requestHostShutdown` never connects
-  off Windows or below 28.62, and reads proven, foreign and silent answers.
+  off Windows or below 28.72, and reads proven, foreign and silent answers.
 - `daemon/test/security/host-control-proof.test.ts`, every OS (5 cases): a challenged `open` is
   answered with the proof and an unchallenged one without it, the proof comes back before the
   daemon is ready, a Windows daemon acknowledges `shutdown` before it stops, `shutdown` is
@@ -2861,7 +2863,7 @@ This run closes what the three packages could not check on Windows.
 - The POSIX host archive was built on Linux at `133745b8` and at `0c53f9f2` and the two were
   compared. Both hold 94 entries with the same modes. The only listing change is three bundle
   chunks whose names carry a content hash. The files whose bytes differ are the bundles and the
-  three files that state the protocol, which moved from 28.61 to 28.62. The build's new check of its
+  three files that state the protocol, which moved from 28.71 to 28.72. The build's new check of its
   stage against the pinned layout passed, and so did its smoke tests. The WSL Node 22.23.5 stood in
   for the pinned 22.21.1 in the build's cache so that nothing was downloaded, and the stand-in was
   removed afterwards. So the archive's own `bin/node` was not the pinned runtime.
@@ -3001,7 +3003,7 @@ file used as a home makes `mkdir` fail there as well), but they have not been ru
 ### S4-8 Starting the supervisor and the daemon, and refusing host updates, on Windows
 
 Built on `a22bef63` as two code commits. `80866b4a` adds the shared supervisor helpers and
-`48cafb7a` the daemon side. There is no wire change. The application protocol stays 28.62 and the
+`48cafb7a` the daemon side. There is no wire change. The application protocol stays 28.72 and the
 runtime protocol 1.3. The task naming, definition, registration and start order come from the
 fork's `windows-supervision.ts`, and the stop and identity rules from its `windows-daemon.ts`
 (`7909f69a`, `05fae860`, `3a4438f5`, `bcfe1083`, `fc7edbd1`, `7900d146`). They were rebuilt on the
@@ -3139,7 +3141,7 @@ exercised: the task start marks were checked only through the scripts' runs agai
 
 Built on `e3d8f91e` as two code commits. `17cf855a` adds the stable interpreter on the daemon side
 and `73adef91` the installer in the CLI. There is no wire change. The application protocol stays
-28.62 and the runtime protocol 1.3. The download, verify, extract, smoke and PE logic comes from the
+28.72 and the runtime protocol 1.3. The download, verify, extract, smoke and PE logic comes from the
 fork's `windows-install.ts` (`1dea67c4`, `8903cfe4`, `d7ea5057`), and the rule that leaves a daemon
 another launcher started from `cf6b8db3`, `84a20af1` and `9d9c520a`. They were rebuilt on the stage
 4 lock, generations, receipt and junction selectors.
@@ -3227,7 +3229,7 @@ and see the task start it again. Check that a Claude session's hooks name `bin\c
 
 An independent review of `e3d8f91e..2aea7e7a` reported six findings. All six held and are fixed
 with tests that fail on the code before them (11 cases, all failing with the source of `2aea7e7a`).
-There is no wire change; the application protocol stays 28.62 and the runtime protocol 1.3.
+There is no wire change; the application protocol stays 28.72 and the runtime protocol 1.3.
 
 - A daemon release whose manifest keeps an older runtime (a format 2 release that skipped its
   runtime) could not be installed on Windows: the installer refused with "Install runtime ... before

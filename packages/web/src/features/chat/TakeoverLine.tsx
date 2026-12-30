@@ -10,7 +10,7 @@ import { takeoverLine } from '../peers/peer-view';
 /**
  * The muted line above a peer chat's input (peer agents X22, roadmap 3.15):
  * another chat is using it, and what typing does. Once the owner took it
- * over, the line says so with a text action to hand it back (28.106). Only a
+ * over, the line says so with a text action to hand it back (28.116). Only a
  * chat another chat started has the line, since hand back refuses any other.
  * The caller's title comes from the session list the window already holds.
  */

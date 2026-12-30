@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// The recap note (28.109, finding R4), on the chat fixture's `?switch` conversation: an automatic
+// The recap note (28.119, finding R4), on the chat fixture's `?switch` conversation: an automatic
 // switch whose target first wrote Claude Code's recap of where things stood, then the continue
 // message and a reply. The recap reads as one quiet line with its whole text, at its place after
 // the marker, with no box and no border, in the chat's muted secondary colour. No row says a

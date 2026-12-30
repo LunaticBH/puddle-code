@@ -11,14 +11,14 @@ import {
   supportsHuddleRuntime,
 } from '../../src/index.js';
 
-describe('skip permissions on huddle spawns (28.90)', () => {
+describe('skip permissions on huddle spawns (28.100)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_SKIP_PERMISSIONS_FEATURE).toEqual({ major: 28, minor: 90 });
+    expect(HUDDLE_SKIP_PERMISSIONS_FEATURE).toEqual({ major: 28, minor: 100 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_SKIP_PERMISSIONS_FEATURE)).toBe(
       true,
     );
     expect(
-      supportsApplicationFeature({ major: 28, minor: 89 }, HUDDLE_SKIP_PERMISSIONS_FEATURE),
+      supportsApplicationFeature({ major: 28, minor: 99 }, HUDDLE_SKIP_PERMISSIONS_FEATURE),
     ).toBe(false);
   });
 
@@ -58,7 +58,7 @@ describe('skip permissions on huddle spawns (28.90)', () => {
   });
 
   it('keeps spawnOptions 1 and older owners supported', () => {
-    // 28.97 advertises 2, skip plus model and effort (peer agents X6), and an
+    // 28.107 advertises 2, skip plus model and effort (peer agents X6), and an
     // owner with 1 still runs skip. spawn-options.test.ts covers 2 and 3.
     expect(HUDDLE_RUNTIME_CAPABILITIES.spawnOptions).toBe(2);
     expect(supportsHuddleRuntime(HUDDLE_RUNTIME_CAPABILITIES)).toBe(true);

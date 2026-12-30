@@ -16,7 +16,7 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
  * The owner routes of peer agents are local and SSH only (roadmap 3.21). A
  * remote lease, even of the chat's own profile, never reaches them: profile
  * access refuses with its default deny. X7 adds the per-chat switch
- * `PUT /api/sessions/:id/peer-control` (28.95), and the peer fields of the
+ * `PUT /api/sessions/:id/peer-control` (28.105), and the peer fields of the
  * account and profile settings writes, which were already local and SSH only.
  * X12 adds `GET /api/sessions/:id/peers`, X14 `POST /api/sessions/:id/peers/stop`,
  * X17 `POST /api/sessions/:id/peer/hand-back`, X16 `POST /api/sessions/:id/peer/move/cancel`,

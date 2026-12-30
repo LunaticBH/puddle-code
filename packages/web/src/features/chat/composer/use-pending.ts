@@ -122,7 +122,7 @@ export function usePendingMessages(
   entries: readonly TranscriptEntry[],
   status: SessionStatus,
   events: readonly TranscriptEvent[] = NO_EVENTS,
-  /** An account switch runs (28.67): the messages pending now were sent before it. */
+  /** An account switch runs (28.77): the messages pending now were sent before it. */
   switching = false,
 ) {
   const key = pendingKey(session, term);

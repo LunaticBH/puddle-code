@@ -22,7 +22,7 @@ type Phase = 'hidden' | 'lost' | 'refreshing';
  * itself. Also the registered target of the ⌘K "Refresh connection" command,
  * so a refresh can be driven while nominally connected too.
  *
- * It defers to Shut down (28.57): once the drop outlasts its grace, one status read of this
+ * It defers to Shut down (28.67): once the drop outlasts its grace, one status read of this
  * window's own frontend tells a stopped host from a lost connection, and a stopped host shows
  * the calm strip instead.
  */

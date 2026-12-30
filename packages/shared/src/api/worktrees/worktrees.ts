@@ -12,7 +12,7 @@ export const pasteImageMimeSchema = z.enum(['image/png', 'image/jpeg', 'image/gi
 export type PasteImageMime = z.infer<typeof pasteImageMimeSchema>;
 
 /**
- * Where a pasted image lands (28.52, chat attachments). `pastes` is the
+ * Where a pasted image lands (28.62, chat attachments). `pastes` is the
  * git-excluded `.puddle/pastes/` and the default when absent. `uploads` is the
  * worktree's own `uploads/` folder, where chat attachments live
  * (`ATTACHMENT_LIMITS`). Remote leases may not name a destination until the
@@ -33,7 +33,7 @@ export const pasteImageResponseSchema = z.object({
   /** Path of the written file, relative to the worktree root. */
   path: z.string(),
   /**
-   * Only with `destination: 'uploads'` (28.52): true when the repository
+   * Only with `destination: 'uploads'` (28.62): true when the repository
    * tracks files under `uploads/`, so the folder was not git-excluded and new
    * attachments show in `git status`.
    */

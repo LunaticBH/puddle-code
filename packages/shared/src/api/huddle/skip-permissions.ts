@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
 /**
- * Skip permissions on huddle spawns (application 28.90, artifacts and
+ * Skip permissions on huddle spawns (application 28.100, artifacts and
  * schedules A6). A node parameter with the `permissions` editor asks that the
  * agents it spawns skip permission questions. Start and Apply refuse with 409
  * `huddle_skip_unavailable` when the launch rule would refuse it for the
  * node's account. A client may read the refusal's `details` with this schema.
  */
-export const HUDDLE_SKIP_PERMISSIONS_FEATURE = { major: 28, minor: 90 } as const;
+export const HUDDLE_SKIP_PERMISSIONS_FEATURE = { major: 28, minor: 100 } as const;
 
 /**
  * Why skipping is not allowed: `adapter` when the agent cannot skip, `profile`

@@ -88,21 +88,21 @@ describe('migration preflight review', () => {
   });
 
   it('sends nothing until the host version is read, and never skips the review after a failure', () => {
-    const v42 = { major: 28, minor: 42 };
+    const v42 = { major: 28, minor: 52 };
     expect(migrationHost({ data: undefined, isError: false })).toBe('checking');
     expect(migrationHost({ data: undefined, isError: true })).toBe('unknown');
     expect(migrationHost({ data: { protocol: v42 }, isError: false })).toBe('preflight');
-    expect(migrationHost({ data: { protocol: { major: 28, minor: 41 } }, isError: false })).toBe(
+    expect(migrationHost({ data: { protocol: { major: 28, minor: 51 } }, isError: false })).toBe(
       'legacy',
     );
     // A failed refetch keeps the version read earlier, which still decides.
     expect(migrationHost({ data: { protocol: v42 }, isError: true })).toBe('preflight');
   });
 
-  it('is offered only by hosts on application 28.42 or later', () => {
+  it('is offered only by hosts on application 28.52 or later', () => {
     expect(migrationPreflightSupported(undefined)).toBe(false);
-    expect(migrationPreflightSupported({ major: 28, minor: 41 })).toBe(false);
-    expect(migrationPreflightSupported({ major: 28, minor: 42 })).toBe(true);
-    expect(migrationPreflightSupported({ major: 28, minor: 50 })).toBe(true);
+    expect(migrationPreflightSupported({ major: 28, minor: 51 })).toBe(false);
+    expect(migrationPreflightSupported({ major: 28, minor: 52 })).toBe(true);
+    expect(migrationPreflightSupported({ major: 28, minor: 60 })).toBe(true);
   });
 });

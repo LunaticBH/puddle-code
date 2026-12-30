@@ -82,7 +82,7 @@ export async function loadProjectCatalogue(
         const count = counts[session.project_id];
         if (!count || session.status === 'archived') continue;
         count.total++;
-        // The status a switching session shows (28.67), as its glyph does.
+        // The status a switching session shows (28.77), as its glyph does.
         const shown = shownStatus(session);
         if (shown === 'running' || shown === 'waiting_input' || shown === 'interrupted')
           count[shown]++;

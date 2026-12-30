@@ -19,7 +19,7 @@ import { useImport } from './use-import';
 const ROW_PX = 56;
 
 /**
- * The Claude app archive's list (application 28.78, memory and history M7):
+ * The Claude app archive's list (application 28.88, memory and history M7):
  * the host's order and paging, a title filter answered by the host, and a
  * bounded window of rows however many chats there are.
  */

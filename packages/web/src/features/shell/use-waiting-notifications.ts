@@ -59,7 +59,7 @@ export function decideNotification(args: {
  * Follows the sessions that wait for input, behind the window title's count,
  * and says whether this status event made the session start waiting. During
  * an account switch the session keeps the status it showed at the decision
- * (28.67, `shownStatus`), so the count does not drop through the old owner's
+ * (28.77, `shownStatus`), so the count does not drop through the old owner's
  * stop and the new one's start.
  */
 export function followWaiting(

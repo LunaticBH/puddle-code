@@ -26,7 +26,7 @@ function transport(application: { major: number; minor: number }, stdout: (cmd: 
 }
 
 it('never gives an older selected helper a flag it does not know', async () => {
-  const f = transport({ major: 28, minor: 56 }, () => '');
+  const f = transport({ major: 28, minor: 66 }, () => '');
   await expect(selectedShutdownHelper(f.transport).stop(randomUUID())).rejects.toBeInstanceOf(
     UnsupportedShutdownHelper,
   );
@@ -126,7 +126,7 @@ it('runs the Windows helper verbs as argv to the selected release, at its floor'
 });
 
 it('refuses a Windows release below its floor, or with no release, before running anything', async () => {
-  for (const application of [{ major: 28, minor: 63 }, { major: 28, minor: 57 }, null]) {
+  for (const application of [{ major: 28, minor: 73 }, { major: 28, minor: 67 }, null]) {
     const f = windowsHost(application, () => JSON.stringify(servicesResult(randomUUID())));
     const helper = selectedShutdownHelper(f.local, f.host);
     for (const run of [helper.inspect, helper.stop, helper.withdraw])

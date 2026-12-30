@@ -417,7 +417,7 @@ try {
       await context.close();
     }
     {
-      // A connector another process serves keeps running, said as on a nohup host (28.65).
+      // A connector another process serves keeps running, said as on a nohup host (28.75).
       const { context, page, errors } = await open('windows-kept', { colorScheme: scheme }, 0);
       await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
@@ -514,7 +514,7 @@ try {
       await context.close();
     }
     {
-      // Closed before Start: the strip carries the supervisor line too (28.65).
+      // Closed before Start: the strip carries the supervisor line too (28.75).
       const { context, page, errors } = await open(
         'windows-incomplete',
         { colorScheme: scheme },

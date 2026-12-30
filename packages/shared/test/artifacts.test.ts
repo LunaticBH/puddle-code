@@ -94,7 +94,7 @@ describe('artifact links in the shared package (memory and history M2)', () => {
   });
 });
 
-describe('the artifact chat request (artifacts and schedules A3, 28.88)', () => {
+describe('the artifact chat request (artifacts and schedules A3, 28.98)', () => {
   const body = {
     mode: 'republish',
     worktree: '/home/u/chat',
@@ -104,10 +104,10 @@ describe('the artifact chat request (artifacts and schedules A3, 28.88)', () => 
     link: `https://claude.ai/code/artifact/${UUID}`,
   };
 
-  it('arrives in 28.88 and is exported from the package', () => {
-    expect(ARTIFACT_CHAT_FEATURE).toEqual({ major: 28, minor: 88 });
+  it('arrives in 28.98 and is exported from the package', () => {
+    expect(ARTIFACT_CHAT_FEATURE).toEqual({ major: 28, minor: 98 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, ARTIFACT_CHAT_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 87 }, ARTIFACT_CHAT_FEATURE)).toBe(false);
+    expect(supportsApplicationFeature({ major: 28, minor: 97 }, ARTIFACT_CHAT_FEATURE)).toBe(false);
     expect(shared.artifactChatSchema).toBe(artifactChatSchema);
   });
 

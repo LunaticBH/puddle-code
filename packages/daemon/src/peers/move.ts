@@ -458,7 +458,7 @@ export class PeerMoves implements PeerControlRequests {
   }
 
   /**
-   * The note of `moveId`, a move of chat `sessionId`, for the owner (28.108,
+   * The note of `moveId`, a move of chat `sessionId`, for the owner (28.118,
    * X22). Read only: nothing is written and no event names it.
    */
   note(sessionId: string, moveId: string): PeerMoveNoteResponse {

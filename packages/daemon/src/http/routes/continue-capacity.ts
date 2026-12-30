@@ -12,7 +12,7 @@ import { continueCapacity } from '../../sessions/migration/capacity.js';
 import { ApiError } from '../errors.js';
 
 /**
- * `GET /api/sessions/:id/continue-capacity` (28.71, SPEC §5 and §6, K19): each
+ * `GET /api/sessions/:id/continue-capacity` (28.81, SPEC §5 and §6, K19): each
  * other account's capacity for the session's model, for the chat's limit
  * banner. `limit_model` is the model of the limit the chat shows. Local/SSH
  * only: neither the connector nor profile access admits it.

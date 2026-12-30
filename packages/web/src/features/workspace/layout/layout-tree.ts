@@ -593,7 +593,7 @@ export function setTabView(
 }
 
 /**
- * The `view` a terminal tab stores for a chosen view (28.46): nothing when it
+ * The `view` a terminal tab stores for a chosen view (28.56): nothing when it
  * is the default, so a tab left at the default follows the client setting.
  */
 export function storedTerminalView(

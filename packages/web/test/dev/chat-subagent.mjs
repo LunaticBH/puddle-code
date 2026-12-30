@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // finished and a running subagent. Nothing is asked of the host until the subagent's own line
 // opens. Its turns then render inside the call with earlier pages on request, the running call
 // says it cannot be opened yet, and a call inside the subagent offers no further conversation. The
-// line stays open when its call is closed and opened again. A host before 28.49 asks for nothing.
+// line stays open when its call is closed and opened again. A host before 28.59 asks for nothing.
 // Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -193,7 +193,7 @@ try {
     await page.close();
   }
 
-  // A host before 28.49: the finished call says so and asks for nothing.
+  // A host before 28.59: the finished call says so and asks for nothing.
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));

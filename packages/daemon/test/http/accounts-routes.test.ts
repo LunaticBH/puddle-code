@@ -261,7 +261,7 @@ describe('transcript retention floor before the usage probe', () => {
       ...claudeCode,
       usageStats: () => null,
       liveUsage: () => null,
-      // The route asks for a background read (28.56); the floor must already hold then.
+      // The route asks for a background read (28.66); the floor must already hold then.
       readSubscriptionUsage: (a, { refresh }) => {
         if (refresh) {
           const raw = readFileSync(join(a.config_dir, 'settings.json'), 'utf8');

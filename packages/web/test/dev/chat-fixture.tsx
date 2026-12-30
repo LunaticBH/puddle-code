@@ -53,11 +53,11 @@ import '../../src/styles/app.css';
  * and `update` changes the session's status, limit and `native_sync` (C17).
  * With `?subagent` it reads a turn that ran a finished and a running
  * subagent, and serves the finished one's own conversation for `agent=`
- * (C18). `?old` as well stands for a host before 28.49. With `?frames` it
+ * (C18). `?old` as well stands for a host before 28.59. With `?frames` it
  * reads fenced HTML and SVG and artifact links (C19), and `?shell` as well
  * loads the frames through `/preview.html`, as the remote app must.
  * With `?switch` it reads a short conversation at a usage limit on "Work",
- * with one message sent from the chat still pending (28.67, K3): `update`
+ * with one message sent from the chat still pending (28.77, K3): `update`
  * sets `account_switching`, `switched` records the account switch marker
  * with the continue message's digest and that message after it (or one at a
  * time with `switched('marker')` then `switched('message')`, K17),
@@ -67,8 +67,8 @@ import '../../src/styles/app.css';
  * `typedLater` the owner's own "Continue." three minutes after a switch.
  * `stoppedTurn` records a switch by hand that stopped a running command and
  * what Claude Code wrote after it on "Home" (K20). `recapped` records a
- * switch whose target first wrote Claude Code's recap (28.109, R4).
- * Both answer the limit banner's continue capacity read (28.71, K19): "Home"
+ * switch whose target first wrote Claude Code's recap (28.119, R4).
+ * Both answer the limit banner's continue capacity read (28.81, K19): "Home"
  * has capacity left until `capacity` says otherwise, `capacity('hold')`
  * keeps the next answers back and `capacity('fail')` refuses them.
  * With `?slash` it reads a short conversation with a slash command and a plain
@@ -94,7 +94,7 @@ function ChatFixture({
   const hint = () =>
     setSession((current) => ({ ...current, last_activity_at: new Date().toISOString() }));
   // Exposed for scripts. Without `?live` a status change is the store's hint,
-  // as on a host before 28.47. With it the fixture socket sends the
+  // as on a host before 28.57. With it the fixture socket sends the
   // transcript's own WS hints, through the real WebSocket manager.
   const changed = () => {
     if (live) live.send({ t: 'transcript-changed', session: session.id });
@@ -180,7 +180,7 @@ function ChatFixture({
       /**
        * Records a failed switch to "Home" (its marker without the digest), then
        * the Resume that sent the kept continue message, with the digest, then
-       * that message and Claude's reply, and hints (K5, 28.68).
+       * that message and Claude's reply, and hints (K5, 28.78).
        */
       failedResume: () => {
         conversation.failedResume?.();
@@ -207,7 +207,7 @@ function ChatFixture({
       /**
        * Records an automatic switch to "Home" whose target wrote its recap of
        * where things stood before the continue message, then the message and
-       * Claude's reply, and hints (28.109, R4).
+       * Claude's reply, and hints (28.119, R4).
        */
       recapped: () => {
         conversation.recapped?.();
@@ -301,7 +301,7 @@ interface LongConversation {
  */
 interface StatesTail {
   openTool?: { name: string; secondsAgo: number } | null;
-  /** `model` is the limit's `limit_model` (28.71, K19). */
+  /** `model` is the limit's `limit_model` (28.81, K19). */
   limit?: { resetsInMinutes: number; model?: string } | null;
 }
 
@@ -341,7 +341,7 @@ function liveSocket(): { live: LiveSocket; socket: () => FrontendSocket } {
       send: (data) => {
         const message = JSON.parse(data) as WsClientMessage;
         live.sent.push(message);
-        // The daemon answers each subscription once (28.47).
+        // The daemon answers each subscription once (28.57).
         if (message.t !== 'subscribe-transcript') return;
         const { session } = message;
         reply(
@@ -1048,7 +1048,7 @@ function setCapacity(next: CapacityAnswer | null) {
   releaseHeld = null;
 }
 
-/** The continue capacity route (28.71), as the daemon answers it for "Work". */
+/** The continue capacity route (28.81), as the daemon answers it for "Work". */
 async function capacityReply(path: string): Promise<Response> {
   capacityRequests.push(path);
   while (capacityAnswer === 'hold')

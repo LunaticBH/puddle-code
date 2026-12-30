@@ -24,7 +24,7 @@ import { sh } from '../helpers/git-fixtures.js';
 import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
 
 /**
- * Chat projects (protocol 28.55, roadmap chat-mode C30). Puddle creates the
+ * Chat projects (protocol 28.65, roadmap chat-mode C30). Puddle creates the
  * folder, runs `git init` with an unborn `main`, seeds `CLAUDE.md`,
  * `uploads/` and `artifacts/INDEX.md`, registers it with fetch off and makes
  * an ordinary project marked `kind: 'chat'`. Every test runs against a

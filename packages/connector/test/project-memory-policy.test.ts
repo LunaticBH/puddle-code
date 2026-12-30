@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * Project memory (application 28.87, memory and history M18a) is local and
+ * Project memory (application 28.97, memory and history M18a) is local and
  * SSH only: the remote table has no row for its routes, and this package adds
  * none. These are guard tests, passing before the routes existed. The write
  * is a PUT, which the remote request schema's method enum does not hold, so a

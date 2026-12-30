@@ -36,7 +36,7 @@ const defaultOps: RemovalOps = {
 /**
  * 409 `worktree_busy` for a worktree another programme holds open on Windows.
  * `details.cause: 'open_handle'` tells it apart from the running-session
- * refusal, which carries no details (application 28.59).
+ * refusal, which carries no details (application 28.69).
  */
 export function worktreeBusy(path: string): ApiError {
   return ApiError.conflict(

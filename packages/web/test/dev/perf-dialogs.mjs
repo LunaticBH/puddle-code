@@ -265,8 +265,8 @@ async function continueOn(scheme) {
           `then ${loaded.enabled}, continue line ${pending.line} then ${loaded.line}`,
       );
       // The continue line keeps its place while the reads are held, then says whether the
-      // switch continues the interrupted turn (28.66). A running turn is stopped and then
-      // continued on the other account (28.69, K15), and a finished one sends nothing.
+      // switch continues the interrupted turn (28.76). A running turn is stopped and then
+      // continued on the other account (28.79, K15), and a finished one sends nothing.
       assert.equal(pending.line, 'unknown', 'the continue line answered before its read');
       assert.equal(loaded.line, name === 'busy' ? 'continues' : 'waits');
       assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Continue on mounted in ${mount} ms`);

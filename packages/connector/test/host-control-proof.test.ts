@@ -9,7 +9,7 @@ import { RemoteMaintenance } from '../src/updates/maintenance.js';
 
 /**
  * The connector's host control clients require the home's proof on Windows
- * (application 28.62): a squatter on the host pipe receives the `open` with
+ * (application 28.72): a squatter on the host pipe receives the `open` with
  * its challenge and nothing more. Windows only, since the pipe is real; the
  * home lies under the run's profile, as the private home check requires.
  */

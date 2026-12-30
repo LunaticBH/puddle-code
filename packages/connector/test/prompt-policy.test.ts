@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedEvent, permittedRequest } from '../src/policy.js';
 
 /**
- * Pending prompts (protocol 28.50, roadmap chat-mode C23) are local/SSH only
+ * Pending prompts (protocol 28.60, roadmap chat-mode C23) are local/SSH only
  * until the reviewed remote package C33. The daemon's profile access already
  * drops `agent-prompt` for remote leases, and the connector drops it again
  * before anything crosses the encrypted channel, while its neighbours pass.
@@ -33,7 +33,7 @@ it('never forwards agent-prompt to a remote device', () => {
 });
 
 /**
- * Answering a prompt (protocol 28.51, roadmap chat-mode C24) types into the
+ * Answering a prompt (protocol 28.61, roadmap chat-mode C24) types into the
  * agent's terminal, so it is local/SSH only as well. The connector refuses the
  * route with any body and method, while the neighbouring resume still passes.
  */

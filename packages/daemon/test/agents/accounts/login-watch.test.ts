@@ -20,7 +20,7 @@ import type { PtyManager } from '../../../src/pty/pty-manager.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 
 /**
- * The login watch (K21, protocol 28.73). The clock, the file metadata and the
+ * The login watch (K21, protocol 28.83). The clock, the file metadata and the
  * login terminal are fakes: no timer, file or process of the machine is used,
  * and no agent binary runs.
  */

@@ -83,7 +83,7 @@ describe('GET /api/repos/:id/worktrees', () => {
     expect(typeof primary?.dirty).toBe('boolean');
   });
 
-  it('answers view=list with the checked-out list only, starting no status read (28.63)', async () => {
+  it('answers view=list with the checked-out list only, starting no status read (28.73)', async () => {
     // The status and orphan reads start one git process per worktree and branch. The
     // new-session dialogue shows none of it, so the lean view must not call them.
     const calls: string[] = [];

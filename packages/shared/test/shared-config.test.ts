@@ -7,7 +7,7 @@ import {
 } from '../src/index.js';
 
 /**
- * Shared profile config routes (protocol 28.39): apply, adopt and reset. The
+ * Shared profile config routes (protocol 28.49): apply, adopt and reset. The
  * replies carry names and states only, never file content.
  */
 describe('shared config schemas', () => {
@@ -46,7 +46,7 @@ describe('shared config schemas', () => {
     }
   });
 
-  it('accepts expected digests on an item request, null for an absent side (28.40)', () => {
+  it('accepts expected digests on an item request, null for an absent side (28.50)', () => {
     const digest = 'a'.repeat(64);
     const request = {
       account_id: 3,

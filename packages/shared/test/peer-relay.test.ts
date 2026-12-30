@@ -16,7 +16,7 @@ import {
 } from '../src/index.js';
 
 /**
- * The relay and report shapes of the agent peer routes (application 28.101,
+ * The relay and report shapes of the agent peer routes (application 28.111,
  * peer agents X15). Helper 1 already sends both bodies, so the shapes are
  * exactly what it sends, and strict.
  */
@@ -39,12 +39,12 @@ const status = {
   owner_took_over: false,
 };
 
-describe('agent peer relay and report shapes (28.101)', () => {
-  it('arrives in application 28.101 and serves helpers 1 and 2', () => {
-    expect(PEER_RELAY_FEATURE).toEqual({ major: 28, minor: 101 });
-    expect(supportsApplicationFeature({ major: 28, minor: 102 }, PEER_RELAY_FEATURE)).toBe(true);
+describe('agent peer relay and report shapes (28.111)', () => {
+  it('arrives in application 28.111 and serves helpers 1 and 2', () => {
+    expect(PEER_RELAY_FEATURE).toEqual({ major: 28, minor: 111 });
+    expect(supportsApplicationFeature({ major: 28, minor: 112 }, PEER_RELAY_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_RELAY_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 100 }, PEER_RELAY_FEATURE)).toBe(false);
+    expect(supportsApplicationFeature({ major: 28, minor: 110 }, PEER_RELAY_FEATURE)).toBe(false);
     // Helper 2 is X15's. A later helper (X39's 3) keeps 1 and 2 served: a
     // chat that pinned either keeps working until it restarts.
     expect(PEER_HELPER_VERSION).toBeGreaterThanOrEqual(2);

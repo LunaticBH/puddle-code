@@ -53,11 +53,11 @@ const settings = (patch: Partial<AgentSettings> = {}): AgentSettings => ({
 });
 
 describe('availability', () => {
-  it('needs 28.54 and a local or SSH transport', () => {
-    expect(chatAgentSettings({ major: 28, minor: 54 }, false)).toBe(true);
-    expect(chatAgentSettings({ major: 28, minor: 53 }, false)).toBe(false);
+  it('needs 28.64 and a local or SSH transport', () => {
+    expect(chatAgentSettings({ major: 28, minor: 64 }, false)).toBe(true);
+    expect(chatAgentSettings({ major: 28, minor: 63 }, false)).toBe(false);
     expect(chatAgentSettings(undefined, false)).toBe(false);
-    expect(chatAgentSettings({ major: 28, minor: 54 }, true)).toBe(false);
+    expect(chatAgentSettings({ major: 28, minor: 64 }, true)).toBe(false);
   });
 
   it('edits only with a catalogue on a capable release, and reads only on an older one', () => {

@@ -2,13 +2,13 @@ import { z } from 'zod';
 import { artifactFolderTrustRefusalSchema } from '../artifacts.js';
 
 /**
- * Folder trust before huddle spawns (application 28.89, artifacts and
+ * Folder trust before huddle spawns (application 28.99, artifacts and
  * schedules A5). Huddle Start and Apply refuse with 409
  * `huddle_folder_trust_required` when an account a graph spawns on has not
  * accepted the node's worktree and Puddle cannot carry an accepted answer to
  * it. A client may read the refusal's `details` with this schema.
  */
-export const HUDDLE_FOLDER_TRUST_FEATURE = { major: 28, minor: 89 } as const;
+export const HUDDLE_FOLDER_TRUST_FEATURE = { major: 28, minor: 99 } as const;
 
 /**
  * `details` of 409 `huddle_folder_trust_required`: `no_source` when no

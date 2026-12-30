@@ -7,14 +7,14 @@ import { toolState } from './tool-summary';
  * A subagent's own conversation inside its tool call (chat-mode C18). Pure,
  * so the decision and the wording are tested without a DOM.
  *
- * The daemon pages it with `agent=<id>` since 28.49. The agent id comes from
+ * The daemon pages it with `agent=<id>` since 28.59. The agent id comes from
  * the call's result (`toolUseResult.agentId`, fact R6, unconfirmed on a CLI
  * session), so a subagent still running cannot be opened yet. A subagent's
  * own calls offer nothing more, so the chat never nests conversations.
  */
 
 /** The minor that pages a subagent's own conversation. */
-export const SUBAGENT_TRANSCRIPT_FEATURE = { major: 28, minor: 49 } as const;
+export const SUBAGENT_TRANSCRIPT_FEATURE = { major: 28, minor: 59 } as const;
 
 export function subagentTranscripts(
   protocol: { major: number; minor: number } | null | undefined,
@@ -46,7 +46,7 @@ export const SUBAGENT_TEXT = Object.freeze({
  * - `stopped`: something later ended the call (K15), and no result since
  *   names the subagent or says it succeeded (K20),
  * - `missing`: a result that names no subagent,
- * - `unsupported`: a host older than 28.49,
+ * - `unsupported`: a host older than 28.59,
  * - `none`: not a subagent call, or a call inside a subagent.
  */
 export type SubagentOffer = 'open' | 'pending' | 'stopped' | 'missing' | 'unsupported' | 'none';

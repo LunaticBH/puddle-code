@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Reading the Claude app archive (application 28.78, memory and history M6,
+ * Reading the Claude app archive (application 28.88, memory and history M6,
  * SPEC §6 "History archive"). Local and SSH only: a remote lease is refused
  * every route here and the connector has no row.
  *
@@ -20,7 +20,7 @@ import { z } from 'zod';
  */
 
 /** The application minor the archive routes arrived in. */
-export const HISTORY_ARCHIVE_FEATURE = { major: 28, minor: 78 } as const;
+export const HISTORY_ARCHIVE_FEATURE = { major: 28, minor: 88 } as const;
 
 const KIB = 1024;
 
@@ -261,7 +261,7 @@ export const historyArchiveHeaderSchema = z
     /**
      * The id of the Puddle account picked at import, when the archive page
      * route could read it from the manifest for this version of the chat, else
-     * null (continue preflight minor, 28.85). Ids can be reused, so a client
+     * null (continue preflight minor, 28.95). Ids can be reused, so a client
      * names it only while its account of that id carries `account`'s label.
      */
     account_id: z.number().int().positive().nullable().optional(),

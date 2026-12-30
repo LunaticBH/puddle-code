@@ -142,8 +142,8 @@ export function chatProjectsRootRefusal(text: string): string | null {
     : 'The chat folder must be an absolute path or start with ~/ for the host home.';
 }
 
-/** The owner settings of peer agents (28.95, roadmap peer agents X7). */
-export const PEER_SETTINGS_FEATURE = { major: 28, minor: 95 } as const;
+/** The owner settings of peer agents (28.105, roadmap peer agents X7). */
+export const PEER_SETTINGS_FEATURE = { major: 28, minor: 105 } as const;
 
 /**
  * The optional limits of peer agents (roadmap 3.6). Puddle sets none by
@@ -392,7 +392,7 @@ export const profileSettingsSchema = z.looseObject({
    */
   sharedAgentConfig: z.boolean().default(false),
   /**
-   * The past-chat search skill (memory and history M12a, protocol 28.82). On by
+   * The past-chat search skill (memory and history M12a, protocol 28.92). On by
    * default and synced between machines, whatever shared agent config says.
    * Off means no history grant, no route file and, from M14a, no skill copy
    * for the profile's interactive Claude sessions. Read in the daemon only by
@@ -400,7 +400,7 @@ export const profileSettingsSchema = z.looseObject({
    */
   historySkill: z.boolean().default(true),
   /**
-   * Auto-continue (SPEC §5, protocol 28.43): when a session reaches its
+   * Auto-continue (SPEC §5, protocol 28.53): when a session reaches its
    * account's usage limit, move it to the other account of the profile with
    * the most remaining capacity. Off by default and host-local, not synced.
    */
@@ -414,21 +414,21 @@ export const profileSettingsSchema = z.looseObject({
    */
   autoContinueTemplate: z.string().optional(),
   /**
-   * Peer agents (28.95, roadmap peer agents X7): whether chats of this profile
+   * Peer agents (28.105, roadmap peer agents X7): whether chats of this profile
    * may start and use chats on its other accounts. Off by default. Host-local,
    * never synced, exported or imported, as `autoContinue` is: it acts on this
    * host's accounts. Nothing grants peer authority yet (X10).
    */
   peerControl: z.boolean().default(false),
   /**
-   * The optional limits of peer agents and `neverSkip` (28.95). Host-local like
+   * The optional limits of peer agents and `neverSkip` (28.105). Host-local like
    * `peerControl`. Every limit starts unset, which means no limit (D25). A PATCH
    * changes only the fields it names (`mergeProfileSettingsPatch`), and it is
    * the only path that refuses a value: a stored value is read tolerantly.
    */
   peerLimits: storedPeerLimitsSchema,
   /**
-   * Where new chat projects are created (28.55, SPEC §11). ABSENT falls back to
+   * Where new chat projects are created (28.65, SPEC §11). ABSENT falls back to
    * `DEFAULT_CHAT_PROJECTS_ROOT`. A host path, so it is host-local and never
    * synced. Not refined here, like `autoContinueTemplate`: the settings route
    * and creation refuse an unusable value with `chatProjectsRootRefusal`.
@@ -440,7 +440,7 @@ export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 export const patchProfileSettingsRequestSchema = z.record(z.string(), z.unknown());
 
 /**
- * `DELETE /api/profiles/:id` (28.77, SPEC §6): `history=delete` confirms that
+ * `DELETE /api/profiles/:id` (28.87, SPEC §6): `history=delete` confirms that
  * the profile's conversations go with it. Without it a profile whose
  * transcript store or Claude app archive is not empty is refused with 409
  * `profile_has_history` and these details. An older host ignores the query.
@@ -450,7 +450,7 @@ export const deleteProfileQuerySchema = z
   .strict();
 export type DeleteProfileQuery = z.infer<typeof deleteProfileQuerySchema>;
 
-/** The details of 409 `profile_has_history` (28.77). Counts only. */
+/** The details of 409 `profile_has_history` (28.87). Counts only. */
 export const profileHistoryCountsSchema = z
   .object({
     /** Agent conversations of the profile: its catalogue, or its transcript store's files. */
@@ -474,7 +474,7 @@ export type ProfileHistoryCounts = z.infer<typeof profileHistoryCountsSchema>;
 
 /**
  * The reply of `DELETE /api/profiles/:id` when the profile is deleted but some
- * of its files could not be removed yet (28.77, X3): 200 with this body. A
+ * of its files could not be removed yet (28.87, X3): 200 with this body. A
  * deletion that removed every file answers 204 as before. The files left are
  * kept under a private name in the profiles folder, never listed or counted as
  * a profile, and removed at the next profile deletion or host purge.

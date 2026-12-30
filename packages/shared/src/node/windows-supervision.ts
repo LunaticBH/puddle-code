@@ -27,7 +27,7 @@ import { checkIpcEndpoint, checkIpcProof, ipcChallenge, ipcPath, jsonLines } fro
 
 /**
  * A Windows daemon that finds its home's host pipe already served exits with
- * this status before it opens anything else (application 28.62). It means
+ * this status before it opens anything else (application 28.72). It means
  * "another process serves this home", never a requested stop (that exits 0),
  * so a supervisor never restarts it. sysexits' EX_TEMPFAIL.
  */

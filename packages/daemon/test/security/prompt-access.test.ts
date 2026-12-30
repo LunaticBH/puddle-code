@@ -18,7 +18,7 @@ import { WsGateway, type WsGatewayDeps } from '../../src/ws/gateway.js';
 import { ApiError } from '../../src/http/errors.js';
 
 /**
- * Pending prompts (protocol 28.50, roadmap chat-mode C23) stay local/SSH until
+ * Pending prompts (protocol 28.60, roadmap chat-mode C23) stay local/SSH until
  * the reviewed remote package C33: a remote profile lease receives neither the
  * session field nor the `agent-prompt` message, not even for its own sessions.
  */

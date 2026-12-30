@@ -25,13 +25,13 @@ import '../../src/features/workspace/sessions/session-sidebar.css';
  * Synthetic data only: two accounts of one agent and six agent sessions on the first, each
  * with its own migration preflight and newest transcript page, the fifth stopped at its usage
  * limit and the sixth running without permission prompts (K12), which `personal` did not opt in
- * to. `hold()` holds transcript pages back with the preflights. `?protocol=28.41` serves a host from before the preflight.
+ * to. `hold()` holds transcript pages back with the preflights. `?protocol=28.51` serves a host from before the preflight.
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
- * A 28.70 host also says for each session whether Claude Code asks on `personal` to trust its
+ * A 28.80 host also says for each session whether Claude Code asks on `personal` to trust its
  * folder (`folderTrust`), unless `state.noFolderTrust` is set. Two Codex accounts and a seventh
  * session on the first of them have no folder trust question (K16 review). An eighth Codex
- * session runs without permission prompts: a 28.76 host marks Codex in the agent list and, asked
+ * session runs without permission prompts: a 28.86 host marks Codex in the agent list and, asked
  * with `permissions=1`, says a switch to `codex-personal`, which did not opt in, is refused (K25
  * review).
  */
@@ -190,7 +190,7 @@ const transcripts = new Map(
   ]),
 );
 /**
- * What each session's preflight says about the folder trust question on `personal` (28.70): the
+ * What each session's preflight says about the folder trust question on `personal` (28.80): the
  * second session's folder was never trusted where it would go, so Claude Code asks there. The
  * Codex session's agent has no such question, so the host sends nothing for it.
  */
@@ -218,9 +218,9 @@ export function mountMigrationPreflightFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const preflightReads: string[] = [];
-  // The `account_id` each preflight read named (28.70), null when it named none.
+  // The `account_id` each preflight read named (28.80), null when it named none.
   const preflightTargets: (string | null)[] = [];
-  // Whether each preflight read asked whether the switch is refused (28.76).
+  // Whether each preflight read asked whether the switch is refused (28.86).
   const preflightPermissions: boolean[] = [];
   const transcriptReads: string[] = [];
   const parityReads: string[] = [];
@@ -284,8 +284,8 @@ export function mountMigrationPreflightFixture() {
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
-  // A 28.76 host marks the agent whose switch it checks (K25 review).
-  const checksDowngrade = protocol.major === 28 && protocol.minor >= 76;
+  // A 28.86 host marks the agent whose switch it checks (K25 review).
+  const checksDowngrade = protocol.major === 28 && protocol.minor >= 86;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
@@ -327,17 +327,17 @@ export function mountMigrationPreflightFixture() {
         preflightPermissions.push(query.get('permissions') === '1');
         if (state.held) await state.held;
         const answer = preflightOf(preflight[1]!);
-        // Only a 28.70 host answers it, and only for a named target.
+        // Only a 28.80 host answers it, and only for a named target.
         const outlook = folderTrust[sessions.findIndex((s) => s.id === preflight[1])];
         const trust =
           target !== null &&
           protocol.major === 28 &&
-          protocol.minor >= 70 &&
+          protocol.minor >= 80 &&
           outlook &&
           !state.noFolderTrust
             ? { folder_trust: outlook }
             : {};
-        // Asked with permissions=1, a 28.76 host says whether the switch is refused: only the
+        // Asked with permissions=1, a 28.86 host says whether the switch is refused: only the
         // Codex session without prompts, whose targets do not skip them, is.
         const session = sessions.find((s) => s.id === preflight[1])!;
         const downgrade =

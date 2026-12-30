@@ -3,7 +3,7 @@ import { isoTimestamp, profileId, rowId } from '../common.js';
 import { fsSafeName } from '../profiles.js';
 
 /**
- * What peer agents may do with an account (28.95, roadmap peer agents X7):
+ * What peer agents may do with an account (28.105, roadmap peer agents X7):
  * `full` may call other accounts and be started by them, `call_only` only
  * call, `start_only` only be started, `off` neither. New and existing accounts
  * take `full`, except Gemini CLI and Antigravity accounts, which take `off`
@@ -13,7 +13,7 @@ export const PEER_ACCESS = ['full', 'call_only', 'start_only', 'off'] as const;
 export const peerAccessSchema = z.enum(PEER_ACCESS);
 export type PeerAccess = z.infer<typeof peerAccessSchema>;
 
-/** The owner's note on what an account is good for, shown to peers (28.95). */
+/** The owner's note on what an account is good for, shown to peers (28.105). */
 export const PEER_NOTE_MAX_CHARS = 280;
 
 /**
@@ -39,13 +39,13 @@ export const accountSchema = z.object({
   logged_in: z.boolean(),
   created_at: isoTimestamp,
   /**
-   * 28.95. Absent from older daemons. Read tolerantly, so one account never
+   * 28.105. Absent from older daemons. Read tolerantly, so one account never
    * makes a reply unreadable: a value this build does not know allows nothing,
    * as the daemon reads its own column.
    */
   peer_access: peerAccessSchema.optional().catch('off'),
   /**
-   * 28.95. Null when the owner wrote none. Absent from older daemons. Only the
+   * 28.105. Null when the owner wrote none. Absent from older daemons. Only the
    * PATCH checks its length and characters: a reply takes any string.
    */
   peer_note: z.string().nullable().optional(),
@@ -71,9 +71,9 @@ export const createAccountRequestSchema = z.object({
 export const patchAccountRequestSchema = z.object({
   label: fsSafeName.optional(),
   skip_permissions_default: z.boolean().optional(),
-  /** 28.95, local/SSH. An older daemon drops it, so a client checks `PEER_SETTINGS_FEATURE`. */
+  /** 28.105, local/SSH. An older daemon drops it, so a client checks `PEER_SETTINGS_FEATURE`. */
   peer_access: peerAccessSchema.optional(),
-  /** 28.95, local/SSH. Null or an empty note clears it. */
+  /** 28.105, local/SSH. Null or an empty note clears it. */
   peer_note: peerNoteSchema.nullable().optional(),
 });
 
@@ -88,7 +88,7 @@ export const loginResponseSchema = z.object({
 export type LoginResponse = z.infer<typeof loginResponseSchema>;
 
 /**
- * How a login ended, as Puddle verified it (28.73): `signed_in` once the
+ * How a login ended, as Puddle verified it (28.83): `signed_in` once the
  * agent's own check confirms a new sign-in, `refused` when the agent's login
  * screen shows a known refusal. Carried by the `account` message and the close
  * reply, never stored.
@@ -98,13 +98,13 @@ export type LoginState = z.infer<typeof loginStateSchema>;
 
 /**
  * How long a login agent keeps running after its last viewer left without a
- * verified sign-in (28.73). The browser step may finish after the window was
+ * verified sign-in (28.83). The browser step may finish after the window was
  * closed, so the daemon keeps watching for this long, then stops the agent.
  */
 export const LOGIN_KEEP_OPEN_MS = 5 * 60_000;
 
 /**
- * POST /api/accounts/:id/login/close (28.73, local/SSH): the login dialog was
+ * POST /api/accounts/:id/login/close (28.83, local/SSH): the login dialog was
  * closed by its X, Escape or a click outside. The daemon checks the sign-in at
  * once. `login_state` is `signed_in` for a new sign-in it verified, which also
  * stops the login agent. `running` says the agent keeps running for
@@ -118,7 +118,7 @@ export const loginCloseResponseSchema = z.object({
 export type LoginCloseResponse = z.infer<typeof loginCloseResponseSchema>;
 
 /**
- * POST /api/accounts/verify (28.73, local/SSH): Settings, Accounts opened, so
+ * POST /api/accounts/verify (28.83, local/SSH): Settings, Accounts opened, so
  * the daemon checks the profile's accounts again in the background. It replies
  * at once (202) with how many checks it started. Each account is checked at
  * most once a minute, and an account whose login is running is left to its
@@ -150,20 +150,20 @@ export const accountUsageSchema = z.looseObject({
   active_session_count: z.number().int().nonnegative(),
   last_activity_at: isoTimestamp.nullable(),
   /**
-   * Since 28.72 only the turns this account answered, where the agent's
+   * Since 28.82 only the turns this account answered, where the agent's
    * conversations are shared between a profile's accounts (K18). Before, every
    * conversation the account could read counted as its own.
    */
   agent_usage: agentUsageTotals.nullable(),
   /**
    * Turns this account may have answered, or another account of its profile:
-   * Puddle cannot tell which (28.72). Counted here for each of those accounts
+   * Puddle cannot tell which (28.82). Counted here for each of those accounts
    * and in no account's `agent_usage`. Absent from older daemons and for
    * agents whose history is not shared.
    */
   agent_usage_shared: agentUsageTotals.optional(),
   /**
-   * When `agent_usage` was summed from the agent's history (28.56). The daemon
+   * When `agent_usage` was summed from the agent's history (28.66). The daemon
    * answers from its last scan and rescans behind the reply. Null before the
    * first scan has ended. Absent from older daemons and for agents that keep
    * no history.
@@ -185,7 +185,7 @@ export const accountUsageSchema = z.looseObject({
    * ("Jul 20 at 4am"), shown verbatim; the whole field is null when the data
    * could not be fetched.
    *
-   * Since 28.56 the reply never waits for the agent: it carries the windows the
+   * Since 28.66 the reply never waits for the agent: it carries the windows the
    * daemon last read, with `captured_at`, and a stale reading starts one
    * background read per account. The account change event follows when it
    * ends, and the next read carries the result.
@@ -200,12 +200,12 @@ export const accountUsageSchema = z.looseObject({
           resets: z.string().nullable(),
         }),
       ),
-      /** When the agent was asked for these windows (28.56). */
+      /** When the agent was asked for these windows (28.66). */
       captured_at: isoTimestamp.nullable().optional(),
     })
     .nullable(),
   /**
-   * Where the windows stand (28.56): `refreshing` while the agent is being
+   * Where the windows stand (28.66): `refreshing` while the agent is being
    * asked, `current` while the windows are within their time to live,
    * `unavailable` otherwise: the last ask failed (kept five minutes), or the
    * windows are older and no ask could start. Kept windows stay in

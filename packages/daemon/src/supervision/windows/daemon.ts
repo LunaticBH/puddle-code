@@ -32,7 +32,7 @@ import { ServiceRefusal, type SupervisedChild } from './service.js';
  * and an absolute PUDDLE_HOME, writes its output to the rotated
  * `logs\puddled.out.log`, and its pid and creation time are recorded in the
  * private `daemon-process.json` while it runs. A stop asks over host control
- * (`shutdown`, application 28.62); the supervisor's grace and the handle
+ * (`shutdown`, application 28.72); the supervisor's grace and the handle
  * follow (service.ts).
  *
  * The daemon is not detached, so libuv puts it in its own kill-on-close job

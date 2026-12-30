@@ -52,11 +52,11 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.107 for the peer move', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 109 });
+  it('declares protocol 28.117 for the peer move', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 119 });
   });
 
-  it('reads and replaces a stored model and effort as a whole (28.54)', () => {
+  it('reads and replaces a stored model and effort as a whole (28.64)', () => {
     const request = { model: 'sonnet', effort: 'high' };
     expect(agentSettingsRequestSchema.parse(request)).toEqual(request);
     // Null clears either to the agent's own default. Both keys are required, so
@@ -88,7 +88,7 @@ describe('shared API schemas', () => {
     ).toBe(false);
   });
 
-  it('accepts a model name or alias and a known effort, and nothing that reads as an option (28.53)', () => {
+  it('accepts a model name or alias and a known effort, and nothing that reads as an option (28.63)', () => {
     const base = { project_id: 'a1b2c3d4e5', account_id: 1 };
     for (const model of ['sonnet', 'opus[1m]', 'claude-opus-5-5', 'A.b_c-1'])
       expect(createSessionRequestSchema.parse({ ...base, model }).model, model).toBe(model);
@@ -122,7 +122,7 @@ describe('shared API schemas', () => {
     ).toBe(true);
   });
 
-  it('pastes into uploads/ only when asked, and reports a tracked uploads folder (28.52)', () => {
+  it('pastes into uploads/ only when asked, and reports a tracked uploads folder (28.62)', () => {
     const image = { mime: 'image/png', data: 'aGVsbG8=' };
     expect(pasteImageRequestSchema.parse(image)).toEqual(image);
     for (const destination of ['pastes', 'uploads'] as const)
@@ -243,7 +243,7 @@ describe('shared API schemas', () => {
     }
   });
 
-  it('keeps the past-chat search skill on by default and accepts only booleans (28.82)', () => {
+  it('keeps the past-chat search skill on by default and accepts only booleans (28.92)', () => {
     expect(profileSettingsSchema.parse({}).historySkill).toBe(true);
     expect(profileSettingsSchema.parse({ historySkill: false }).historySkill).toBe(false);
     expect(profileSettingsSchema.parse({ historySkill: true }).historySkill).toBe(true);
@@ -500,7 +500,7 @@ describe('shared API schemas', () => {
       expect(() => sessionSchema.parse({ ...base, limit_reached_at: value })).toThrow();
   });
 
-  it('session pending_prompt is optional: absent is unknown, null is none open (28.50)', () => {
+  it('session pending_prompt is optional: absent is unknown, null is none open (28.60)', () => {
     const base = {
       id: '11111111-1111-4111-8111-111111111111',
       project_id: 'a1b2c3d4e5',
@@ -543,7 +543,7 @@ describe('shared API schemas', () => {
     );
   });
 
-  it('answers a pending prompt with its id and a plain choice only (28.51)', () => {
+  it('answers a pending prompt with its id and a plain choice only (28.61)', () => {
     const body = { prompt_id: '22222222-2222-4222-8222-222222222222', choice: 'approve' };
     expect(promptAnswerRequestSchema.parse(body)).toEqual(body);
     expect(promptAnswerRequestSchema.parse({ ...body, choice: 'deny' }).choice).toBe('deny');
@@ -566,7 +566,7 @@ describe('shared API schemas', () => {
     ]);
   });
 
-  it('carries agent-prompt with the session and an optional pending_prompt (28.50)', () => {
+  it('carries agent-prompt with the session and an optional pending_prompt (28.60)', () => {
     const session = '11111111-1111-4111-8111-111111111111';
     expect(wsServerMessageSchema.parse({ t: 'agent-prompt', session })).toEqual({
       t: 'agent-prompt',
@@ -793,7 +793,7 @@ describe('shared API schemas', () => {
   it('attaches as an observer with no size, and never with half a size', () => {
     const observe = { t: 'attach', session: 'x', term: 'agent', observe: true };
     expect(wsClientMessageSchema.parse(observe)).toEqual(observe);
-    // A sized attach still claims the PTY's geometry exactly as before 28.46.
+    // A sized attach still claims the PTY's geometry exactly as before 28.56.
     const sized = wsClientMessageSchema.parse({
       t: 'attach',
       session: 'x',

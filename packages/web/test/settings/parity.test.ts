@@ -21,14 +21,14 @@ const item = (fields: Partial<ParityConfigItem>): ParityConfigItem => ({
 });
 
 /**
- * The parity panel (SPEC §5, "Profile parity"; 28.44) reads the report and offers
+ * The parity panel (SPEC §5, "Profile parity"; 28.54) reads the report and offers
  * only the owner actions the daemon accepts for an item.
  */
 describe('profile parity support', () => {
-  it('is offered from application 28.44 only', () => {
-    expect(supportsProfileParity({ major: 28, minor: 44 })).toBe(true);
-    expect(supportsProfileParity({ major: 28, minor: 50 })).toBe(true);
-    expect(supportsProfileParity({ major: 28, minor: 43 })).toBe(false);
+  it('is offered from application 28.54 only', () => {
+    expect(supportsProfileParity({ major: 28, minor: 54 })).toBe(true);
+    expect(supportsProfileParity({ major: 28, minor: 60 })).toBe(true);
+    expect(supportsProfileParity({ major: 28, minor: 53 })).toBe(false);
     expect(supportsProfileParity(undefined)).toBe(false);
   });
 });

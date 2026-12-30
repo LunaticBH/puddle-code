@@ -11,7 +11,7 @@ import { api } from '../transport/api';
 const agentSettingsKey = (session: string) => ['agent-settings', session] as const;
 
 /**
- * A session's stored model and effort (28.54, chat-mode C29). When the row's
+ * A session's stored model and effort (28.64, chat-mode C29). When the row's
  * own values change (another window, or the migration's fallback clearing
  * them) the route is read again.
  */

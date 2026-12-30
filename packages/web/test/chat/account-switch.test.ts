@@ -40,7 +40,7 @@ import { shownStatus } from '../../src/features/workspace/sessions/shown-status'
 import { applySessionStatus } from '../../src/lib/queries/session-events';
 
 /**
- * K3, a quiet automatic switch (28.67): while an account switch runs the
+ * K3, a quiet automatic switch (28.77): while an account switch runs the
  * session shows the status it was decided at, the chat does not show the old
  * owner's stop or the new one's start, Send waits, the limit banner says the
  * chat is moving, the continue message folds into the marker, and a message

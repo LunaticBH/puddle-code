@@ -510,7 +510,7 @@ function report(state: HistoryImport): HistoryImportReport {
 
 type Listener = (event: unknown) => void;
 
-/** The preview's archive and import, answering as a 28.78 host would. */
+/** The preview's archive and import, answering as a 28.88 host would. */
 export class PastChatsFixture {
   private readonly listeners = new Set<Listener>();
   private timer: ReturnType<typeof setInterval> | null = null;

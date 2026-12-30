@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { accountUsageSchema, PROTOCOL_VERSION, supportsApplicationFeature } from '../src/index.js';
 
 /**
- * The account usage reply says how old each value is (protocol 28.56,
+ * The account usage reply says how old each value is (protocol 28.66,
  * roadmap responsiveness L2), since the daemon answers from what it last read
  * and refreshes behind the reply.
  */
@@ -17,9 +17,9 @@ const base = {
   subscription: null,
 };
 
-describe('account usage ages (28.56)', () => {
-  it('declares at least protocol 28.56', () => {
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 56 })).toBe(true);
+describe('account usage ages (28.66)', () => {
+  it('declares at least protocol 28.66', () => {
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 66 })).toBe(true);
   });
 
   it('carries the capture time of the windows and of the history totals', () => {
@@ -65,7 +65,7 @@ describe('account usage ages (28.56)', () => {
   });
 });
 
-describe('usage shared between accounts (28.72, K18)', () => {
+describe('usage shared between accounts (28.82, K18)', () => {
   const totals = (input: number, messages: number) => ({
     input_tokens: input,
     output_tokens: messages,
@@ -74,8 +74,8 @@ describe('usage shared between accounts (28.72, K18)', () => {
     message_count: messages,
   });
 
-  it('declares at least protocol 28.72', () => {
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 72 })).toBe(true);
+  it('declares at least protocol 28.82', () => {
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 82 })).toBe(true);
   });
 
   it('carries the turns Puddle cannot place apart from the own ones', () => {

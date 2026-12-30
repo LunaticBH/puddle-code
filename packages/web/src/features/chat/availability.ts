@@ -8,18 +8,18 @@ import {
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 /**
- * The minor that keeps a terminal tab's `view` (28.46, chat-mode C6), not the
- * transcript route's 28.45: a 28.45 daemon strips `view` from the tab on every
+ * The minor that keeps a terminal tab's `view` (28.56, chat-mode C6), not the
+ * transcript route's 28.55: a 28.55 daemon strips `view` from the tab on every
  * write, so a chat chosen there would silently turn back into a terminal.
  */
-export const CHAT_VIEW_FEATURE = { major: 28, minor: 46 } as const;
+export const CHAT_VIEW_FEATURE = { major: 28, minor: 56 } as const;
 
 /**
- * The minor that sends live transcript hints over the WebSocket (28.47,
+ * The minor that sends live transcript hints over the WebSocket (28.57,
  * chat-mode C11). An older daemon refuses the subscription as a malformed
  * message, so its chats pull on status changes instead.
  */
-export const LIVE_TRANSCRIPT_FEATURE = { major: 28, minor: 47 } as const;
+export const LIVE_TRANSCRIPT_FEATURE = { major: 28, minor: 57 } as const;
 
 export function liveTranscripts(
   protocol: { major: number; minor: number } | null | undefined,

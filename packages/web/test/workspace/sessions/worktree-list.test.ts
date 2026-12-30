@@ -8,8 +8,8 @@ import {
 import { settleWorktreeChange, worktreeListKey } from '../../../src/lib/queries/queries';
 
 describe('the new-session dialogue’s worktree read (responsiveness L5)', () => {
-  it('asks a local 28.63 host for the lean list', () => {
-    expect(worktreeListPath(4, { major: 28, minor: 63 }, true)).toBe(
+  it('asks a local 28.73 host for the lean list', () => {
+    expect(worktreeListPath(4, { major: 28, minor: 73 }, true)).toBe(
       '/api/repos/4/worktrees?view=list',
     );
   });
@@ -17,9 +17,9 @@ describe('the new-session dialogue’s worktree read (responsiveness L5)', () =>
   it('asks an older host, an unknown one, or a remote one for the full list', () => {
     // An older host and the remote connector both refuse or ignore the view, and the full
     // reply carries the same list.
-    expect(worktreeListPath(4, { major: 28, minor: 57 }, true)).toBe('/api/repos/4/worktrees');
+    expect(worktreeListPath(4, { major: 28, minor: 67 }, true)).toBe('/api/repos/4/worktrees');
     expect(worktreeListPath(4, undefined, true)).toBe('/api/repos/4/worktrees');
-    expect(worktreeListPath(4, { major: 28, minor: 63 }, false)).toBe('/api/repos/4/worktrees');
+    expect(worktreeListPath(4, { major: 28, minor: 73 }, false)).toBe('/api/repos/4/worktrees');
   });
 
   it('keeps its answer ten seconds under the repository’s worktree prefix', () => {

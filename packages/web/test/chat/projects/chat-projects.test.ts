@@ -23,8 +23,8 @@ import {
  * search, the body a new chat sends and the view it opens in.
  */
 
-const v55 = { major: 28, minor: 55 };
-const v54 = { major: 28, minor: 54 };
+const v55 = { major: 28, minor: 65 };
+const v54 = { major: 28, minor: 64 };
 
 function session(id: string, fields: Partial<Session> = {}): Session {
   return {
@@ -49,7 +49,7 @@ function session(id: string, fields: Partial<Session> = {}): Session {
 }
 
 describe('chat project creation', () => {
-  it('is offered from 28.55 on a local or SSH host only', () => {
+  it('is offered from 28.65 on a local or SSH host only', () => {
     expect(chatProjectsOffered(v55, false)).toBe(true);
     expect(chatProjectsOffered(PROTOCOL_VERSION, false)).toBe(true);
     expect(chatProjectsOffered(v54, false)).toBe(false);

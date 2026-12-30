@@ -268,7 +268,7 @@ it.each(['local', 'ssh'] as const)(
   },
 );
 
-it('names the conversations a purge deletes from a 28.77 host, and nothing from an older one', async () => {
+it('names the conversations a purge deletes from a 28.87 host, and nothing from an older one', async () => {
   const f = fixture();
   f.state.rebooted = true;
   f.state.purgeHistory = { profiles: 2, conversations: 7, archived_chats: 1, partial: false };
@@ -282,10 +282,10 @@ it('names the conversations a purge deletes from a 28.77 host, and nothing from 
   );
   expect(f.commands.filter((command) => command.includes('--count-purge-history'))).toHaveLength(1);
 
-  // A host before 28.77 never receives the unknown helper action.
+  // A host before 28.87 never receives the unknown helper action.
   const older = fixture();
   older.state.rebooted = true;
-  older.state.application = { major: 28, minor: 76 };
+  older.state.application = { major: 28, minor: 86 };
   await runRemove(
     { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
     older.logger,

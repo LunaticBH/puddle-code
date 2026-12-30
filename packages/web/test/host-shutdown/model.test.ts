@@ -255,7 +255,7 @@ describe('wording', () => {
     expect(connectorStep({ connector: 'absent', daemon_stop: 'service' })).toBe(false);
   });
 
-  it('says a Windows connector another process serves keeps running, with no step (28.65)', () => {
+  it('says a Windows connector another process serves keeps running, with no step (28.75)', () => {
     const work = { kernels: 0, programmes: 0, compilations: 0, terminals: 0 };
     const kept = { connector: 'running', daemon_stop: 'windows', connector_kept: true } as const;
     expect(alsoStopsLines({ daemon_work: work, ...kept })).toEqual([COPY.connectorKept]);
@@ -529,9 +529,9 @@ describe('progress', () => {
 });
 
 describe('where it is offered', () => {
-  const at = { major: 28, minor: 57 };
+  const at = { major: 28, minor: 67 };
   it('offers it only locally, at the feature floor, where the frontend can stop the daemon', () => {
-    expect(at).toEqual({ major: PROTOCOL_VERSION.major, minor: 57 });
+    expect(at).toEqual({ major: PROTOCOL_VERSION.major, minor: 67 });
     const offered = (fields: Partial<Parameters<typeof shutdownOffered>[0]>) =>
       shutdownOffered({
         remote: false,
@@ -547,7 +547,7 @@ describe('where it is offered', () => {
     // A nohup host's daemon is stopped by its own exit (P4).
     expect(offered({ status: { daemon_stop: 'detached' } })).toBe(true);
     expect(offered({ remote: true })).toBe(false);
-    expect(offered({ protocol: { major: 28, minor: 56 } })).toBe(false);
+    expect(offered({ protocol: { major: 28, minor: 66 } })).toBe(false);
     expect(offered({ protocol: undefined })).toBe(false);
     // none hosts, and a frontend older than the capability.
     expect(offered({ status: { daemon_stop: 'unsupported' } })).toBe(false);
@@ -563,12 +563,12 @@ describe('where it is offered', () => {
         status: { daemon_stop: 'windows' },
         stopped: false,
       });
-    expect(offered({ major: 28, minor: 64 })).toBe(true);
-    expect(offered({ major: 28, minor: 63 })).toBe(false);
+    expect(offered({ major: 28, minor: 74 })).toBe(true);
+    expect(offered({ major: 28, minor: 73 })).toBe(false);
     expect(
       shutdownOffered({
         remote: true,
-        protocol: { major: 28, minor: 64 },
+        protocol: { major: 28, minor: 74 },
         status: { daemon_stop: 'windows' },
         stopped: false,
       }),

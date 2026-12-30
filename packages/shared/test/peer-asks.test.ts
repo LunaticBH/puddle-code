@@ -29,7 +29,7 @@ import {
 } from '../src/index.js';
 
 /**
- * The ask shapes of the agent peer routes (application 28.99, peer agents
+ * The ask shapes of the agent peer routes (application 28.109, peer agents
  * X13). The helper sends fixed bodies (helper 1), so every body here is
  * strict and the ack body is empty.
  */
@@ -51,9 +51,9 @@ const record = {
   reply_bytes: null,
 };
 
-describe('agent peer ask shapes (28.99)', () => {
-  it('arrives in application 28.99', () => {
-    expect(PEER_ASKS_FEATURE).toEqual({ major: 28, minor: 99 });
+describe('agent peer ask shapes (28.109)', () => {
+  it('arrives in application 28.109', () => {
+    expect(PEER_ASKS_FEATURE).toEqual({ major: 28, minor: 109 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASKS_FEATURE)).toBe(true);
   });
 
@@ -173,12 +173,12 @@ describe('agent peer ask shapes (28.99)', () => {
   });
 });
 
-describe('a reason with every failed ask (28.102, peer agents X38)', () => {
-  it('arrives in application 28.102', () => {
-    expect(PEER_ASK_REASONS_FEATURE).toEqual({ major: 28, minor: 102 });
+describe('a reason with every failed ask (28.112, peer agents X38)', () => {
+  it('arrives in application 28.112', () => {
+    expect(PEER_ASK_REASONS_FEATURE).toEqual({ major: 28, minor: 112 });
     // The exact current number is pinned once, in api.test.ts.
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASK_REASONS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 101 }, PEER_ASK_REASONS_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 111 }, PEER_ASK_REASONS_FEATURE)).toBe(
       false,
     );
   });
@@ -232,7 +232,7 @@ describe('a reason with every failed ask (28.102, peer agents X38)', () => {
   });
 });
 
-describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => {
+describe('a child that holds an unsent prompt (28.114, peer agents X46)', () => {
   const chatRecord = {
     chat_id: chat,
     title: 'Review',
@@ -249,11 +249,11 @@ describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => 
     owner_took_over: false,
   };
 
-  it('arrives in application 28.104', () => {
-    expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ major: 28, minor: 104 });
+  it('arrives in application 28.114', () => {
+    expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ major: 28, minor: 114 });
     // The exact current number is pinned in the newest feature's test and in api.test.ts.
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PROMPT_UNSENT_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 103 }, PEER_PROMPT_UNSENT_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 113 }, PEER_PROMPT_UNSENT_FEATURE)).toBe(
       false,
     );
   });
@@ -283,12 +283,12 @@ describe('a child that holds an unsent prompt (28.104, peer agents X46)', () => 
   });
 });
 
-describe('a headless permission refusal (28.105, peer agents X47)', () => {
-  it('arrives in application 28.105', () => {
-    expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ major: 28, minor: 105 });
+describe('a headless permission refusal (28.115, peer agents X47)', () => {
+  it('arrives in application 28.115', () => {
+    expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ major: 28, minor: 115 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PERMISSION_NEEDED_FEATURE)).toBe(true);
     expect(
-      supportsApplicationFeature({ major: 28, minor: 104 }, PEER_PERMISSION_NEEDED_FEATURE),
+      supportsApplicationFeature({ major: 28, minor: 114 }, PEER_PERMISSION_NEEDED_FEATURE),
     ).toBe(false);
   });
 

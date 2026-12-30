@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { contrastRatio } from '../../scripts/contrast.mjs';
 
-// The profile parity panel in Settings → Accounts (SPEC §5, "Profile parity"; 28.44): read
+// The profile parity panel in Settings → Accounts (SPEC §5, "Profile parity"; 28.54): read
 // only on open and on Refresh, one island per account, the owner actions with the digests
 // the owner saw, only adopt for an MCP server, a changed item refreshed rather than retried,
 // Apply, the connectors check, both themes, phone width, and a host from before the route.
@@ -309,7 +309,7 @@ try {
   const settled = await reads();
   await page.waitForTimeout(1500);
   assert.equal(await reads(), settled, 'The panel never polls');
-  // Opening Settings → Accounts asks the host to re-check its accounts once (K21, 28.73).
+  // Opening Settings → Accounts asks the host to re-check its accounts once (K21, 28.83).
   assert.deepEqual(
     await page.evaluate(() => window.profileParityFixture.verifies),
     [{ profile_id: profile }],
@@ -321,7 +321,7 @@ try {
   const old = await browser.newPage({ viewport: { width: 900, height: 900 } });
   old.on('pageerror', (error) => errors.push(error.message));
   old.setDefaultTimeout(10000);
-  await old.goto(`${fixture}?protocol=28.43`);
+  await old.goto(`${fixture}?protocol=28.53`);
   await old.getByRole('button', { name: 'Add account' }).waitFor();
   await old.waitForTimeout(300);
   assert.equal(await old.getByText('Compare accounts', { exact: true }).count(), 0);

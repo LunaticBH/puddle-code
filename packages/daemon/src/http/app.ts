@@ -132,15 +132,15 @@ export interface AppDeps {
     huddles?: HuddleService;
     huddleExecution?: HuddleExecutionService;
     transcripts: TranscriptService;
-    /** Claude app export imports and the deletion guard's history work (28.77). */
+    /** Claude app export imports and the deletion guard's history work (28.87). */
     historyImports?: HistoryImports;
-    /** Reads of the Claude app archive (28.78). */
+    /** Reads of the Claude app archive (28.88). */
     historyArchive?: HistoryArchive;
     /** Continue operations (M16c). */
     historyContinues?: HistoryContinues;
     /** The search index's demand windows (M8b): deletion ends a profile's window. */
     historyIndex?: HistoryIndexService;
-    /** Past-chat search (28.79): deletion ends a profile's searches first. */
+    /** Past-chat search (28.89): deletion ends a profile's searches first. */
     historySearch?: HistorySearch;
     /**
      * Past-chat search grants (M12a): the settings PATCH and deletion end a
@@ -174,9 +174,9 @@ export interface AppDeps {
     historySkill?: AccountSkillInstaller;
     /** Onboarding marker watchers, released before a Windows worktree prune. */
     onboarding?: Pick<MarkerFileSync, 'unwatch'>;
-    /** Project memory's places, reads and writes (28.87, M18a). */
+    /** Project memory's places, reads and writes (28.97, M18a). */
     projectMemory?: ProjectMemory;
-    /** Artifact chats (28.88, artifacts and schedules A3). */
+    /** Artifact chats (28.98, artifacts and schedules A3). */
     artifactChats?: ArtifactChatDeps;
   };
   ws?: {
@@ -241,17 +241,17 @@ export function buildApp(deps: AppDeps): Hono {
     const historyArchive = api.historyArchive;
     if (historyArchive) {
       app.route('/api/profiles', historyArchiveRoutes({ ...api, historyArchive }));
-      // The continue preflight (28.85) and the operation (28.86): local and SSH only.
+      // The continue preflight (28.95) and the operation (28.96): local and SSH only.
       app.route('/api/profiles', historyContinueRoutes({ ...api, historyArchive }));
     }
     const historySearch = api.historySearch;
     if (historySearch) {
       app.route('/api/profiles', historySearchRoutes({ ...api, historySearch }));
-      // Past-chat links (28.80): resolves and conversation pages, owned by the search service.
+      // Past-chat links (28.90): resolves and conversation pages, owned by the search service.
       app.route('/api/profiles', historyLinkRoutes({ ...api, historySearch }));
     }
     app.route('/api/profiles', parityRoutes(api));
-    // The history skill report (28.84): local and SSH only, computed on each read.
+    // The history skill report (28.94): local and SSH only, computed on each read.
     if (api.historySkill)
       app.route(
         '/api/profiles',
@@ -263,18 +263,18 @@ export function buildApp(deps: AppDeps): Hono {
       accountRoutes({
         ...api,
         // A background usage read that ended reaches the browser as the account
-        // change event, which makes it read the usage again (28.56).
+        // change event, which makes it read the usage again (28.66).
         ...(gateway ? { usageRefreshed: (account) => gateway.accountChanged(account) } : {}),
       }),
     );
     app.route('/api/agents', agentRoutes(api));
     app.route('/api/repos', repoRoutes(api));
     app.route('/api/projects', chatProjectRoutes(api));
-    // Which chat a project continues (28.86): one bounded read, local and SSH only.
+    // Which chat a project continues (28.96): one bounded read, local and SSH only.
     app.route('/api/projects', historyContinuedRoutes(api));
-    // Project memory (28.87): the places, one file's text and its replacement. Local and SSH only.
+    // Project memory (28.97): the places, one file's text and its replacement. Local and SSH only.
     if (api.projectMemory) app.route('/api/projects', projectMemoryRoutes(api.projectMemory));
-    // Artifact chats (28.88): one validated request starts a chat. Local and SSH only.
+    // Artifact chats (28.98): one validated request starts a chat. Local and SSH only.
     if (api.artifactChats) app.route('/api/projects', artifactChatRoutes(api.artifactChats));
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
@@ -302,7 +302,7 @@ export function buildApp(deps: AppDeps): Hono {
           : {}),
       }),
     );
-    // The chat's limit banner (28.71): other accounts' capacity for the session's model.
+    // The chat's limit banner (28.81): other accounts' capacity for the session's model.
     // A stale usage reading refreshes in the background, announced as for the usage route.
     app.route(
       '/api/sessions',

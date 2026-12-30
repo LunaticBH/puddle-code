@@ -5,16 +5,16 @@
  * `HISTORY_CONTINUE_REFUSALS`, and comes before the first write.
  *
  * - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=`
- *   (28.85, M16b): what a continue of this chat with this account would meet.
+ *   (28.95, M16b): what a continue of this chat with this account would meet.
  *   It changes nothing: no file, no row, no account setting.
- * - `POST /api/profiles/:id/history/archive/:uuid/continue` (28.86, M16d):
+ * - `POST /api/profiles/:id/history/archive/:uuid/continue` (28.96, M16d):
  *   `{ name, account_id }`, answered 202 with the operation's state once every
  *   check passed. The work runs outside the request.
- * - `GET /api/profiles/:id/history/continues` (28.86): `{ running, last }`.
- * - `DELETE /api/profiles/:id/history/continues/:continue` (28.86): 204 before
+ * - `GET /api/profiles/:id/history/continues` (28.96): `{ running, last }`.
+ * - `DELETE /api/profiles/:id/history/continues/:continue` (28.96): 204 before
  *   the commit point or for the last one that ended failed or cancelled, 409
  *   `history_continue_committed` after it, 404 for any other id.
- * - `GET /api/projects/:id/continued` (28.86): the chat a project continues,
+ * - `GET /api/projects/:id/continued` (28.96): the chat a project continues,
  *   from one bounded read of its `history/source.json`, or null.
  *
  * The preflight's refusals: 400 `invalid_id`, `invalid_chat`, `invalid_query`,
@@ -133,7 +133,7 @@ export function historyContinueRoutes(deps: HistoryContinueRouteDeps): Hono {
 }
 
 /**
- * `GET /api/projects/:id/continued` (28.86): one bounded read, asked only for
+ * `GET /api/projects/:id/continued` (28.96): one bounded read, asked only for
  * a chat project. A local or SSH lease is host-wide, so it answers for a
  * project of any profile, as `GET /api/projects/:id` does. Only `uuid` and
  * `built_at` leave `source.json`, never its title.

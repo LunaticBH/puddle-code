@@ -24,7 +24,7 @@ import {
 } from '../helpers/project-memory.js';
 
 /**
- * Project memory's routes (application 28.87, memory and history M18a), end to
+ * Project memory's routes (application 28.97, memory and history M18a), end to
  * end on a fixture whose fake agent has Claude's place layout under its own
  * id, with no git for the key and no real config folder.
  */

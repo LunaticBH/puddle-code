@@ -11,7 +11,7 @@ import { ApiError } from '../errors.js';
 import { hexIdParam } from '../validate.js';
 
 /**
- * Profile parity (protocol 28.44, SPEC §6), mounted under /api/profiles. Both
+ * Profile parity (protocol 28.54, SPEC §6), mounted under /api/profiles. Both
  * routes start agent processes on the host and name host accounts, so they are
  * local and SSH only: neither is in the remote allowlist.
  */

@@ -18,7 +18,7 @@ import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
 import { sh } from '../helpers/git-fixtures.js';
 
 /**
- * Attachments (protocol 28.52, roadmap chat-mode C26): the existing upload and
+ * Attachments (protocol 28.62, roadmap chat-mode C26): the existing upload and
  * paste routes gain an `uploads` destination. Files land in the worktree's own
  * `uploads/` under sanitised names, never overwrite anything, and the folder
  * is git-excluded once unless the repository tracks files there.

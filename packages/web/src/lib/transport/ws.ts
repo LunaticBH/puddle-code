@@ -28,7 +28,7 @@ export interface StatusEvent {
   status: SessionStatus;
   last_activity_at: string | null;
   /**
-   * An account switch in progress (28.67): the status the session showed when
+   * An account switch in progress (28.77): the status the session showed when
    * the switch was decided. Absent when none runs, or from an older host.
    */
   account_switching?: SessionStatus;
@@ -43,7 +43,7 @@ export interface RenameEvent {
   osc_title?: string | null;
 }
 
-/** A session's pending prompt changed (28.50). Absent is unknown, null is none open. */
+/** A session's pending prompt changed (28.60). Absent is unknown, null is none open. */
 export interface PromptEvent {
   session: string;
   pending_prompt?: SessionPrompt | null;
@@ -54,7 +54,7 @@ export interface AccountEvent {
   account_id: number;
   profile_id: string;
   logged_in: boolean;
-  /** How a login ended (28.73): for the login dialog only. */
+  /** How a login ended (28.83): for the login dialog only. */
   login_state?: LoginState;
 }
 
@@ -71,10 +71,10 @@ export interface SessionsChangedEvent {
 }
 
 /**
- * A Claude app export import moved (`history-import`, 28.77), an import that
+ * A Claude app export import moved (`history-import`, 28.87), an import that
  * ended changed a profile's archive (`history-changed`), or the profile's
- * search index coverage moved (`history-index`, 28.79), or a continue's
- * state, step or progress changed (`history-continue`, 28.86). Local/SSH only.
+ * search index coverage moved (`history-index`, 28.89), or a continue's
+ * state, step or progress changed (`history-continue`, 28.96). Local/SSH only.
  */
 export type HistoryEvent =
   | { t: 'history-import'; profile_id: string; import: HistoryImport }
@@ -100,7 +100,7 @@ export interface TerminalHandlers {
   onExit?(code: number): void;
 }
 
-/** A followed transcript's hints (28.47). */
+/** A followed transcript's hints (28.57). */
 export interface TranscriptHintHandlers {
   /**
    * The daemon confirmed the subscription: first, after a reconnect, when it
@@ -144,7 +144,7 @@ interface Registration {
   cols: number;
   rows: number;
   /**
-   * Attach without claiming the PTY's size (28.46). True until the viewer's
+   * Attach without claiming the PTY's size (28.56). True until the viewer's
    * first real fit, and again after it yields its size by being hidden.
    */
   observe: boolean;
@@ -184,7 +184,7 @@ export class WsManager {
    */
   private theme: { fg: string; bg: string } | null = null;
   private readonly terminals = new Map<string, Registration>();
-  /** Followed transcripts by session, in subscription order (28.47). */
+  /** Followed transcripts by session, in subscription order (28.57). */
   private readonly transcripts = new Map<string, TranscriptRegistration>();
   /**
    * Replies still due on this socket for subscriptions released before their
@@ -213,7 +213,7 @@ export class WsManager {
 
   /**
    * Registers a terminal and attaches it (now, or on the next connect). With
-   * `observe` (a 28.46 host only) it attaches without claiming the PTY's size
+   * `observe` (a 28.56 host only) it attaches without claiming the PTY's size
    * until its first `resize`.
    */
   attach(
@@ -303,7 +303,7 @@ export class WsManager {
   /**
    * A hidden viewer gives up the PTY's size: its next attach (after a
    * reconnect or resume) observes, and a resize still waiting for a replay is
-   * dropped. Sends nothing now. Only for a 28.46 host.
+   * dropped. Sends nothing now. Only for a 28.56 host.
    */
   yieldSize(session: string, term: string): void {
     const registration = this.terminals.get(key(session, term));
@@ -329,7 +329,7 @@ export class WsManager {
   }
 
   /**
-   * Follow a session's transcript (28.47 hosts only: an older daemon refuses
+   * Follow a session's transcript (28.57 hosts only: an older daemon refuses
    * the message). One subscription per session however many listeners, at
    * most 16 out at once, the rest waiting in order until one is released or
    * refused. Subscriptions are sent again on every reconnect, like terminal
@@ -448,7 +448,7 @@ export class WsManager {
     return () => this.renameListeners.delete(listener);
   }
 
-  /** Pending prompt broadcasts (28.50); also implies subscribe-status. */
+  /** Pending prompt broadcasts (28.60); also implies subscribe-status. */
   onPrompt(listener: (e: PromptEvent) => void): () => void {
     this.promptListeners.add(listener);
     this.ensureConnected();
@@ -485,7 +485,7 @@ export class WsManager {
     return () => this.hostUpdatesListeners.delete(listener);
   }
 
-  /** Shut down notices (28.57): `stopping` true on host-stopping, false on its cancellation. */
+  /** Shut down notices (28.67): `stopping` true on host-stopping, false on its cancellation. */
   onHostStopping(listener: (e: HostStoppingEvent) => void): () => void {
     this.hostStoppingListeners.add(listener);
     this.ensureConnected();
@@ -493,7 +493,7 @@ export class WsManager {
   }
 
   /**
-   * History import progress and archive changes (28.77), for the archive views
+   * History import progress and archive changes (28.87), for the archive views
    * while they are mounted and an upload while it is sent.
    */
   onHistory(listener: (e: HistoryEvent) => void): () => void {
@@ -816,7 +816,7 @@ export class WsManager {
       // because the user needs to see them, and they arrive whichever tab is
       // open. `detail` is the process's own last output, shown verbatim.
       case 'notice':
-        // Why automatic continue did not move a session (28.67), for its limit banner.
+        // Why automatic continue did not move a session (28.77), for its limit banner.
         if (msg.session !== undefined && msg.auto_continue_reason !== undefined)
           recordLimitRefusal(msg.session, msg.auto_continue_reason);
         (msg.level === 'warning' ? toast.warning : toast.error)(msg.title, {

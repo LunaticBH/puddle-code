@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedEvent, permittedRequest } from '../src/policy.js';
 
 /**
- * History imports (application 28.77, memory and history M5) stay local/SSH:
+ * History imports (application 28.87, memory and history M5) stay local/SSH:
  * the connector has no row for them in any method, and drops both history
  * events. The neighbouring profile routes it does allow are unchanged.
  */
@@ -40,7 +40,7 @@ it('refuses every history import route in every method', () => {
 });
 
 it('refuses every archive read route in every method', () => {
-  // Archive reads (application 28.78, memory and history M6) have no row either.
+  // Archive reads (application 28.88, memory and history M6) have no row either.
   const chat = '00000000-0000-4000-8000-000000000001';
   const base = '/api/profiles/a1b2c3d4e5/history/archive';
   for (const path of [
@@ -50,7 +50,7 @@ it('refuses every archive read route in every method', () => {
     `${base}/${chat}?from=40&limit=10`,
     `${base}/${chat}/block?offset=0&length=10`,
     `${base}/${chat}/artifacts/1`,
-    // The continue preflight (application 28.85, M16b) has no row either.
+    // The continue preflight (application 28.95, M16b) has no row either.
     `${base}/${chat}/continue/preflight?account_id=3`,
     `${base}/${chat}/continue/preflight`,
   ])
@@ -85,7 +85,7 @@ it('drops both history events', () => {
 });
 
 it('refuses the search route in every method and drops the coverage event (M9a)', () => {
-  // Past-chat search (application 28.79) has no row: it reads the local archive and index.
+  // Past-chat search (application 28.89) has no row: it reads the local archive and index.
   const base = '/api/profiles/a1b2c3d4e5/history/search';
   for (const path of [base, `${base}?q=plan`, `${base}?q=plan&scope=archive&project=0123456789`])
     for (const method of ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'])
@@ -103,7 +103,7 @@ it('refuses the search route in every method and drops the coverage event (M9a)'
 });
 
 it('refuses the link resolve and conversation page routes in every method (M9b)', () => {
-  // Past-chat links (application 28.80) have no row: they read the local index and transcripts.
+  // Past-chat links (application 28.90) have no row: they read the local index and transcripts.
   const link = encodeURIComponent(
     'puddle://chat/a1b2c3d4e5/claude-code/a-ref?m=00000000-0000-4000-8000-000000000001',
   );
@@ -122,7 +122,7 @@ it('refuses the link resolve and conversation page routes in every method (M9b)'
 });
 
 it('refuses both agent history routes in every method (M12b)', () => {
-  // The agent history routes (application 28.83) are local only: the
+  // The agent history routes (application 28.93) are local only: the
   // connector forwards nothing outside /api, and has no /api row for them.
   for (const path of [
     '/agent-history/search',
@@ -142,7 +142,7 @@ it('refuses both agent history routes in every method (M12b)', () => {
 });
 
 it('refuses the history skill report in every method (M14b)', () => {
-  // The report (application 28.84) is local/SSH only: the connector has no
+  // The report (application 28.94) is local/SSH only: the connector has no
   // row for it. It passes before the route exists, as a regression guard.
   for (const path of [
     '/api/profiles/a1b2c3d4e5/history-skill',
@@ -161,7 +161,7 @@ it('refuses the history skill report in every method (M14b)', () => {
 });
 
 it('refuses the continue operation and the continued read in every method, and drops its event (M16d)', () => {
-  // The continue operation (application 28.86) is local/SSH only: no row.
+  // The continue operation (application 28.96) is local/SSH only: no row.
   const chat = '00000000-0000-4000-8000-000000000001';
   for (const path of [
     `/api/profiles/a1b2c3d4e5/history/archive/${chat}/continue`,

@@ -109,7 +109,7 @@ export class HostStoppedStore {
       if (this.deps.connected()) return false;
       if (droppedHostStopped(noticed, status)) {
         // Every window and every reload learns a Windows supervisor that did not exit here,
-        // from the read a drop already makes (28.65), not only the window that followed it.
+        // from the read a drop already makes (28.75), not only the window that followed it.
         this.stopped({ supervisorLeft: !!status?.supervisor_left });
         return true;
       }

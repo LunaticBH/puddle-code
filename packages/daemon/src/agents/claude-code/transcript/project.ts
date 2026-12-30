@@ -230,7 +230,7 @@ function command(text: string, textCut = false): Body | null {
     name: name ? headBytes(name, L.commandNameChars) : null,
     args: args ? headBytes(args, L.commandArgsBytes) : null,
     output_head: outputHead,
-    // A record the reader cut may have lost the output's end too (28.48).
+    // A record the reader cut may have lost the output's end too (28.58).
     output_cut:
       outputHead !== null && output !== null && (textCut || outputHead.length < output.length),
   };
@@ -373,7 +373,7 @@ function addPart(parts: MessagePart[], part: MessagePart, out: Collected): void 
 
 function compactSummary(text: Text | null): Body {
   const detail = text?.text ? headBytes(text.text, L.markerDetailBytes) : null;
-  // The reader may have cut the summary before this bound did (28.48).
+  // The reader may have cut the summary before this bound did (28.58).
   const cut = text !== null && detail !== null && (text.cut || detail.length < text.text.length);
   return { kind: 'marker', marker: 'compact_summary', detail, detail_cut: cut };
 }
@@ -434,7 +434,7 @@ function toolResult(block: JsonObject, omitted: boolean): ToolResultBody {
     head,
     tail,
     cut,
-    // The browser cannot tell from `total_bytes`, which counts \r\n (28.48).
+    // The browser cannot tell from `total_bytes`, which counts \r\n (28.58).
     gap: tail.length < rest.length,
     total_bytes: totalBytes,
     images,

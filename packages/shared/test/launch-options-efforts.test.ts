@@ -10,11 +10,11 @@ import {
 } from '../src/index.js';
 
 /**
- * The per-adapter effort check (application 28.94, peer agents X2): an optional
+ * The per-adapter effort check (application 28.104, peer agents X2): an optional
  * per-model effort list in the launch option catalogue and the details of 400
  * `effort_unsupported`.
  */
-describe('per-model efforts (28.94)', () => {
+describe('per-model efforts (28.104)', () => {
   const catalogue = {
     models: [
       { value: 'alpha', label: 'Alpha', efforts: ['low', 'high'] },
@@ -24,10 +24,10 @@ describe('per-model efforts (28.94)', () => {
     efforts: ['medium'],
   };
 
-  it('is served from protocol 28.94 on', () => {
+  it('is served from protocol 28.104 on', () => {
     // The exact current number is pinned once, in api.test.ts.
     expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(94);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(104);
   });
 
   it('keeps a model entry’s own efforts and leaves them optional', () => {

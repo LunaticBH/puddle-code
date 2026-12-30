@@ -1,5 +1,5 @@
 /**
- * Past-chat links (application 28.80, memory and history M9b) through the
+ * Past-chat links (application 28.90, memory and history M9b) through the
  * routes, over the real index service, its builder, the real worker and a
  * real index built from synthetic transcripts and a synthetic Claude app
  * export. The catalogue is a stand-in the test fills. No reply, error or log

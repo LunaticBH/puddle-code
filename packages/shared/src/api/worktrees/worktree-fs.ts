@@ -46,7 +46,7 @@ export type CopyEntryRequest = z.infer<typeof copyEntryRequestSchema>;
  * everything but could not remove the whole source answers 409
  * `source_not_removed`; one that, while proving the source could go, could
  * not rename it back from its probe name answers 409 `source_stranded` with
- * that absolute path in `details.probe` (28.61), having copied nothing.
+ * that absolute path in `details.probe` (28.71), having copied nothing.
  */
 export const transferEntryRequestSchema = z.object({
   operation: z.enum(['copy', 'move']),

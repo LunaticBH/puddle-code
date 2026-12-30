@@ -1,3 +1,5 @@
+import { forkPeerLacksUpstreamFeature } from './fork/application-gap.js';
+
 /**
  * The communication-protocol version — NOT the app version (SPEC §6,
  * "Protocol versioning and compatibility").
@@ -388,149 +390,151 @@
 // 28.34: optional display-only node labels in huddle layout metadata.
 // 28.35: compact project catalogues avoid transferring full session lists for dashboard counts.
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
-// 28.37: profile setting transcriptRetentionDays, the agent transcript retention floor.
-// 28.38: profile setting sharedAgentConfig, one shared agent config per profile.
-// 28.39: shared config apply, adopt and reset routes with name-and-state reports.
-// 28.40: shared config item digests and optional expected digests on adopt and reset.
-// 28.41: optional limit_reached_at on sessions, the current usage limit of the owner.
-// 28.42: migration preflight route and optional expected_preflight on migrate.
-// 28.43: profile settings autoContinue and autoContinueTemplate.
-// 28.44: profile parity route and the on-request connectors check.
-// 28.45: local/SSH session transcript route and the transcript page schema.
-// 28.46: optional terminal tab view, observe attaches without a size and replay sizes.
-// 28.47: local/SSH WS transcript subscriptions and their change and reset hints.
-// 28.48: optional cut flags on transcript entries (tool result gap, command output, marker detail).
-// 28.49: optional agent query on the transcript route, a subagent's own conversation.
-// 28.50: optional pending_prompt on sessions and the WS agent-prompt message.
-// 28.51: local/SSH prompt answer route, typed only after the owner's screen check.
-// 28.52: local/SSH attachments into uploads/ through the paste and upload routes.
-// 28.53: optional session model and effort, on creation and launch, and the agent catalogue.
-// 28.54: local/SSH agent settings route, to read and replace a session's model and effort.
-// 28.55: project kind, local/SSH chat project creation and the chatProjectsRoot setting.
-// 28.56: account usage answers from the last reading, with its age and the windows' state.
-// 28.57: private host-control Shut down, its frontend route shapes and two WS notices.
-// 28.58: Windows daemons refuse an interactive first prompt too long for a command line
+// 28.37 to 28.46 belong to upstream. The fork's 28.47 to 28.119 were 28.37 to 28.109 before
+// 2026-12-30, and a peer at 28.47 to 28.118 never holds upstream's 37 to 46 (fork/application-gap.ts).
+// 28.47: profile setting transcriptRetentionDays, the agent transcript retention floor.
+// 28.48: profile setting sharedAgentConfig, one shared agent config per profile.
+// 28.49: shared config apply, adopt and reset routes with name-and-state reports.
+// 28.50: shared config item digests and optional expected digests on adopt and reset.
+// 28.51: optional limit_reached_at on sessions, the current usage limit of the owner.
+// 28.52: migration preflight route and optional expected_preflight on migrate.
+// 28.53: profile settings autoContinue and autoContinueTemplate.
+// 28.54: profile parity route and the on-request connectors check.
+// 28.55: local/SSH session transcript route and the transcript page schema.
+// 28.56: optional terminal tab view, observe attaches without a size and replay sizes.
+// 28.57: local/SSH WS transcript subscriptions and their change and reset hints.
+// 28.58: optional cut flags on transcript entries (tool result gap, command output, marker detail).
+// 28.59: optional agent query on the transcript route, a subagent's own conversation.
+// 28.60: optional pending_prompt on sessions and the WS agent-prompt message.
+// 28.61: local/SSH prompt answer route, typed only after the owner's screen check.
+// 28.62: local/SSH attachments into uploads/ through the paste and upload routes.
+// 28.63: optional session model and effort, on creation and launch, and the agent catalogue.
+// 28.64: local/SSH agent settings route, to read and replace a session's model and effort.
+// 28.65: project kind, local/SSH chat project creation and the chatProjectsRoot setting.
+// 28.66: account usage answers from the last reading, with its age and the windows' state.
+// 28.67: private host-control Shut down, its frontend route shapes and two WS notices.
+// 28.68: Windows daemons refuse an interactive first prompt too long for a command line
 // with 400 `prompt_too_long`.
-// 28.59: Windows daemons answer 400 `unsafe_repository` for git's safe.directory refusal, and
+// 28.69: Windows daemons answer 400 `unsafe_repository` for git's safe.directory refusal, and
 // `worktree_busy` gains `details.cause: 'open_handle'` for a worktree held open on Windows.
-// 28.60: `GET /api/host` gains optional `platform` and, on Windows, `osBuild`; Windows
+// 28.70: `GET /api/host` gains optional `platform` and, on Windows, `osBuild`; Windows
 // daemons answer file routes with native canonical paths and add `invalid_name`, `path_busy`
 // and `source_not_removed` refusals.
-// 28.61: Windows daemons answer 409 `source_stranded` when a cross-volume move's source cannot
+// 28.71: Windows daemons answer 409 `source_stranded` when a cross-volume move's source cannot
 // be renamed back from its probe name, and `POST /api/accounts` answers 409 `path_busy` for a
 // leftover config directory it cannot remove.
-// 28.62: proven host control on Windows: an optional `challenge` on `open` and the new
+// 28.72: proven host control on Windows: an optional `challenge` on `open` and the new
 // `shutdown`, answered with an optional `proof`; Windows daemons stop on `shutdown`
 // (`shutting_down`), POSIX daemons answer it `invalid_control`.
-// 28.63: local/SSH view=list on the repo worktrees route, the lean list without git status.
-// 28.64: Shut down on a native Windows host: the frontend's `windows` stop kind and optional
+// 28.73: local/SSH view=list on the repo worktrees route, the lean list without git status.
+// 28.74: Shut down on a native Windows host: the frontend's `windows` stop kind and optional
 // `windows_start`, and the selected helper's Windows supervisor values and `stop-supervisor`.
-// 28.65: `/frontend/status` gains optional `supervisor_left`, a Windows supervisor that did not
+// 28.75: `/frontend/status` gains optional `supervisor_left`, a Windows supervisor that did not
 // exit after a Shut down that stopped the daemon, and the frontend review optional
 // `connector_kept`, a Windows connector another process serves, left running.
-// 28.66: `POST /api/sessions/:id/migrate` sends the profile's continue message when the session
+// 28.76: `POST /api/sessions/:id/migrate` sends the profile's continue message when the session
 // stopped over an unanswered turn, or at a limit the transcript cannot settle. No shape changes.
-// 28.67: an account switch in progress, as optional `account_switching` on session rows and
+// 28.77: an account switch in progress, as optional `account_switching` on session rows and
 // status messages, optional `continue_sha256` on the chat's account switch marker, and optional
 // `auto_continue_reason` on the notice of a limit automatic continue did not move.
-// 28.68: optional `continue_sha256` on the chat's `resumed` marker, set by a Resume that sent
+// 28.78: optional `continue_sha256` on the chat's `resumed` marker, set by a Resume that sent
 // the continue message a failed switch kept.
-// 28.69: `POST /api/sessions/:id/migrate` also continues a running turn, and one whose newest
+// 28.79: `POST /api/sessions/:id/migrate` also continues a running turn, and one whose newest
 // record is a tool call with no result. No shape changes.
-// 28.70: optional `account_id` query on the migration preflight and optional `folder_trust` in
+// 28.80: optional `account_id` query on the migration preflight and optional `folder_trust` in
 // its reply, sent only for a named target: whether the agent there asks to trust the folder.
-// 28.71: optional `limit_model` on transcript error entries and the tail's `last_error`, and the
+// 28.81: optional `limit_model` on transcript error entries and the tail's `last_error`, and the
 // local/SSH `GET /api/sessions/:id/continue-capacity`: other accounts' capacity for the model.
-// 28.72: account usage's `agent_usage` counts only the turns the account answered, and optional
+// 28.82: account usage's `agent_usage` counts only the turns the account answered, and optional
 // `agent_usage_shared` the turns Puddle cannot place between the profile's accounts.
-// 28.73: the login watch. Optional `login_state` on the `account` message, and the local/SSH
+// 28.83: the login watch. Optional `login_state` on the `account` message, and the local/SSH
 // `POST /api/accounts/:id/login/close` and `POST /api/accounts/verify`.
-// 28.74: optional `account_import` {example?} on `GET /api/agents`, sent only for an agent whose
+// 28.84: optional `account_import` {example?} on `GET /api/agents`, sent only for an agent whose
 // accounts can be copied from an existing config directory.
-// 28.75: optional `single_account` {note} on `GET /api/agents` for an agent that keeps one
+// 28.85: optional `single_account` {note} on `GET /api/agents` for an agent that keeps one
 // sign-in for the computer user. `POST /api/accounts` refuses a second account of such an agent,
 // in any profile, with 409 `single_account`. The new agent id `antigravity` appears in every
 // `agent_type`: ids were always open strings, so an older client lists it with a fallback icon.
-// 28.76: optional `skip_downgrade_check` on `GET /api/agents`, and the migration preflight's
+// 28.86: optional `skip_downgrade_check` on `GET /api/agents`, and the migration preflight's
 // optional `permissions=1` query with its reply's optional `skip_downgrade_refused`.
-// 28.77: local/SSH Claude app export imports, `POST`, `GET` and `DELETE
+// 28.87: local/SSH Claude app export imports, `POST`, `GET` and `DELETE
 // /api/profiles/:id/history/imports[/:import]`, the WS `history-import` and `history-changed`
 // messages, and `history=delete` on profile deletion with 409 `profile_has_history`.
-// 28.78: local/SSH reads of the Claude app archive, `GET /api/profiles/:id/history/archive`,
+// 28.88: local/SSH reads of the Claude app archive, `GET /api/profiles/:id/history/archive`,
 // `.../archive/:uuid`, `.../archive/:uuid/block` and `.../archive/:uuid/artifacts/:n`.
-// 28.79: local/SSH past-chat search, `GET /api/profiles/:id/history/search`, the WS
+// 28.89: local/SSH past-chat search, `GET /api/profiles/:id/history/search`, the WS
 // `history-index` coverage message and the data-only history link grammar.
-// 28.80: local/SSH past-chat links, `GET /api/profiles/:id/history/resolve` and
+// 28.90: local/SSH past-chat links, `GET /api/profiles/:id/history/resolve` and
 // `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript`.
-// 28.81: an optional one-shot `reveal` {cursor} on the private desktop project route request and
+// 28.91: an optional one-shot `reveal` {cursor} on the private desktop project route request and
 // its `navigate-project` command, and the preload capability `windows.chatReveal`.
-// 28.82: the profile setting `historySkill`, a boolean that defaults to `true` (2026-12-18).
-// 28.83: the local agent history routes `GET /agent-history/search` and `GET
+// 28.92: the profile setting `historySkill`, a boolean that defaults to `true` (2026-12-18).
+// 28.93: the local agent history routes `GET /agent-history/search` and `GET
 // /agent-history/context`, read with a history grant, and their `v: 1` shapes (2026-12-18).
-// 28.84: the history skill report, GET /api/profiles/:id/history-skill (M14b, 2026-12-19).
-// 28.85: local/SSH continue preflight, `GET /api/profiles/:id/history/archive/:uuid/continue/preflight`,
+// 28.94: the history skill report, GET /api/profiles/:id/history-skill (M14b, 2026-12-19).
+// 28.95: local/SSH continue preflight, `GET /api/profiles/:id/history/archive/:uuid/continue/preflight`,
 // the agents' `history_continue` mark and the archive page header's `account_id` (M16b, 2026-12-19).
-// 28.86: local/SSH continue operation: start, state, cancel, the `history-continue` event and
+// 28.96: local/SSH continue operation: start, state, cancel, the `history-continue` event and
 // `GET /api/projects/:id/continued` (M16d, 2026-12-19).
-// 28.87: local/SSH project memory, `GET /api/projects/:id/memory` and `GET`/`PUT
+// 28.97: local/SSH project memory, `GET /api/projects/:id/memory` and `GET`/`PUT
 // /api/projects/:id/memory/:place/:name` (M18a, 2026-12-19).
-// 28.88: local/SSH artifact chats, `POST /api/projects/:id/artifacts/chats`, and the 409
+// 28.98: local/SSH artifact chats, `POST /api/projects/:id/artifacts/chats`, and the 409
 // `folder_trust_required` refusal (artifacts and schedules A3, 2026-12-20).
-// 28.89: the 409 `huddle_folder_trust_required` refusal of huddle Start and Apply, with
+// 28.99: the 409 `huddle_folder_trust_required` refusal of huddle Start and Apply, with
 // `details` {reason, account_id} (artifacts and schedules A5, 2026-12-20).
-// 28.90: the huddle parameter editor `permissions`, optional `skip_permissions` on puddlang
+// 28.100: the huddle parameter editor `permissions`, optional `skip_permissions` on puddlang
 // spawn options, and the 409 `huddle_skip_unavailable` refusal of huddle Start and Apply,
 // with `details` {reason, account_id?} (artifacts and schedules A6, 2026-12-20).
-// 28.91: the huddle execution cleanup policy `stop-completed` (artifacts and schedules A8,
+// 28.101: the huddle execution cleanup policy `stop-completed` (artifacts and schedules A8,
 // 2026-12-21).
-// 28.92: the optional huddle runtime capability `quietPaging: 1`, with an optional
+// 28.102: the optional huddle runtime capability `quietPaging: 1`, with an optional
 // `unsettled: true` on the private owner page requests (artifacts and schedules A9,
 // 2026-12-21).
-// 28.93: the local/SSH latest run read, `GET /api/huddle/:profile/sessions/:sid/runs`
+// 28.103: the local/SSH latest run read, `GET /api/huddle/:profile/sessions/:sid/runs`
 // (artifacts and schedules A11, 2026-12-21).
-// 28.94: the 400 `effort_unsupported` refusal of create and agent-settings, with `details`
+// 28.104: the 400 `effort_unsupported` refusal of create and agent-settings, with `details`
 // {efforts}, and optional per-model `efforts` in the launch option catalogue (peer agents X2,
 // 2026-12-21).
-// 28.95: the owner settings of peer agents: profile settings `peerControl` and `peerLimits`,
+// 28.105: the owner settings of peer agents: profile settings `peerControl` and `peerLimits`,
 // account `peer_access` and `peer_note`, session `peer_control` and local/SSH
 // `PUT /api/sessions/:id/peer-control` (peer agents X7, 2026-12-21).
-// 28.96: the local agent peer routes outside `/api`: the probe `GET /agent-peer`,
+// 28.106: the local agent peer routes outside `/api`: the probe `GET /agent-peer`,
 // `GET /agent-peer/whoami`, `/peers` and `/chats`, the `guide` shape, the `Puddle-Peer-Helper`
 // and `Puddle-Peer-Reply` headers and the route error codes (peer agents X11, 2026-12-21).
-// 28.97: optional `model` and `effort` on puddlang spawn options and the private huddle spawn
+// 28.107: optional `model` and `effort` on puddlang spawn options and the private huddle spawn
 // request, the huddle parameter editors `model` and `effort`, and the 400
 // `invalid_launch_options` refusal of huddle Start and Apply (peer agents X6, 2026-12-22).
-// 28.98: start, `POST /agent-peer/chats` and `GET /agent-peer/chats/:id`, the start refusal
+// 28.108: start, `POST /agent-peer/chats` and `GET /agent-peer/chats/:id`, the start refusal
 // codes, optional `Session.peer`, local/SSH `GET /api/sessions/:id/peers` and the transcript
 // markers `peer_started` and `peer_started_by` behind `peers=1` (peer agents X12, 2026-12-22).
-// 28.99: asks, `POST /agent-peer/chats/:id/asks`, `GET /agent-peer/asks` and `/asks/:id` with
+// 28.109: asks, `POST /agent-peer/chats/:id/asks`, `GET /agent-peer/asks` and `/asks/:id` with
 // `?wait=N`, `POST /agent-peer/asks/:id/cancel` and `/ack`, `GET /agent-peer/requests/:id`,
 // every ask status and the ask refusal codes (peer agents X13, 2026-12-22).
-// 28.100: `PUT /agent-peer/chats/:id/settings`, `POST /agent-peer/chats/:id/stop` and
+// 28.110: `PUT /agent-peer/chats/:id/settings`, `POST /agent-peer/chats/:id/stop` and
 // `/chats/stop`, local/SSH `POST /api/sessions/:id/peers/stop` and the `set` and `stop`
 // observations (peer agents X14, 2026-12-22).
-// 28.101: `POST /agent-peer/relays` and `/report`, the `report` observation, an optional
+// 28.111: `POST /agent-peer/relays` and `/report`, the `report` observation, an optional
 // `report` on `GET /agent-peer/chats/:id`, the refusals `reply_too_large`, `reply_unavailable`
 // and `report_too_large`, and peer helper 2 served beside helper 1 (peer agents X15, 2026-12-22).
-// 28.102: an optional nullable `reason` on a peer ask record, from the closed `PEER_ASK_REASONS`,
+// 28.112: an optional nullable `reason` on a peer ask record, from the closed `PEER_ASK_REASONS`,
 // and the code in the `peer_ask_settled` event (peer agents X38, 2026-12-22).
-// 28.103: the efforts `ultra` and `persistent`, a Codex catalogue on `GET /api/agents`, and
+// 28.113: the efforts `ultra` and `persistent`, a Codex catalogue on `GET /api/agents`, and
 // `effort_unsupported` and `model_refused` as the error of a failed peer ask (peer agents X4,
 // 2026-12-22).
-// 28.104: the peer route refusal `peer_prompt_unsent` and an optional `unsent_prompt: true` on a
+// 28.114: the peer route refusal `peer_prompt_unsent` and an optional `unsent_prompt: true` on a
 // peer chat record, for a child that holds a prompt it never sent (peer agents X46, 2026-12-22).
-// 28.105: the peer ask reason `permission_needed`, for a headless child whose tool needed a
+// 28.115: the peer ask reason `permission_needed`, for a headless child whose tool needed a
 // permission nobody can answer there (peer agents X47, 2026-12-22).
-// 28.106: local/SSH `POST /api/sessions/:id/peer/hand-back` and its 409 `peer_no_caller`, which
+// 28.116: local/SSH `POST /api/sessions/:id/peer/hand-back` and its 409 `peer_no_caller`, which
 // clear the owner's takeover of a chat another chat started (peer agents X17, 2026-12-23).
-// 28.107: `POST /agent-peer/move`, the observe kind `move`, the refusals `same_chat`,
+// 28.117: `POST /agent-peer/move`, the observe kind `move`, the refusals `same_chat`,
 // `move_pending` and `stop_source_unsupported`, local/SSH `POST /api/sessions/:id/peer/move/cancel`, and
 // the transcript marker `peer_move` behind `peers=2` (peer agents X16, 2026-12-23).
-// 28.108: local/SSH `GET /api/sessions/:id/peer/move/:move_id/note`, a move's note for the owner,
+// 28.118: local/SSH `GET /api/sessions/:id/peer/move/:move_id/note`, a move's note for the owner,
 // read when he opens it under the move's marker (peer agents X22, 2026-12-29).
-// 28.109: the transcript entry kind `recap`, the agent's short recap of where things stood when
+// 28.119: the transcript entry kind `recap`, the agent's short recap of where things stood when
 // a conversation is taken up again after a pause (chat mode, finding R4, 2026-12-29).
-export const PROTOCOL_VERSION = { major: 28, minor: 109 } as const;
+export const PROTOCOL_VERSION = { major: 28, minor: 119 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
@@ -540,6 +544,7 @@ export function supportsApplicationFeature(
 ): boolean {
   return (
     peer?.major === client.major &&
+    !forkPeerLacksUpstreamFeature(peer, introduced) &&
     (peer.major > introduced.major ||
       (peer.major === introduced.major && peer.minor >= introduced.minor))
   );

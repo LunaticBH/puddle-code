@@ -45,7 +45,7 @@ function variables(session: TitleSession): Record<string, string> {
     branch: session.branch,
     cwd: basename(session.worktree_path),
     id: session.id.slice(0, 8),
-    // The status a switching session shows (28.67), not the old owner's stop.
+    // The status a switching session shows (28.77), not the old owner's stop.
     status: shownStatus(session),
     agent: session.agent_type ?? '',
   };

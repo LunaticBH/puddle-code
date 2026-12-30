@@ -65,7 +65,7 @@ export function ProfileSection() {
   const [prefix, setPrefix] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [typedName, setTypedName] = useState('');
-  // Set once the host refused with the profile's conversation counts (28.77).
+  // Set once the host refused with the profile's conversation counts (28.87).
   const [history, setHistory] = useState<ProfileHistoryCounts | null>(null);
   const closeDelete = () => {
     setConfirmingDelete(false);

@@ -137,12 +137,12 @@ it('says a detached home starts again only when Puddle is opened', async () => {
 // One fixture per test: each runs a real host control in a temporary home, which takes
 // several seconds on Windows, so a loop of them would not fit one test's timeout.
 it.each([
-  ['an older daemon', { minor: 56 }],
+  ['an older daemon', { minor: 66 }],
   ['no marker', { windowsMarker: null }],
   ['a none marker', { windowsMarker: 'none' }],
   ['a nohup marker', { windowsMarker: 'nohup' }],
   // The selected release predates the Windows helper verbs.
-  ['an older release', { application: { major: 28, minor: 63 } }],
+  ['an older release', { application: { major: 28, minor: 73 } }],
 ])('refuses %s', async (_name, options: Parameters<typeof windowsFixture>[0] & {}) => {
   const f = await windowsFixture(options);
   expect(await f.engine.status(false)).toEqual({
@@ -234,7 +234,7 @@ it.each(['started', 'planned'] as const)(
     // The daemon is gone: there is nothing to withdraw, and this frontend knows it stopped.
     expect(f.daemon.sent('abandon')).toEqual([]);
     expect(pause).toHaveBeenCalledOnce();
-    // Every window reads this, not only the one whose dialog followed the attempt (28.65).
+    // Every window reads this, not only the one whose dialog followed the attempt (28.75).
     expect(await f.engine.status(false)).toEqual({
       stopped_on_request: true,
       supervisor_left: true,

@@ -373,10 +373,10 @@ describe('sending', () => {
 });
 
 describe('where the actions show', () => {
-  it('hides the actions on a remote transport and on a host below 28.88', () => {
+  it('hides the actions on a remote transport and on a host below 28.98', () => {
     expect(artifactActionsOffered(PROTOCOL_VERSION, false)).toBe(true);
     expect(artifactActionsOffered(PROTOCOL_VERSION, true)).toBe(false);
-    expect(artifactActionsOffered({ major: 28, minor: 87 }, false)).toBe(false);
+    expect(artifactActionsOffered({ major: 28, minor: 97 }, false)).toBe(false);
     expect(artifactActionsOffered(undefined, false)).toBe(false);
   });
 });

@@ -59,7 +59,7 @@ function release(parent: string): string {
   mkdirSync(join(root, 'bin'), { recursive: true });
   mkdirSync(join(root, 'daemon', 'node_modules', 'pkg'), { recursive: true });
   writeFileSync(join(root, 'VERSION'), '0.5.0\n');
-  writeFileSync(join(root, 'PROTOCOL'), '28.62\n');
+  writeFileSync(join(root, 'PROTOCOL'), '28.72\n');
   writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
   writeFileSync(join(root, 'bin', 'node'), 'not really node\n');
   writeFileSync(join(root, 'daemon', 'puddled.mjs'), 'export {};\n'.repeat(1000));

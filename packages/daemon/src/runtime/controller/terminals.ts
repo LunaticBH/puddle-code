@@ -203,7 +203,7 @@ export class RuntimeTerminalView {
 
   /**
    * Replay the terminal, then size the PTY to this viewer. Without `cols` and
-   * `rows` the viewer only observes (28.46): its replay reports the PTY's size
+   * `rows` the viewer only observes (28.56): its replay reports the PTY's size
    * and no resize is sent, so a hidden viewer never claims the geometry.
    */
   async start(cols?: number, rows?: number): Promise<void> {

@@ -8,11 +8,11 @@ import {
 import { ApiError } from '../../../lib/transport/api';
 
 /**
- * The profile deletion dialog's second state (memory and history M5, 28.77).
+ * The profile deletion dialog's second state (memory and history M5, 28.87).
  * A host that holds the profile's conversations refuses the plain deletion
  * with 409 `profile_has_history` and both counts. The dialog then stays open,
  * says in one line what goes with the profile, and the confirmation sends
- * `history=delete`. A host below 28.77 has no such refusal, so the dialog
+ * `history=delete`. A host below 28.87 has no such refusal, so the dialog
  * sends exactly what it sent before.
  *
  * A deletion that went through but could not remove every file of the folder

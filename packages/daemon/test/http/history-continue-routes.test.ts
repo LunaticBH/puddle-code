@@ -70,7 +70,7 @@ import { historyWorkerHarness, manualClock } from '../helpers/history-worker.js'
 import { untilCancelledContract } from '../helpers/history-worker-tasks.js';
 
 /**
- * The continue preflight route (application 28.85, memory and history M16b)
+ * The continue preflight route (application 28.95, memory and history M16b)
  * over an archive M4's real import wrote, with the estimate run in a real
  * history worker, and accounts, profiles and projects in real in-memory
  * stores. A stub launch check and a stub storage monitor. It changes nothing
@@ -699,7 +699,7 @@ describe('the continue preflight route', () => {
   });
 });
 
-// ---- The continue operation on the wire (application 28.86, M16d) ----
+// ---- The continue operation on the wire (application 28.96, M16d) ----
 
 const CONTINUE_SESSION = '00000000-0000-4000-8000-0000000000c1';
 const CONTINUE_NAME = 'Trip planning';

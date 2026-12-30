@@ -54,7 +54,7 @@ it('answers every coordinator mutation unsupported on Windows, writing nothing',
   });
   const reference = { id: randomUUID(), revision: 1 };
   const fingerprint = digest('reviewed');
-  const frontend = { major: 28, minor: 62 };
+  const frontend = { major: 28, minor: 72 };
   const commands: HostUpdateCommand[] = [
     { action: 'begin', targets: [{ component: 'daemon', version: '0.4.0' }] },
     { action: 'cancel', reference, reason: 'cancelled' },

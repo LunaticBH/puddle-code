@@ -7,14 +7,14 @@ import {
   supportsApplicationFeature,
 } from '../src/index.js';
 
-/** A move's note for the owner (application 28.108, peer agents X22). */
-describe('the move note read (28.108, peer agents X22)', () => {
+/** A move's note for the owner (application 28.118, peer agents X22). */
+describe('the move note read (28.118, peer agents X22)', () => {
   const id = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10';
 
-  it('arrives in application 28.108', () => {
-    expect(PEER_MOVE_NOTE_FEATURE).toEqual({ major: 28, minor: 108 });
+  it('arrives in application 28.118', () => {
+    expect(PEER_MOVE_NOTE_FEATURE).toEqual({ major: 28, minor: 118 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_MOVE_NOTE_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 107 }, PEER_MOVE_NOTE_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 117 }, PEER_MOVE_NOTE_FEATURE)).toBe(
       false,
     );
   });

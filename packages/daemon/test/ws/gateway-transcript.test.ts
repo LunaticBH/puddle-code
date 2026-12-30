@@ -25,7 +25,7 @@ import { TRANSCRIPT_HINT_MS, WsGateway } from '../../src/ws/gateway.js';
 import { ClaudeTranscriptBuilder, textBlock } from '../helpers/claude-transcript.js';
 
 /**
- * Live transcript hints over the WebSocket (chat-mode C11, protocol 28.47): a
+ * Live transcript hints over the WebSocket (chat-mode C11, protocol 28.57): a
  * subscription follows one session's transcript through the shared followers,
  * and the gateway coalesces what they report into at most one hint per session
  * per 100 ms per connection.

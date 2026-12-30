@@ -11,14 +11,14 @@ import {
   supportsHuddleRuntime,
 } from '../../src/index.js';
 
-describe('stop-completed cleanup (28.91)', () => {
+describe('stop-completed cleanup (28.101)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_COMPLETED_CLEANUP_FEATURE).toEqual({ major: 28, minor: 91 });
+    expect(HUDDLE_COMPLETED_CLEANUP_FEATURE).toEqual({ major: 28, minor: 101 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_COMPLETED_CLEANUP_FEATURE)).toBe(
       true,
     );
     expect(
-      supportsApplicationFeature({ major: 28, minor: 90 }, HUDDLE_COMPLETED_CLEANUP_FEATURE),
+      supportsApplicationFeature({ major: 28, minor: 100 }, HUDDLE_COMPLETED_CLEANUP_FEATURE),
     ).toBe(false);
   });
 

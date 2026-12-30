@@ -20,7 +20,7 @@ import {
  * - A compaction is a divider. Nothing after it joins a turn above it.
  * - Unknown entries of one type collapse into one row per turn, with a count,
  *   at the place of the first one, even when they are not consecutive.
- * - A recap (28.109, finding R4) is a quiet note at its own place in Claude's
+ * - A recap (28.119, finding R4) is a quiet note at its own place in Claude's
  *   turn, as a notice is. It is no message: it never starts the owner's turn,
  *   never stops a call and never ends the fold of a continue message.
  * - Placement events become dividers at their time, before the first entry
@@ -35,8 +35,8 @@ import {
  *   writes a result for the call it stopped. Its call still reads as stopped
  *   unless the result says the command succeeded.
  * - An account switch marker that carries its continue message's digest
- *   (28.67), or a Resume marker that carries the digest of the kept message it
- *   sent (28.68), folds the first user message after it into the marker when
+ *   (28.77), or a Resume marker that carries the digest of the kept message it
+ *   sent (28.78), folds the first user message after it into the marker when
  *   that message's text has the same digest: Puddle sent it, not the owner.
  *   Never a message this window sent itself (`own`), and never one written
  *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Between the two,
@@ -109,7 +109,7 @@ export type ChatItem =
       kind: 'event';
       id: string;
       event: TranscriptEvent;
-      /** The continue message the switch (28.67) or the Resume (28.68) sent, folded into its marker. */
+      /** The continue message the switch (28.77) or the Resume (28.78) sent, folded into its marker. */
       folded?: EntryOf<'message'>;
     };
 

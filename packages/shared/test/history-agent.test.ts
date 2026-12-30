@@ -18,7 +18,7 @@ import {
 } from '../src/index.js';
 
 /**
- * The agent history routes' shapes (application 28.83, memory and history
+ * The agent history routes' shapes (application 28.93, memory and history
  * M12b). Every object is strict. The skill script (M13) checks the same bounds
  * by hand, so `v: 1` fixes each of them.
  */
@@ -53,8 +53,8 @@ const context = {
 };
 
 describe('agent history shapes (M12b)', () => {
-  it('is application 28.83, supported by the current version', () => {
-    expect(HISTORY_AGENT_FEATURE).toEqual({ major: 28, minor: 83 });
+  it('is application 28.93, supported by the current version', () => {
+    expect(HISTORY_AGENT_FEATURE).toEqual({ major: 28, minor: 93 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_AGENT_FEATURE)).toBe(true);
     expect(AGENT_HISTORY_VERSION).toBe(1);
     expect(AGENT_HISTORY_REPLY_HEADER).toBe('Puddle-History-Reply');

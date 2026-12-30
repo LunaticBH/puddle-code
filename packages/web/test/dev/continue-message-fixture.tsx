@@ -56,7 +56,7 @@ export function mountContinueMessageFixture() {
         settings = { ...settings, ...patch };
         return Response.json(settings);
       }
-      // The history skill report (28.84), as the preview answers it: no accounts, so no lines.
+      // The history skill report (28.94), as the preview answers it: no accounts, so no lines.
       if (method === 'GET' && path === `/api/profiles/${profile.id}/history-skill`)
         return Response.json({
           enabled: settings['historySkill'] === true,

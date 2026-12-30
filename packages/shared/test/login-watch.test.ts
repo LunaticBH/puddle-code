@@ -8,7 +8,7 @@ import {
   wsServerMessageSchema,
 } from '../src/index.js';
 
-describe('login watch wire shapes (28.73)', () => {
+describe('login watch wire shapes (28.83)', () => {
   it('keeps the account message readable with and without a login state', () => {
     const plain = { t: 'account', account_id: 1, profile_id: 'p', logged_in: true };
     expect(wsServerMessageSchema.parse(plain)).toEqual(plain);
@@ -33,11 +33,11 @@ describe('login watch wire shapes (28.73)', () => {
     expect(() => accountsVerifyResponseSchema.parse({ checking: -1 })).toThrow();
   });
 
-  it('gates the new routes on 28.73 and keeps the agent open for a few minutes', () => {
-    expect(supportsApplicationFeature({ major: 28, minor: 73 }, { major: 28, minor: 73 })).toBe(
+  it('gates the new routes on 28.83 and keeps the agent open for a few minutes', () => {
+    expect(supportsApplicationFeature({ major: 28, minor: 83 }, { major: 28, minor: 83 })).toBe(
       true,
     );
-    expect(supportsApplicationFeature({ major: 28, minor: 72 }, { major: 28, minor: 73 })).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 82 }, { major: 28, minor: 83 })).toBe(
       false,
     );
     expect(LOGIN_KEEP_OPEN_MS).toBe(300_000);

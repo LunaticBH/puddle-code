@@ -10,7 +10,7 @@ import { ApiError } from '../../src/http/errors.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * `GET /api/sessions/:id/migrate/preflight?account_id=<target>` (28.70, SPEC
+ * `GET /api/sessions/:id/migrate/preflight?account_id=<target>` (28.80, SPEC
  * §5, "Folder trust"): the reply says whether the agent on that account will
  * ask whether to trust the session's folder. Only a named target of the same
  * profile and agent gets the field, so a client that names none, every older

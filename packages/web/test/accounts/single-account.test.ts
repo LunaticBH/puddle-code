@@ -4,7 +4,7 @@ import { singleAccountCopy } from '../../src/features/accounts/single-account';
 const NOTE =
   'Antigravity keeps one sign-in for this computer user, shared with the Antigravity app. Puddle can use only that one.';
 
-describe('an agent with one sign-in for the computer user (K23, 28.75)', () => {
+describe('an agent with one sign-in for the computer user (K23, 28.85)', () => {
   it('says so in the add dialog before the account is named', () => {
     expect(singleAccountCopy({ single_account: { note: NOTE } }, 0)).toEqual({
       note: NOTE,

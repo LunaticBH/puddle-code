@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// The login watch in Settings → Accounts (K21, protocol 28.73): opening the section asks the
+// The login watch in Settings → Accounts (K21, protocol 28.83): opening the section asks the
 // host to re-check the accounts once, without waiting for it. The login dialog says "Signed in"
 // and closes by itself when the host reports the sign-in. Its X, Escape and a click outside
 // tell the host, which keeps an unverified login running for a few minutes. A refusal stays
 // readable. A sign-in the host reports before it answers the login request still closes the
-// dialog (K21 review). A host from before 28.73 is asked neither. Both themes. Set
+// dialog (K21 review). A host from before 28.83 is asked neither. Both themes. Set
 // SCREENSHOT_DIR to keep one picture per state and theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -137,7 +137,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(10000);
-  await page.goto(fixture('?protocol=28.72'));
+  await page.goto(fixture('?protocol=28.82'));
   await page.waitForFunction(() => window.loginFixture !== undefined);
   await page.getByRole('button', { name: 'Login', exact: true }).waitFor();
   const dialog = await open(page);
@@ -147,7 +147,7 @@ try {
   const sent = (await requests(page)).map((row) => row.path);
   assert.deepEqual(sent, ['/api/accounts/2/login'], 'An older host gets the login request only');
   assert.deepEqual(errors, []);
-  console.log('28.72 host: no re-check and no close request');
+  console.log('28.82 host: no re-check and no close request');
   await context.close();
 } finally {
   await browser.close();

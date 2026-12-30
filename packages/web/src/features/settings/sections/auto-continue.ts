@@ -1,7 +1,7 @@
 import { supportsApplicationFeature } from '@puddle/shared';
 
 /** The application version whose daemon acts on autoContinue and its template. */
-export const AUTO_CONTINUE_FEATURE = { major: 28, minor: 43 } as const;
+export const AUTO_CONTINUE_FEATURE = { major: 28, minor: 53 } as const;
 
 /**
  * Whether the connected host moves sessions at their usage limit. An older

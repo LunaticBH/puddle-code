@@ -24,10 +24,10 @@ const call = (name = 'Agent') =>
   e.toolCall('c1', 1, 'tool-1', name, 'Look around', 'm1', { subagent: { agent_id: null } });
 
 describe("a subagent's own conversation (chat-mode C18)", () => {
-  it('needs a 28.49 host', () => {
-    expect(subagentTranscripts({ major: 28, minor: 49 })).toBe(true);
-    expect(subagentTranscripts({ major: 28, minor: 48 })).toBe(false);
-    expect(subagentTranscripts({ major: 28, minor: 60 })).toBe(true);
+  it('needs a 28.59 host', () => {
+    expect(subagentTranscripts({ major: 28, minor: 59 })).toBe(true);
+    expect(subagentTranscripts({ major: 28, minor: 58 })).toBe(false);
+    expect(subagentTranscripts({ major: 28, minor: 70 })).toBe(true);
     // Another major is not compatible with this client at all.
     expect(subagentTranscripts({ major: 29, minor: 0 })).toBe(false);
     expect(subagentTranscripts(null)).toBe(false);

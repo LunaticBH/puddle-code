@@ -56,7 +56,7 @@ const INSPECT_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 4096;
 
 /**
- * Whether the local Windows home's selected release has the Windows helper verbs (28.64).
+ * Whether the local Windows home's selected release has the Windows helper verbs (28.74).
  * Read each time: an update can change the selected release under a running frontend.
  */
 export async function windowsShutdownCapable(

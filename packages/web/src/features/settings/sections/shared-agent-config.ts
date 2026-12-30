@@ -1,7 +1,7 @@
 import { supportsApplicationFeature } from '@puddle/shared';
 
 /** The application version whose daemon seeds and applies sharedAgentConfig. */
-export const SHARED_AGENT_CONFIG_FEATURE = { major: 28, minor: 38 } as const;
+export const SHARED_AGENT_CONFIG_FEATURE = { major: 28, minor: 48 } as const;
 
 /**
  * Whether the connected host acts on the shared agent config setting. An older

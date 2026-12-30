@@ -10,7 +10,7 @@ import { PEER_LIMIT_KEYS, type PeerLimitKey } from '../profiles.js';
 import { PEER_HELPER_VERSION } from '../../runtime/capabilities.js';
 
 /**
- * The agent peer routes (application 28.96, peer agents X11, SPEC §6 "Agent
+ * The agent peer routes (application 28.106, peer agents X11, SPEC §6 "Agent
  * peer routes"): local routes outside `/api`, read with a peer grant's token
  * (X10) and nothing else, called by the pinned peer helper
  * (`daemon/src/peers/helper/puddle-peer.mjs`). This module holds what every
@@ -25,13 +25,13 @@ import { PEER_HELPER_VERSION } from '../../runtime/capabilities.js';
  */
 
 /** The application minor the peer routes arrived in. */
-export const PEER_ROUTES_FEATURE = { major: 28, minor: 96 } as const;
+export const PEER_ROUTES_FEATURE = { major: 28, minor: 106 } as const;
 
 /**
  * The application minor of `peer_prompt_unsent` and the chat record's
  * `unsent_prompt` (peer agents X46).
  */
-export const PEER_PROMPT_UNSENT_FEATURE = { major: 28, minor: 104 } as const;
+export const PEER_PROMPT_UNSENT_FEATURE = { major: 28, minor: 114 } as const;
 
 /** Sent by the helper on every request, with its own number. */
 export const PEER_HELPER_HEADER = 'Puddle-Peer-Helper';
@@ -90,7 +90,7 @@ export const PEER_ROUTE_ERROR_CODES = [
   'peer_control_off',
   'unknown_chat',
   'internal',
-  // Start (28.98, X12).
+  // Start (28.108, X12).
   'request_conflict',
   'account_unavailable',
   'account_logged_out',
@@ -108,7 +108,7 @@ export const PEER_ROUTE_ERROR_CODES = [
   'budget_exhausted',
   'start_rate_exceeded',
   'start_failed',
-  // Asks (28.99, X13).
+  // Asks (28.109, X13).
   'unknown_ask',
   'unknown_request',
   'peer_busy',
@@ -121,13 +121,13 @@ export const PEER_ROUTE_ERROR_CODES = [
   'results_full',
   'waiting_owner',
   'uncertain',
-  // Relay and report (28.101, X15).
+  // Relay and report (28.111, X15).
   'reply_too_large',
   'reply_unavailable',
   'report_too_large',
-  // A child that holds an unsent prompt (28.104, X46).
+  // A child that holds an unsent prompt (28.114, X46).
   'peer_prompt_unsent',
-  // Move (28.107, X16).
+  // Move (28.117, X16).
   'same_chat',
   'move_pending',
   'stop_source_unsupported',
@@ -399,7 +399,7 @@ export const peerChatSchema = z.strictObject({
   last_report_at: isoTimestamp.nullable(),
   owner_took_over: z.boolean(),
   /**
-   * 28.104 (X46, D36): present and true only while the chat holds a prompt
+   * 28.114 (X46, D36): present and true only while the chat holds a prompt
    * Puddle pasted and never saw sent: its last sent ask on this runtime failed
    * `not_acknowledged` and its control has not been ready since. An ask then
    * answers 409 `peer_prompt_unsent`. Absent otherwise, never false.

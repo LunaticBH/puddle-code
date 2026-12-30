@@ -36,17 +36,17 @@ import { folderTrustLine, folderTrustSupported } from './folder-trust-line';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
- * On a host with the migration preflight (28.42) it first shows what the switch would
+ * On a host with the migration preflight (28.52) it first shows what the switch would
  * interrupt, then sends the reviewed fingerprint. Wait closes without a request, and a
  * review the daemon finds changed is shown again rather than retried. An opening shows the
  * last review at once, marked as being checked again, and enables the move only on the review
- * it reads itself. From 28.44 it also shows the target's remaining capacity when the profile
+ * it reads itself. From 28.54 it also shows the target's remaining capacity when the profile
  * parity report is already cached, read under a minute ago and not marked stale since. It never
- * reads one, and capacity never gates the move. From 28.66 one quiet line says whether the
+ * reads one, and capacity never gates the move. From 28.76 one quiet line says whether the
  * switch continues the interrupted turn (`continue-line.ts`). For a session that runs without
  * permission prompts, another says whether that stays so on the target (`permission-line.ts`).
- * From 28.70 a third says whether the agent on the target asks to trust the folder
- * (`folder-trust-line.ts`), from the same review. From 28.76 the review also says whether the
+ * From 28.80 a third says whether the agent on the target asks to trust the folder
+ * (`folder-trust-line.ts`), from the same review. From 28.86 the review also says whether the
  * host would refuse the switch for turning skip-permissions off, which the permission line says
  * instead of promising prompts, and the move is then not offered (K25 review).
  */
@@ -66,9 +66,9 @@ export function MigrateDialog({
   // A failed read stays unknown rather than reading as an older host.
   const host = migrationHost(version);
   const supported = host === 'preflight';
-  // Per target: from 28.70 the review also says whether the agent there asks to trust the
-  // folder, and from 28.76, asked with permissions=1, whether the switch is refused for turning
-  // skip-permissions off. An older host ignores the query. Asked only of a 28.76 host: the
+  // Per target: from 28.80 the review also says whether the agent there asks to trust the
+  // folder, and from 28.86, asked with permissions=1, whether the switch is refused for turning
+  // skip-permissions off. An older host ignores the query. Asked only of a 28.86 host: the
   // reply's schema is strict, and the field is sent only to a request that asks for it.
   const downgradeChecked = skipDowngradeSupported(version.data?.protocol);
   const key = ['migration-preflight', session.id, target.id, downgradeChecked];
@@ -105,11 +105,11 @@ export function MigrateDialog({
     fetching: query.isFetching,
     error: query.isError,
   });
-  // From 28.66 the switch continues an interrupted turn (SPEC §5). The line is
+  // From 28.76 the switch continues an interrupted turn (SPEC §5). The line is
   // reserved from the first frame, so the dialog never grows when it answers.
   // A running turn decides it, and only the review read in this opening says so.
   const continues = manualContinueSupported(version.data?.protocol);
-  // From 28.69 a running turn is continued on the target too (K15).
+  // From 28.79 a running turn is continued on the target too (K15).
   const line = useContinueLine(
     session,
     target.profile_id,
@@ -119,14 +119,14 @@ export function MigrateDialog({
   );
   // K12: whether a session that runs without permission prompts keeps doing so on the target.
   // Known from the first frame when the target did not opt in, unless the host checks this
-  // agent's switch (28.76): then the review says whether it is refused (K25 review).
+  // agent's switch (28.86): then the review says whether it is refused (K25 review).
   const permission = usePermissionLine(session, target, {
     supported: downgradeChecked,
     review: query.data,
     failed: query.isError,
   });
   const refused = permission?.state === 'refused';
-  // Whether the agent on the target asks to trust the folder (28.70). It comes with the review,
+  // Whether the agent on the target asks to trust the folder (28.80). It comes with the review,
   // so this line never waits for a read of its own. The source's label is usually cached by the
   // account list the menu was opened from.
   const accounts = useAccounts(target.profile_id);
@@ -207,7 +207,7 @@ export function MigrateDialog({
         )}
         {permission && (
           // One line, empty at its full height while the profile gate is unread. It wraps
-          // rather than truncates, since touch screens have no tooltip. On a 28.76 host it keeps
+          // rather than truncates, since touch screens have no tooltip. On a 28.86 host it keeps
           // two lines whatever it says, so the dialog never grows when the review says refused.
           <p
             className={[

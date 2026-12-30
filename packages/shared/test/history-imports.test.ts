@@ -14,7 +14,7 @@ import {
   hostPurgeHistorySchema,
 } from '../src/index.js';
 
-/** Memory and history M5 (application 28.77): import routes, events and the deletion guard. */
+/** Memory and history M5 (application 28.87): import routes, events and the deletion guard. */
 const running = {
   id: '0123456789abcdef',
   profile_id: 'a1b2c3d4e5',
@@ -52,15 +52,15 @@ const report = {
   },
 } as const;
 
-describe('history imports (28.77)', () => {
-  it('declares the import routes, events and deletion guard in 28.77', () => {
+describe('history imports (28.87)', () => {
+  it('declares the import routes, events and deletion guard in 28.87', () => {
     // The current protocol keeps the feature; `api.test.ts` pins the exact version.
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_IMPORT_FEATURE)).toBe(true);
-    expect(HISTORY_IMPORT_FEATURE).toEqual({ major: 28, minor: 77 });
-    expect(supportsApplicationFeature({ major: 28, minor: 76 }, HISTORY_IMPORT_FEATURE)).toBe(
+    expect(HISTORY_IMPORT_FEATURE).toEqual({ major: 28, minor: 87 });
+    expect(supportsApplicationFeature({ major: 28, minor: 86 }, HISTORY_IMPORT_FEATURE)).toBe(
       false,
     );
-    expect(supportsApplicationFeature({ major: 28, minor: 77 }, HISTORY_IMPORT_FEATURE)).toBe(true);
+    expect(supportsApplicationFeature({ major: 28, minor: 87 }, HISTORY_IMPORT_FEATURE)).toBe(true);
   });
 
   it('reads an import and its report, and refuses anything that could carry text', () => {
@@ -151,7 +151,7 @@ describe('history imports (28.77)', () => {
   });
 });
 
-describe('the purge review counts (28.77)', () => {
+describe('the purge review counts (28.87)', () => {
   it('holds counts only, strictly', () => {
     const counts = { profiles: 2, conversations: 7, archived_chats: 1, partial: false };
     expect(hostPurgeHistorySchema.parse(counts)).toEqual(counts);

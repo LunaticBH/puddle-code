@@ -21,7 +21,7 @@ import {
 import { LeaseRegistry } from '../../src/security/leases.js';
 
 /**
- * Application 28.62 on the daemon's side of host control, on every OS with an
+ * Application 28.72 on the daemon's side of host control, on every OS with an
  * injected platform: a challenged request is answered with the home's proof,
  * an unchallenged one exactly as before, and only a Windows daemon given a
  * handler accepts `shutdown`.

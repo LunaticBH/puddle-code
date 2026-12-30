@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedEvent, permittedRequest } from '../src/policy.js';
 
 /**
- * The login watch (protocol 28.73, K21) stays local/SSH: the connector has no
+ * The login watch (protocol 28.83, K21) stays local/SSH: the connector has no
  * route to close a login or start Settings' re-check, and drops the account
  * messages that report how a login ended. The flag change itself still
  * reaches the device.

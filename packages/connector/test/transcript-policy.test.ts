@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest, permittedTerminal } from '../src/policy.js';
 
 /**
- * The session transcript route (protocol 28.45) is local/SSH only. Remote chat
+ * The session transcript route (protocol 28.55) is local/SSH only. Remote chat
  * reads wait for one reviewed package (roadmap chat-mode C33), so the
  * connector refuses the route with or without a query, while the neighbouring
  * session read it does allow keeps working.
@@ -21,7 +21,7 @@ it('refuses the session transcript route for remote devices', () => {
     `/api/sessions/${session}/transcript?limit=5`,
     `/api/sessions/${session}/transcript?before=eyJ2IjoxfQ`,
     `/api/sessions/${session}/transcript?after=eyJ2IjoxfQ`,
-    // A subagent's own conversation (protocol 28.49) stays local/SSH too.
+    // A subagent's own conversation (protocol 28.59) stays local/SSH too.
     `/api/sessions/${session}/transcript?agent=ab12`,
     `/api/sessions/${session}/transcript?agent=ab12&before=eyJ2IjoxfQ`,
   ])
@@ -29,7 +29,7 @@ it('refuses the session transcript route for remote devices', () => {
 });
 
 /**
- * Live transcript hints (protocol 28.47) are local/SSH only as well. A remote
+ * Live transcript hints (protocol 28.57) are local/SSH only as well. A remote
  * device may neither subscribe nor unsubscribe, for its own placement or any
  * other stream, while the terminal messages it does use keep working.
  */

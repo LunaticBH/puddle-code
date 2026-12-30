@@ -688,7 +688,7 @@ describe('daemon end-to-end (Phase 1 acceptance)', () => {
     expect(existsSync(alice2.config_dir)).toBe(false);
     expect(existsSync(alice1.config_dir)).toBe(true);
 
-    // The profile holds the conversations its agent sessions had (28.77): a
+    // The profile holds the conversations its agent sessions had (28.87): a
     // plain deletion names them and changes nothing.
     const historyBlocked = await c.req('DELETE', `/api/profiles/${profile.id}`);
     expect(historyBlocked.status).toBe(409);

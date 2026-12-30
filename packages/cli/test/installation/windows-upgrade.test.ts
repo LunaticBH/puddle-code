@@ -64,7 +64,7 @@ function inspection(version: string, liveSessions = 0): HostInspection {
   return {
     t: 'inspection',
     port: 7434,
-    version: { version, protocol: { major: 28, minor: 62 } },
+    version: { version, protocol: { major: 28, minor: 72 } },
     liveSessions,
   } as HostInspection;
 }

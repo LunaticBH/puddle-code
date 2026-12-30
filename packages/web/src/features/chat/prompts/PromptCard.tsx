@@ -37,7 +37,7 @@ export function PromptCard({
   session: string;
   prompt: SessionPrompt;
   calls: readonly PromptCall[];
-  /** The host answers prompts (28.51). */
+  /** The host answers prompts (28.61). */
   answers: boolean;
   onShowTerminal?: () => void;
 }) {

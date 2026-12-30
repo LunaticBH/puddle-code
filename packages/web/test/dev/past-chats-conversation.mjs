@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
 import { atHome, conversationPushTasks } from './past-chats-conversation-tasks.mjs';
 
-// The read-only conversation view (memory and history M10b, protocol 28.80) in the UI preview,
+// The read-only conversation view (memory and history M10b, protocol 28.90) in the UI preview,
 // against the synthetic fixtures of src/dev/preview/conversation.ts. In a browser tab, light and
 // dark at 1440x900 and once at 390x844: the header line, the subagent line, the view's own
 // wording with no terminal and no "this chat", a reveal that opens at its message and clears its

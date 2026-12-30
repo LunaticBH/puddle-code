@@ -27,14 +27,14 @@ export const agentTypeSchema = z.object({
    */
   available: z.boolean().optional(),
   /**
-   * The model and effort catalogue for the pickers (28.53). Absent: this agent
+   * The model and effort catalogue for the pickers (28.63). Absent: this agent
    * takes no stored model or effort, or the daemon is older.
    */
   launch_options: agentLaunchOptionsSchema.optional(),
   /**
    * Present when an account of this agent can be made by copying an existing
-   * config directory in (28.74, K22), with the folder the agent usually uses
-   * as the add dialog's example. Absent on a 28.74 host: the agent imports
+   * config directory in (28.84, K22), with the folder the agent usually uses
+   * as the add dialog's example. Absent on a 28.84 host: the agent imports
    * nothing. Older hosts omit it for every agent.
    */
   account_import: z
@@ -49,7 +49,7 @@ export const agentTypeSchema = z.object({
     .optional(),
   /**
    * Present when the agent keeps one sign-in for the whole computer user, so
-   * the host holds at most one account of it across every profile (28.75,
+   * the host holds at most one account of it across every profile (28.85,
    * K23). `note` is the adapter's own sentence, which the add dialog shows
    * before an account is named. A second account is refused with 409
    * `single_account` either way. Older hosts omit it.
@@ -66,7 +66,7 @@ export const agentTypeSchema = z.object({
   /**
    * Present when the host checks a resume or account switch of this agent
    * that would turn skip-permissions off, and may refuse it because the agent
-   * keeps running a conversation with the permissions it saved (28.76, K25
+   * keeps running a conversation with the permissions it saved (28.86, K25
    * review). Whether it refuses depends on the installed version, so the
    * migration preflight says for one switch (`skip_downgrade_refused`).
    * Older hosts omit it.
@@ -74,7 +74,7 @@ export const agentTypeSchema = z.object({
   skip_downgrade_check: z.literal(true).optional(),
   /**
    * The adapter can seed a project that continues an archived chat
-   * (continue preflight minor, 28.85). Older hosts omit it.
+   * (continue preflight minor, 28.95). Older hosts omit it.
    */
   history_continue: z.literal(true).optional(),
 });

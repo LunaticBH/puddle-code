@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// The live chat (chat-mode C11, protocol 28.47) on the long synthetic conversation, with a
+// The live chat (chat-mode C11, protocol 28.57) on the long synthetic conversation, with a
 // recording fixture socket behind the real WebSocket manager. The chat subscribes to the
 // transcript, each `transcript-changed` pulls the new lines once and the list follows at the
 // bottom, a reader scrolled up keeps their place, a 1012 close re-subscribes and catches up with

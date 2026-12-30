@@ -106,7 +106,7 @@ describe('transcriptEntrySchema', () => {
     expect(parsed).toEqual(fixtures.notice);
   });
 
-  it('keeps the optional result gap of 28.48 and parses an entry from an older host without it', () => {
+  it('keeps the optional result gap of 28.58 and parses an entry from an older host without it', () => {
     for (const gap of [true, false]) {
       const entry = { ...fixtures.tool_result, tail: 'end', gap };
       expect(transcriptEntrySchema.parse(entry)).toEqual(entry);
@@ -117,7 +117,7 @@ describe('transcriptEntrySchema', () => {
     );
   });
 
-  it('keeps the optional command and summary cut flags of 28.48', () => {
+  it('keeps the optional command and summary cut flags of 28.58', () => {
     const command = { ...fixtures.command, output_head: 'out', output_cut: true };
     expect(transcriptEntrySchema.parse(command)).toEqual(command);
     const summary = { ...fixtures.marker, marker: 'compact_summary', detail_cut: false };
@@ -202,7 +202,7 @@ describe('transcript tail', () => {
   });
 });
 
-describe('the model of a usage limit (protocol 28.71)', () => {
+describe('the model of a usage limit (protocol 28.81)', () => {
   const lastError = {
     error: 'rate_limit',
     resets_at: null,
@@ -235,7 +235,7 @@ describe('the model of a usage limit (protocol 28.71)', () => {
   });
 });
 
-describe('transcript page (protocol 28.45)', () => {
+describe('transcript page (protocol 28.55)', () => {
   const page = {
     agent_session_ref: '00000000-0000-4000-8000-0000000000c5',
     checked_version: null,
@@ -276,7 +276,7 @@ describe('transcript page (protocol 28.45)', () => {
     expect(transcriptPageSchema.parse(pending)).toEqual(pending);
   });
 
-  it('takes the recap kind of 28.109 within the notice bound, never empty', () => {
+  it('takes the recap kind of 28.119 within the notice bound, never empty', () => {
     const cut = {
       ...fixtures.recap,
       text: 'x'.repeat(TRANSCRIPT_LIMITS.noticeTextBytes),
@@ -379,7 +379,7 @@ describe('transcript page (protocol 28.45)', () => {
       { order: 'asc' },
     ])
       expect(parse(value).success, JSON.stringify(value)).toBe(false);
-    // 28.49: a subagent's own conversation, by its lowercase hex id.
+    // 28.59: a subagent's own conversation, by its lowercase hex id.
     expect(parse({ agent: 'ab12', before: 'eyJ2IjoxfQ' }).data).toEqual({
       agent: 'ab12',
       before: 'eyJ2IjoxfQ',

@@ -2,13 +2,13 @@ import { z } from 'zod';
 import { accountSchema } from '../agents/accounts.js';
 
 /**
- * The history skill report (application 28.84, memory and history M14b, SPEC
+ * The history skill report (application 28.94, memory and history M14b, SPEC
  * §5 and §6): `GET /api/profiles/:id/history-skill`. Local and SSH only. For
  * each Claude account of the profile, in list order, the state of Puddle's
  * puddle-history skill there, plus the profile's shared skills check. Computed
  * on each read. It carries no path, digest, ledger content or time.
  */
-export const HISTORY_SKILL_FEATURE = { major: 28, minor: 84 } as const;
+export const HISTORY_SKILL_FEATURE = { major: 28, minor: 94 } as const;
 
 /** The same names, in the same order, as the daemon's HISTORY_SKILL_STATES (M14a). */
 export const HISTORY_SKILL_REPORT_STATES = [

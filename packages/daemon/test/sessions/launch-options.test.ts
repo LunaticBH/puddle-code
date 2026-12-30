@@ -8,7 +8,7 @@ import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * A session's model and effort (protocol 28.53, chat mode C28): stored at
+ * A session's model and effort (protocol 28.63, chat mode C28): stored at
  * creation, passed through the one spawn path on create, resume and migrate,
  * and refused before anything is created when the selected runtime release or
  * the agent cannot carry them.

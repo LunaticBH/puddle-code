@@ -16,16 +16,16 @@ import {
 } from '../src/index.js';
 
 /**
- * The start shapes of the agent peer routes (application 28.98, peer agents
+ * The start shapes of the agent peer routes (application 28.108, peer agents
  * X12). A start body is strict and carries no permission field: the skip
  * choice is the target account's own, never the caller's (roadmap 3.7, D4).
  */
 const chat = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 
-describe('agent peer start shapes (28.98)', () => {
-  it('arrives in application 28.98', () => {
-    expect(PEER_START_FEATURE).toEqual({ major: 28, minor: 98 });
+describe('agent peer start shapes (28.108)', () => {
+  it('arrives in application 28.108', () => {
+    expect(PEER_START_FEATURE).toEqual({ major: 28, minor: 108 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_START_FEATURE)).toBe(true);
   });
 

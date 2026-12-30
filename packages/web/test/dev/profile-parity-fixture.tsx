@@ -19,9 +19,9 @@ import '../../src/styles/app.css';
 
 /**
  * Synthetic data only: two Claude Code accounts of one profile. `work` is logged in and in
- * sync. `personal` is logged out and has drifted. `?protocol=28.43` serves a host from
+ * sync. `personal` is logged out and has drifted. `?protocol=28.53` serves a host from
  * before the parity route. Every non-GET request is recorded in `requests`, except the
- * accounts re-check Settings → Accounts sends as it opens (K21, 28.73), which goes to
+ * accounts re-check Settings → Accounts sends as it opens (K21, 28.83), which goes to
  * `verifies` with its body. Each parity read is recorded in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409, and
  * `state.holdConnectors` to hold the connectors check until `releaseConnectors()`.
  */

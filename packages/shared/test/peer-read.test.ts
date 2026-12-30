@@ -19,7 +19,7 @@ import {
 } from '../src/index.js';
 
 /**
- * The read shapes of the agent peer routes (application 28.96, peer agents
+ * The read shapes of the agent peer routes (application 28.106, peer agents
  * X11): the probe, whoami, guide, peers and chats, the error codes and the
  * helper numbers served. Every reply is strict, so a field the routes do not
  * name cannot reach a model.
@@ -27,9 +27,9 @@ import {
 const chat = '00000000-0000-4000-8000-000000000001';
 const limits = Object.fromEntries(PEER_LIMIT_KEYS.map((key) => [key, { limit: null }]));
 
-describe('agent peer read shapes (28.96)', () => {
+describe('agent peer read shapes (28.106)', () => {
   it('is a feature this build serves, and serves the helper it pins', () => {
-    expect(PEER_ROUTES_FEATURE).toEqual({ major: 28, minor: 96 });
+    expect(PEER_ROUTES_FEATURE).toEqual({ major: 28, minor: 106 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ROUTES_FEATURE)).toBe(true);
     expect(PEER_SERVED_HELPERS).toContain(PEER_HELPER_VERSION);
     expect(Object.isFrozen(PEER_SERVED_HELPERS)).toBe(true);

@@ -8,7 +8,7 @@ import { supportsApplicationFeature } from '../../protocol.js';
 import { checkIpcProof, ipcChallenge, ipcPath, jsonLines } from '../security.js';
 
 /**
- * What a `shutdown` request found (application 28.62).
+ * What a `shutdown` request found (application 28.72).
  * - `stopping`: the home's daemon proved itself and is stopping. It exits 0
  *   once stopped; on Windows its pipe is the last thing it closes.
  * - `unavailable`: the home's daemon proved itself but is not ready (still
@@ -19,7 +19,7 @@ import { checkIpcProof, ipcChallenge, ipcPath, jsonLines } from '../security.js'
  * - `silent`: no answer within the bound, or the connection closed first. A
  *   hung daemon and a squatter cannot be told apart.
  * - `absent`: no pipe of that name.
- * - `unsupported`: nothing was sent, since only a Windows daemon at 28.62 or
+ * - `unsupported`: nothing was sent, since only a Windows daemon at 28.72 or
  *   later accepts the request.
  */
 export type HostShutdownResult =
@@ -39,7 +39,7 @@ export interface HostShutdownOptions {
 /**
  * Ask the daemon serving `home` to stop gracefully over its private host
  * control channel. Windows has no service manager or signal to stop another
- * process gracefully, so only a Windows daemon at 28.62 or later accepts the
+ * process gracefully, so only a Windows daemon at 28.72 or later accepts the
  * request: anything else gives `unsupported` without connecting. The request
  * carries a fresh challenge, and an answer is believed only with the home's
  * proof. One request is sent at most; an uncertain result is never retried here.

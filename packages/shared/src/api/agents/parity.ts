@@ -8,7 +8,7 @@ import {
 } from './shared-config.js';
 
 /**
- * Profile parity (SPEC §5, "Profile parity"; protocol 28.44): how the accounts
+ * Profile parity (SPEC §5, "Profile parity"; protocol 28.54): how the accounts
  * of one (profile, agent) compare. Every object is strict and carries names,
  * states, percentages and digests only, never a file's content, a server's
  * configuration or a command line.

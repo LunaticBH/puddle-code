@@ -3,7 +3,7 @@ import { HISTORY_LINK_LIMITS, parseHistoryLink, type HistoryLink } from './links
 import { historySearchTargetSchema } from './search.js';
 
 /**
- * Opening a link to a past chat (application 28.80, memory and history M9b,
+ * Opening a link to a past chat (application 28.90, memory and history M9b,
  * SPEC §6 "History links"). Local and SSH only: a remote lease is refused both
  * routes, and the connector has no row for either.
  *
@@ -22,7 +22,7 @@ import { historySearchTargetSchema } from './search.js';
  */
 
 /** The application minor links arrived in. */
-export const HISTORY_LINKS_FEATURE = { major: 28, minor: 80 } as const;
+export const HISTORY_LINKS_FEATURE = { major: 28, minor: 90 } as const;
 
 /** The resolve query: one `link`, which the grammar must name, and nothing else. */
 export const historyResolveQuerySchema = z.strictObject({

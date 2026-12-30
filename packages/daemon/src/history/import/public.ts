@@ -1,7 +1,7 @@
 /**
  * What the owner may see of an import (memory and history M5): the service's
  * state and the worker's report projected into the public shapes of
- * application 28.77. Counts, fixed words, Puddle's ids and uuid-shaped
+ * application 28.87. Counts, fixed words, Puddle's ids and uuid-shaped
  * conversation ids only. A report file is read bounded and validated, and a
  * code the owner has no word for becomes `history_import_failed`.
  */

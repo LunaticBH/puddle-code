@@ -370,7 +370,7 @@ export const CHAT_SHARED_MESSAGE =
 type PlacementChoice = 'separate_branch' | 'separate_worktree' | 'branch' | 'join_worktree';
 
 /**
- * Chats and terminals in a chat project (28.55) share its one folder, so a
+ * Chats and terminals in a chat project (28.65) share its one folder, so a
  * separate branch or directory, a named branch and a joined directory other
  * than the folder itself are refused before anything is created. A named base
  * branch is checked against the folder's own branch by the worktree manager.

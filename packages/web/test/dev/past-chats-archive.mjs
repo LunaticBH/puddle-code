@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
 
-// The Claude app archive's views in the UI preview (memory and history M7, protocol 28.78),
+// The Claude app archive's views in the UI preview (memory and history M7, protocol 28.88),
 // against the synthetic fixtures of src/dev/preview/past-chats.ts. In light and dark, at
 // 1440x900 and 390x844: the list pages and filters on the host with a bounded window of
 // rows; the Import dialog opens before its reads answer with its fields empty; two dropped

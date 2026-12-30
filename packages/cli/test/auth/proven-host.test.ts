@@ -28,7 +28,7 @@ import { LocalTransport } from '../../src/lib/transport/local.js';
 import { SshTransport } from '../../src/lib/transport/ssh.js';
 
 /**
- * Application 28.62 in the CLI's clients of private pipes: on Windows the
+ * Application 28.72 in the CLI's clients of private pipes: on Windows the
  * host pipe's and the launcher pipe's servers must prove they can read the
  * home before anything else is sent or believed. Most cases run on every OS
  * with an injected platform. Homes sit under the run's profile on Windows (a

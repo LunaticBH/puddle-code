@@ -20,14 +20,14 @@ import {
 } from '../src/index.js';
 
 /**
- * The owner settings of peer agents (application 28.95, roadmap X7): the
+ * The owner settings of peer agents (application 28.105, roadmap X7): the
  * profile's `peerControl` and `peerLimits`, the account's `peer_access` and
  * `peer_note`, and the chat's own `peer_control`. Puddle sets no default limit
  * (roadmap D25): every limit starts unset, which means no limit.
  */
-describe('peer settings (28.95)', () => {
-  it('is a feature of 28.95 this build serves', () => {
-    expect(PEER_SETTINGS_FEATURE).toEqual({ major: 28, minor: 95 });
+describe('peer settings (28.105)', () => {
+  it('is a feature of 28.105 this build serves', () => {
+    expect(PEER_SETTINGS_FEATURE).toEqual({ major: 28, minor: 105 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_SETTINGS_FEATURE)).toBe(true);
   });
 

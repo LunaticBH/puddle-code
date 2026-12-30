@@ -118,11 +118,11 @@ describe('limitOffer', () => {
 });
 
 describe('continue capacity read', () => {
-  it('asks only a local or SSH host on 28.71 or later', () => {
-    expect(CONTINUE_CAPACITY_FEATURE).toEqual({ major: 28, minor: 71 });
-    expect(continueCapacitySupported({ major: 28, minor: 71 }, false)).toBe(true);
-    expect(continueCapacitySupported({ major: 28, minor: 70 }, false)).toBe(false);
-    expect(continueCapacitySupported({ major: 28, minor: 71 }, true)).toBe(false);
+  it('asks only a local or SSH host on 28.81 or later', () => {
+    expect(CONTINUE_CAPACITY_FEATURE).toEqual({ major: 28, minor: 81 });
+    expect(continueCapacitySupported({ major: 28, minor: 81 }, false)).toBe(true);
+    expect(continueCapacitySupported({ major: 28, minor: 80 }, false)).toBe(false);
+    expect(continueCapacitySupported({ major: 28, minor: 81 }, true)).toBe(false);
     expect(continueCapacitySupported(undefined, false)).toBe(false);
   });
 

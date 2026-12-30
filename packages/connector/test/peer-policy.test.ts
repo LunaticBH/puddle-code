@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * The agent peer routes (application 28.96, peer agents X11) are for the
+ * The agent peer routes (application 28.106, peer agents X11) are for the
  * pinned helper on the host alone: the connector forwards no `/agent-peer`
  * path in any method, with or without `/api` in front, and the neighbouring
  * session reads it does allow are unchanged.

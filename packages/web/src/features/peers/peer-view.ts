@@ -46,8 +46,8 @@ export function peerOwnerOffered(protocol: Protocol, remote: boolean, feature: F
 
 /**
  * What a chat view may show of peers on this host. `transcript` is the
- * `peers` level its transcript pages ask for: `2` adds moves (28.107), `1`
- * peer starts (28.98). Every flag is off on a remote lease.
+ * `peers` level its transcript pages ask for: `2` adds moves (28.117), `1`
+ * peer starts (28.108). Every flag is off on a remote lease.
  */
 export interface ChatPeerFlags {
   transcript: '1' | '2' | null;
@@ -499,7 +499,7 @@ export const TAKEOVER_COPY = {
 /**
  * The line above a peer chat's input, or null. Only a chat another chat
  * started has one: hand back answers 409 `peer_no_caller` for any other.
- * `handBack` needs a 28.106 host. `typing` is false for a view with no chat
+ * `handBack` needs a 28.116 host. `typing` is false for a view with no chat
  * box, such as a headless child's, so the line promises no typing there.
  */
 export function takeoverLine(

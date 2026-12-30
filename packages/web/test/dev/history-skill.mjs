@@ -4,12 +4,12 @@ import { chromium } from '@playwright/test';
 import { contrastRatio } from '../../scripts/contrast.mjs';
 import { screenshotPath } from './screenshot-path.mjs';
 
-// The history skill line in Settings → Sessions (28.84, memory and history M14b): the copy of
+// The history skill line in Settings → Sessions (28.94, memory and history M14b): the copy of
 // every scenario, the gate on an older host and on a remote frontend, one report read per
 // opening and none on focus, reconnect or retry, a toggle's and a failed toggle's reads, lines
 // hidden while a read is in flight, a click on a line never toggling the switch, the switch not
 // moving, both themes and a narrow width. Screenshots are written only when SCREENSHOT_DIR is set.
-const FEATURE_MINOR = 84;
+const FEATURE_MINOR = 94;
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/history-skill-fixture.html', base).href;

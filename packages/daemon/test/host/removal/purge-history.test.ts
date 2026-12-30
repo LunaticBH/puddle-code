@@ -6,7 +6,7 @@ import { hostPurgeHistorySchema } from '@puddle/shared';
 import { countPurgeHistory } from '../../../src/host/removal/purge/history.js';
 
 /**
- * The purge review's conversation counts (memory and history M5, 28.77): the
+ * The purge review's conversation counts (memory and history M5, 28.87): the
  * transcript store and Claude app archive of every profile folder, from files
  * alone, counts only. Every file here is synthetic, under a temporary home.
  */

@@ -13,7 +13,7 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
 import { ApiError } from '../../src/http/errors.js';
 
 /**
- * A session's model and effort (protocol 28.53, chat-mode C28). A remote lease
+ * A session's model and effort (protocol 28.63, chat-mode C28). A remote lease
  * cannot set them when it creates a session until the reviewed remote package
  * C33: the connector refuses the body, and profile access refuses it again. The
  * stored fields name settings, not conversation content, so remote reads of the
@@ -126,7 +126,7 @@ it('shows the stored model and effort on the remote session reads', async () => 
   expect(await one.json()).toMatchObject({ agent_model: 'sonnet', agent_effort: 'high' });
 });
 
-it('denies the agent settings route (28.54) to a remote lease of the same profile', async () => {
+it('denies the agent settings route (28.64) to a remote lease of the same profile', async () => {
   // Reading and changing a stored choice stay local/SSH until the remote review (C33).
   const f = fixture();
   const remote = f.authority.create(f.profile.id).token;

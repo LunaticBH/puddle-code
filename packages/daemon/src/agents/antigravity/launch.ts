@@ -38,7 +38,7 @@ export function antigravityChoiceArgs(
 export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
   models: [],
   // The levels Puddle stored when agy 1.5.30 was checked. Codex's `ultra` and
-  // `persistent` (28.103) were never tried with agy, so they are not offered.
+  // `persistent` (28.113) were never tried with agy, so they are not offered.
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 

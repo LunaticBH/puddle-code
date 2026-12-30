@@ -17,7 +17,7 @@ import { itemCursors } from '../../src/features/chat/view-state';
 /**
  * Finding R4 (2026-12-29): after a switch the chat said "1 system:away_summary
  * record not shown. The terminal holds it." The daemon now projects Claude
- * Code's recap as a `recap` entry (28.109). The chat draws it as a quiet note
+ * Code's recap as a `recap` entry (28.119). The chat draws it as a quiet note
  * with its text at its own place, and never as a message. Every text here is
  * made up.
  */

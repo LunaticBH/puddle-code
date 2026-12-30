@@ -43,7 +43,7 @@ export async function inspectHostPurge(transport: Transport): Promise<HostPurgeR
 }
 
 /**
- * The conversations a purge deletes, for its review (28.77): counts only.
+ * The conversations a purge deletes, for its review (28.87): counts only.
  * Null from an older host, which has no such helper action, or when the
  * counts cannot be read. The purge never depends on them.
  */

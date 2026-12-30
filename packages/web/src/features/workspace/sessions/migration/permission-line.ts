@@ -8,11 +8,11 @@ import {
 import { useAgents, useProfileSettings } from '../../../../lib/queries/queries';
 
 /**
- * From 28.76 the agent list marks an agent whose host checks a switch that
+ * From 28.86 the agent list marks an agent whose host checks a switch that
  * turns skip-permissions off (`skip_downgrade_check`), and the preflight,
  * asked with `permissions=1`, says whether that switch is refused (K25 review).
  */
-export const SKIP_DOWNGRADE_FEATURE = { major: 28, minor: 76 } as const;
+export const SKIP_DOWNGRADE_FEATURE = { major: 28, minor: 86 } as const;
 
 export function skipDowngradeSupported(
   protocol: { major: number; minor: number } | undefined,

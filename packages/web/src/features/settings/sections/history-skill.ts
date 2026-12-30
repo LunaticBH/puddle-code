@@ -1,5 +1,5 @@
 /**
- * The history skill line in Settings, Sessions (application 28.84, memory and
+ * The history skill line in Settings, Sessions (application 28.94, memory and
  * history M14b): its gate, every string it can show and the pure rules that
  * choose its lines from the report. No React here.
  */

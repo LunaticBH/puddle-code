@@ -23,7 +23,7 @@ const canonical = (path: string) => {
 };
 
 /**
- * Pending prompts (28.50) stay local/SSH until the reviewed remote package
+ * Pending prompts (28.60) stay local/SSH until the reviewed remote package
  * (chat-mode C33). Removes the field from a session row, a list of rows or a
  * project detail's rows, and leaves every other reply as it is.
  */
@@ -74,17 +74,17 @@ export class ProfileAccess {
     }
   }
   event(profile: string, message: WsServerMessage): WsServerMessage | null {
-    // Pending prompts (28.50) stay local/SSH until the reviewed remote package
+    // Pending prompts (28.60) stay local/SSH until the reviewed remote package
     // (chat-mode C33), even for the lease's own sessions.
     if (message.t === 'agent-prompt') return null;
-    // History imports (28.77) and the search index's coverage (28.79) are
+    // History imports (28.87) and the search index's coverage (28.89) are
     // local/SSH only, even for the lease's own profile, until a remote scope
     // review (memory and history roadmap section 8).
     if (
       message.t === 'history-import' ||
       message.t === 'history-changed' ||
       message.t === 'history-index' ||
-      // A continue's change (28.86) is local/SSH only too.
+      // A continue's change (28.96) is local/SSH only too.
       message.t === 'history-continue'
     )
       return null;
@@ -95,7 +95,7 @@ export class ProfileAccess {
       case 'error':
         return message;
       case 'account':
-        // How a login ended (28.73) is for the login dialog, which is
+        // How a login ended (28.83) is for the login dialog, which is
         // local/SSH only: the flag change itself is sent on its own.
         if (message.login_state !== undefined) return null;
         return message.profile_id === profile ? message : null;
@@ -170,7 +170,7 @@ export function profileAccessMiddleware(
       if (repo) {
         const id = Number(repo[1]);
         if (!repos.has(id)) throw denied();
-        // The lean worktree list (28.63) stays local/SSH, as the connector says.
+        // The lean worktree list (28.73) stays local/SSH, as the connector says.
         if (c.req.query('view') !== undefined) throw denied();
         await next();
         if (!c.res.ok) return;
@@ -202,7 +202,7 @@ export function profileAccessMiddleware(
       }
     }
     if (path === '/api/sessions' && method === 'POST') {
-      // A model or effort (28.53) stays local/SSH until chat-mode C33, as the connector says.
+      // A model or effort (28.63) stays local/SSH until chat-mode C33, as the connector says.
       const raw: unknown = await c.req.json().catch(() => null);
       if (
         raw !== null &&
@@ -256,7 +256,7 @@ export function profileAccessMiddleware(
         file[1] === '00000000-0000-0000-0000-000000000000' &&
         /^(tree|file|resolve|preview-asset)$/.test(file[2]!);
       if (!directoryRead && !access.session(profile, file[1]!)) throw denied();
-      // Attachments into uploads/ (28.52) stay local/SSH until the remote review (C33).
+      // Attachments into uploads/ (28.62) stay local/SSH until the remote review (C33).
       if (file[2] === 'paste') {
         const body: unknown = await c.req.json().catch(() => null);
         if (body !== null && typeof body === 'object' && Object.hasOwn(body, 'destination'))

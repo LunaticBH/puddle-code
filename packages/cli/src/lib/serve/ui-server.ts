@@ -57,7 +57,7 @@ export interface UiServerOptions {
   remoteAccess?: RemoteAccessControl;
   fileManager?: LocalFileManager;
   hostUpdates?: FrontendHostUpdates;
-  /** Shut down for the actual local or SSH target only (28.57). */
+  /** Shut down for the actual local or SSH target only (28.67). */
   shutdown?: FrontendShutdown;
   /** Node server options, for tests that shorten its timers. */
   http?: Pick<ServerOptions, 'requestTimeout' | 'connectionsCheckingInterval'>;
@@ -138,7 +138,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
         if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length > 1))
           return fail(res, 400, 'bad_request');
         const query = frontendStatusQuerySchema.parse(Object.fromEntries(url.searchParams));
-        // Shut down (28.57): a probe makes one establishment attempt for a stopped host.
+        // Shut down (28.67): a probe makes one establishment attempt for a stopped host.
         const shutdown = opts.shutdown ? await opts.shutdown.status(query.probe === '1') : {};
         if (!browsers.valid(browser)) return fail(res, 401, 'browser_rejected');
         return json(res, 200, {
@@ -226,7 +226,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
     });
   });
   // An export upload of many GiB may take longer than Node's five-minute default
-  // to arrive over SSH (28.77). headersTimeout still bounds the headers.
+  // to arrive over SSH (28.87). headersTimeout still bounds the headers.
   server.requestTimeout = 0;
   server.on('upgrade', (req, socket, head) => {
     if (!browsers) return refuse(socket, 503, 'Unavailable');

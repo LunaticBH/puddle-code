@@ -255,7 +255,7 @@ function cleanSpawned(entries: Spawned[], clientNeutral: boolean, ports: boolean
 const capabilities = JSON.stringify({
   format: 1,
   version: '1.2.3',
-  application: { major: 28, minor: 40 },
+  application: { major: 28, minor: 50 },
   remote: 5,
   runtime: { major: 1, minor: 3 },
   supported_runtime_majors: [1],
@@ -415,9 +415,9 @@ async function recordCallSites(hostPlatform: 'linux' | 'darwin') {
     attempt_id: null,
   };
   await step('inspect purge', (t) => inspectHostPurge(t));
-  // Declared for 28.77: the purge review's conversation counts, one new helper action.
+  // Declared for 28.87: the purge review's conversation counts, one new helper action.
   await step('count purge history', (t) => countHostPurgeHistory(t), {
-    application: { major: 28, minor: 77 },
+    application: { major: 28, minor: 87 },
   });
   await step('prepare purge', (t) => prepareHostPurge(t, PURGE_ID), {
     purge: JSON.stringify(purge),

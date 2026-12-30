@@ -16,18 +16,18 @@ const MiB = 1024 * 1024;
 
 /**
  * Attachments in the chat's composer (chat-mode C27). Files land in the
- * worktree's `uploads/` through the upload route (28.52, C26) and their
+ * worktree's `uploads/` through the upload route (28.62, C26) and their
  * paths go into the draft, never submitted.
  */
 describe('chat attachments', () => {
   it('are offered only on a host that writes into uploads/ and only without a remote transport', () => {
-    expect(chatAttachments({ major: 28, minor: 52 }, false)).toBe(true);
-    expect(chatAttachments({ major: 28, minor: 60 }, false)).toBe(true);
+    expect(chatAttachments({ major: 28, minor: 62 }, false)).toBe(true);
+    expect(chatAttachments({ major: 28, minor: 70 }, false)).toBe(true);
     // An older daemon ignores `destination` and would write into the worktree root.
-    expect(chatAttachments({ major: 28, minor: 51 }, false)).toBe(false);
+    expect(chatAttachments({ major: 28, minor: 61 }, false)).toBe(false);
     expect(chatAttachments(undefined, false)).toBe(false);
     // Remote leases may not name a destination until C33.
-    expect(chatAttachments({ major: 28, minor: 52 }, true)).toBe(false);
+    expect(chatAttachments({ major: 28, minor: 62 }, true)).toBe(false);
   });
 
   it('sends the files that pass and names the ones that do not', () => {

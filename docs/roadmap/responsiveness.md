@@ -1,5 +1,7 @@
 # Responsiveness, idle cost and shutdown
 
+Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
+
 Status: plan written 2026-12-08. L1 to L4 and Shut down are built. The acceptance record is `docs/acceptance/responsiveness.md`.
 
 ## 1. Why
@@ -187,10 +189,10 @@ Since everything keeps running after a close, L8 carries more weight than when t
 
 **2026-12-08, L2.**
 
-- "The live rate limits" were not added to the usage reply. The reply already carries `live_usage`, the context fill and cost from the agent's own status line. The rate limits the status line reports reach the browser through the parity report (28.44). Copying them into the usage reply would have been a second field for the same value.
+- "The live rate limits" were not added to the usage reply. The reply already carries `live_usage`, the context fill and cost from the agent's own status line. The rate limits the status line reports reach the browser through the parity report (28.54). Copying them into the usage reply would have been a second field for the same value.
 - Continue target selection (`auto-continue`) still awaits the probe through `subscriptionUsage`. It shares the same cache, so it starts no second probe for an account, but it can start one with no client attached, and it waits up to the 30 s timeout when it does. Changing it changes which account a session continues on, which D7 rules out here.
 - The first read of an account waits up to 100 ms for its history scan before answering without it. A scan that ends in that time is shown at once. One that does not answers with `agent_usage_at: null` and arrives through the account change event.
-- A row reserves its lines before the reply as if the agent reports everything. An agent with no history, live signal or windows, or a host before 28.56, gives those lines back when its first reply lands, so that row shrinks once. Claude rows, the case the owner saw, keep one height.
+- A row reserves its lines before the reply as if the agent reports everything. An agent with no history, live signal or windows, or a host before 28.66, gives those lines back when its first reply lands, so that row shrinks once. Claude rows, the case the owner saw, keep one height.
 - The plan said the Settings accounts rows keep a fixed height too. Those rows show the parity report, not the usage query, and only the profile popover reads account usage. Their height belongs to L3.
 - `h-4` is 18 px in the preview's token scale, not 16. The browser check asserts the usage lines share one height rather than a fixed pixel count.
 
@@ -229,7 +231,7 @@ Since everything keeps running after a close, L8 carries more weight than when t
 **2026-12-08, L5.**
 
 - The New agent dialog moved into its own host (`CreateSessionHost.tsx`), which the workspace opens through a ref, so opening it renders no workspace. The shell's opener, used by the profile popover's new agent action, keeps the dialog's last target, as it did before.
-- The lean worktree list (`view=list`, protocol 28.63) is local/SSH only. A remote lease, or a host before 28.63, reads the full list as before. A repeated or unknown `view` answers 400, and other query keys stay ignored so the change is additive.
+- The lean worktree list (`view=list`, protocol 28.73) is local/SSH only. A remote lease, or a host before 28.73, reads the full list as before. A repeated or unknown `view` answers 400, and other query keys stay ignored so the change is additive.
 - The Continue on dialog shows the target's capacity only when "Compare accounts" has already read it. It no longer reads the parity report, which starts the agent for every account. A kept review that differs from the fresh one can change the dialog's height by its own lines when the fresh one lands. The check holds the same review both times, so it asserts one height for a second opening. A first opening has no kept review and reserves the lines of the shortest one only, so a busy session's dialog grows when its review answers (see the review fixes below).
 - The Sign in dialog cannot be closed while its request is pending: Close is hidden and Escape and outside clicks are refused. The daemon has no route to stop a login PTY short of deleting the account, so a dialog closed before the request answered would leave the login running with nobody to see it. To keep a silent host from holding the dialog open, the request is aborted after 30 seconds and the dialog says so. If the host had started the login, the next Login attaches to the same PTY, as before. A refused request shows its message in the dialog and in the global handler's toast as well.
 - Remote & Sync polls every 5 seconds while a pairing invitation is shown, not 30, since a browser is expected to appear for approval in that time. It polls every 30 seconds otherwise.
@@ -247,7 +249,7 @@ Since everything keeps running after a close, L8 carries more weight than when t
 
 - The L3 notes say a login PTY that exits zero with the account still logged in is handled as a changed login. Every exit now checks the sign-in, whatever its code. A login is handled as changed after an exit zero, or after any exit once the files the agent writes when it signs in changed since the login began. A failed exit with unchanged files still keeps the usage read before it.
 - The L3 notes say parity and the guard set the flag from a positive answer. For an agent whose check sees only that credential files exist (`loginCheck: 'presence'`), they now never set it, and nor do the boot check, import or Settings' re-check. Only a watched login whose screen shows the agent ready sets that flag. No adapter declares it yet, so nothing changes for the four agents today.
-- The L5 review notes say the daemon has no route to stop a login PTY short of deleting the account. `POST /api/accounts/:id/login/close` (application 28.73) now tells the daemon the dialog closed. It ends the login only after a verified new sign-in, and otherwise ends it once nobody has watched it for five minutes. The Sign in dialog still cannot be closed while its start request is pending, because it has no account stream to close until the host answers.
+- The L5 review notes say the daemon has no route to stop a login PTY short of deleting the account. `POST /api/accounts/:id/login/close` (application 28.83) now tells the daemon the dialog closed. It ends the login only after a verified new sign-in, and otherwise ends it once nobody has watched it for five minutes. The Sign in dialog still cannot be closed while its start request is pending, because it has no account stream to close until the host answers.
 
 **2026-12-13, K21 review fixes.**
 

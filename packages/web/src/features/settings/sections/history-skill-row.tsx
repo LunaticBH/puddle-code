@@ -11,7 +11,7 @@ import { SettingRow } from '../parts';
 import { HISTORY_SKILL_COPY, historySkillLines, historySkillOffered } from './history-skill';
 
 /**
- * "Let Claude search past chats" (application 28.84, memory and history M14b):
+ * "Let Claude search past chats" (application 28.94, memory and history M14b):
  * the `historySkill` switch, with a short line under it for each Claude account
  * where Puddle could not add or remove its skill. The switch shows from the
  * settings the section already reads, never waiting for the report. Account

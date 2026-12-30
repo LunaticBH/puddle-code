@@ -4,10 +4,10 @@ import {
   accountImportCopy,
 } from '../../src/features/accounts/account-import';
 
-const current = { major: 28, minor: 74 };
-const older = { major: 28, minor: 73 };
+const current = { major: 28, minor: 84 };
+const older = { major: 28, minor: 83 };
 
-describe('the existing folder in the add dialog (K22, 28.74)', () => {
+describe('the existing folder in the add dialog (K22, 28.84)', () => {
   it('shows the example folder of the agent', () => {
     expect(ACCOUNT_IMPORT_FEATURE).toEqual(current);
     expect(accountImportCopy({ account_import: { example: '~/.claude' } }, current)).toEqual({

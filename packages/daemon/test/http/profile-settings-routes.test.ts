@@ -329,7 +329,7 @@ describe('the continue message on a Windows host', () => {
   });
 });
 
-describe('profile chat projects root (28.55)', () => {
+describe('profile chat projects root (28.65)', () => {
   it('stores an absolute or home-relative folder and refuses anything else', async () => {
     expect((await patch(fx.ids.profile, { chatProjectsRoot: '~/chats' })).status).toBe(200);
     for (const value of ['chats', './chats', '', 'two\nlines']) {

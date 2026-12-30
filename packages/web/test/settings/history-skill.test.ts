@@ -1,5 +1,5 @@
 /**
- * The history skill line in Settings, Sessions (application 28.84, memory and
+ * The history skill line in Settings, Sessions (application 28.94, memory and
  * history M14b): its gate, its copy and the pure rules that choose its lines.
  * DOM behaviour is proved by test/dev/history-skill.mjs in a browser.
  */

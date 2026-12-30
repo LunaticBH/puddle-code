@@ -9,16 +9,16 @@ import {
 } from '../src/index.js';
 
 /**
- * Owner takeover and hand back (application 28.106, peer agents X17). The
+ * Owner takeover and hand back (application 28.116, peer agents X17). The
  * owner's `POST /api/sessions/:id/peer/hand-back` takes no body and answers
  * the chat as a `Session`, whose `peer.owner_took_over` reads false again.
  */
-describe('hand back (28.106, peer agents X17)', () => {
-  it('arrives in application 28.106', () => {
-    expect(PEER_HAND_BACK_FEATURE).toEqual({ major: 28, minor: 106 });
+describe('hand back (28.116, peer agents X17)', () => {
+  it('arrives in application 28.116', () => {
+    expect(PEER_HAND_BACK_FEATURE).toEqual({ major: 28, minor: 116 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
     expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 105 }, PEER_HAND_BACK_FEATURE)).toBe(
+    expect(supportsApplicationFeature({ major: 28, minor: 115 }, PEER_HAND_BACK_FEATURE)).toBe(
       false,
     );
   });

@@ -9,7 +9,7 @@ import { parseBody } from '../validate.js';
 export type ChatProjectRouteDeps = ChatProjectServiceDeps;
 
 /**
- * POST /api/projects/chat (28.55, roadmap chat-mode C30). Local/SSH only: the
+ * POST /api/projects/chat (28.65, roadmap chat-mode C30). Local/SSH only: the
  * connector has no row for it and profile access refuses it to remote leases.
  * The checks, the folder and the rows live in `worktrees/chat-project-service.ts`.
  */

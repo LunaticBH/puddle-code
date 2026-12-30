@@ -14,7 +14,7 @@ import { ApiError, apiErrorBody } from '../../src/http/errors.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * `GET` and `PUT /api/sessions/:id/agent-settings` (protocol 28.54, roadmap
+ * `GET` and `PUT /api/sessions/:id/agent-settings` (protocol 28.64, roadmap
  * chat-mode C29). The route stores the session's model and effort and never
  * touches the agent: the choice reaches Claude only on its next launch, which
  * the chat's Apply runs through the existing runtime inspect and restart.

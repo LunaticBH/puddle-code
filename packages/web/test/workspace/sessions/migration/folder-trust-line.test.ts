@@ -5,7 +5,7 @@ import {
 } from '../../../../src/features/workspace/sessions/migration/folder-trust-line';
 
 /**
- * The Continue on dialog's folder trust line (28.70, SPEC §5, "Folder trust"):
+ * The Continue on dialog's folder trust line (28.80, SPEC §5, "Folder trust"):
  * whether the agent on the target account asks whether to trust the session's
  * folder after the switch. Its words come with the existing preflight, so the
  * dialog never waits for a read of its own.
@@ -65,9 +65,9 @@ describe('the folder trust line of the Continue on dialog', () => {
     );
   });
 
-  it('is supported from 28.70', () => {
-    expect(folderTrustSupported({ major: 28, minor: 69 })).toBe(false);
-    expect(folderTrustSupported({ major: 28, minor: 70 })).toBe(true);
+  it('is supported from 28.80', () => {
+    expect(folderTrustSupported({ major: 28, minor: 79 })).toBe(false);
+    expect(folderTrustSupported({ major: 28, minor: 80 })).toBe(true);
     expect(folderTrustSupported(undefined)).toBe(false);
   });
 });

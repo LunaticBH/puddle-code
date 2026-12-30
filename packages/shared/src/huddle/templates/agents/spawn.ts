@@ -32,7 +32,7 @@ export const spawnAgentComponent = huddleComponentSchema.parse({
       schema: { type: 'string', minLength: 1, maxLength: 200 },
       default: 'Huddle agent',
     },
-    // Optional (peer agents X6, 28.97). Start and Apply check both against the
+    // Optional (peer agents X6, 28.107). Start and Apply check both against the
     // account as a start does. Unset keeps the account's own defaults.
     model: {
       title: 'Model',

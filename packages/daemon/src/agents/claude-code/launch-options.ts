@@ -40,6 +40,6 @@ export const CLAUDE_LAUNCH_OPTIONS: AgentLaunchOptions = Object.freeze({
     { value: 'haiku', label: 'Haiku' },
   ],
   // The help's five levels, not the shared list, which also holds Codex's
-  // `ultra` and `persistent` (28.103) that `--effort` does not list.
+  // `ultra` and `persistent` (28.113) that `--effort` does not list.
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 });

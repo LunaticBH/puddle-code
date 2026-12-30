@@ -14,7 +14,7 @@ import { ProfileAccess } from '../../src/security/profile-access.js';
 import { WsGateway, type WsGatewayDeps } from '../../src/ws/gateway.js';
 
 /**
- * An account switch in progress (28.67) travels on the status messages every
+ * An account switch in progress (28.77) travels on the status messages every
  * status subscriber already receives: the switch's own start and end, and any
  * status published meanwhile. A remote lease receives it for its own
  * profile's sessions only, through the existing profile filter.

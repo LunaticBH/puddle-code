@@ -137,7 +137,7 @@ describe('GET /api/host', () => {
     };
   }
 
-  it('reports the platform, and the Windows build only on Windows (application 28.60)', async () => {
+  it('reports the platform, and the Windows build only on Windows (application 28.70)', async () => {
     const { home, route } = host();
     try {
       const info = hostInfoSchema.parse(await (await route.request('/')).json());

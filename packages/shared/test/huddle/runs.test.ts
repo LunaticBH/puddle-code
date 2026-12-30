@@ -7,11 +7,11 @@ import {
   supportsApplicationFeature,
 } from '../../src/index.js';
 
-describe('latest huddle run read (28.93)', () => {
+describe('latest huddle run read (28.103)', () => {
   it('declares the application minor that adds the route', () => {
-    expect(HUDDLE_RUNS_FEATURE).toEqual({ major: 28, minor: 93 });
+    expect(HUDDLE_RUNS_FEATURE).toEqual({ major: 28, minor: 103 });
     expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_RUNS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 92 }, HUDDLE_RUNS_FEATURE)).toBe(false);
+    expect(supportsApplicationFeature({ major: 28, minor: 102 }, HUDDLE_RUNS_FEATURE)).toBe(false);
   });
 
   it('reads the latest run chat or null', () => {

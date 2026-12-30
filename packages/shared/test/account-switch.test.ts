@@ -10,7 +10,7 @@ import {
 } from '../src/index.js';
 
 /**
- * Application 28.67 (continuity fix F6, package K3): the transient account
+ * Application 28.77 (continuity fix F6, package K3): the transient account
  * switch state on session rows and status messages, and the digest of the
  * continue message on the chat's account switch marker. Every new field is
  * optional, and the shapes that carry them are not strict, so an older reader
@@ -55,10 +55,10 @@ const session = {
   last_activity_at: null,
 };
 
-describe('28.67 shapes', () => {
+describe('28.77 shapes', () => {
   it('is in this protocol and every later minor', () => {
     expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(67);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(77);
   });
 
   it('carries the status a switching session shows, optionally', () => {
@@ -126,14 +126,14 @@ describe('28.67 shapes', () => {
 });
 
 /**
- * Application 28.68 (package K5): the Resume that sends a continue message a
+ * Application 28.78 (package K5): the Resume that sends a continue message a
  * failed switch kept carries its digest on its own `resumed` marker, so the
  * chat folds that message into the Resume and not into the owner's bubbles.
  */
-describe('28.68 shapes', () => {
+describe('28.78 shapes', () => {
   it('takes the next protocol minor', () => {
     expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(68);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(78);
   });
 
   it('carries the continue message digest on a resumed marker, optionally and never its text', () => {
@@ -151,7 +151,7 @@ describe('28.68 shapes', () => {
   });
 
   it('is dropped by the resumed shape of an older page, which still reads the marker', () => {
-    // The 28.67 shape of the resumed marker, as an older page parses it.
+    // The 28.77 shape of the resumed marker, as an older page parses it.
     const older = z.object({ id: z.number(), at: z.string(), marker: z.literal('resumed') });
     const marker = {
       id: 4,
