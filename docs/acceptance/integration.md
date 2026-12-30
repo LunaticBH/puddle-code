@@ -2458,6 +2458,34 @@ The tip also holds the second switch polish batch: the fast process table for th
 
 Not covered: macOS, the daemon test files outside the Windows gate list, the CLI, web and shared lists and the e2e harnesses on Windows, and a whole Linux run on a quiet machine at this tip. The hiding of secrets had three separate reviews, and each found faults that the next commit fixed. The last fix, `b91affaf`, has its own tests, a check kept outside the repository that compares it with the rules before the batch, and these runs behind it. It has no separate review.
 
+### The second switch polish batch in the real app (2026-12-30)
+
+The same throwaway test home, upgraded in place to the build at `c99cf608` as 0.5.29, on Windows 11 with Claude Code 2.1.303. The daemon read 0.5.29 after the upgrade. The runtime default was not read this time. One new Haiku session ran on kept account a with one prompt of the test, after Puddle's own join message for a shared clone. No fake limit and no switch. The page ran in a browser pane that was not on screen.
+
+**The move check reads the fast process table, PASS.**
+
+- With the chat idle, the first check after the daemon started took 256 ms, measured from the page. The next three took 110, 105 and 91 ms.
+- With a command of 50 s running, three checks took 122, 72 and 82 ms. The same reading before the batch took 691, 560 and 591 ms.
+- The check listed the command once, as a process of the agent terminal, 6 s old.
+
+**The command list hides made-up markers, PASS for three forms.**
+
+- The command held three made-up markers: one after `--token`, one in a header named `X-HmacKey` after `-H` and one as the password of a URL. None is a secret or in a provider's format.
+- The check's answer and the dialog "Continue on b?" showed `[redacted]` at all three places and none of the markers. The rules before the batch showed the header's value.
+- The dialog was in the page within 100 ms of the click, with Wait, Refresh and Switch anyway. Wait closed it. The command ran to its end, the chat replied with the agreed word and the account did not change.
+- In the account submenu the disabled row of the current account read 0.5 while the other row was still at 0.8 in its fade.
+
+**The recap note, PASS.**
+
+- An earlier test chat in this home holds a recap record that Claude Code 2.1.303 wrote during a real run. The daemon's transcript answer gave it as one `recap` entry of 202 characters, not cut, and no `unknown` entry.
+- The chat drew it after the last reply as one grey line in 12 px type that starts with "Recap:". The line ends with Claude Code's own hint to turn recaps off in its `/config`.
+
+Seen in passing: an ended chat shows two Resume buttons, one on top of the other. One is the composer's own and one floats at the lower right corner of the pane, so only the icon of the lower one shows. This is not from the batch.
+
+Not shown by this run: a recap record that arrives while its chat is open, an older browser that meets a `recap` entry, an elevated daemon, a daylight saving change, the fall back to WMI, any secret form beyond these three, a switch, a limit, Linux and macOS.
+
+Teardown: the session was stopped and archived, plain `teardown.mjs` stopped the daemon and the supervisor, and no process naming the run folder, no console helper and no listener on 7434 or 7453 was left. The sign-ins were kept.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green five times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) and at `b91affaf` (see the run of 2026-12-30). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `b91affaf` is covered.
