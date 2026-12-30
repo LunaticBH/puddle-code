@@ -1,0 +1,33 @@
+# Protocol versioning and compatibility
+
+[Back to SPEC](../../../SPEC.md)
+
+The CLI (and the UI it serves) and the daemon ship separately from Phase 6, so the communication layer — every REST shape and WS message above — is a versioned contract. Component releases and wire protocols must not be conflated:
+
+- **App version**: each component's npm/tarball semver. `puddled --version` reports that daemon itself; `puddle --version` is the local, offline component inventory — CLI, daemon, and desktop on separate rows, each with its own app version and speaking protocol (or `not installed`; a legacy Linux AppImage whose stable filename predates self-recording is reported as installed with unknown versions rather than guessed). It reads the daemon's release metadata without executing an unknown historical binary, and the packaged desktop records its actual path/version/protocol in `~/.puddle/desktop-install.json`, so moved AppImages remain discoverable. Released versions predating exact component metadata use the immutable historical ledger in `component-versions.ts`. App version alone says nothing about compatibility.
+- **Protocol version**: `PROTOCOL_VERSION = {major, minor}`, exported from `packages/shared` — the protocol package. `packages/shared` already holds every REST and WS schema as executable zod definitions; it _is_ the protocol description, and the single source of truth for it. `packages/shared/PROTOCOL.md` documents the bump rules; there is deliberately no second, prose copy of the schema anywhere — prose copies drift.
+
+**Compatibility rule: same `major` ⇒ compatible, in both directions.** Everything within a major is additive-only:
+
+- _Additive (bump `minor`)_: a new endpoint, a new optional request/response field, a new WS message type, a new enum value peers may ignore.
+- _Breaking (bump `major`, reset `minor`)_: removing or renaming an endpoint, field, or WS message; changing a type or the semantics of an existing field; changing auth or the WS handshake.
+
+Two wire rules make the additive path safe: receivers **ignore unknown WS message types** and **tolerate unknown JSON fields** (schemas use loose objects where extension is expected). A newer client on an older daemon feature-detects against the daemon's `minor` and hides what the daemon cannot do; an older client on a newer daemon simply never asks for the new things.
+
+**Protocol 16.0** (2026-08-13) adds `locked` to the closed `editorTabRefSchema.view` enum (§8). This is a major bump even though it adds a value: a 15.x daemon validates `ui_state`, rejects a snapshot containing `locked`, and would make every later workspace save fail instead of safely ignoring the value. The major-version handshake therefore upgrades the daemon before the client can persist the mode. Locked-preview scroll positions are transient browser state; they add no REST field, WebSocket message, or daemon storage.
+
+**Protocol 17.1** (2026-08-28) additively adds daemon-host compilation-provider discovery, generic run/mode/status routes, LaTeX inverse SyncTeX, and optional editor-tab `compile_mode`/`generated_by` fields (§8). A newer client hides compile controls below 17.1; older clients ignore the optional tab fields and never call the new endpoints.
+
+**Protocol 17.2** (2026-08-28) additively lets compilation failures carry bounded compiler output and normalised rooted source diagnostics. A 17.2 web client renders an expandable error notification and Monaco markers; older clients continue to show the failure message and ignore the additional detail.
+
+**Handshake** (shared launcher library, on every CLI/desktop launch, before opening the frontend):
+
+- `protocol.major` equal → proceed. App-version skew within a major is normal and silent; `puddle upgrade daemon` remains available but is never required.
+- Daemon `major` older → **ask before updating the host daemon** through the existing upgrade coordinator, or the canonical bootstrap for legacy hosts (§10). The prompt identifies the host, daemon version and both protocols. Legacy migration warns about its one-time session interruption; modern hosts explain independent-runtime continuity and require a separate exact review for daemon-owned work that must stop. Desktop offers **Update and connect / Cancel**; the CLI asks `y/N`, including default background launches through a private parent/child IPC pipe. Both shells carry the exact interruption approval through the same coordinator. Approval installs the client-pinned daemon release, reacquires compatible host authority and continues connecting. Cancellation, missing approval or a non-interactive terminal never authorises replacement. `--no-upgrade` aborts before asking. Non-interactive operators can explicitly run `puddle upgrade daemon [user@host]` first, subject to any required interruption review.
+- Daemon `major` newer (this host was updated by a newer client elsewhere) → refuse with desktop/CLI update guidance; never offer a daemon downgrade.
+
+A stopped modern installation starts its selected service once and waits for trusted host-only inspection before negotiating compatibility. It neither reinstalls nor acquires ordinary API authority to inspect an older major. An explicitly approved older-major update uses a narrowly scoped private connection: exact inspected outgoing version/protocol, one daemon target and the exact verified staged replacement. It cannot supply application credentials, viewer resources, a gateway, profile or remote authority. After apply admission it only observes; unexpected identity closes the connection permanently. This is an update-authority path, not application protocol compatibility.
+
+The host control boundary rejects incompatible authority with a neutral protocol-mismatch error. `ensureDaemon` routes that failure, including modern hosts, through host-only inspection and the single handshake policy in `lib/connection/handshake.ts`. Inspection reads only session status for the interruption count, without requiring the current full session schema. Failed inspection of a known mismatch never falls through to a blind install. After approval, inspection runs again: a host updated by another client is reused when compatible or refused when newer, without overwriting it. The later authenticated HTTP version check and reconnect checks only verify compatibility; they cannot start another update or replace the authority independently of the frontend.
+
+This is the Docker-daemon model reduced to its useful core: a negotiated, versioned local API — but because the CLI owns daemon installation, we keep exact-major lockstep via confirmed updates instead of maintaining server-side compatibility shims for old clients.

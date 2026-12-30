@@ -31,7 +31,7 @@ import type { ConversationShareHooks } from '../adapter.js';
  *   (glob because Claude has historically suffixed an agent id) and do NOT
  *   travel with the conversation dir.
  *
- * DEFERRED to docs/acceptance/tier1-migration.md (Task 18): the full tier-1
+ * DEFERRED to docs/acceptance/host/tier1-migration.md (Task 18): the full tier-1
  * flow end to end — adopt under account A, then `--resume` under account B via
  * B's mirror symlink with B's real credentials — needs two logged-in accounts
  * this session does not have. The per-mechanism pieces above are verified.

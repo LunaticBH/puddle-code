@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { buildVersion } from '../../../scripts/lib/build-version.mjs';
+import { changelogPath } from '../../../scripts/lib/releases/notes.mjs';
 import { readReleasePlan } from '../../../scripts/lib/releases/plan.mjs';
 /**
  * Builds the publishable CLI: one esbuild bundle (ws and @puddle/shared
@@ -64,7 +65,7 @@ cpSync(join(repoRoot, 'scripts/install-cli.sh'), join(pkgRoot, 'dist/install-cli
 // per-version archive, not the rolling root file (which is reset to an empty
 // template on publish). Non-fatal when the archive isn't cut yet (dev builds).
 cpSync(join(repoRoot, 'README.md'), join(pkgRoot, 'README.md'));
-const versionChangelog = join(repoRoot, `docs/changelogs/CHANGELOG-v${version}.md`);
+const versionChangelog = changelogPath(repoRoot, version);
 if (existsSync(versionChangelog)) {
   cpSync(versionChangelog, join(pkgRoot, 'CHANGELOG.md'));
 } else {

@@ -272,7 +272,7 @@ jobs:
           cat dist-release/*.sha256 > dist-release/SHA256SUMS
           node scripts/stage-installers.mjs dist-release "$GITHUB_REPOSITORY"
       - name: extract release notes from the changelog
-        # The notes come from docs/changelogs/CHANGELOG-v<version>.md, cut in
+        # The notes come from docs/changelogs/vX.Y/<range>/CHANGELOG-vX.Y.Z.md, cut in
         # the release commit — the single source of truth for both this release
         # and the npm package (CLAUDE.md §"Changelog discipline").
         run: node scripts/extract-changelog.mjs "${GITHUB_REF_NAME#v}" > dist-release/RELEASE_NOTES.md

@@ -29,7 +29,7 @@ const GEMINI_DIR = '.gemini';
  *   `agent_session_ref === sessions.id`, as for claude-code.
  * - `-r/--resume` is documented as `latest` or an index (`--resume 5`). Whether
  *   it also accepts a full UUID is **unverified** (needs an authenticated run)
- *   and is the main open risk here — see docs/acceptance/phase-7-agents.md. If
+ *   and is the main open risk here — see docs/acceptance/phases/phase-7-agents.md. If
  *   it turns out to be index-only, resume must map the ref to an index via
  *   `--list-sessions` instead.
  * - `-i/--prompt-interactive <text>` seeds a prompt and stays interactive.
@@ -149,7 +149,7 @@ export const geminiCli: AgentAdapter = {
 
   /**
    * UNVERIFIED against a live session — gemini-cli needs an auth method before
-   * it renders its composer. Confirm via docs/acceptance/phase-7-agents.md.
+   * it renders its composer. Confirm via docs/acceptance/phases/phase-7-agents.md.
    * There is no hook side-channel, so these are the only status driver.
    */
   statusPatterns: {

@@ -5,7 +5,7 @@ composition defaults to installed independent runtimes without a user-facing
 enable/disable option. Native platform, provider, reboot and resource acceptance
 remain release gates; the legacy backend is an internal fixture override.
 The full delivery scope is tracked in
-[the persistent runtimes roadmap](../../docs/roadmap/persistent-runtimes.md).
+[persistent runtime acceptance](../../docs/acceptance/persistent-runtimes/README.md).
 
 `RUNTIME_PROTOCOL_VERSION` is **1.1**, independently of application
 `PROTOCOL_VERSION`, `REMOTE_PROTOCOL_VERSION` and component release versions.
@@ -72,7 +72,7 @@ reads bounded retained requirements without migrations and checks the same passi
 daemon metadata before service mutation/start; compatible startup remains available
 for interrupted owners' inspection. It never replays or rearms work. Public admission
 must precede product enablement; executable presence or the ordinary runtime protocol alone is not huddle admission evidence.
-See [huddle acceptance](../../docs/acceptance/huddle.md) for the tested scope.
+See [huddle acceptance](../../docs/acceptance/huddle/README.md) for the tested scope.
 
 Runtime 1.1 adds exact attachment to Claude-owned background jobs. Before writing
 launch intent, the daemon checks the provider's requirement against the pinned

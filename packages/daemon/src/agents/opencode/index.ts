@@ -223,7 +223,7 @@ export const opencode: AgentAdapter = {
 
   /**
    * UNVERIFIED against a live session (opencode needs a configured provider to
-   * reach its composer). Confirm via docs/acceptance/phase-7-agents.md and
+   * reach its composer). Confirm via docs/acceptance/phases/phase-7-agents.md and
    * correct here — opencode has no hook side-channel, so these are its only
    * status driver.
    */
