@@ -82,12 +82,13 @@ export function SecondaryItem({
 /**
  * One line of muted text for an item with nothing more to show, cut with its
  * whole text in the tooltip. A notice's line wraps instead: its end can say
- * how a task ended, and touch cannot reach a tooltip (K17 review).
+ * how a task ended, and touch cannot reach a tooltip (K17 review). A recap
+ * wraps too, so its whole text reads in place (R4).
  */
 export function SecondaryLine({ item }: { item: ChatItem }) {
   const terminal = useContext(ChatTerminalContext);
   const line = secondaryLine(item, terminal);
-  const wraps = item.kind === 'notice';
+  const wraps = item.kind === 'notice' || item.kind === 'recap';
   return (
     <p
       data-chat-item={item.id}

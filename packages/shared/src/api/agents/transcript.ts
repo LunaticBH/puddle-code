@@ -255,6 +255,19 @@ const noticeEntrySchema = z.object({
   text_head: z.string().max(L.noticeTextBytes),
 });
 
+/**
+ * A short recap the agent wrote of where things stood, when a conversation was
+ * taken up again after a pause (28.109, finding R4). `text` is cut to the
+ * notice bound and `cut` says so. It is no message: never a reply, never the
+ * owner's. An older browser reads the kind as `unknown`.
+ */
+const recapEntrySchema = z.object({
+  ...commonFields,
+  kind: z.literal('recap'),
+  text: z.string().min(1).max(L.noticeTextBytes),
+  cut: z.boolean(),
+});
+
 /** A record type, block type or entry kind this build does not project. */
 const unknownEntrySchema = z.object({
   ...commonFields,
@@ -278,6 +291,7 @@ const knownEntrySchema = z.discriminatedUnion('kind', [
   markerEntrySchema,
   errorEntrySchema,
   noticeEntrySchema,
+  recapEntrySchema,
   unknownEntrySchema,
   oversizedEntrySchema,
 ]);
@@ -290,6 +304,7 @@ export const TRANSCRIPT_ENTRY_KINDS = [
   'marker',
   'error',
   'notice',
+  'recap',
   'unknown',
   'oversized',
 ] as const;
@@ -327,7 +342,7 @@ export const TRANSCRIPT_TAIL_LIMITS = Object.freeze({
 /**
  * What the newest entry is, for the chat's working line: a user message, an
  * assistant reply whose last part is text, one whose last part is thinking,
- * or another entry kind. `other` covers unknown and oversized lines.
+ * or another entry kind. `other` covers recaps, unknown and oversized lines.
  */
 export const transcriptTailKindSchema = z.enum([
   'user_message',

@@ -47,6 +47,7 @@ packages/daemon/test/agents/claude-code/transcript-hooks.test.ts
 packages/daemon/test/agents/claude-code/transcript-io.test.ts
 packages/daemon/test/agents/claude-code/transcript-locate.test.ts
 packages/daemon/test/agents/claude-code/transcript-projection.test.ts
+packages/daemon/test/agents/claude-code/transcript-recap.test.ts
 packages/daemon/test/agents/claude-code/usage-attribution.test.ts
 packages/daemon/test/agents/claude-code/usage-scopes.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts

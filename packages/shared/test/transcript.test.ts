@@ -89,6 +89,7 @@ const fixtures = {
     retry: null,
   },
   notice: { ...common, kind: 'notice', notice: 'queued', text_head: 'later' },
+  recap: { ...common, kind: 'recap', text: 'Synthetic recap of where things stood.', cut: false },
   unknown: { ...common, kind: 'unknown', type: 'new-type', bytes: 42 },
   oversized: { ...common, kind: 'oversized', bytes: 9 * 1024 * 1024 },
 } satisfies Record<(typeof TRANSCRIPT_ENTRY_KINDS)[number], unknown>;
@@ -273,6 +274,21 @@ describe('transcript page (protocol 28.45)', () => {
       conflict_copies: [],
     };
     expect(transcriptPageSchema.parse(pending)).toEqual(pending);
+  });
+
+  it('takes the recap kind of 28.109 within the notice bound, never empty', () => {
+    const cut = {
+      ...fixtures.recap,
+      text: 'x'.repeat(TRANSCRIPT_LIMITS.noticeTextBytes),
+      cut: true,
+    };
+    expect(transcriptEntrySchema.parse(cut)).toEqual(cut);
+    const refused = (value: unknown) => !transcriptEntrySchema.safeParse(value).success;
+    expect(
+      refused({ ...fixtures.recap, text: 'x'.repeat(TRANSCRIPT_LIMITS.noticeTextBytes + 1) }),
+    ).toBe(true);
+    expect(refused({ ...fixtures.recap, text: '' })).toBe(true);
+    expect(refused({ ...fixtures.recap, cut: undefined })).toBe(true);
   });
 
   it('degrades an entry of an unknown kind instead of failing the page', () => {

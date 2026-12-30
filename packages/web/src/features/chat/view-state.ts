@@ -65,6 +65,7 @@ function cursorOf(item: ChatItem): string | null {
     case 'marker':
     case 'error':
     case 'notice':
+    case 'recap':
     case 'oversized':
       return item.entry.cursor;
     case 'event':

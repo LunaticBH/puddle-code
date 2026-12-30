@@ -15,6 +15,7 @@ function entryIds(item: ChatItem): string[] {
     case 'marker':
     case 'error':
     case 'notice':
+    case 'recap':
     case 'oversized':
       return [item.entry.id];
     case 'event':

@@ -177,6 +177,9 @@ export function secondaryLine(item: ChatItem, terminal = true): string {
     }
     case 'notice':
       return firstLine(item.entry.text_head) || (item.entry.notice === 'task' ? 'Task' : 'Queued');
+    case 'recap':
+      // The whole recap, as one line that wraps (R4). A cut one ends in "…".
+      return `Recap: ${item.entry.text.trim().replace(/\s+/g, ' ')}${item.entry.cut ? '…' : ''}`;
     case 'unknown':
       return terminal
         ? `${item.count} ${item.type} ${plural(item.count, 'record', 'records')} not shown. The terminal holds ${plural(item.count, 'it', 'them')}.`

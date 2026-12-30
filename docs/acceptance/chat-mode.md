@@ -389,6 +389,32 @@ Claude Code 2.1.303. No session was started for any of these, so none of the fac
 - R22, on Windows with Node 24 and no Claude. A probe script appended to a file reached through a directory junction. `fs.watch` through the junction fired on each append and did not block a rename of the target folder. A writer that keeps the file open without flushing produces no event. A rename of the folder fails with `EPERM` while a writer holds a file in it open. `stat` polling saw every append. `conversation-share.ts` links with `symlinkSync` and no type, which needs a privilege on Windows, so the branch that joins this work with the Windows port has to keep the port's junction helper.
 - The upload route's two Windows-only cases pass on Windows at `af9494d4`. The rest of that file and of the shared package fail there only on POSIX file modes and on `fsync` of a directory, which the Windows port handles on its own branch.
 
+### R4: the recap record (2026-12-29)
+
+Finding R4 of the long chat run with real accounts (`docs/acceptance/integration.md`): after a switch the chat said "1 system:away_summary record not shown. The terminal holds it." Claude Code 2.1.303 writes this `system` record when a conversation is taken up again after a pause. Its shape was read from three transcripts of the test home, structure only: a string `content` of 200 to 280 characters, a boolean `isMeta` and the usual chain fields. The daemon's projection gave it no case, so it became an `unknown` entry, and the chat counted it as not shown. It now projects as a `recap` entry (application 28.109), and the chat draws it as one muted line, "Recap: " and its text, at its own place in Claude's turn. No box, no border, the chat's secondary colour. A record whose content is not a string, or is blank, stays `unknown` and is still counted as not shown.
+
+What sees the record, from the code:
+
+- Search (`history/index/text.ts`): indexes message text and command names only, so not the recap, as before.
+- Notification previews (`notificationOutput` in the Claude adapter): read `message.content` of `assistant` records only. The recap is a `system` record with a top-level `content`, so it is skipped, as before.
+- The moved markers (`web/features/chat/state/turns.ts`): a recap between an account switch marker and the continue message keeps the fold, as the `unknown` row did. It never starts a turn of the owner and never stops a call.
+- Usage (`usage-record.ts`): counts `assistant` records only, so not the recap.
+- Peer asks: take a turn's reply from the Stop hook's `last_assistant_message` and the owner's retained result, never from the transcript projection.
+- The title (`readSessionTitle`): reads `ai-title` and `agent-name` records only.
+- The last turn (`lastTurnState`) and the tail (`computeTail`): pass over a recap as they passed over the `unknown` row, so it is never a reply and never unanswered input. The tail names it `other`, as before.
+- The check after a failed switch (`activitySince` in `sessions/migration/activity.ts`): reads only an entry's time. A dated recap counts as a record the target wrote, exactly as the `unknown` row did, so no switch's verdict changes.
+
+Tests, each run on Windows and on the Linux clone in WSL:
+
+- `daemon test/agents/claude-code/transcript-recap.test.ts`, new, 5 tests. Before the change 4 failed, because the record projected as `unknown`. The fifth, that a content that is not a string or is blank stays `unknown`, passed before and after, as it should. After the change 5 of 5 passed, 1 run on Windows and 1 on Linux. Its last case shows the verdict of the check after a switch is the same for the recap and for the `unknown` row the same record gave before, for a time before, at and after the record.
+- `shared test/transcript.test.ts`: a new case for the kind and its bounds failed against the previous schema, 1 run on Windows, and passed after it.
+- `web test/chat/recap.test.ts`, new, 6 tests. Before the change 5 failed, because the chat dropped the entry. The sixth, that an older daemon's `unknown` row still says it is not shown, passed before and after. After the change 6 of 6 passed, 1 run on Windows and 1 on Linux.
+- Importers of the changed modules, 1 run each on Windows and on Linux, all passed: shared `transcript`, `api` and `last-turn` (67 tests), daemon `transcript-hooks`, `transcript-projection`, `transcript-recap`, `last-turn-records` and `activity` (82 tests), and 27 web files that import the turns, the presentation, the secondary items, the view state, the reveal or the preview fixture (342 tests).
+- `chat-recap.mjs`, new, in the UI preview with headless Chromium in WSL, light and dark: one recap line with its whole text, after the marker and before the reply, no border, a transparent background, the same colour as another `chat-secondary` line, no row that says a record is not shown, and the continue message folded into the marker. Its first run failed at waiting for the recap, because the clone's built shared package still held the previous schema, which read the kind as `unknown`. After that package was built again it passed, 1 run. `chat-switch.mjs` passed beside it, 1 run.
+- Typecheck and lint passed on Windows.
+
+Not tested: a real recap in a real chat after a real switch, the read-only past chat view in a browser, a phone, and a recap longer than the 1 KiB bound in a browser (the unit tests cover the cut).
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.

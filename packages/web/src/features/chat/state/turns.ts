@@ -20,10 +20,13 @@ import {
  * - A compaction is a divider. Nothing after it joins a turn above it.
  * - Unknown entries of one type collapse into one row per turn, with a count,
  *   at the place of the first one, even when they are not consecutive.
+ * - A recap (28.109, finding R4) is a quiet note at its own place in Claude's
+ *   turn, as a notice is. It is no message: it never starts the owner's turn,
+ *   never stops a call and never ends the fold of a continue message.
  * - Placement events become dividers at their time, before the first entry
  *   that is later.
  * - A call with no result is `stopped` once anything but its own response,
- *   a result, a notice or a record the reader does not know follows it (K15):
+ *   a result, a notice, a recap or a record the reader does not know follows it (K15):
  *   a new turn, a placement event, an error, an interruption, or a record of
  *   another response. Claude Code writes nothing else while a command runs, so
  *   the command ended without a result. Only a call nothing ended runs.
@@ -37,7 +40,7 @@ import {
  *   that message's text has the same digest: Puddle sent it, not the owner.
  *   Never a message this window sent itself (`own`), and never one written
  *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Between the two,
- *   only records the reader does not know, notices, and a stopped call's
+ *   only records the reader does not know, notices, recaps and a stopped call's
  *   result may stand when that marker's own process replacement stopped the
  *   call or the result says it was interrupted (K20 and its review): Claude
  *   Code writes that result itself as the next process starts, so it says
@@ -100,6 +103,7 @@ export type ChatItem =
   | { kind: 'marker'; id: string; entry: EntryOf<'marker'> }
   | { kind: 'error'; id: string; entry: EntryOf<'error'> }
   | { kind: 'notice'; id: string; entry: EntryOf<'notice'> }
+  | { kind: 'recap'; id: string; entry: EntryOf<'recap'> }
   | { kind: 'oversized'; id: string; entry: EntryOf<'oversized'> }
   | {
       kind: 'event';
@@ -396,6 +400,7 @@ export function buildTurns(
         reply({ kind: entry.kind, id: entry.id, entry }, entry.at);
         break;
       case 'notice':
+      case 'recap':
       case 'oversized':
         reply({ kind: entry.kind, id: entry.id, entry } as ChatItem, entry.at);
         break;

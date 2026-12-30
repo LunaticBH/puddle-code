@@ -50,7 +50,8 @@ export const CLAUDE_HOUSEKEEPING_TYPES: readonly string[] = Object.freeze([
  * `system` record subtypes that are bookkeeping, hidden under the label
  * `system:<subtype>`: hook summaries and informational notes from the survey,
  * and `turn_duration`, which Claude Code 2.1.303 wrote after every turn on a
- * real account (2026-12-11, K17). Any other subtype shows as `unknown`.
+ * real account (2026-12-11, K17). Any subtype the projection does not read
+ * (it reads a compaction, an API error and a recap) shows as `unknown`.
  */
 export const CLAUDE_HIDDEN_SYSTEM_SUBTYPES: readonly string[] = Object.freeze([
   'stop_hook_summary',
@@ -59,6 +60,14 @@ export const CLAUDE_HIDDEN_SYSTEM_SUBTYPES: readonly string[] = Object.freeze([
 ]);
 
 const hiddenSystem: ReadonlySet<string> = new Set(CLAUDE_HIDDEN_SYSTEM_SUBTYPES);
+
+/**
+ * The `system` subtype of the recap Claude Code 2.1.303 writes when a
+ * conversation is taken up again after a pause, its `content` a string of a
+ * few hundred characters (finding R4, read from three test-home transcripts,
+ * structure only). It projects as a `recap` entry.
+ */
+export const CLAUDE_RECAP_SUBTYPE = 'away_summary';
 
 /** Whether a `system` record of this subtype is hidden whatever it holds. */
 export function isClaudeHiddenSystemSubtype(subtype: string): boolean {

@@ -83,6 +83,16 @@ unchanged, and `errorResponseSchema` already allows any `details`. No client rea
 detail before the continue feature, which comes later. No application, runtime or database
 version changes.
 
+Application **28.109** (chat mode, finding R4) adds the transcript entry kind `recap`,
+`{...common, kind: 'recap', text, cut}`, in `api/agents/transcript.ts`. `text` is 1 to 1024
+characters, cut to the notice bound, and `cut` says the agent's text was longer. The Claude
+projection gives it for the `system` record of subtype `away_summary` that Claude Code 2.1.303
+writes when a conversation is taken up again after a pause, when its `content` is a string that
+is not blank. Additive: an older browser's `transcriptEntrySchema` reads an entry kind it does not
+know as `unknown`, as it read this record before, and no other peer parses transcript entries.
+The tail reads a recap as `other`, as it read the `unknown` row, so `transcriptTailKindSchema`
+is unchanged. No migration and no runtime protocol change.
+
 Application **28.108** (peer agents X22) adds a move's note for the owner. Additive: local/SSH
 `GET /api/sessions/:id/peer/move/:move_id/note` answers `peerMoveNoteResponseSchema` in
 `api/peers/move.ts`, `{ move_id, note }`, for a move of that chat, and 404 `move_not_found` for any

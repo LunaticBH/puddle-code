@@ -66,7 +66,8 @@ import '../../src/styles/app.css';
  * records a failed switch and the Resume that sent its kept message (K5), and
  * `typedLater` the owner's own "Continue." three minutes after a switch.
  * `stoppedTurn` records a switch by hand that stopped a running command and
- * what Claude Code wrote after it on "Home" (K20).
+ * what Claude Code wrote after it on "Home" (K20). `recapped` records a
+ * switch whose target first wrote Claude Code's recap (28.109, R4).
  * Both answer the limit banner's continue capacity read (28.71, K19): "Home"
  * has capacity left until `capacity` says otherwise, `capacity('hold')`
  * keeps the next answers back and `capacity('fail')` refuses them.
@@ -204,6 +205,15 @@ function ChatFixture({
         changed();
       },
       /**
+       * Records an automatic switch to "Home" whose target wrote its recap of
+       * where things stood before the continue message, then the message and
+       * Claude's reply, and hints (28.109, R4).
+       */
+      recapped: () => {
+        conversation.recapped?.();
+        changed();
+      },
+      /**
        * Records what Claude writes for one of the `?slash` conversation's pending messages,
        * then hints (F2): `skill` its slash command and a reply, `plain` the plain message.
        */
@@ -275,6 +285,8 @@ interface LongConversation {
   typedLater?(): void;
   /** A switch by hand that stopped a running command (the switch conversation only, K20). */
   stoppedTurn?(): void;
+  /** A switch whose target wrote a recap before the continue message (the switch conversation only, R4). */
+  recapped?(): void;
   /**
    * Records what Claude writes for a pending message (the slash conversation only, F2):
    * `skill` the command entry of a slash command and a reply, `plain` a user message.
@@ -798,6 +810,9 @@ function holdStatesConversation(): LongConversation {
 
 /** The continue message of the `?switch` conversation, as the profile sends it. */
 const SWITCH_PROMPT = 'Continue.';
+/** A made-up recap of the kind Claude Code writes when it takes a chat up after a pause (R4). */
+const RECAP_TEXT =
+  'The session list was split into a row, a group and a rail. Moving the shared parts into one module was asked for next and has not started. The old file names are to be kept.';
 /** The command a switch by hand stopped while it ran (K20). */
 const STOPPED_COMMAND = 'node -e setTimeout(()=>{},40000)';
 
@@ -935,6 +950,30 @@ function holdSwitchConversation(): LongConversation {
           'Carrying on with the module move.',
           `msg-w${line + 1}`,
           { at: fixtureAt(line + 181) },
+        ),
+      );
+    },
+    recapped: () => {
+      // The entries the daemon projects when Claude Code takes the chat up
+      // after a pause (R4): its recap first, then the continue message. The
+      // recap's words are made up.
+      const line = entries.length;
+      events.push({
+        id: events.length + 1,
+        at: fixtureAt(line - 0.5),
+        marker: 'account_switch',
+        from: 'Work',
+        to: 'Home',
+        continue_sha256: sha256Hex(SWITCH_PROMPT),
+      });
+      entries.push(
+        chatEntry.recap(`wr${line}`, line, RECAP_TEXT),
+        chatEntry.user(`wq${line + 1}`, line + 1, SWITCH_PROMPT),
+        chatEntry.assistant(
+          `wa${line + 2}`,
+          line + 2,
+          'The shared parts now live in one module, under the old file names.',
+          `msg-w${line + 2}`,
         ),
       );
     },

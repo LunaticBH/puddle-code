@@ -528,7 +528,9 @@
 // the transcript marker `peer_move` behind `peers=2` (peer agents X16, 2026-12-23).
 // 28.108: local/SSH `GET /api/sessions/:id/peer/move/:move_id/note`, a move's note for the owner,
 // read when he opens it under the move's marker (peer agents X22, 2026-12-29).
-export const PROTOCOL_VERSION = { major: 28, minor: 108 } as const;
+// 28.109: the transcript entry kind `recap`, the agent's short recap of where things stood when
+// a conversation is taken up again after a pause (chat mode, finding R4, 2026-12-29).
+export const PROTOCOL_VERSION = { major: 28, minor: 109 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

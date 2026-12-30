@@ -207,6 +207,18 @@ export const chatEntry = {
     text_head: value,
     ...extra,
   }),
+  recap: (
+    id: string,
+    line: number,
+    value: string,
+    extra: Extra<'recap'> = {},
+  ): EntryOf<'recap'> => ({
+    ...common(id, line, extra),
+    kind: 'recap',
+    text: value,
+    cut: false,
+    ...extra,
+  }),
   unknown: (
     id: string,
     line: number,
@@ -284,7 +296,7 @@ function tailOf(entries: readonly TranscriptEntry[]): TranscriptTail {
             : last.parts.at(-1)?.type === 'thinking'
               ? 'thinking'
               : 'assistant_text'
-          : last.kind === 'unknown' || last.kind === 'oversized'
+          : last.kind === 'unknown' || last.kind === 'oversized' || last.kind === 'recap'
             ? 'other'
             : last.kind,
     last_at: last?.at ?? null,

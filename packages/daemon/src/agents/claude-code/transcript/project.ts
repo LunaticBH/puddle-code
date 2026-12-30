@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import {
   amount,
   boundedText,
+  CLAUDE_RECAP_SUBTYPE,
   count,
   firstLine,
   headBytes,
@@ -681,10 +682,26 @@ function system(record: JsonObject, bytes: number): Collected {
     return { bodies: [{ kind: 'marker', marker: 'compaction', detail }], hidden: [] };
   }
   if (subtype === 'api_error') return { bodies: [systemApiError(record)], hidden: [] };
+  if (subtype === CLAUDE_RECAP_SUBTYPE) {
+    const recap = recapBody(record.content);
+    if (recap) return { bodies: [recap], hidden: [] };
+  }
   if (subtype !== null && isClaudeHiddenSystemSubtype(subtype)) {
     return { bodies: [], hidden: [hiddenLabel(`system:${subtype}`)] };
   }
   return { bodies: [unknown(subtype ? `system:${subtype}` : 'system', bytes)], hidden: [] };
+}
+
+/**
+ * The recap Claude Code writes when a conversation is taken up again after a
+ * pause (finding R4, 2.1.303): a `system` record whose `content` is the text,
+ * read whatever its `isMeta` says. A content that is not a string, or holds
+ * only white space, gives null, so the record stays `unknown`.
+ */
+function recapBody(content: unknown): Body | null {
+  const text = boundedText(content, L.noticeTextBytes);
+  if (!text || text.text.trim() === '') return null;
+  return { kind: 'recap', text: text.text, cut: text.cut };
 }
 
 function systemApiError(record: JsonObject): Body {
