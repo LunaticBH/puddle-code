@@ -306,3 +306,165 @@ describe('command redaction after the check of 2026-12-29', () => {
     }
   });
 });
+
+describe('command redaction after the second check of 2026-12-29', () => {
+  it.each([
+    // A header or table key part that ends in a credential word, or names a
+    // kind of key or pass.
+    ['curl -H "X-HmacKey: S3CR3T" https://h', 'curl -H "X-HmacKey: [redacted]" https://h'],
+    [
+      'curl -H "X-EncryptionKey: S3CR3T" https://h',
+      'curl -H "X-EncryptionKey: [redacted]" https://h',
+    ],
+    ['curl -H "X-SharedKey: S3CR3T" https://h', 'curl -H "X-SharedKey: [redacted]" https://h'],
+    [
+      'curl -H "X-SessionCookie: S3CR3T" https://h',
+      'curl -H "X-SessionCookie: [redacted]" https://h',
+    ],
+    ['curl -H "X-AuthCookie: S3CR3T" https://h', 'curl -H "X-AuthCookie: [redacted]" https://h'],
+    ['curl -H "X-BasicAuth: S3CR3T" https://h', 'curl -H "X-BasicAuth: [redacted]" https://h'],
+    [
+      'curl -H "X-UserPassword: S3CR3T" https://h',
+      'curl -H "X-UserPassword: [redacted]" https://h',
+    ],
+    ['curl -H "X-AdminPwd: S3CR3T" https://h', 'curl -H "X-AdminPwd: [redacted]" https://h'],
+    [
+      'curl -H "X-KeyPassphrase: S3CR3T" https://h',
+      'curl -H "X-KeyPassphrase: [redacted]" https://h',
+    ],
+    [
+      'curl -H "X-ProxyAuthorization: S3CR3T" https://h',
+      'curl -H "X-ProxyAuthorization: [redacted]" https://h',
+    ],
+    [
+      "iwr https://h -Headers @{'DbPassword'='S3CR3T'}",
+      "iwr https://h -Headers @{'DbPassword'=[redacted]}",
+    ],
+    [
+      "iwr https://h -Body @{user='a';AdminPassword='S3CR3T'}",
+      "iwr https://h -Body @{user='a';AdminPassword=[redacted]}",
+    ],
+    [
+      'iwr https://h -Body @{RootPassword=S3CR3T}',
+      'iwr https://h -Body @{RootPassword=[redacted]}',
+    ],
+    ['iwr https://h -Body @{StorePass=S3CR3T}', 'iwr https://h -Body @{StorePass=[redacted]}'],
+    // A value never takes in a later bearer value or Authorization header.
+    ['echo bearer a"bearer S3CR3T', 'echo bearer [redacted]"bearer [redacted]'],
+    ['echo authorization:a"bearer S3CR3T', 'echo authorization:[redacted]"bearer [redacted]'],
+    ["echo authorization:a'bearer S3CR3T", "echo authorization:[redacted]'bearer [redacted]"],
+    [
+      'echo authorization:a"authorization: S3CR3T',
+      'echo authorization:[redacted]"authorization: [redacted]',
+    ],
+    // A quoted stretch that ends in a name whose value its closing quote opens.
+    ['tool --password=ab" --api-key= " S3CR3T', 'tool --password=[redacted]'],
+    // An assignment after `:` never takes in the next assignment's name.
+    ['x :key=""" TOKEN="S3CR3T"', 'x :key=[redacted]'],
+    // A table read to its own closing brace, past nesting, a subexpression and
+    // a backtick escape.
+    [
+      "iwr https://h -Headers @{a=@{ApiKey='S3CR3T'};Token='S3CR3T'}",
+      'iwr https://h -Headers @{a=@{ApiKey=[redacted]};Token=[redacted]}',
+    ],
+    [
+      "iwr https://h -Headers @{Note=$(if($x){1}else{2});ApiKey='S3CR3T'}",
+      'iwr https://h -Headers @{Note=$(if($x){1}else{2});ApiKey=[redacted]}',
+    ],
+    [
+      'iwr https://h -Headers @{Note=$(@{x=1});ApiKey=S3CR3T}',
+      'iwr https://h -Headers @{Note=$(@{x=1});ApiKey=[redacted]}',
+    ],
+    [
+      'iwr https://h -Headers @{Note="a`"}";ApiKey=S3CR3T}',
+      'iwr https://h -Headers @{Note="a`"}";ApiKey=[redacted]}',
+    ],
+    // An assignment after a shell operator or in a URL query.
+    ['cd /x;TOKEN=S3CR3T ./run', 'cd /x;TOKEN=[redacted] ./run'],
+    [
+      "sh -c 'cd /x;GITHUB_TOKEN=S3CR3T ./deploy'",
+      "sh -c 'cd /x;GITHUB_TOKEN=[redacted] ./deploy'",
+    ],
+    ['cd /x&&TOKEN=S3CR3T ./run', 'cd /x&&TOKEN=[redacted] ./run'],
+    ['cd /x|TOKEN=S3CR3T ./run', 'cd /x|TOKEN=[redacted] ./run'],
+    ['(TOKEN=S3CR3T ./run)', '(TOKEN=[redacted] ./run)'],
+    ["$a=1;$env:TOKEN='S3CR3T'", '$a=1;$env:TOKEN=[redacted]'],
+    ['curl https://h.test:8080/a?token=S3CR3T', 'curl https://h.test:8080/a?token=[redacted]'],
+    [
+      'curl "https://api.test/x?format=json&api_key=S3CR3T"',
+      'curl "https://api.test/x?format=json&api_key=[redacted]"',
+    ],
+    // A value never takes in a shell operator that starts a listed program.
+    ['x:token=;mysql -pS3CR3T', 'x:token=;mysql -p[redacted]'],
+    ['curl -H Session:;mysql -pS3CR3T', 'curl -H Session:;mysql -p[redacted]'],
+    ['iwr @{session=|redis-cli -a S3CR3T}', 'iwr @{session=|redis-cli -a [redacted]'],
+    ['TOKEN=;mysql -pS3CR3T', 'TOKEN=;mysql -p[redacted]'],
+    ['TOKEN=x;mysql -pS3CR3T', 'TOKEN=[redacted];mysql -p[redacted]'],
+    ['tool --password=;S3CR3T', 'tool --password=[redacted]'],
+    // A flag-like word after a password flag goes with the word after it.
+    ['docker login --password-stdin -p S3CR3T', 'docker login --password-stdin [redacted]'],
+    ['tool --password -S3CR3T', 'tool --password [redacted]'],
+    // `-C` after pwsh or powershell is `-Command`.
+    ['pwsh -C mysql -pS3CR3T', 'pwsh -C mysql -p[redacted]'],
+    ['powershell.exe -C mysql -pS3CR3T', 'powershell.exe -C mysql -p[redacted]'],
+  ])('%s', (command, redacted) => {
+    expect(redactCommand(command)).toBe(redacted);
+  });
+
+  it.each([
+    // A part that only holds a credential word in its middle, or a key or
+    // pass with an unlisted prefix.
+    'curl -H "X-Cache-Bypass: 1" https://h',
+    'curl -H "X-Turkey: 1" https://h',
+    // An ordinary query and an awk block after a table.
+    'curl https://api.test/x?x=1&y=2',
+    "iwr @{a=1} https://h | awk '{token=$1}'",
+    // `-C` after any other program is still a directory.
+    'git -C pwsh log -p main',
+  ])('keeps %s', (command) => {
+    expect(redactCommand(command)).toBe(command);
+  });
+
+  it('hides on purpose an awk assignment right after `;`', () => {
+    expect(redactCommand("awk '{a=1;token=$1}' file.txt")).toBe(
+      "awk '{a=1;token=[redacted]' file.txt",
+    );
+  });
+
+  it('takes linear time on hostile command lines for the patterns changed again', () => {
+    const fill = (unit: string, prefix = '') => (prefix + unit.repeat(32_767)).slice(0, 32_767);
+    const inputs = [
+      fill(';'),
+      fill(';mysql '),
+      fill(' ;mysql'),
+      fill('token=;mysql '),
+      fill(';sudo mysql '),
+      fill(';token=', 'cd'),
+      fill('?a=', 'curl '),
+      fill('{'),
+      fill('}', '@{'),
+      fill('@{a=@{'),
+      fill('`"', '@{"'),
+      fill('"`', '@{'),
+      fill('$(', '@{'),
+      fill('xpassword-', ' -H "'),
+      fill('ApiKey', ' -H '),
+      fill('storepass_', '@{'),
+      fill('a" --key= "', 'token='),
+      fill('a"=" ', 'token='),
+      fill('a"bearer ', 'authorization:'),
+      fill('a"authorization:', 'bearer '),
+      fill(' --password -x'),
+      fill(' --password -x y'),
+      fill(' pwsh -C'),
+      fill(' pwsh -C mysql'),
+      fill(' -c 7z'),
+      fill(' -c mysql', 'curl'),
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      redactCommand(input);
+      expect(performance.now() - start, input.slice(0, 16)).toBeLessThan(100);
+    }
+  });
+});
