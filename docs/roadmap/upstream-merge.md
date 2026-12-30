@@ -1,0 +1,780 @@
+# Plan: joining the official repository into integration
+
+Written 2026-12-30. Nothing in this plan is built yet.
+
+The fork carries a native Windows port, chat mode, account switching, Shut down, memory and history,
+artifacts and peer agents on top of the official repository as it stood on 2026-12-06. This batch
+joins the two in four merges. The owner's first rule: continuing his chats exactly where they left
+off matters more than anything else. Nothing here may lose a chat, a session, an account or a row of
+his database.
+
+## 0. Facts checked for this plan
+
+- The official repository is the remote `origin`. Its main is a2413fbd. The shared base with
+  integration is 0a8fd1f0. integration was at ff0b330d when this plan was written.
+- `git merge-tree --write-tree --name-only` of each release point into ff0b330d reports 15 files in
+  conflict at v0.5.13 (229c2813), 38 at v0.6.2 (9f9d74e7), 65 at v0.6.4 (b3db9b4a) and 100 at the head
+  (a2413fbd). Each list is counted against ff0b330d. It shifts once the earlier step lands.
+- Commits and files per step: 3 commits and 53 files to v0.5.13, 29 and 203 to v0.6.2, 27 and 182 to
+  v0.6.4, 23 and 482 to the head.
+- Correction to the brief: the base protocol was 28.36, not 28.35. Base 28.36 is "optional desktop
+  profile registration and profile-scoped notification claims" on both sides. Upstream's own minors
+  are 37 to 46. Ours are 37 to 109.
+- Correction to the brief: both sides moved the runtime protocol from 1.2 to 1.3 with different
+  meanings. Upstream 1.3 is the optional `command_args` on a provider launch. Ours is the Windows
+  `challenge`, `proven` and `shutdown` messages, Windows host paths and the `windows` supervision
+  kind. Because both sides changed the same line to the same text, Git reports no conflict there.
+- Remote protocol is 5 on both sides.
+- Upstream's database migrations in the range: 053 `agent-command-flags` (in v0.5.13), 054
+  `session-last-prompt` (in v0.6.3), 055 `native-prompt-time` and 056 `runtime-reboot-resume` (both
+  in v0.6.4). An official database is therefore at 52 (v0.5.12 and older), 53 (v0.5.13 to v0.6.2), 54
+  (v0.6.3) or 56 (v0.6.4 and later). No official release left a database at 55.
+- Upstream did not change `pnpm-lock.yaml`. Package versions move from 0.5.11 to 0.6.4 on upstream's
+  side only, so the merge takes 0.6.4 without a conflict.
+- At the head, upstream split SPEC.md into a 78 line index over `docs/spec/`, shrank CLAUDE.md to 58
+  lines over `docs/engineering/`, split PROTOCOL.md into an 82 line rule file plus
+  `packages/shared/protocol/*.md` and a separate `packages/shared/RUNTIME_PROTOCOL.md`, and moved
+  documents into topic folders. Ours are 6,397, 1,416 and 3,576 lines.
+
+## 1. Database migrations
+
+### 1.1 Design: two counters, one database
+
+The lead's starting position holds, with one change: the fork counter lives in SQLite's
+`application_id` header word, not in a table.
+
+- `user_version` keeps upstream's meaning exactly. It counts upstream's numbered migrations, and
+  `packages/daemon/src/db/migrations/` stays byte-identical to upstream's, index included.
+- The fork track is a second ordered list in `packages/daemon/src/db/fork/migrations/`, entries
+  `001-runtime-limits.ts` to `015-peer-moves.ts`. Entry n is our old migration 52 + n. Its `name`
+  and `sql` are byte-identical to the old file. Only `version` changes, from 53..67 to 1..15. Comments that cite
+  old numbers are restated as "fork migration F01 (was 053)".
+- The fork counter is `application_id = 0x50460000 + n` (the high half reads "PF"). Zero means fork
+  track 0. Any other value is refused before any write, because something else owns the word.
+- `FORK_SCHEMA_VERSION` (15 after this batch) sits beside upstream's untouched
+  `DATABASE_SCHEMA_VERSION` in `db/fork/migrations/index.ts`.
+
+Why the header word and not a table:
+
+- The Windows CLI reads the schema from the file header without SQLite
+  (`cli/src/lib/installation/windows/sqlite-schema.ts`), so that it never creates sidecar files. The
+  fork counter sits at offset 68 of the same page 1, so the same bounded reader and its WAL frame scan
+  read both counters. A table needs SQLite.
+- It is written inside the migration's own transaction. A scratch run with the repository's
+  better-sqlite3 showed it rolled back with a failed transaction, kept after commit and kept after
+  VACUUM, in WAL mode.
+- An official build sees no extra schema object.
+
+### 1.2 Opening order
+
+`openDatabase` in `db/db.ts` gains three seam lines that call fork-owned code in `db/fork/`:
+
+1. Read both counters and classify the file (`db/fork/tracks.ts`, pure and read-only). Refuse before
+   changing the journal mode or writing anything when the file is newer than this build on either
+   counter, when `application_id` is foreign, or when the shape does not match its counters.
+2. Journal mode, foreign keys and busy timeout, as upstream has them.
+3. If the file is a legacy fork database, the bridge (`db/fork/bridge.ts`) runs in one transaction:
+   it sets `user_version = 52` and `application_id = 0x50460000 + (old − 52)`. It writes nothing else.
+4. Upstream's `migrate()` runs unchanged on `user_version`.
+5. The fork track runs after it, each entry in its own transaction with the same foreign key
+   handling, setting `application_id` instead of `user_version`.
+
+Upstream's track always runs before the fork track. A fork migration may therefore rely on every
+upstream migration of the same build. An upstream migration never relies on ours.
+
+`migrate: false` (host maintenance) requires both counters to equal this build's and the file not to
+be legacy. A legacy file is "not the current schema" and is refused there, as today.
+
+### 1.3 Recognising a legacy fork database
+
+A file is a legacy fork database exactly when all of these hold:
+
+- `application_id` is 0,
+- `user_version` is between 53 and 67,
+- `accounts` has no `command_flags` column (upstream's 053),
+- the table `runtime_limits` exists (our old 053), and
+- for each old fork migration m from 53 to 67, its marker exists exactly when m ≤ `user_version`.
+  The markers: `runtime_limits`, `auto_continue_attempts`, `sessions.agent_model`, `projects.kind`,
+  `sessions.continue_pending`, `auto_continue_redecisions`, `sessions.unattended`,
+  `huddle_runtime_spawns.completed_stop`, `peer_links`, `accounts.peer_access`,
+  `runtime_launch_origins`, `peer_turns`, `peer_cancel_requests`, `peer_turns.reason`, `peer_moves`.
+
+A file with `runtime_limits` and no `command_flags` whose markers do not match is refused with a
+message naming the mismatch. It is never guessed at.
+
+The single counter is frozen at 67 from the first commit of this batch. No branch may add a
+single-counter 068. If one lands before step 1, it becomes fork entry 16 and the bridge range grows
+with it in the same commit.
+
+### 1.4 Every starting point
+
+Verified by scratch experiment (2026-12-30, Windows, repository better-sqlite3, migrations from the
+built tree plus upstream's 053 to 056 read with `git show`): the 19 bridge cases below were built,
+opened through a simulation of 1.2 and compared with a fresh merged database on the normalised schema
+(columns as sets with type, not null, default and key, plus indexes and triggers). All 19 matched, a
+seeded `profiles` row survived each, and the four refusal cases were refused.
+
+| Start                       | Classified as     | Write before migrating | Ends at        | Experiment |
+| --------------------------- | ----------------- | ---------------------- | -------------- | ---------- |
+| empty file                  | (0, 0)            | none                   | (56, 15)       | not run    |
+| official at 52              | (52, 0)           | none                   | (56, 15)       | matched    |
+| official at 53              | (53, 0)           | none                   | (56, 15)       | matched    |
+| official at 54              | (54, 0)           | none                   | (56, 15)       | matched    |
+| official at 56              | (56, 0)           | none                   | (56, 15)       | matched    |
+| ours at 53                  | legacy (52, 1)    | bridge                 | (56, 15)       | matched    |
+| ours at 56                  | legacy (52, 4)    | bridge                 | (56, 15)       | matched    |
+| ours at 57                  | legacy (52, 5)    | bridge                 | (56, 15)       | matched    |
+| ours at 60                  | legacy (52, 8)    | bridge                 | (56, 15)       | matched    |
+| ours at 67                  | legacy (52, 15)   | bridge                 | (56, 15)       | matched    |
+| ours at 54, 55, 58, 59, 61 to 66 | legacy (52, n) | bridge              | (56, 15)       | matched    |
+| official newer (57 and up)  | (57+, 0)          | none                   | refused        | refused    |
+| merged newer upstream       | (57+, n)          | none                   | refused        | refused    |
+| merged newer fork           | (u, 16+)          | none                   | refused        | refused    |
+| foreign `application_id`    | none              | none                   | refused        | refused    |
+| shape does not match counts | none              | none                   | refused        | not run    |
+
+The pair is (upstream, fork). "Ends at" is this batch's ceiling. The real implementation repeats every
+row as a test, adds row checks for every table, and checks that a refused file's bytes and journal
+mode are unchanged.
+
+### 1.5 Readers of the schema version
+
+`DATABASE_SCHEMA_VERSION` keeps meaning "upstream's ceiling". Every reader that compares a database
+with a ceiling compares the pair instead, through one fork helper (`db/fork/compare.ts`).
+
+- `db/db.ts`: the seams of 1.2.
+- `daemon.ts`: `databaseSchemaVersion` for update preflight returns the pair. The storage probe that
+  rewrites `user_version` to itself stays as upstream wrote it, since it does not touch
+  `application_id`.
+- `index.ts`: still prints `HOST_CAPABILITIES.json` from `hostReleaseCapabilities`. See 1.6.
+- `host/startup/huddles.ts`: classifies the file read-only through `tracks.ts` (a legacy 67 file must
+  not read as "newer than 56"), uses the upstream counter for its "schema below 43" rule, and checks
+  the selected release's pair.
+- `updates/recovery/restart/database.ts`, `updates/checkpoints/compatibility.ts`,
+  `checkpoints/requirements.ts`, `checkpoints/adoption.ts` and `checkpoints/store.ts`: compare pairs.
+  A checkpoint written by this build records both counters. A checkpoint with no fork field is legacy:
+  its number is read through the same read-only shape check of the same database file, never from the
+  number alone, and a mismatch blocks adoption and keeps the hold.
+- `updates/preflight/compatibility.ts` and `inspection.ts`: the pair, and a candidate with no fork
+  metadata is refused (`database_schema_unknown`) whenever the current fork counter is above 0.
+- `updates/worker/execute.ts`: requires the candidate's fork metadata.
+- CLI `installation/windows/upgrade-steps.ts` and `sqlite-schema.ts`: read both header words and the
+  candidate's fork metadata. If the running release has no fork metadata it is a pre-merge build, and
+  the legacy comparison of 1.6 applies.
+- 28 test files and helpers name `DATABASE_SCHEMA_VERSION`. Tests that mean "the newest
+  schema" use the pair. Fork migration tests move to the fork track's numbers.
+
+### 1.6 Release metadata, preflight, checkpoint, recovery, removal
+
+- `HOST_CAPABILITIES.json` is parsed with a strict schema by older peers, so it gains no field. A new
+  file `FORK_CAPABILITIES.json` beside it carries `{ format: 1, database: { upstream: 56, fork: 15 } }`.
+  Merged readers require it for any candidate once the fork counter is above 0.
+- The strict field `database_schema_version` in `HOST_CAPABILITIES.json` becomes
+  `max(DATABASE_SCHEMA_VERSION, 67)` while upstream's ceiling is below 67. Reason: a pre-merge fork
+  daemon (POSIX update coordinator) or a pre-merge CLI (Windows upgrade) compares that one number with
+  `user_version` 53 to 67, and must be able to move forward through code already installed. Merged
+  readers never use it when `FORK_CAPABILITIES.json` is present. The cost: an official daemon at
+  upstream schema 57 to 67 (no release has one yet) would accept our candidate and our daemon would
+  then refuse its database before any write. Once upstream's ceiling passes 67 the field is upstream's
+  ceiling again.
+- Update preflight compares pairs. The drained shutdown checkpoint records both counters, and its
+  "fits the candidate ceiling" check compares pairs.
+- Restart recovery reads both counters read-only, never migrates and never bridges. A legacy file is
+  classified through `tracks.ts` and compared as its pair.
+- Removal requires the current schema without migration on both counters. A pre-merge host is removed
+  by its own pinned release, so a legacy file never reaches the merged removal phase.
+- A build refuses a database whose fork counter is above its own, before any write, in every path
+  above.
+
+### 1.7 An official build with one of our databases (unsupported)
+
+An official build cannot know the fork track. This direction is unsupported. Its risks:
+
+- A merged database (56, 15) opened by official v0.6.4 opens, runs nothing and ignores our tables and
+  columns. Our added NOT NULL columns all have defaults, so its inserts work. Fork state goes stale
+  (for example a pending second decision) but is not deleted.
+- A later official build with a 057 runs it and moves `user_version` to 57. Our build then refuses the
+  file until the fork merges that release. If that 057 rebuilds `sessions`, `accounts`, `projects` or
+  `huddle_runtime_spawns` with an explicit column list, as upstream's earlier rebuilds did, our columns
+  in that table are lost: model and effort, the pending continue message, unattended, peer control,
+  peer access and note, project kind, completed stop.
+- An official build opening a legacy fork file at 53 to 56 believes upstream migrations ran that did
+  not, runs the rest, and leaves a file our build refuses as a shape mismatch (1.3). A legacy file at
+  57 to 67 is refused by official v0.6.4 before any write.
+- Our update coordinator refuses any candidate without `FORK_CAPABILITIES.json` once the fork counter
+  is above 0, so this direction is never reached through Puddle's own updates.
+
+A pre-merge fork build with a merged database is also unsupported. A pre-merge build whose ceiling is
+56 would open (56, 15) silently. Every other pre-merge build is refused: a ceiling below 56 by the
+newer `user_version`, a ceiling of 57 to 67 by its first migration failing on an existing table or
+column, which rolls back. The coordinator refuses these candidates for the same reason as above.
+
+### 1.8 Rule for later merges
+
+- An upstream migration that rebuilds, renames or drops a table or column the fork track altered or
+  references (`sessions`, `accounts`, `projects`, `huddle_runtime_spawns`, `runtime_bindings`) needs a
+  written review in this plan before it is merged. The review says how fork columns survive: a fork
+  entry before it is not allowed (upstream runs first), so the merge either carries an adapted copy of
+  that one upstream migration with a dated note, or first moves the fork columns into a fork side table.
+- A new fork entry may not add a column or table name upstream might plausibly take. Fork side tables
+  are preferred over new columns on upstream tables.
+- The test `packages/daemon/test/db/fork/commute.test.ts` builds base 001 to 052, then applies
+  upstream's track then the fork track on one scratch file and the fork track then upstream's track on
+  another, and compares the normalised schema. It fails when the tracks do not commute. Its own
+  self-check adds a synthetic upstream migration that rebuilds `sessions` with upstream's columns only
+  and must see the comparison fail. The 2026-12-30 experiment found the two orders equal on the
+  normalised schema with column order different in `sessions` and `accounts`, so no code may depend on
+  column order. A test greps stores and migrations for positional `INSERT ... VALUES` or
+  `SELECT *` copies on any table either track alters. Today positional inserts exist only on
+  `host_result_usage`, `runtime_result_charges`, `host_memory` and `grants`, which neither track alters.
+- `packages/daemon/test/db/fork/legacy-sql.test.ts` pins the sha256 of each fork entry's SQL to the
+  old 053 to 067 SQL, so the bridge stays proven on the schema it restates.
+- A test pins that no upstream migration writes `application_id` and no fork entry writes
+  `user_version`.
+
+### 1.9 Designs considered and not chosen
+
+- A table for the fork counter: works, but the Windows CLI cannot read it without SQLite.
+- A ledger of applied migration names: more general, but needs SQLite to read, changes more of
+  upstream's `db.ts`, and its freedom to interleave is not needed.
+- Renumbering our migrations above upstream's at each merge: every upstream release with a migration
+  needs another bridge.
+- A separate fork database file: loses the single transactions the fork relies on (a `peer_links`
+  row is written in the session insert transaction, a `peer_turns` row in turn admission). SQLite does
+  not make a transaction atomic across attached files in WAL mode.
+
+## 2. Protocol numbers
+
+### 2.1 Application protocol
+
+Upstream's minors 37 to 46 keep upstream's meaning exactly. Our 37 to 109 move to 47 to 119 in their
+old order, in the preparatory commit P2 before step 1 (4.0). After step 4 the merged tree is 28.119 and the next fork minor is
+120.
+
+Upstream's, unchanged: 37 command flags, 38 last prompt time, 39 terminal history pages, redraw
+encoding and ranged media, 40 predictive scrollback, 41 SSH output pacing, 42 incremental reattachment,
+43 compact workspace overviews, 44 SSH worktree invalidations, 45 media thumbnails, 46 SSH bulk
+forwards.
+
+Ours, old to new:
+
+| Old | New | Feature |
+| --- | --- | --- |
+| 37 | 47 | transcript retention setting |
+| 38 | 48 | shared agent config setting |
+| 39 | 49 | shared config apply, adopt and reset |
+| 40 | 50 | shared config digests |
+| 41 | 51 | `limit_reached_at` on sessions |
+| 42 | 52 | migration preflight |
+| 43 | 53 | auto continue settings |
+| 44 | 54 | parity route and connectors check |
+| 45 | 55 | transcript route |
+| 46 | 56 | terminal tab view, observe without a size |
+| 47 | 57 | WS transcript subscriptions |
+| 48 | 58 | transcript cut flags |
+| 49 | 59 | subagent transcript query |
+| 50 | 60 | `pending_prompt` and the agent-prompt message |
+| 51 | 61 | prompt answer route |
+| 52 | 62 | chat attachments |
+| 53 | 63 | session model and effort |
+| 54 | 64 | agent settings route |
+| 55 | 65 | project kind and chat projects |
+| 56 | 66 | account usage from the last reading |
+| 57 | 67 | host-control Shut down |
+| 58 | 68 | Windows: long first prompt refused |
+| 59 | 69 | Windows: `unsafe_repository` |
+| 60 | 70 | host `platform` and `osBuild` |
+| 61 | 71 | Windows: `source_stranded` |
+| 62 | 72 | proven host control on Windows |
+| 63 | 73 | lean worktree list |
+| 64 | 74 | Shut down on native Windows |
+| 65 | 75 | `supervisor_left` |
+| 66 | 76 | migrate sends the continue message |
+| 67 | 77 | `account_switching` |
+| 68 | 78 | `continue_sha256` on `resumed` |
+| 69 | 79 | migrate continues a running turn |
+| 70 | 80 | preflight `account_id` and `folder_trust` |
+| 71 | 81 | `limit_model` on transcript errors |
+| 72 | 82 | `agent_usage` per account |
+| 73 | 83 | login watch |
+| 74 | 84 | `account_import` hint |
+| 75 | 85 | `single_account` note |
+| 76 | 86 | `skip_downgrade_check` |
+| 77 | 87 | Claude app export imports |
+| 78 | 88 | Claude app archive reads |
+| 79 | 89 | past-chat search |
+| 80 | 90 | past-chat links |
+| 81 | 91 | desktop project `reveal` |
+| 82 | 92 | `historySkill` setting |
+| 83 | 93 | local agent history routes |
+| 84 | 94 | history skill report |
+| 85 | 95 | continue preflight |
+| 86 | 96 | continue operation |
+| 87 | 97 | project memory |
+| 88 | 98 | artifact chats |
+| 89 | 99 | huddle folder trust refusal |
+| 90 | 100 | huddle `permissions` editor |
+| 91 | 101 | `stop-completed` cleanup policy |
+| 92 | 102 | `quietPaging` huddle capability |
+| 93 | 103 | latest run read |
+| 94 | 104 | `effort_unsupported` |
+| 95 | 105 | peer owner settings |
+| 96 | 106 | local agent peer routes |
+| 97 | 107 | model and effort on spawn options |
+| 98 | 108 | peer start |
+| 99 | 109 | peer asks |
+| 100 | 110 | peer chat settings and stop |
+| 101 | 111 | peer relays and reports |
+| 102 | 112 | peer ask reason |
+| 103 | 113 | efforts `ultra` and `persistent`, Codex catalogue |
+| 104 | 114 | `peer_prompt_unsent` |
+| 105 | 115 | `permission_needed` reason |
+| 106 | 116 | peer hand-back |
+| 107 | 117 | peer move |
+| 108 | 118 | peer move note |
+| 109 | 119 | transcript `recap` entry |
+
+### 2.2 Where the numbers are written
+
+`git grep` at ff0b330d finds the pattern `28.37` to `28.109` on 2,087 lines in 438 files outside the
+archived changelogs (this count includes some unrelated numbers), and `minor: 37` to `minor: 109`
+objects in 114 files. Most are in `web/src` (89 files), `web/test` (69), `daemon/src` (65),
+`daemon/test` (60), `shared/src` (52) and `shared/test` (42). The places:
+
+- `shared/src/protocol.ts`: the 73 comment lines and `PROTOCOL_VERSION`.
+- every `supportsApplicationFeature` floor and every `{ major: 28, minor: n }` constant in web, cli,
+  daemon, desktop and connector.
+- `packages/shared/PROTOCOL.md` entries, SPEC.md, CLAUDE.md, `docs/windows.md`, the roadmap and
+  acceptance documents, CHANGELOG lines, code comments of the form "(28.79)".
+- tests that assert `PROTOCOL_VERSION`, gate tests and preview fixtures.
+- `RELEASE_PROTOCOLS` in `cli/src/lib/installation/component-versions.ts`: no fork entry exists, so
+  nothing moves there.
+
+The rewrite is one scripted pass in the preparatory commit P2 (4.0), before any upstream number is in
+the tree, so every 37 to 109 it touches is ours. It rewrites only protocol contexts (`28.n`,
+`minor: n` beside `major: 28`, "application 28.n"). The diff is reviewed by hand for false matches,
+and a test lists every floor constant and checks each against the table above.
+
+### 2.3 What each side sees
+
+- An official client (floors 28.37 to 28.46) against a merged daemon (28.119) sees upstream's features
+  present, which they are after step 4. It never asks for fork features. Correct.
+- A pre-merge fork frontend (28.47 to 28.109, old meanings) against a merged daemon: every old floor
+  is at most 109, and the merged daemon has every fork feature. Correct.
+- A merged frontend against a pre-merge fork daemon (28.47 to 28.109): fork features that moved to 110
+  or above read as missing and are hidden, a safe degrade. Upstream floors 37 to 46 would read as
+  present, which is false. Example: the merged web would request `overview=list` from a 28.109 daemon,
+  receive a plain array and fail to load the workspace. So `supportsApplicationFeature` gains one seam
+  call into a fork module: for major 28, a peer minor from 47 to 118 does not imply a floor from 37 to
+  46. The same function guards the daemon's checks of clients, so a pre-merge client gets no
+  upstream-shaped messages either. Merged builds are 119 or above.
+- A pre-merge fork daemon at 28.37 to 28.46 (early December test builds) cannot be told apart from an
+  official one by its number. Those builds are superseded in the kept test home. The risk is recorded,
+  not fixed.
+- Between the preparatory commit and step 4 the tree says 28.119 but lacks upstream's 38 to 46. No
+  build from an intermediate commit may meet an official client.
+
+### 2.4 Runtime protocol
+
+Decision: the merged runtime protocol is 1.4, meaning upstream's 1.3 plus our 1.3. Reason: upstream's
+launcher refuses command flags unless the selected runtime is 1.3 or later
+(`runtime/lifecycle/launcher.ts`). A pre-merge fork runtime is also 1.3 but its strict launch schema
+has no `command_args`, and on POSIX a daemon upgrade may leave the runtime default on the old release.
+The launcher's check moves behind a one-line fork helper that requires 1.4. Live owners recorded at
+1.3 keep working, because compatibility compares the major. The fork never adds another runtime minor:
+fork runtime features use the existing capability files (`RUNTIME_AGENT_CAPABILITIES.json`). The next
+upstream runtime minor will collide with 1.4 and is reviewed at that merge.
+
+### 2.5 A second counter for fork features
+
+Not now. Recorded as the first candidate after this batch, before any merge that brings new upstream
+minors. Reasons:
+
+- Nothing persisted depends on the application minor today (no fork release is in the ledger, and
+  stage records are compared with the same build).
+- But the move above 46 is not "once". Upstream added ten minors in three weeks. The next merge that
+  brings upstream 47 and above collides with our 47 to 119 and needs another move and another gap rule.
+  Meanwhile an official client newer than our merge (for example an upstream-hosted remote app at
+  28.50) reads our 28.119 as having upstream features we lack.
+- A second counter (application minor equal to the merged upstream minor, fork features on a separate
+  field in a separate metadata file and an optional field of the version response) ends both problems.
+  It is a mechanical change of the same size as this move, so doing it inside the heaviest merge adds
+  risk for no gain to his data.
+
+## 3. Version and build identity
+
+- The merged tree carries upstream's package versions, 0.6.4 after step 3 (the fork never changed
+  them). Steps 1 and 2 carry 0.5.13 and 0.6.2.
+- `RELEASE_PROTOCOLS` stays upstream's, entries 0.5.12 to 0.6.4 included. It records published
+  releases only. Fork test builds are never added.
+- Test builds 0.5.12 to 0.5.29 reused version strings that official releases also took (0.5.12,
+  0.5.13), with fork protocols. The merged CLI's inventory may show an old 0.5.12 or 0.5.13 test tree
+  with an official protocol. This is display only.
+- From the first merged test build the lead names test builds 0.6.1000, 0.6.1001 and so on. Reasons:
+  each sorts above 0.5.29, so it installs over the kept test home, never equals an official version,
+  and sorts above every plausible official 0.6.x, so an official 0.6.x is never offered as an update to
+  it. At the merge that brings 0.7.0 the line becomes 0.7.1000.
+- Test builds keep `PUDDLE_REPO_SLUG` and `PUDDLE_REPO` unset (or set to the fork), so no build polls
+  the official releases and no host catalogue offers an official update.
+- Upstream's display label (`scripts/lib/build-version.mjs`) is `<nearest v tag>+<commit>`. This clone
+  holds tags only to v0.5.11, so merged builds will show `0.5.11+<commit>` while `VERSION` says
+  0.6.1000. That is presentation only, and release identity reads `VERSION`. The lead may add local
+  tags v0.5.12 to v0.6.4 on upstream's release commits (no push) to make the label closer. This plan
+  does not do it.
+- `install.sh` now compares `--version` output with `BUILD_VERSION`. The Windows smoke check
+  (`cli/src/lib/installation/windows/smoke.ts`) still expects `VERSION` and must read `BUILD_VERSION`
+  the same way, or every Windows install of a merged build fails its smoke test (step 4).
+
+## 4. The four merges
+
+### 4.0 Preparatory commits, before step 1
+
+- P1 `feat(db): give the fork its own migration track`: 1.1 to 1.8, failing first (the legacy 67 case
+  fails once upstream's index ends at 52 and before the bridge exists), with
+  `db/migrations/index.ts` returned to the base's text. After P1 upstream's 053 merges into the index
+  without a conflict.
+- P2 `refactor(protocol): move fork minors above upstream's`: 2.1 to 2.3 with PROTOCOL.md, SPEC,
+  CLAUDE.md and the schema tests in the same commit. Failing first: the gap rule test (a 28.109 peer
+  must not support a 28.43 floor) fails before the seam.
+
+### 4.1 Step 1: v0.5.13 (229c2813)
+
+Upstream: configurable agent flags (migration 053, application 28.37, runtime `command_args`),
+embedded terminal file links, release v0.5.12.
+
+Conflicts at ff0b330d (15): CHANGELOG.md, CLAUDE.md, `codex/lifecycle/fork-viewer.ts`,
+`db/migrations/index.ts` (gone after P1), `db/stores/accounts.ts`, `http/routes/profiles.ts`,
+`runtime/execution/agent.ts`, `sessions/service.ts`, `test/runtime/lifecycle/agent-launch.test.ts`,
+PROTOCOL.md, `protocol.ts`, `shared/test/api.test.ts`, `web/package.json`, `settings/sections/accounts.tsx`,
+`terminal/Terminal.tsx`.
+
+Rules:
+
+- Launch options (`sessions/service.ts`, `runtime/execution/agent.ts`, `fork-viewer.ts`): both. Our
+  launch options (model, effort, unattended environment, continue message) and upstream's
+  `commandArgs` are both carried. Codex's viewer keeps upstream's prefix argument shape.
+- Accounts store and profiles route: both. Upstream's `command_flags` column and
+  `agent_command_defaults` table beside our peer access and note.
+- Settings, accounts: upstream's command flags dialog joins the account row beside our peer fields.
+- Terminal.tsx: upstream's embedded file links plus our terminal and chat behaviour.
+- `web/package.json`: script entries joined, ours plus upstream's longer `test:preview`.
+- Runtime protocol 1.4 and its launcher helper (2.4), in the merge commit.
+
+Semantic conflicts with no textual conflict:
+
+- Runtime 1.3 on both sides (2.4).
+- Command flags against "a continued chat starts in the account's own mode": flags are resolved for
+  the target account at every launch, including a switch, never carried from the source account.
+  Upstream already refuses permission and identity flags (`managedOptions`). Puddle itself still never
+  adds a permission mode.
+- Command flags against session model and effort. Decision (2026-12-30): when a session has an
+  explicit model or effort, the launch removes `--model` and `--effort` (and Codex's model options)
+  from that launch's command flags. The stored flags do not change. Reason: two values for one option
+  depend on the CLI's own last-wins rule, which this batch cannot verify without running a real CLI.
+  Tests: a session with model X and account flags `--model Y` launches with X only, in the switch
+  path too.
+- Antigravity has no upstream managed list. A fork list in its adapter folder refuses its permission
+  and identity flags.
+
+### 4.2 Step 2: v0.6.2 (9f9d74e7)
+
+Upstream: the v0.6.0 workspace chrome (left tool rail and `ToolCanvas`, Project Dock and
+`ProjectSwitcher`, sidebar placement and alignment, session status bar, session actions on the
+sidebar rail, wallpapers, appearance presets, translucent panels), v0.6.1 session search and bulk
+selection, v0.6.2 presets and toolbar.
+
+Conflicts at ff0b330d (38, of which 23 are new against step 1): SPEC.md, Dashboard.tsx,
+LocalPhonePane.tsx, PhoneTerminalBar.tsx, appearance.tsx, ShellLayout.tsx,
+use-waiting-notifications.ts, Workspace.tsx, PaneLeaf.tsx, PaneTabStrip.tsx, CollapsedSessionsRail.tsx,
+SessionList.tsx, SessionRow.tsx, project-controls.tsx, NavigatorSidebar.tsx, client-settings.ts,
+settings-sync-manifest.ts, and the browser checks browser.mjs, header-menus.mjs, host-appearance.mjs,
+window-transfer.mjs, workspace-motion.mjs, project-catalogue.browser.mjs.
+
+Rules:
+
+- UI files take upstream's shape and put our controls back where section 5 places them, through the
+  smallest seam (a component import and one element).
+- Settings keys: both sets in `client-settings.ts` and the sync manifest. Our keys keep their names.
+- Notifications (`use-waiting-notifications.ts`): upstream's session alerts plus our chat attention.
+- Browser checks: both assertions. A check that asserted the old chrome is updated to the new
+  chrome, never deleted.
+- Upstream deleted `island-resize-edges.tsx`, `IslandSeparator.tsx`, `workspace-title.ts`,
+  `PhoneSessionArchive.tsx` and `ripple-setting.tsx`. Any fork import of them moves to upstream's
+  replacement.
+
+Semantic conflicts:
+
+- Session search (sidebar filter of live rows) against our history search (past chats in the palette
+  and chat project home): both stay, with different scopes. The sidebar keeps upstream's control. The
+  palette keeps ours.
+- Bulk selection against our guards: bulk archive and stop go through the same daemon routes, so a
+  chat mid-switch, a peer child or a huddle spawn keeps its refusals. Test: a bulk archive of a
+  session with `account_switching` set is refused for that session only.
+- HUMANS.md changed (islands borderless except sidebar panels and panes, resize grips, host accent on
+  backgrounds only). Every fork surface follows it.
+
+### 4.3 Step 3: v0.6.4 (b3db9b4a)
+
+Upstream: v0.6.3 history and storage notices, migrations 054 to 056, reboot recovery, SSH pacing and
+bulk forwards, bundled workspace start reads, compact SSH session summaries, thumbnails, application
+28.38 to 28.46.
+
+New conflicts against ff0b330d (27 beyond step 2): `cli/test/helpers/fake-ssh.mjs`,
+`claude-code/index.ts`, `codex/rollout.ts`, `gemini-cli/history.ts`, `gemini-cli/index.ts`,
+`daemon.ts`, `http/routes/sessions.ts`, `runtime/controller/terminals.ts`, `runtime/host.ts`,
+`runtime/index.ts`, `ws/gateway.ts`, `test/helpers/runtime-database.ts`, `ws-gateway-output.test.ts`,
+`controller/recovery.test.ts`, `terminal-gateway.test.ts`, `shared/api/agents/sessions.ts`,
+`shared/index.ts`, `ws/messages.ts`, `HtmlPreview.tsx`, `MarkdownPreview.tsx`, `StorageBanner.tsx`
+(deleted upstream, now `StorageToast.tsx`), `queries.ts`, `worktree-queries.ts`, `ws.ts`,
+`file-editor-settings.mjs`, `session-events.test.ts`, `ws-manager.test.ts`.
+
+Rules:
+
+- Shared schemas: both fields. Session rows gain `last_prompt_at` beside ours.
+- `daemon.ts` boot: upstream's reboot resume loop first, then our boot work (see below).
+- `runtime/host.ts`, `runtime/index.ts`: upstream's `stopForSignal` plus our Windows `shutdown`
+  request, which calls `stop()`, never `stopForSignal`.
+- WS gateway and terminals: upstream's pacing and redraw plus our transcript subscriptions and
+  observe attaches.
+- StorageBanner: upstream's deletion wins. Our changes move into `StorageToast.tsx`.
+- Upstream's migrations 054 to 056 merge into the untouched index.
+
+Semantic conflicts:
+
+- Reboot recovery against Shut down: our Shut down promises that stopped sessions never come back at
+  a boot. Upstream excludes runtimes with a stop request, and Shut down records one. Test: a session
+  stopped by Shut down, then a changed boot id, is not resumed.
+- Reboot recovery against auto continue: a session with a pending second decision and a reboot
+  resume mark is launched once. Reboot resume runs first, and the coordinator must see the running
+  session and skip. Test with injected boot ids and a due second decision.
+- Reboot recovery against the kept continue message and unattended chats: a reboot resume goes
+  through `SessionService.resume`, so it sends a kept continue message once and puts the unattended
+  environment in place, exactly as a boot auto-resume does today. Test both.
+- Reboot recovery against the Windows supervisor: see 6.
+- Paced SSH traffic against our chat stream: pacing applies only to paced terminal output, so the
+  transcript subscription is unpaced. Chat attachments use `/api/worktrees/:sid/upload`, which
+  upstream treats as bulk and paces while the owner types in a terminal. Accepted as upstream's
+  intent. Test: a transcript change reaches a paced SSH viewer while bulk traffic is queued.
+- Bundled start read against our chat and peer queries. `compactSessions` sends only scalar cells,
+  and its `columns` are an enum of session keys. Our `peer` and `pending_prompt` are objects, and our
+  keys are unknown to an official client's enum. Decision (2026-12-30): `overview=list` keeps exactly
+  upstream's columns and cells, our keys left out. The fork web asks for an opt-in projection that
+  adds our columns with object cells as JSON text, or keeps the full list until that exists. Reason:
+  official clients parse this shape strictly. The compact list also blanks `agent_session_ref` and
+  `conversation_id`, so chat, history and peer views must not read those from the list cache. Tests:
+  a session with a pending prompt and a peer link round-trips through the overview, and an official
+  shaped parse of our `overview=list` reply succeeds.
+
+### 4.4 Step 4: the head (a2413fbd)
+
+Upstream: native agent capabilities in place of release cutoffs (deletes `lifecycle-version.ts` and
+`version-cache.ts`), agent panes that open at once, launch admission fixes, source builds and
+installs, display build versions, Unicode maths, the documentation reorganisation.
+
+New conflicts against ff0b330d (35 beyond step 3): `.prettierignore`, `phases/phase-7-agents.md`,
+root and daemon `package.json`, `claude-code/control.ts`, `headless.ts`, `share.ts`,
+`codex/launch.ts`, `codex/lifecycle.ts`, `gemini-cli/control.ts`, `headless.ts`,
+`agents/lifecycle-version.ts`, `agents/version-cache.ts`, `daemon/src/index.ts`,
+`puddlang/service.ts`, `runtime/huddle/lifecycle/launch.ts`, `runtime/lifecycle/launcher.ts`,
+`runtime/resources/host/bootstrap.ts`, `sessions/migration/service.ts`, `worktrees/manager.ts`, the
+tests `claude-code/jobs`, `codex/launch`, `lifecycle-version`, `agent-mode-migration`,
+`default-base-migration`, `huddle-migration`, `helpers/agents/codex.ts`, `provider-status`,
+`launcher.test.ts`, and `shared/huddle/authoring/testing.ts`, `shared/node/security.ts`,
+`NewSessionDialog.tsx`, `build-cli-tarball.mjs`, `build-tarball.mjs`, `test-cli-tarball.mjs`.
+
+Rules:
+
+- `lifecycle-version.ts` and `version-cache.ts`: upstream's deletion wins. Upstream's adapters lose
+  their release cutoffs. The fork still needs a bounded cached probe for Antigravity's floors, Codex
+  remote permissions and K23, with the Windows 10 second bound. That code moves to a fork-owned module
+  at the `agents/` root (for example `agents/cli-version.ts`), never back to the deleted paths.
+- `sessions/migration/service.ts` (our switch is built on it) and the launcher: upstream's launch
+  guard and admission shape, our switch steps put back through calls into our modules.
+- `build-tarball.mjs`: our Windows zip path plus upstream's `BUILD_VERSION`.
+- Root and daemon `package.json`: script entries joined (upstream's `node --test` step and
+  `write-build-version.mjs`, ours as they are).
+- Migration tests: rows hold both sides' columns. Fork-only columns come from the fork track.
+- Docs: section 7.
+
+Semantic conflicts:
+
+- Native capabilities against our Claude Code adapter. Upstream removes `checkLifecycleSupport` and
+  always installs the turn hooks. Our probe passed the agent view variable to `claude --version`. With
+  the probe gone, the agent view variable must still reach every launch and resume (it is set in our
+  launch environment). Tests: the launch environment of a launch, a resume and a switch each hold it,
+  and model and effort survive a switch.
+- `foregroundProbe` (new) runs `execFile(binary)` with no shell. On Windows an npm shim cannot be run
+  that way. It must go through our `execAgent` (`agents/agent-process.ts`) with its Windows bound.
+- Agent panes open at once against chat mode: upstream's `AgentLaunch` inserts a draft into the new
+  terminal when ready, and our composer keeps pending messages until delivery. One owner per session:
+  chat view uses our composer, terminal view uses `AgentLaunch`, never both. Test: a first message
+  typed before ready is delivered exactly once in each view.
+- Launch admission waits against our switch and auto continue: our switch relaunch goes through the
+  same admission. Upstream's recheck of exact prepared ownership after memory admission must also
+  recheck our switch fence. Tests: upstream's admission tests plus our W and K switch tests.
+- Source builds against our Windows installer (6).
+
+## 5. Fork controls in upstream's chrome
+
+Read against upstream's HUMANS.md: borderless islands except sidebar panels and panes, restrained fill
+on hover, resize grips in the gutter, host accent on backgrounds and highlights only.
+
+- Chat and terminal toggle: stays in the pane tab strip (`PaneTabStrip.tsx`) beside upstream's pane
+  actions, because it changes what the pane shows.
+- Composer: stays inside `ChatPane`, which is the pane's content. Upstream's `AgentLaunch` draft is
+  for terminal view only (4.4).
+- "Continue on" and the move dialog: in the session actions, which upstream moved to the sidebar rail
+  (`SessionActions.tsx` through the rail menu), and from the limit notice.
+- Limit notice: stays in `ChatPane`. In terminal view it joins upstream's session status bar
+  (`SessionStatusBar.tsx`) as one status, because that bar now carries session state.
+- Auto continue's setting: Settings, Sessions, as now. Upstream adds no equivalent.
+- Shut down: the host identity menu (`IdentityMenuContent`, which upstream kept), Settings, Host, and
+  the palette. Its dialog is unchanged and opens at once.
+- Account menu usage rows: the profile panel (`ProfilePanel.tsx`), which upstream barely changed.
+- Memory: the project context menu, which upstream now also opens from `ProjectSwitcher` and the
+  sidebar. One item in each.
+- History search: the palette and the chat project home. Upstream's session search stays in
+  `SessionListControls.tsx`. Both stay (4.2).
+- Artifacts panel: a tool in upstream's left tool rail (`CanvasRail.tsx` and `ToolCanvas.tsx`),
+  beside Files, Search, Changes, Worktrees and Sessions, because the rail now holds every navigator.
+- Peers view: stays in `ChatPane`. Its Settings section stays in Settings, Sessions.
+- Phone layout: upstream's `PhoneSessions.tsx` replaces our phone session archive list. Our
+  `LocalPhonePane.tsx` terminal and chat toggle and our `PhoneTerminalBar.tsx` keys are put back on
+  upstream's phone workspace.
+
+Where upstream now does what ours did, upstream's control stays: bulk selection, session search in
+the sidebar, StorageToast. No fork control duplicates them.
+
+His UI rules apply to every placement: each popup opens at once at its final height in a pending
+state, nothing polls or arms a timer while nothing is open. `perf-popups.mjs`, `perf-focus.mjs`,
+`perf-dialogs.mjs` and `shutdown.mjs` keep passing, with `perf-popups.mjs` last.
+
+## 6. Windows
+
+- Reboot recovery and boot identity: the fork already reads a Windows boot identity
+  (`shared/src/node/installation/boot.ts`), and our launcher records `boot_id`. Upstream's changed-boot
+  branch (a retained running state with a live agent pid) works as is. Its second branch (an exited
+  owner with a SIGTERM record) is POSIX only: Windows owners are stopped through our `shutdown`
+  request, which is a deliberate stop and must not leave reboot evidence. Step 3 runs the reconcile
+  tests on Windows with injected boot ids and adds a test that a Windows `shutdown` request writes no
+  `signal-shutdown.json`.
+- Source builds and installs (`puddle build`, source `install`): upstream's tarball build refuses
+  win32 and our Windows hosts install from zips. Left off on Windows in this batch: the commands refuse
+  on a Windows client and for a Windows host with a clear message. Recorded in
+  `docs/acceptance/integration.md`.
+- Paced SSH traffic: terminal pacing is the same code on every OS. Bulk forwards need a Unix socket
+  path without a colon, so on a Windows client the bulk channel never starts and requests use the
+  primary tunnel (upstream's own fallback). Left off on Windows clients with that reason. A test checks
+  that the fallback raises no error and leaves no temporary directory.
+- Terminal paths with spaces and Unicode: upstream's parser is for POSIX paths. The fork has no
+  Windows drive path links today. Left as POSIX only, recorded.
+- Display build versions: `scripts/lib/build-version.mjs` runs `git` and needs `windowsHide`. The
+  Windows smoke check must read `BUILD_VERSION` (3). Ported in step 4.
+- Native agent capabilities: `foregroundProbe` goes through `execAgent` on Windows (4.4).
+- Media thumbnails spawn `pdftoppm` or `ffmpeg` when present. They need `windowsHide` and must fall
+  back when the tool is missing.
+- `windowsHide`: `pnpm lint` (`scripts/check-windows-hide.mjs`) names every upstream spawn without it.
+  A first grep found spawns in `foreground-probe.ts`, `bulk-forward.ts`, `build-version.mjs` and the
+  new source build code. Each fix adds the option, or the exemption comment where the path is POSIX
+  only.
+- `AGENTS.md` is a symlink. With `core.symlinks` false it checks out as a one-line text file. Nothing
+  to do.
+- Every upstream daemon, cli or connector test file added in the range is run on Windows. One that
+  passes joins its gate list. One that fails because its feature is not ported goes under "Outside the
+  Windows gate" in `docs/acceptance/integration.md` with a one-line reason. Upstream adds 1 such file
+  in step 1, none in step 2, 5 in step 3 and 5 in step 4.
+
+## 7. Documents
+
+- Steps 1 to 3: SPEC.md, CLAUDE.md and PROTOCOL.md conflicts are resolved in place, both sides' text.
+- Step 4: upstream's new layout is the base.
+  - SPEC.md becomes upstream's index. Our additions (base 4,166 lines to ours 6,397) go to fork-owned
+    topic files under `docs/spec/<area>/` (for example `docs/spec/sessions/chat.md`,
+    `docs/spec/sessions/accounts.md`, `docs/spec/host/shutdown.md`, `docs/spec/host/windows-native.md`,
+    `docs/spec/sessions/peers.md`, `docs/spec/workspace/history.md`), each linked by one line in the
+    index section it belongs to. Base paragraphs the fork changed are changed again in upstream's topic
+    file that now holds them. The method: classify each hunk of `git diff 0a8fd1f0 ff0b330d -- SPEC.md`
+    as an addition or a change of base text.
+  - CLAUDE.md becomes upstream's 58 lines. Our map entries and commands join its table and command
+    list in as few lines as possible (Windows gates, harness commands, the fork feature folders). Our
+    conventions move to fork-owned notes under `docs/engineering/` (one per area: chat and accounts,
+    Shut down, memory and history, artifacts, peers, Windows), each linked by one table row. Nothing
+    the code contradicts is carried.
+  - PROTOCOL.md becomes upstream's rule file. Our application and runtime entries go to one
+    fork-owned history file `packages/shared/protocol/fork.md`, newest first, linked by one line from
+    PROTOCOL.md and from RUNTIME_PROTOCOL.md. The lead's working rules must then name that file.
+  - Acceptance records move into topic folders: `docs/acceptance/workspace/` (chat-mode,
+    memory-and-history, artifacts-and-schedules, responsiveness, peer-agents) and
+    `docs/acceptance/host/` (account-switching, shutdown, windows-native). `integration.md` stays where
+    it is until this batch ends, because the lead's tools cite it.
+  - Plans stay in `docs/roadmap/` (they hold open items and deviation logs). `docs/windows.md` moves
+    to `docs/engineering/host/windows-native.md`. The name keeps "native" because upstream's "windows"
+    documents are about desktop windows. `docs/reports/` moves to `docs/history/reports/`.
+  - `docs/README.md` lists every fork document.
+- CHANGELOG: one `[Unreleased]` under the shared headings and categories. In each category upstream's
+  lines come first as upstream wrote them, then ours. Upstream's archived changelogs follow upstream's
+  renames. The fork never released, so all our lines stay in `[Unreleased]`.
+
+## 8. Risks, order of work and the adversarial check
+
+### 8.1 Risks, worst first
+
+1. A chat cannot be continued after the bridge: covered by 1.4 and the row checks, and by the
+   adversarial check.
+2. A double launch of one conversation at boot (reboot resume with auto continue).
+3. A Shut down undone by reboot resume.
+4. The merged web against a pre-merge daemon fails to load the workspace (2.3).
+5. The compact overview breaks on our object fields (4.3).
+6. A pre-merge fork daemon cannot approve its upgrade to the merged build (1.6).
+7. Windows installs fail their smoke test on the display label (3).
+8. Docs drift in the step 4 relocation.
+
+### 8.2 Order inside each step
+
+1. Read upstream's changelog for the range, the commit list and `git merge-tree` against the current
+   tip.
+2. Write any decision this plan does not hold as a dated note in "Decisions taken while merging"
+   below, before resolving that conflict.
+3. `git merge --no-ff --no-commit <commit>`.
+4. Resolve in this order: shared schemas and protocol, database, daemon, cli and connector, web,
+   tests, docs.
+5. On Windows `pnpm typecheck`, `pnpm lint`, `pnpm build`, exit 0 each. The same through the Linux
+   clone.
+6. Tests (1) of the brief: every conflicted test file, every test file upstream added or changed in
+   the range (`git diff --name-only --diff-filter=AM <previous> <step>` filtered to test files), and
+   every fork test that imports a changed module. Windows and Linux.
+7. Commit once, `merge(upstream): <release>`, with the conflict groups and decisions in the body.
+8. Browser checks in WSL, `perf-popups.mjs` last, then the whole Windows daemon gate once, compared
+   with the ff0b330d baseline. Repairs are their own commits.
+9. If a step cannot be finished, `git merge --abort` and report blocked.
+
+### 8.3 Adversarial check at the end
+
+Try to break, and report counts:
+
+- Open a database written by the pre-merge build at ff0b330d with rows in every fork table (a chat
+  with a kept continue message, peer links, turns and moves, auto continue claims and second decisions,
+  accounts with peer access, a chat project, a huddle spawn) and an official v0.6.4 database with rows
+  in upstream's new columns. Compare every row of every table before and after, apart from added
+  columns.
+- Kill the process between the bridge commit and the first migration, then open again.
+- Open with uncheckpointed WAL frames holding the newest page 1.
+- Run the read-only paths (startup huddles, restart recovery, Windows raw reader) on a legacy file.
+- Try a pre-merge build on a merged file and confirm it refuses or, at ceiling 56, record what it does.
+- Upgrade a pre-merge daemon to the merged build through the update continuity harness on Linux (a
+  legacy checkpoint), and through the Windows e2e upgrade with a pre-merge archive and a merged one.
+- A pre-merge frontend against a merged daemon, and the merged web against a 28.109 daemon fixture
+  (no `overview=list` request).
+- Reboot resume against Shut down, auto continue, a kept continue message and an unattended chat.
+- The compact overview with a pending prompt and a peer link, and an official shaped parse.
+- Command flags with `--model` on a session with its own model, through a switch.
+- A pre-merge 1.3 owner adopted, then a new launch with flags refused with a clear message.
+- A Windows `shutdown` request leaves no reboot evidence.
+
+## Decisions taken while merging
+
+None yet.
+
+## Deviations
+
+None yet.
