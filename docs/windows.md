@@ -212,7 +212,11 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    dials `::1` for ports that listen only on IPv6 loopback. ConPTY is never resized to the size it
    already has. The migration preflight reads its table first through the daemon's console-reading
    ConPTY helper (`processes`, about 16 ms warm), which reports the rows the `Win32_Process` query
-   reports, and reads that query instead on any doubt (2026-12-29).
+   reports, and reads that query instead on any doubt (2026-12-29). Both were compared from a
+   daemon run as an ordinary user only. The helper asks each process for its memory, as WMI does,
+   so an elevated daemon would ask that of system processes too, which endpoint protection may
+   watch or refuse. That case is untested. An open or read refused with access denied reads as
+   withheld, and any other failure as unread, which falls back to the WMI query.
    **PTY teardown mirrors SIGHUP.** When a session's terminal ends, what is attached to its console
    ends; what left it — GUI programs and what they start, detached processes, processes in a
    console of their own (`Start-Process`, `start`) — outlives the session, as POSIX `nohup`,

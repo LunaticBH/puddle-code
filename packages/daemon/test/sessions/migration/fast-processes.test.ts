@@ -251,6 +251,27 @@ describe('readWindowsProcessTable with the fast table', () => {
     ).rejects.toThrow(/worker stopped/);
   });
 
+  it('bounds all three fast reads together, so the WMI read still starts within 21 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const list = vi.fn(async () => WMI);
+    // Each read answers late, with a row it could not read.
+    const fast = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof parseFastProcessTable>>((resolve) =>
+          setTimeout(() => resolve(parseFastProcessTable(unreadJson, SELF)), 15_000),
+        ),
+    );
+    const read = readWindowsProcessTable({ fast, list, now: () => NOW });
+    await vi.advanceTimersByTimeAsync(WINDOWS_FAST_READ_TIMEOUT_MS - 1);
+    expect(list).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(list).toHaveBeenCalledWith({ fresh: true });
+    expect(fast).toHaveBeenCalledTimes(2);
+    expect((await read).get(101)?.command).toBe('cmd /d /s /c "npm run dev"');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fast).toHaveBeenCalledTimes(2);
+  });
+
   it('leaves no timer behind once the fast table answers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await readWindowsProcessTable({ fast: fastSource(JSON.stringify(RAW)), list: async () => [] });
@@ -321,5 +342,51 @@ describe('the review fingerprint across the change of source', () => {
     expect(wmi.processes?.map((row) => row.pid)).toEqual([101, 102, 103]);
     expect(fast.fingerprint).toBe(wmi.fingerprint);
     expect(wmi.fingerprint).toBe(BEFORE);
+  });
+
+  /**
+   * A console member started before a daylight saving change: the fast table
+   * gives its true creation time, and a CIM time from the WMI fallback can be
+   * an hour off. When the dialog reads one source and the stop review the
+   * other, the member is listed with its command once and as unread once, so
+   * the fingerprints differ and the switch answers 409
+   * `migration_review_changed`, stopping nothing. Pinned on 2026-12-29: the
+   * WMI error cannot be shown on the test machine, so it is not corrected.
+   */
+  it('differs when one read takes a console member from WMI an hour off', async () => {
+    const member: RawRow = {
+      p: 104,
+      q: 7777,
+      n: 'node.exe',
+      t: NOW - 7_200_000,
+      c: 'node server.js',
+      e: 'C:\\Program Files\\nodejs\\node.exe',
+    };
+    const check = (read: () => ReturnType<typeof readWindowsProcessTable>) =>
+      computeMigrationPreflight(input(), {
+        platform: 'win32',
+        consoles: async () => new Map([[100, [{ pid: member.p, createdAtMs: member.t! }]]]),
+        readProcesses: read,
+      });
+    const fast = await check(() =>
+      readWindowsProcessTable({
+        fast: fastSource(JSON.stringify([...RAW, member])),
+        list: async () => [],
+        now: () => NOW,
+      }),
+    );
+    const wmi = await check(() =>
+      readWindowsProcessTable({
+        list: async () => [...WMI, entry({ ...member, t: member.t! + 3_600_000 })],
+        now: () => NOW,
+      }),
+    );
+    expect(fast.reason).toBeNull();
+    expect(wmi.reason).toBeNull();
+    expect(fast.processes?.find((row) => row.pid === 104)?.command).toBe('node server.js');
+    expect(wmi.processes?.find((row) => row.pid === 104)?.command).toBe(
+      '(command could not be read)',
+    );
+    expect(wmi.fingerprint).not.toBe(fast.fingerprint);
   });
 });

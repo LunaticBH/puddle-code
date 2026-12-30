@@ -78,10 +78,12 @@ export function windowsProcessRows(
 }
 
 /**
- * A fast read that takes longer counts as failed, and the WMI query is
- * read instead: the helper's own start and answer bounds (conpty-jobs.ts)
- * and a second for the hand-over, so a slow but working helper is never cut
- * short. A working helper answers in milliseconds.
+ * Fast reads that take longer, all attempts together, count as failed, and
+ * the WMI query is read instead: the helper's own start and answer bounds
+ * (conpty-jobs.ts) and a second for the hand-over, so a slow but working
+ * helper is never cut short. A working helper answers in milliseconds. One
+ * bound for all attempts keeps a check's whole wait at this and the WMI
+ * read's bound (2026-12-29: each attempt had its own, about 77 s in all).
  */
 export const WINDOWS_FAST_READ_TIMEOUT_MS = 15_000 + 5_000 + 1_000;
 
@@ -104,7 +106,7 @@ export interface WindowsReadOptions {
    * caller that supplies the WMI table reads only that one.
    */
   fast?: FastProcessSource | null;
-  /** Bound on one fast read; WINDOWS_FAST_READ_TIMEOUT_MS by default. */
+  /** Bound on all fast reads together; WINDOWS_FAST_READ_TIMEOUT_MS by default. */
   fastTimeoutMs?: number;
   /** Bound on the WMI read; WINDOWS_READ_TIMEOUT_MS by default. */
   timeoutMs?: number;
@@ -136,34 +138,32 @@ export async function readWindowsProcessTable(
   return readWmiTable(options);
 }
 
-/** A complete fast table, or null when the WMI query must be read instead. */
+/**
+ * A complete fast table, or null when the WMI query must be read instead. One
+ * deadline bounds every attempt together, and no attempt starts after it.
+ */
 async function readFast(
   source: FastProcessSource,
   timeoutMs: number,
 ): Promise<readonly WindowsProcess[] | null> {
-  for (let attempt = 0; attempt < FAST_ATTEMPTS; attempt++) {
-    const table = await bounded(source, timeoutMs);
-    if (table === null) return null;
-    if (table.unread === 0) return table.processes;
-  }
-  return null;
-}
-
-/** The source's answer, or null when it fails or is later than `timeoutMs`. */
-function bounded(source: FastProcessSource, timeoutMs: number): Promise<FastProcessTable | null> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), timeoutMs);
-    source().then(
-      (table) => {
-        clearTimeout(timer);
-        resolve(table);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(null);
-      },
-    );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
   });
+  try {
+    for (let attempt = 0; attempt < FAST_ATTEMPTS; attempt++) {
+      const answer: Promise<FastProcessTable | null> = source().then(
+        (table) => table,
+        () => null,
+      );
+      const table = await Promise.race([answer, deadline]);
+      if (table === null) return null;
+      if (table.unread === 0) return table.processes;
+    }
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function readWmiTable(options: WindowsReadOptions): Promise<Map<number, ProcessRow>> {

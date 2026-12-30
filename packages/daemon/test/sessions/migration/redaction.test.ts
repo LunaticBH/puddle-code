@@ -222,3 +222,87 @@ describe('command redaction of the gaps left on 2026-12-29', () => {
     }
   });
 });
+
+describe('command redaction after the check of 2026-12-29', () => {
+  it.each([
+    // `login` after the registry client's own leading options.
+    [
+      'docker --config /x login -u me -p S3CR3T reg.test',
+      'docker --config /x login -u me -p [redacted] reg.test',
+    ],
+    ['docker -H tcp://h.test login -p S3CR3T', 'docker -H tcp://h.test login -p [redacted]'],
+    ['docker --tls login -p S3CR3T reg.test', 'docker --tls login -p [redacted] reg.test'],
+    ['podman --log-level=info login -pS3CR3T', 'podman --log-level=info login -p[redacted]'],
+    // An assignment after `:`, as in an npm registry setting.
+    [
+      'npm config set //registry.test/:_authToken=S3CR3T',
+      'npm config set //registry.test/:_authToken=[redacted]',
+    ],
+    // A header part that names a session, a kind of key or ends in token.
+    ['curl -H "X-Session-Id: S3CR3T" https://h', 'curl -H "X-Session-Id: [redacted]" https://h'],
+    ['curl -H "apikey: S3CR3T" https://h', 'curl -H "apikey: [redacted]" https://h'],
+    ['curl -H "X-CSRFToken: S3CR3T" https://h', 'curl -H "X-CSRFToken: [redacted]" https://h'],
+    [`$h["X_API_KEY"] = "S3CR3T"`, `$h["X_API_KEY"] = [redacted]`],
+    // A bare key inside a PowerShell table, after `;` too.
+    [
+      'irm https://h -Headers @{ Accept = "text/html"; X-Api-Key = "S3CR3T" }',
+      'irm https://h -Headers @{ Accept = "text/html"; X-Api-Key = [redacted] }',
+    ],
+    // `/C` and `-Command` keep any case.
+    ['cmd /C curl -u user:S3CR3T https://h', 'cmd /C curl -u user:[redacted] https://h'],
+    [
+      'pwsh -COMMAND curl -u user:S3CR3T https://h',
+      'pwsh -COMMAND curl -u user:[redacted] https://h',
+    ],
+  ])('%s', (command, redacted) => {
+    expect(redactCommand(command)).toBe(redacted);
+  });
+
+  it.each([
+    // `-C` is a directory flag (git, make, tar), not a `-c` script.
+    'git -C mongo log -p main',
+    'git -C mysql log -pretty',
+    'make -C zip -P 4',
+    'tar -C zip -xf a.tar',
+    // A brace that does not open a PowerShell table.
+    "awk '{author=$1; print author}' file.txt",
+    "awk '{token=$1; print token}' file.txt",
+    // A header word inside another word.
+    'curl -H "X-Monkey-Id: 42" https://h',
+    'curl -H "X-Author: Jane" https://h',
+    'curl -H X-Passthrough: 1 https://h',
+    // A registry client's options before another subcommand.
+    'docker --config /x run -p 8080:80 image',
+  ])('keeps %s', (command) => {
+    expect(redactCommand(command)).toBe(command);
+  });
+
+  it('takes linear time on hostile command lines for the changed patterns', () => {
+    const fill = (unit: string, prefix = '') => (prefix + unit.repeat(32_767)).slice(0, 32_767);
+    const inputs = [
+      fill(' -a b', 'docker'),
+      fill(' -a -b', 'docker'),
+      fill(' --x=y', 'docker'),
+      fill(' --x= ', 'docker'),
+      fill(' -C curl'),
+      fill(' -c -C curl'),
+      fill('a-', ' -H "'),
+      fill('a_', ' -H "'),
+      fill('a-token', ' -H '),
+      fill('-key', ' -H "x'),
+      fill(';a-', '@{'),
+      fill('; a = b', '@{'),
+      fill('"a', '@{'),
+      fill('\\"', '@{"'),
+      fill('@{'),
+      fill('{a=b;'),
+      fill(':key='),
+      fill(':a'),
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      redactCommand(input);
+      expect(performance.now() - start, input.slice(0, 16)).toBeLessThan(100);
+    }
+  });
+});

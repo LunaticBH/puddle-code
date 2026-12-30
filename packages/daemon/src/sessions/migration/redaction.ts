@@ -16,13 +16,32 @@ const REDACTED = '[redacted]';
 const anyCase = (text: string) =>
   text.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
 
+/** Words in any case, as alternatives. */
+const words = (list: readonly string[]) => list.map(anyCase).join('|');
+
 const SECRET_WORDS = ['token', 'secret', 'pass', 'pwd', 'key', 'auth', 'credential'];
 const SECRET_NAME = String.raw`(?=[\w.-]*?(?:${SECRET_WORDS.join('|')}))[\w.-]+`;
-/** A header or table key that names a secret. Header names hold no dot. */
-const HEADER_WORDS = `(?:${[...SECRET_WORDS, 'cookie'].map(anyCase).join('|')})`;
-const HEADER_NAME = String.raw`(?=[\w-]*?${HEADER_WORDS})[\w-]+`;
+/**
+ * One part of a header or table key, between `-` and `_`, that names a
+ * secret: a credential word (`Key`, `Token`, `Auth`, `Authorization`,
+ * `Password`, `Cookie`, `Session`), a word ending in token or secret
+ * (`CSRFToken`), or a kind of key (`apikey`). A word that only holds one, such
+ * as `Monkey`, `Author` or `Passthrough`, does not count.
+ */
+const HEADER_PART = `(?:${[
+  `[a-zA-Z0-9]*(?:${words(['token', 'secret'])})[sS]?`,
+  `(?:${words(['api', 'access', 'account', 'admin', 'app', 'auth', 'client', 'licence', 'license', 'master', 'pass', 'private', 'secret', 'service', 'session', 'signing', 'subscription'])})?${anyCase('key')}[sS]?`,
+  `${anyCase('pass')}(?:${words(['word', 'wd', 'phrase', 'code'])})?`,
+  anyCase('pwd'),
+  `${anyCase('auth')}(?:${words(['orization', 'entication', 'n', 'z'])})?`,
+  `(?:${words(['credential', 'cookie'])})[sS]?`,
+  `${anyCase('session')}(?:${anyCase('id')})?`,
+].join('|')})`;
+/** A header or table key with such a part. Header names hold no dot. */
+const NAMES_SECRET = String.raw`(?=(?:[\w-]*[-_])?${HEADER_PART}(?![a-zA-Z0-9]))`;
+const HEADER_NAME = String.raw`${NAMES_SECRET}[\w-]+`;
 /** The same, starting with a word character, so that a `--flag` is never a key. */
-const BARE_KEY = String.raw`(?=[\w-]*?${HEADER_WORDS})\w[\w-]*`;
+const BARE_KEY = String.raw`${NAMES_SECRET}\w[\w-]*`;
 /** The scheme word of an authorisation value, dropped with the value. */
 const SCHEME = `(?:${['bearer', 'basic', 'token', 'digest'].map(anyCase).join('|')})`;
 
@@ -51,7 +70,16 @@ const ARGUMENT = String.raw`(?:(?:--?|/)${SECRET_NAME}[:=]|${SECRET_NAME}=)`;
 /** `-H` or `--header` before a header, glued or apart. Case is kept: `-h` is help. */
 const HEADER_FLAG = String.raw`(?:-H\s*|--header(?:\s+|=))`;
 
-const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
+/**
+ * A PowerShell table from its `@{`, to its closing `}` outside quotes or the
+ * end of the line, and a bare key inside it.
+ */
+const TABLE = new RegExp(String.raw`@\{(?:"${QUOTED_BODY}(?:"|$)|'[^']*(?:'|$)|[^}"'])*`, 'g');
+const TABLE_BARE_KEY = new RegExp(String.raw`([{;]\s*${BARE_KEY}\s*=\s*)${TABLE_VALUE}`, 'g');
+
+type Replacement = string | ((match: string) => string);
+
+const REDACTIONS: ReadonlyArray<[RegExp, Replacement]> = [
   // A whole quoted `"--password=a b"` or `"API_KEY=a b"` argument, up to its
   // closing quote. Windows keeps a command line's quotes as typed. It runs first,
   // so no value pattern takes the argument's opening quote for its own value.
@@ -82,12 +110,13 @@ const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
     `$1${REDACTED}`,
   ],
   // `GITHUB_TOKEN=value`, `TOKEN="value"`, PowerShell's `$env:TOKEN = 'value'`
-  // and similar assignments. The lookbehind consumes nothing, so a value that
-  // ends at a quote leaves that quote to start the next assignment, and an
-  // assignment right after a value already hidden is still found.
+  // and similar assignments, also after `:` (npm's `//host/:_authToken=value`).
+  // The lookbehind consumes nothing, so a value that ends at a quote leaves
+  // that quote to start the next assignment, and an assignment right after a
+  // value already hidden is still found.
   [
     new RegExp(
-      String.raw`((?<=^|[\s'"]|\[redacted\])(?:\$env:)?${SECRET_NAME}\s*=\s*)${SECRET_VALUE}`,
+      String.raw`((?<=^|[\s'":]|\[redacted\])(?:\$env:)?${SECRET_NAME}\s*=\s*)${SECRET_VALUE}`,
       'gi',
     ),
     `$1${REDACTED}`,
@@ -116,7 +145,8 @@ const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
     `$1${REDACTED}`,
   ],
   // A PowerShell table entry such as `-Headers @{ 'X-Api-Key' = 'value' }`, a
-  // key set by index (`$h["X-Api-Key"] = ...`), and a bare key after `{` or `;`.
+  // key set by index (`$h["X-Api-Key"] = ...`), and a bare key after the `{`
+  // or a `;` of a table opened by `@{`, never of an awk or shell block.
   [
     new RegExp(
       String.raw`((?:^|[\s{;[])(?:"${HEADER_NAME}"|'${HEADER_NAME}')\]?\s*=\s*)${TABLE_VALUE}`,
@@ -124,7 +154,7 @@ const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
     ),
     `$1${REDACTED}`,
   ],
-  [new RegExp(String.raw`([{;]\s*${BARE_KEY}\s*=\s*)${TABLE_VALUE}`, 'g'), `$1${REDACTED}`],
+  [TABLE, (table) => table.replace(TABLE_BARE_KEY, `$1${REDACTED}`)],
 ];
 
 /**
@@ -146,9 +176,15 @@ const either = (flag: string): ProgramRule => {
   return (rest) => rest.replace(pattern, `$1${REDACTED}`);
 };
 
-/** A registry client's `login -p VALUE`: its other subcommands use `-p` for ports. */
+/**
+ * A registry client's `login -p VALUE`: its other subcommands use `-p` for
+ * ports. `login` may follow the client's own options (`--config DIR`,
+ * `-H HOST`, `--tls`). An option's value never starts with `-`, so each
+ * option is read one way and the check stays linear.
+ */
 const loginPassword = either('-p');
-const login: ProgramRule = (rest) => (/^\s+login(?=\s|$)/.test(rest) ? loginPassword(rest) : rest);
+const LOGIN = /^(?:\s+-[\w-]+(?:=\S*|\s+[^\s-]\S*)?)*\s+login(?=\s|$)/;
+const login: ProgramRule = (rest) => (LOGIN.test(rest) ? loginPassword(rest) : rest);
 
 /**
  * sshpass runs the command after its own options, which may use `-p` for a
@@ -248,24 +284,32 @@ const PROGRAMS = new Map<string, ProgramRule>([
   ...LDAP.map((name): [string, ProgramRule] => [name, either('-w')]),
 ]);
 
-/** Longest first, so that `mysqldump` is tried before `mysql`. */
-const NAMES = [...PROGRAMS.keys()].sort((a, b) => b.length - a.length).join('|');
+/**
+ * Longest first, so that `mysqldump` is tried before `mysql`. Every name, word
+ * and `.exe` below is in any case, while HEAD itself keeps case for `-c`.
+ */
+const NAMES = words([...PROGRAMS.keys()].sort((a, b) => b.length - a.length));
+const EXE = String.raw`(?:\.${anyCase('exe')})?`;
 /** Words that run the program after them, without options of their own. */
-const PREFIXES = String.raw`(?:(?:sudo|doas|env|exec|nohup|time|command|xargs)\s+)*`;
+const PREFIXES = String.raw`(?:(?:${words(['sudo', 'doas', 'env', 'exec', 'nohup', 'time', 'command', 'xargs'])})\s+)*`;
 const PATH = String.raw`(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"'|&;()]*[\\/])?`;
 const UNQUOTED_PATH = String.raw`(?:[^\s"'|&;()]*[\\/])?`;
-/** A `-c` script, `cmd /c`, `/k` or PowerShell's `-Command`, which `ps` shows without its quotes. */
-const INNER_HEAD = String.raw`\s(?:-c|/c|/k|-command)\s+`;
+/**
+ * A `-c` script, `cmd /c`, `/k` or PowerShell's `-Command`, which `ps` shows
+ * without its quotes. `-c` is lower case only: `-C` is a directory for git,
+ * make and tar.
+ */
+const INNER_HEAD = String.raw`\s(?:-c|/[cCkK]|${anyCase('-command')})\s+`;
 /** The program itself, `.exe` and a closing quote aside. */
-const PROGRAM = String.raw`(${NAMES})((?:\.exe)?["']?)(?=\s|$)`;
+const PROGRAM = String.raw`(${NAMES})(${EXE}["']?)(?=\s|$)`;
 /**
  * A program at the head of a command: at the start, after `|`, `&`, `;` or
  * `(`, or after an inner head. Its command runs to the next such operator
  * outside quotes, or to an inner head that names another listed program.
  */
 const HEAD = new RegExp(
-  String.raw`((?:(?:^|[|&;(])\s*|${INNER_HEAD})${PREFIXES}${PATH})${PROGRAM}((?:"[^"]*(?:"|$)|'[^']*(?:'|$)|(?!${INNER_HEAD}${UNQUOTED_PATH}(?:${NAMES})(?:\.exe)?(?:\s|$))[^|&;"'])*)`,
-  'gi',
+  String.raw`((?:(?:^|[|&;(])\s*|${INNER_HEAD})${PREFIXES}${PATH})${PROGRAM}((?:"[^"]*(?:"|$)|'[^']*(?:'|$)|(?!${INNER_HEAD}${UNQUOTED_PATH}(?:${NAMES})${EXE}(?:\s|$))[^|&;"'])*)`,
+  'g',
 );
 /** A program right after an opening quote (`bash -c "curl ..."`): its command ends at that quote. */
 const QUOTE_HEAD = new RegExp(
@@ -290,21 +334,30 @@ function programs(command: string): string {
 /**
  * A command line with credential-looking values replaced by `[redacted]`, so a
  * token passed on the command line never reaches a route reply. It errs towards
- * hiding: a flag such as `--author` or `--passthrough` loses its value too, and
- * so does the word after `-H key:` as `ps` shows `grep -H key: file`.
+ * hiding: a flag such as `--author` or `--passthrough` loses its value too, so
+ * does the word after `-H key:` as `ps` shows `grep -H key: file`, so does a
+ * host after a userinfo whose query holds `@`, and so does text after a listed
+ * program named in quoted prose (`git commit -m "zip -P is the flag"`), which
+ * reads as `bash -c "zip -P ..."` does.
  * Known gaps: a positional secret or a flag whose name says nothing, a header
  * value with spaces as `ps` shows it (only its first word goes), a header given
- * as httpie's `Name:value` or added with `.Add(...)`, a quoted part glued before
- * more of an unquoted value (`ab"cd ef"gh` keeps ` ef"gh`), a URL password
- * holding both `/` and `://`, curl's `-x user:pass@host` without a scheme,
- * `smbclient -U user%password`, and a password flag of a program that is not
- * named at the head of a command (`FOO=1 mysql -pX`, `sudo -u root mysql -pX`)
- * or not in the list above.
+ * as httpie's `Name:value` or added with `.Add(...)`, a header whose name holds
+ * no credential part (`X-Request-Sig`), a quoted part glued before more of an
+ * unquoted value (`ab"cd ef"gh` keeps ` ef"gh`), a URL password holding both
+ * `/` and `://`, curl's `-x user:pass@host` without a scheme,
+ * `smbclient -U user%password`, a `-C` script (only PowerShell reads `-C` as
+ * `-Command`), a registry client's option value holding a space before
+ * `login`, and a password flag of a program that is not named at the head of a
+ * command (`FOO=1 mysql -pX`, `sudo -u root mysql -pX`) or not in the list
+ * above.
  */
 export function redactCommand(command: string): string {
   return programs(
     REDACTIONS.reduce(
-      (text, [pattern, replacement]) => text.replace(pattern, replacement),
+      (text, [pattern, replacement]) =>
+        typeof replacement === 'string'
+          ? text.replace(pattern, replacement)
+          : text.replace(pattern, replacement),
       command,
     ),
   );
