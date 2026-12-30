@@ -13,6 +13,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
+- Open an agent pane immediately and let users draft a message while the session starts. Insert the draft into the new terminal when ready.
 - Show automatic Git tag, commit and dirty build labels in version output and desktop About without changing release identity or protocol compatibility.
 
 #### Fixed
@@ -24,7 +25,17 @@ Past releases: see docs/changelogs/.
 - Typeset terminal equations with Unicode modifier letters, Greek and mathematical letters, ASCII operators between operands, and complete drawn boxes around equations or stacked fractions.
 - Recognise accents, primes, roots, logic and set notation, additional operators and integrals, vulgar fractions, and implicit products in terminal maths and Ripple.
 
+### Daemon
+
+#### Changed
+
+- Skip redundant Git fetches for shared checkouts, coalesce project refreshes and concurrent login checks, and detect ready runtimes sooner.
+
 ### Runtime
+
+#### Changed
+
+- Check for the Codex app server more frequently during its first second of startup.
 
 #### Fixed
 

@@ -45,6 +45,8 @@ export function mountWorkspaceFixture(options: { restore?: boolean; toasts?: boo
   const projectsReady = new Promise<void>((resolve) => (releaseProjects = resolve));
   const holds = new Map<string, { ready: Promise<void>; release: () => void }>();
   const requests: { method: string; path: string; body: unknown }[] = [];
+  const terminalMessages: { t: string; session: string; data?: string }[] = [];
+  let rejectLaunch = false;
   const sockets = new Set<EventTarget>();
   const drafts = new Map<string, string>();
   const files = new Map<string, string>();
@@ -107,6 +109,30 @@ export function mountWorkspaceFixture(options: { restore?: boolean; toasts?: boo
         });
       if (method === 'GET' && route === `/api/projects/${secondProject.id}`)
         return Response.json({ project: secondProject, sessions: [allSessions[1]] });
+      if (route === '/api/accounts')
+        return Response.json([
+          { id: 1, profile_id: profile.id, agent_type: 'codex', label: 'preview', logged_in: true },
+        ]);
+      if (method === 'POST' && route === '/api/sessions') {
+        if (rejectLaunch) {
+          rejectLaunch = false;
+          return Response.json(
+            { error: { code: 'account_logged_out', message: 'Please log in' } },
+            { status: 409 },
+          );
+        }
+        const created: Session = {
+          ...sessions[0]!,
+          id: crypto.randomUUID(),
+          kind: 'agent',
+          agent_type: 'codex',
+          account_id: 1,
+          status: 'running',
+          title: 'New preview agent',
+        };
+        allSessions.push(created);
+        return Response.json(created);
+      }
       if (method === 'GET' && route === '/api/sessions') return Response.json(allSessions);
       const session = allSessions.find((s) => route === `/api/sessions/${s.id}`);
       if (method === 'GET' && session) return Response.json(session);
@@ -120,7 +146,9 @@ export function mountWorkspaceFixture(options: { restore?: boolean; toasts?: boo
       sockets.add(events);
       const socket: FrontendSocket = {
         readyState: WebSocket.OPEN,
-        send: () => undefined,
+        send: (message) => {
+          terminalMessages.push(JSON.parse(message));
+        },
         close: () => undefined,
         addEventListener: (type, listener) =>
           events.addEventListener(type, listener as EventListener),
@@ -191,6 +219,20 @@ export function mountWorkspaceFixture(options: { restore?: boolean; toasts?: boo
       allSessions.push(session);
     },
     requests,
+    terminalMessages,
+    rejectLaunch: () => {
+      rejectLaunch = true;
+    },
+    readyAgent: () => {
+      const session = allSessions.at(-1)!.id;
+      for (const socket of sockets)
+        socket.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ t: 'replay', session, term: 'agent', data: '\x1b[?2004hReady' }),
+          }),
+        );
+      return session;
+    },
     action: (name: string) => {
       const handler = getHotkeyHandler(name);
       if (!handler) throw new Error(`No action: ${name}`);

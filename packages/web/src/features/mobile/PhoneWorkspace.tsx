@@ -20,6 +20,7 @@ import { wsManager } from '../../lib/transport/ws';
 import { ProjectFolder } from '../dashboard/ProjectFolder';
 import { ProjectCardContent } from '../dashboard/ProjectCardContent';
 import { profileStore } from '../profile/profile-store';
+import { AgentLaunchPane, AgentLaunchProvider } from '../workspace/sessions/AgentLaunch';
 import { NewSessionDialog } from '../workspace/sessions/NewSessionDialog';
 import { MobileTerminal } from './MobileTerminal';
 import { PhoneFiles } from './PhoneFiles';
@@ -182,153 +183,156 @@ export function PhoneWorkspace({
     onProjectName(visibleProjectName);
   }, [onProjectName, visibleProjectName]);
   return (
-    <div className="phone-workspace">
-      {requestedSession && sessions.isSuccess && !session && (
-        <p role="status" className="px-3 py-2 text-xs text-fg-muted">
-          This conversation is no longer available. It may have been archived or deleted.
-        </p>
-      )}
-      <div className="phone-workspace-body">
-        <div className="phone-centre">
-          {showProjects && (
-            <div className="overflow-auto p-4">
-              <h2 className="mb-3 text-xs text-fg-muted">{hostName}</h2>
-              <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3">
-                {projectRows
-                  .filter((project) => !project.archived)
-                  .map((project) => (
-                    <button
-                      key={project.id}
-                      className="phone-project-card group"
-                      aria-label={`Open ${project.name}`}
-                      onClick={() => chooseProject(project.id)}
-                    >
-                      <ProjectFolder project={project} />
-                      <ProjectCardContent
-                        project={project}
-                        repoPath={repos.data?.find((repo) => repo.id === project.repo_id)?.path}
-                        sessions={
-                          sessions.data?.filter((session) => session.project_id === project.id) ??
-                          []
-                        }
-                      />
-                    </button>
-                  ))}
+    <AgentLaunchProvider location={JSON.stringify([projectId, sessionId, view, pickingProject])}>
+      <div className="phone-workspace">
+        {requestedSession && sessions.isSuccess && !session && (
+          <p role="status" className="px-3 py-2 text-xs text-fg-muted">
+            This conversation is no longer available. It may have been archived or deleted.
+          </p>
+        )}
+        <div className="phone-workspace-body">
+          <div className="phone-centre">
+            {showProjects && (
+              <div className="overflow-auto p-4">
+                <h2 className="mb-3 text-xs text-fg-muted">{hostName}</h2>
+                <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3">
+                  {projectRows
+                    .filter((project) => !project.archived)
+                    .map((project) => (
+                      <button
+                        key={project.id}
+                        className="phone-project-card group"
+                        aria-label={`Open ${project.name}`}
+                        onClick={() => chooseProject(project.id)}
+                      >
+                        <ProjectFolder project={project} />
+                        <ProjectCardContent
+                          project={project}
+                          repoPath={repos.data?.find((repo) => repo.id === project.repo_id)?.path}
+                          sessions={
+                            sessions.data?.filter((session) => session.project_id === project.id) ??
+                            []
+                          }
+                        />
+                      </button>
+                    ))}
+                </div>
+                {projects.isPending && <p className="phone-empty">Loading projects…</p>}
+                {projects.data?.every((project) => project.archived) && (
+                  <p className="phone-empty">
+                    No projects yet. Open a project on this host in desktop.
+                  </p>
+                )}
               </div>
-              {projects.isPending && <p className="phone-empty">Loading projects…</p>}
-              {projects.data?.every((project) => project.archived) && (
-                <p className="phone-empty">
-                  No projects yet. Open a project on this host in desktop.
-                </p>
-              )}
-            </div>
-          )}
-          {!showProjects && view === 'terminals' && (
-            <PhoneTerminalBar
-              session={session}
-              sessions={sessionRows}
-              projects={projectRows}
-              projectId={projectId}
-              connected={connected}
-              chooseProject={chooseProject}
-              create={setCreating}
-              choose={choose}
-              inspect={setInspected}
-              files={() => setView('files')}
-            />
-          )}
-          <div
-            className="phone-view workspace-pane workspace-surface workspace-panel"
-            hidden={showProjects}
-          >
-            {terminals
-              .filter(
-                (entry) =>
-                  !sessions.data ||
-                  sessions.data.some(
-                    (session) => session.id === entry && session.status !== 'archived',
-                  ),
-              )
-              .map((entry) => {
-                const active = !showProjects && view === 'terminals' && entry === session?.id;
-                return (
-                  <MobileTerminal
-                    key={entry}
-                    session={entry}
-                    term="agent"
-                    active={active}
-                    connected={connected}
-                    attached={attached}
-                  />
-                );
-              })}
-            {!showProjects && view === 'files' && (
-              <PhoneFiles
-                key={session?.id ?? projectId}
-                session={session?.id}
-                terminals={() => setView('terminals')}
-                worktree={
-                  session?.worktree_path ??
-                  repos.data?.find((repo) => repo.id === project?.repo_id)?.path
-                }
+            )}
+            {!showProjects && view === 'terminals' && (
+              <PhoneTerminalBar
+                session={session}
+                sessions={sessionRows}
+                projects={projectRows}
+                projectId={projectId}
+                connected={connected}
+                chooseProject={chooseProject}
+                create={setCreating}
+                choose={choose}
+                inspect={setInspected}
+                files={() => setView('files')}
               />
             )}
-            {!showProjects && view === 'terminals' && !session && !requestedSession && (
-              <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
-                <SquareTerminal className="size-7 text-fg-muted" />
-                <p className="text-sm text-fg-muted">Start something in {project.name}.</p>
-                <Button
-                  variant="secondary"
-                  disabled={!connected}
-                  onClick={() => setCreating('agent')}
-                >
-                  New agent
-                </Button>
-                <Button
-                  variant="ghost"
-                  disabled={!connected}
-                  onClick={() => setCreating('terminal')}
-                >
-                  Open terminal
-                </Button>
-              </div>
-            )}
+            <div
+              className="phone-view workspace-pane workspace-surface workspace-panel"
+              hidden={showProjects}
+            >
+              <AgentLaunchPane />
+              {terminals
+                .filter(
+                  (entry) =>
+                    !sessions.data ||
+                    sessions.data.some(
+                      (session) => session.id === entry && session.status !== 'archived',
+                    ),
+                )
+                .map((entry) => {
+                  const active = !showProjects && view === 'terminals' && entry === session?.id;
+                  return (
+                    <MobileTerminal
+                      key={entry}
+                      session={entry}
+                      term="agent"
+                      active={active}
+                      connected={connected}
+                      attached={attached}
+                    />
+                  );
+                })}
+              {!showProjects && view === 'files' && (
+                <PhoneFiles
+                  key={session?.id ?? projectId}
+                  session={session?.id}
+                  terminals={() => setView('terminals')}
+                  worktree={
+                    session?.worktree_path ??
+                    repos.data?.find((repo) => repo.id === project?.repo_id)?.path
+                  }
+                />
+              )}
+              {!showProjects && view === 'terminals' && !session && !requestedSession && (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
+                  <SquareTerminal className="size-7 text-fg-muted" />
+                  <p className="text-sm text-fg-muted">Start something in {project.name}.</p>
+                  <Button
+                    variant="secondary"
+                    disabled={!connected}
+                    onClick={() => setCreating('agent')}
+                  >
+                    New agent
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={!connected}
+                    onClick={() => setCreating('terminal')}
+                  >
+                    Open terminal
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
+        {(projects.error || sessions.error || orderedProjects.error || profileState.error) && (
+          <p role="alert" className="px-3 py-2 text-xs text-danger">
+            {projects.error?.message ||
+              sessions.error?.message ||
+              orderedProjects.error?.message ||
+              profileState.error?.message}
+          </p>
+        )}
+        {project && creating && (
+          <NewSessionDialog
+            projectId={project.id}
+            repoId={project.repo_id}
+            open
+            kind={creating}
+            accountSetup="Add an agent account in desktop Settings → Accounts, then reopen this dialogue."
+            onOpenChange={(open) => {
+              if (!open) setCreating(null);
+            }}
+            onCreated={(session) => {
+              choose(session);
+              void refresh();
+            }}
+          />
+        )}
+        {inspected && (
+          <SessionActions
+            key={inspected.id}
+            session={sessions.data?.find((session) => session.id === inspected.id) ?? inspected}
+            connected={connected}
+            close={() => setInspected(null)}
+            changed={refresh}
+          />
+        )}
       </div>
-      {(projects.error || sessions.error || orderedProjects.error || profileState.error) && (
-        <p role="alert" className="px-3 py-2 text-xs text-danger">
-          {projects.error?.message ||
-            sessions.error?.message ||
-            orderedProjects.error?.message ||
-            profileState.error?.message}
-        </p>
-      )}
-      {project && creating && (
-        <NewSessionDialog
-          projectId={project.id}
-          repoId={project.repo_id}
-          open
-          kind={creating}
-          accountSetup="Add an agent account in desktop Settings → Accounts, then reopen this dialogue."
-          onOpenChange={(open) => {
-            if (!open) setCreating(null);
-          }}
-          onCreated={(session) => {
-            choose(session);
-            void refresh();
-          }}
-        />
-      )}
-      {inspected && (
-        <SessionActions
-          key={inspected.id}
-          session={sessions.data?.find((session) => session.id === inspected.id) ?? inspected}
-          connected={connected}
-          close={() => setInspected(null)}
-          changed={refresh}
-        />
-      )}
-    </div>
+    </AgentLaunchProvider>
   );
 }

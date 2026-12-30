@@ -75,6 +75,7 @@ import {
   normalizeSidebarMode,
   type SidebarMode,
 } from './sidebar/NavigatorSidebar';
+import { AgentLaunchPane, AgentLaunchProvider } from './sessions/AgentLaunch';
 import { NewSessionDialog } from './sessions/NewSessionDialog';
 import {
   SessionStatusBar,
@@ -925,7 +926,10 @@ function WorkspaceInner() {
     sessions.find((session) => session.id === activeSessionId)?.id ??
     null;
   const mainArea = isNarrow ? (
-    <LocalPhonePane sessions={sessions} selected={phoneSession} select={selectPhoneSession} />
+    <div className="relative size-full">
+      <LocalPhonePane sessions={sessions} selected={phoneSession} select={selectPhoneSession} />
+      <AgentLaunchPane />
+    </div>
   ) : (
     <div className="flex h-full flex-col">
       {compilation.watchers}
@@ -1140,7 +1144,9 @@ function WorkspaceInner() {
   return (
     <FileCloseScope state={baseUiState}>
       <NativeWindowRecovery profileId={profileId} snapshot={baseUiState.snapshot}>
-        {workspace}
+        <AgentLaunchProvider location={JSON.stringify([profileId, projectId, activeSessionId])}>
+          {workspace}
+        </AgentLaunchProvider>
       </NativeWindowRecovery>
     </FileCloseScope>
   );

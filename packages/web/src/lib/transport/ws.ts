@@ -189,6 +189,10 @@ export class WsManager {
     }
   }
 
+  inputReady(session: string, term: string): boolean {
+    return this.open && this.terminals.get(key(session, term))?.ready === true;
+  }
+
   write(session: string, term: string, data: string): void {
     // Never queue keystrokes across a process replacement or send them to an
     // attachment whose canonical screen has not arrived yet.

@@ -15,6 +15,36 @@ function credsDir(label: string): string {
 }
 
 describe('SessionService.create', () => {
+  it('shares concurrent account checks but observes logout on the next launch', async () => {
+    const f = fixture();
+    const adapter = f.adapters.get('fake');
+    let release!: (result: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      release = resolve;
+    });
+    const probe = vi
+      .spyOn(adapter, 'checkLoggedIn')
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(false);
+    const create = () =>
+      f.service.create({
+        project_id: f.ids.project,
+        account_id: f.ids.account,
+        skip_permissions: true,
+      });
+    const attempts = Promise.allSettled([create(), create()]);
+    await waitFor(() => probe.mock.calls.length > 0);
+    release(true);
+    for (const result of await attempts)
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { code: 'skip_permissions_denied' },
+      });
+    expect(probe).toHaveBeenCalledTimes(1);
+    await expect(create()).rejects.toMatchObject({ code: 'account_logged_out' });
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
   it('creates worktree, injects the onboarding preamble, reaches waiting_input', async () => {
     const f = fixture();
     const session = await f.service.create({

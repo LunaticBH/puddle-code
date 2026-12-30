@@ -42,6 +42,7 @@ import {
 import { tildify } from '../../../lib/tildify';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { orderAccountPickerItems } from './account-picker-order';
+import { useAgentLaunch } from './AgentLaunch';
 import { resolveSessionSeed } from './session-seed';
 
 /**
@@ -92,6 +93,8 @@ export function NewSessionDialog({
   const repos = useRepos();
   const host = useHostInfo();
   const create = useCreateSession();
+  const launch = useAgentLaunch();
+  const openingPane = useRef(false);
 
   const [project, setProject] = useState('');
   const [accountId, setAccountId] = useState<string>('');
@@ -209,34 +212,43 @@ export function NewSessionDialog({
 
   const submit = () => {
     setError(null);
-    create.mutate(
-      {
-        project_id: effectiveProjectId,
-        ...(isTerminal
-          ? { kind: 'terminal' as const }
-          : { account_id: Number(effectiveAccountId) }),
-        ...(baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
-        separate_branch: separateBranch,
-        ...(separateBranch && branch.trim() ? { branch: branch.trim() } : {}),
-        // Only meaningful without a separate branch; a new branch always gets its own dir.
-        ...(!separateBranch ? { separate_worktree: separateWorktree } : {}),
-        // A preview of the clone's branch must not pin the automatic choice:
-        // the daemon resolves it again on creation. Explicit directory choices win.
-        ...(sharingDirectory && effectiveJoin && (!followsClone || joinWorktree)
-          ? { join_worktree: effectiveJoin }
-          : {}),
-        ...(showSkipToggle && skip ? { skip_permissions: true } : {}),
+    const request = {
+      project_id: effectiveProjectId,
+      ...(isTerminal ? { kind: 'terminal' as const } : { account_id: Number(effectiveAccountId) }),
+      ...(baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
+      separate_branch: separateBranch,
+      ...(separateBranch && branch.trim() ? { branch: branch.trim() } : {}),
+      // Only meaningful without a separate branch; a new branch always gets its own dir.
+      ...(!separateBranch ? { separate_worktree: separateWorktree } : {}),
+      // A preview of the clone's branch must not pin the automatic choice:
+      // the daemon resolves it again on creation. Explicit directory choices win.
+      ...(sharingDirectory && effectiveJoin && (!followsClone || joinWorktree)
+        ? { join_worktree: effectiveJoin }
+        : {}),
+      ...(showSkipToggle && skip ? { skip_permissions: true } : {}),
+    };
+    if (!isTerminal && launch) {
+      openingPane.current = true;
+      const account = orderedAccounts.find((a) => a.id === Number(effectiveAccountId));
+      launch({
+        request,
+        label: account ? account.agent_type + '/' + account.label : 'agent',
+        open: onCreated,
+      });
+      onOpenChange(false);
+      setBranch('');
+      setSkip(false);
+      return;
+    }
+    create.mutate(request, {
+      onSuccess: (session) => {
+        onOpenChange(false);
+        setBranch('');
+        setSkip(false);
+        onCreated(session);
       },
-      {
-        onSuccess: (session) => {
-          onOpenChange(false);
-          setBranch('');
-          setSkip(false);
-          onCreated(session);
-        },
-        onError: (e) => setError(e.message),
-      },
-    );
+      onError: (e) => setError(e.message),
+    });
   };
 
   const noun = isTerminal ? 'a shell' : 'an agent';
@@ -248,7 +260,12 @@ export function NewSessionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (openingPane.current) event.preventDefault();
+          openingPane.current = false;
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{isTerminal ? 'New terminal' : 'New agent'}</DialogTitle>
           {/* The project rides IN the sentence rather than above the fields —

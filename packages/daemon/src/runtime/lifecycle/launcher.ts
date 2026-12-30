@@ -440,7 +440,9 @@ export class RuntimeLauncher {
         }
         if (Date.now() >= deadline) break;
         await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 1000);
+        // A healthy owner usually becomes ready in the first two seconds.
+        // Avoid sleeping through readiness, then back off on slow launches.
+        delay = Math.min(delay * 2, Date.now() < deadline - 13_000 ? 100 : 1000);
       }
       throw ApiError.conflict(
         'runtime_launch_unconfirmed',

@@ -2516,12 +2516,14 @@ The prescriptiveness of the notes is the automation dial: exhaustive notes make 
 - **Gate**: the per-profile `captureSessionEnv` setting (default **on**, Settings → Sessions). Off makes env capture dormant — no env reports, deltas ignored, no re-injection — with the stored map kept for re-enabling. The session-shell shim remains for cwd tracking and isolated history.
 - **Secrets posture**: values live in private runtime launch/journal records and `~/.puddle/puddle.db`, inside the 0700 puddle home — the same trust domain as the daemon token. There is no at-rest encryption by design: a co-located key adds nothing, and headless daemons have no keychain. Typing `export FOO=secret` lands in the session's private shell-history file in plaintext; the OSC strip keeps values out of terminal logs. The authenticated API returns each captured value to the frontend (optional `value` since protocol 16.2); clicking a name copies its value without displaying it. This adds no privilege to a frontend that can already send `echo "$NAME"` to the session PTY and read the result, while keeping passive display and logs value-free. A worktree process can forge OSC 7733 and poison a future spawn's env — but it already runs arbitrary code as the user, so no privilege boundary is crossed.
 
+Interactive agent creation opens a temporary pane immediately. Its draft is local to the window and can be inserted explicitly after attachment. Only a confirmed session enters the layout. Leaving the pane does not cancel or repeat dispatch. Concurrent launches share an in-flight account check, with fresh verification on subsequent launches.
+
 ### Fetch policy
 
 Base-branch freshness is treated as ambient hygiene, not a user chore. The daemon runs `git fetch` (fetch only — worktrees and local branches are never mutated):
 
-- **on session creation** (before branching, as above),
-- **on project open** (any client loading `/project/:id`),
+- **on session creation** before creating a separate branch or directory, or when a shared branch needs to be resolved from origin. Reusing a local branch or joining an existing checkout needs no new fetch.
+- **on project open** (any client loading `/project/:id`). Coalesce concurrent fetches and limit project-read attempts to one per repository per minute, including failures. Manual and periodic requests bypass the cooldown.
 - **periodically** in the background — `config.json: fetchIntervalMinutes`, default 15 — for every repo with at least one non-archived session.
 
 All fetches use the OS user's normal git credentials, are serialised through the per-repo mutex, and update `repos.last_fetched_at`. Per-repo opt-out (`fetch_enabled = 0` — disables create-time, open-time, and periodic fetching alike) exists for air-gapped boxes. For repos with no remote, fetching and freshness indicators degrade silently (ahead/behind is computed against the local base). Otherwise the UI shows each session's ahead/behind counts against `origin/<base>` and a subtle "base moved" indicator when the base branch has advanced since the session branched — surfacing drift early instead of at merge time. Fetch failures (offline, auth) are logged and shown as a muted repo badge; they never block session creation.

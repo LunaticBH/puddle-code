@@ -102,8 +102,6 @@ export class WorktreeManager {
         repo.path,
       ]);
       const branch = opts.baseBranch ?? (await resolveDefaultBaseBranch(repo));
-      await this.fetchCoreQuietly(repo);
-
       // The clone itself, when it is on this branch: land there, not a sibling.
       // Its branch may be unborn (no commits/ref yet). Sharing the existing
       // directory needs no commit, so resolve it before requiring a base ref.
@@ -122,6 +120,7 @@ export class WorktreeManager {
 
       const localExists = await this.refExists(repo, `refs/heads/${branch}`);
       if (!localExists) {
+        await this.fetchCoreQuietly(repo);
         if (!(await this.refExists(repo, `refs/remotes/origin/${branch}`))) {
           throw ApiError.badRequest('unknown_base', `base branch '${branch}' does not exist`);
         }
@@ -369,9 +368,28 @@ export class WorktreeManager {
     return (await git(['status', '--porcelain'], { cwd: worktreePath })) === '';
   }
 
+  private readonly fetching = new Map<number, Promise<void>>();
+  private readonly opened = new Map<number, number>();
+
   /** Mutexed fetch for project-open, periodic and manual fetches. Throws on failure. */
-  fetchRepo(repo: Repo): Promise<void> {
-    return this.runGitMutation(repo.path, () => this.fetchCore(repo));
+  fetchRepo(repo: Repo, source: 'open' | 'explicit' = 'explicit'): Promise<void> {
+    if (!repo.fetch_enabled) return Promise.resolve();
+    const pending = this.fetching.get(repo.id);
+    if (pending) return pending;
+    if (source === 'open') {
+      // Detail invalidations and other windows also read the project. Bound
+      // unsuccessful attempts as well as successful ones on an offline host.
+      const now = performance.now();
+      const last = this.opened.get(repo.id);
+      if (last !== undefined && now - last < 60_000) return Promise.resolve();
+      if (this.opened.size >= 512) this.opened.delete(this.opened.keys().next().value!);
+      this.opened.set(repo.id, now);
+    }
+    const fetch = this.runGitMutation(repo.path, () => this.fetchCore(repo)).finally(() => {
+      this.fetching.delete(repo.id);
+    });
+    this.fetching.set(repo.id, fetch);
+    return fetch;
   }
 
   /**

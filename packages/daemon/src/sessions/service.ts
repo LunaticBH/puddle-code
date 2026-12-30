@@ -217,6 +217,7 @@ export class SessionService extends EventEmitter {
         this.deps.projects.get(this.get(sessionId).project_id).profile_id === profile,
     );
   }
+  private readonly loginChecks = new Map<number, Promise<boolean>>();
   private readonly lifecycleMutex = new KeyedMutex();
   private readonly lifecycleAdmission = new HostAdmission();
   private readonly launchBackend:
@@ -481,7 +482,6 @@ export class SessionService extends EventEmitter {
       throw ApiError.badRequest('account_required', 'an agent session needs an account_id');
     }
     const account = this.deps.accounts.get(input.account_id);
-    await this.deps.storage?.assertAdmission([account.config_dir]);
     if (account.profile_id !== project.profile_id) {
       throw ApiError.badRequest(
         'foreign_account',
@@ -495,7 +495,12 @@ export class SessionService extends EventEmitter {
         `${adapter.displayName} does not support headless mode`,
       );
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
-    await this.assertLoggedIn(account, adapter);
+    // Drain both checks before releasing admission, including on rejection.
+    const checks = await Promise.allSettled([
+      this.deps.storage?.assertAdmission([account.config_dir]),
+      this.assertLoggedIn(account, adapter),
+    ]);
+    for (const check of checks) if (check.status === 'rejected') throw check.reason;
 
     // Permissions gate (SPEC §11): create REJECTS a denied request outright.
     const skip = this.evaluateSkip(project.profile_id, account, adapter, input.skip_permissions);
@@ -1333,7 +1338,14 @@ export class SessionService extends EventEmitter {
    */
   private async assertLoggedIn(account: Account, adapter: AgentAdapter): Promise<void> {
     if (!adapter.checkLoggedIn) return;
-    const loggedIn = await adapter.checkLoggedIn(account);
+    // Share only live checks on this host. A subsequent launch must still
+    // detect an external logout, credential change or keychain failure.
+    let check = this.loginChecks.get(account.id);
+    if (!check) {
+      check = adapter.checkLoggedIn(account).finally(() => this.loginChecks.delete(account.id));
+      this.loginChecks.set(account.id, check);
+    }
+    const loggedIn = await check;
     if (loggedIn !== account.logged_in) this.deps.accounts.setLoggedIn(account.id, loggedIn);
     if (!loggedIn) {
       throw ApiError.conflict(

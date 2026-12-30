@@ -31,6 +31,7 @@ import { EnvStrip } from '../../env/EnvStrip';
 import { PortsStrip } from '../../ports/PortsStrip';
 import { zoneForPointer } from '../layout/layout-dnd';
 import { PaneSessionOverlay } from './PaneSessionOverlay';
+import { AgentLaunchPane } from '../sessions/AgentLaunch';
 import { PaneTabStrip } from './PaneTabStrip';
 import { tabRefKey, type DropEdge } from '../layout/layout-tree';
 import { decodeTabTransferDetails, hasTabTransfer, TAB_MIME } from '../tabs/tab-transfer';
@@ -275,6 +276,7 @@ export function PaneLeaf({
       // eligible receiver to scroll driver, but leave logical pane focus alone.
       onWheelCapture={() => interact('scroll')}
     >
+      {focused && <AgentLaunchPane />}
       {/* No tabs → no strip: an empty pane reserves no blank bar (HUMANS.md). */}
       {leaf.tabs.length > 0 && (
         <PaneTabStrip

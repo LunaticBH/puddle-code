@@ -578,7 +578,18 @@ export function useCreateSession() {
   return useMutation({
     mutationFn: (body: CreateSessionRequest) => api<Session>('POST', '/api/sessions', body),
     retry: false,
-    onSuccess: (session) => invalidateSessions(qc, session),
+    onSuccess: (session) => {
+      // The launch reply already contains the authoritative row. Don't wait
+      // another network round trip before the new tab can attach.
+      const add = (rows: Session[]) =>
+        rows.some((row) => row.id === session.id) ? rows : [...rows, session];
+      qc.setQueryData<Session[]>(allSessionsQuery.queryKey, (rows) => rows && add(rows));
+      qc.setQueryData<ProjectDetail>(
+        ['project', session.project_id],
+        (detail) => detail && { ...detail, sessions: add(detail.sessions) },
+      );
+      invalidateSessions(qc, session);
+    },
   });
 }
 

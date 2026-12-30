@@ -635,7 +635,7 @@ async function waitForWebSocket(
       throw new Error(`Codex app-server did not become ready: ${errorText().trim()}`);
     }
     await new Promise((resolve) => setTimeout(resolve, delay));
-    delay = Math.min(delay * 2, 100);
+    delay = Math.min(delay * 2, Date.now() < deadline - 4_000 ? 25 : 100);
   }
 }
 

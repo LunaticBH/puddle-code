@@ -1,3 +1,4 @@
+import { AgentLaunchDraft } from '../workspace/sessions/AgentLaunch';
 import { appearanceFont } from '../../lib/appearance/fonts';
 import { useReducedMotion } from '../../lib/appearance/motion';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -1015,6 +1016,26 @@ function TerminalView({
         <div ref={containerRef} className="size-full" />
         {richTerminal && !paused && visible && <TerminalRichOutput terminal={richTerminal} />}
       </div>
+      {term === 'agent' && !paused && visible && (
+        <AgentLaunchDraft
+          key={stream}
+          session={stream}
+          insert={(text) => {
+            const terminal = xtermRef.current;
+            if (
+              !terminal ||
+              replayingRef.current ||
+              !activeRef.current ||
+              !wsManager.inputReady(stream, term) ||
+              (!terminal.modes.bracketedPasteMode && /[\r\n]/.test(text))
+            )
+              return false;
+            terminal.paste(text);
+            terminal.focus();
+            return true;
+          }}
+        />
+      )}
       {touchSelection !== null && !paused && (
         <SelectionActions
           label="Selected terminal text"
