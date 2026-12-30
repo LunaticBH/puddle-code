@@ -71,7 +71,12 @@ Why the header word and not a table:
 
 1. Read both counters and classify the file (`db/fork/tracks.ts`, pure and read-only). Refuse before
    changing the journal mode or writing anything when the file is newer than this build on either
-   counter, when `application_id` is foreign, or when the shape does not match its counters.
+   counter, when `application_id` is foreign, or when the shape does not match its counters. The
+   classification uses its own read-only connection (`readonly: true, fileMustExist: true`), closed
+   before the read-write one opens. A missing or empty file skips it. Reason (checked 2026-12-30): a
+   read-write connection that closes after a refusal checkpoints any committed WAL frames into the
+   main file, so a refused file would change. A read-only connection leaves both files as they were.
+   Today's `db.ts` has the same gap.
 2. Journal mode, foreign keys and busy timeout, as upstream has them.
 3. If the file is a legacy fork database, the bridge (`db/fork/bridge.ts`) runs in one transaction:
    it sets `user_version = 52` and `application_id = 0x50460000 + (old − 52)`. It writes nothing else.
@@ -102,6 +107,12 @@ A file is a legacy fork database exactly when all of these hold:
 A file with `runtime_limits` and no `command_flags` whose markers do not match is refused with a
 message naming the mismatch. It is never guessed at.
 
+A file is mixed when `application_id` is 0 and it holds `accounts.command_flags` together with any
+fork marker. A pre-merge fork build that opened an official database leaves one (1.7). The classifier
+names it "a fork build ran on an official database" in its refusal, never "newer than this build".
+Without this rule such a file reads as an official database at 57 to 67 and is refused as newer, which
+sends the owner looking for a newer build that does not exist. A repair is not part of this batch.
+
 The single counter is frozen at 67 from the first commit of this batch. No branch may add a
 single-counter 068. If one lands before step 1, it becomes fork entry 16 and the bridge range grows
 with it in the same commit.
@@ -114,9 +125,27 @@ opened through a simulation of 1.2 and compared with a fresh merged database on 
 (columns as sets with type, not null, default and key, plus indexes and triggers). All 19 matched, a
 seeded `profiles` row survived each, and the four refusal cases were refused.
 
+Checked again (2026-12-30, Windows, an independent scratch bridge written from this section's words,
+migration lists bundled from the worktree sources and from `git archive` of 0a8fd1f0 and a2413fbd):
+
+- Base 001 to 052 is byte-identical on both sides.
+- All 21 starting points (empty, official 52 to 56 including 55, ours 53 to 67) ended equal to a fresh
+  merged database. The comparison covered columns, foreign keys, indexes, triggers and the text of
+  every CHECK clause. Each start held one row in every table that existed at that point (40 to 48
+  tables), and every row survived with every old column unchanged.
+- Stopping after every commit, then opening again: 19, 5, 12 and 19 stop points for official 52 and
+  ours 67, 60 and 53. Throwing inside every transaction after its SQL ran: the same counts. None
+  differed from the fresh database.
+- A real process kill (child process ended inside the bridge transaction, and inside upstream 053 just
+  after the bridge commit) for ours 53, 60 and 67: the file was left at the old single counter, or at
+  (52, n), and the next open ended equal to the fresh database with no row lost.
+- The tracks commute today. Column order differs in `sessions` and `accounts`.
+- Every refusal left the main file unchanged. With committed WAL frames at `user_version` 57, a
+  read-write refusal changed the main file and a read-only one did not (1.2).
+
 | Start                       | Classified as     | Write before migrating | Ends at        | Experiment |
 | --------------------------- | ----------------- | ---------------------- | -------------- | ---------- |
-| empty file                  | (0, 0)            | none                   | (56, 15)       | not run    |
+| empty file                  | (0, 0)            | none                   | (56, 15)       | matched    |
 | official at 52              | (52, 0)           | none                   | (56, 15)       | matched    |
 | official at 53              | (53, 0)           | none                   | (56, 15)       | matched    |
 | official at 54              | (54, 0)           | none                   | (56, 15)       | matched    |
@@ -131,7 +160,9 @@ seeded `profiles` row survived each, and the four refusal cases were refused.
 | merged newer upstream       | (57+, n)          | none                   | refused        | refused    |
 | merged newer fork           | (u, 16+)          | none                   | refused        | refused    |
 | foreign `application_id`    | none              | none                   | refused        | refused    |
-| shape does not match counts | none              | none                   | refused        | not run    |
+| shape does not match counts | none              | none                   | refused        | refused    |
+| mixed, official 53 then a pre-merge fork build | none | none        | refused        | refused    |
+| mixed, official 54 or 56 then a pre-merge fork build | none | none  | refused        | refused    |
 
 The pair is (upstream, fork). "Ends at" is this batch's ceiling. The real implementation repeats every
 row as a test, adds row checks for every table, and checks that a refused file's bytes and journal
@@ -198,9 +229,12 @@ An official build cannot know the fork track. This direction is unsupported. Its
   `huddle_runtime_spawns` with an explicit column list, as upstream's earlier rebuilds did, our columns
   in that table are lost: model and effort, the pending continue message, unattended, peer control,
   peer access and note, project kind, completed stop.
-- An official build opening a legacy fork file at 53 to 56 believes upstream migrations ran that did
-  not, runs the rest, and leaves a file our build refuses as a shape mismatch (1.3). A legacy file at
-  57 to 67 is refused by official v0.6.4 before any write.
+- An official build opening a legacy fork file at 53 to 55 believes upstream migrations ran that did
+  not, runs the rest, and leaves a file our build refuses as a shape mismatch (1.3). At 56 it runs
+  nothing, so the file stays a legacy fork file that our build still bridges, but the official daemon's
+  own writes then fail on the columns it expects. A legacy file at 57 to 67 is refused by official
+  v0.6.4 before any write. (Corrected 2026-12-30: the plan said 53 to 56 all end as a mismatch. The
+  scratch run showed 56 does not.)
 - Our update coordinator refuses any candidate without `FORK_CAPABILITIES.json` once the fork counter
   is above 0, so this direction is never reached through Puddle's own updates.
 
@@ -208,6 +242,32 @@ A pre-merge fork build with a merged database is also unsupported. A pre-merge b
 56 would open (56, 15) silently. Every other pre-merge build is refused: a ceiling below 56 by the
 newer `user_version`, a ceiling of 57 to 67 by its first migration failing on an existing table or
 column, which rolls back. The coordinator refuses these candidates for the same reason as above.
+(Checked 2026-12-30 by scratch run: ceiling 67 failed on `continue_pending` with the main file
+unchanged, ceiling 56 opened.)
+
+### 1.7a A pre-merge fork build with an official database (the danger today)
+
+This direction exists now, before any merge. A pre-merge fork build (the fork's main, integration at
+ff0b330d and every test build up to it) reads an official `user_version` of 53 to 56 as its own and
+runs its own later migrations. Checked 2026-12-30 by scratch run with ceiling 67:
+
+- Official 52 is the shared base. The fork build migrates it correctly, and the merged build later
+  bridges it to (56, 15). No harm.
+- Official 53 becomes (67, 0) with `command_flags` and no `runtime_limits`. The fork daemon starts and
+  later fails on the missing table. The merged build refuses the file (mixed, 1.3).
+- Official 54 or 56: fork 057 commits (`sessions.continue_pending`), then fork 058 fails on the missing
+  `auto_continue_attempts`. The file is left at (57, 0). Neither build starts.
+- A pre-merge build with ceiling 60 on official 53 ends at (60, 0), mixed in the same way.
+
+No row is deleted, but no build in this batch opens the result, and continuing a chat on that home
+needs a hand repair. Rules:
+
+- No pre-merge fork build may run against a home whose database kind is unknown. The owner's everyday
+  home is such a home. The first fork build it ever meets is a merged build, whose read-only
+  classification refuses an official database it cannot handle and bridges or migrates the rest.
+- The test homes stay fork homes. No official release is pointed at them.
+- A repair for mixed files (create the one missing fork table, then set the pair) is recorded as a
+  later item. It needs its own design and experiment.
 
 ### 1.8 Rule for later merges
 
@@ -355,6 +415,16 @@ the tree, so every 37 to 109 it touches is ours. It rewrites only protocol conte
 `minor: n` beside `major: 28`, "application 28.n"). The diff is reviewed by hand for false matches,
 and a test lists every floor constant and checks each against the table above.
 
+Forms the pattern misses (checked 2026-12-30), which the pass must also cover:
+
+- an object split over lines, `major: 28,` then `minor: 46,` (`web/src/features/terminal/Terminal.tsx`),
+- a bare number used to build a version, `const FEATURE_MINOR = 84` with
+  `` `?protocol=28.${FEATURE_MINOR - 1}` `` (`web/test/dev/history-skill.mjs`). A grep for
+  `_MINOR` constants and for `28.${` finds the rest.
+
+No direct `.minor >= n` comparison on the application protocol uses 37 to 109 today, so the seam in
+`supportsApplicationFeature` covers every gate.
+
 ### 2.3 What each side sees
 
 - An official client (floors 28.37 to 28.46) against a merged daemon (28.119) sees upstream's features
@@ -372,7 +442,11 @@ and a test lists every floor constant and checks each against the table above.
   official one by its number. Those builds are superseded in the kept test home. The risk is recorded,
   not fixed.
 - Between the preparatory commit and step 4 the tree says 28.119 but lacks upstream's 38 to 46. No
-  build from an intermediate commit may meet an official client.
+  build from an intermediate commit may meet an official client. The same holds for our own later
+  builds (checked 2026-12-30): the seam treats 119 as merged, so a step 4 frontend that meets a daemon
+  built after P2 and before step 4 asks it for `overview=list` and fails to load the workspace. So no
+  build from P2 to the end of step 3 is installed on any host or test home. The first installable test
+  build is the one after step 4.
 
 ### 2.4 Runtime protocol
 
@@ -381,7 +455,17 @@ launcher refuses command flags unless the selected runtime is 1.3 or later
 (`runtime/lifecycle/launcher.ts`). A pre-merge fork runtime is also 1.3 but its strict launch schema
 has no `command_args`, and on POSIX a daemon upgrade may leave the runtime default on the old release.
 The launcher's check moves behind a one-line fork helper that requires 1.4. Live owners recorded at
-1.3 keep working, because compatibility compares the major. The fork never adds another runtime minor:
+1.3 keep working, because compatibility compares the major.
+
+Checked 2026-12-30: upstream's check applies to almost every Codex launch, not only to accounts with
+custom flags. `AccountStore.commandFlags` returns `--disable tui_workspace` for Codex when the profile
+has stored no default, so `command_args` is non-empty for every such launch. With a 1.4 floor, every
+Codex launch and resume is refused while the selected runtime is still a pre-merge 1.3 release (for
+example after `puddle upgrade daemon` alone on POSIX). Decision: the built-in Codex default is added to
+a launch only when the selected runtime is 1.4 or later. Flags the owner stored keep the refusal with
+its clear message. Test: with a 1.3 runtime selected and no stored flags, a Codex launch carries no
+`command_args` and starts. Not verified: that `--disable tui_workspace` is accepted by every Codex
+version the fork supports, including on Windows. The fork never adds another runtime minor:
 fork runtime features use the existing capability files (`RUNTIME_AGENT_CAPABILITIES.json`). The next
 upstream runtime minor will collide with 1.4 and is reviewed at that merge.
 
@@ -421,6 +505,12 @@ minors. Reasons:
   0.6.1000. That is presentation only, and release identity reads `VERSION`. The lead may add local
   tags v0.5.12 to v0.6.4 on upstream's release commits (no push) to make the label closer. This plan
   does not do it.
+- A build left at the package version 0.6.4 collides with upstream's release ledger (checked
+  2026-12-30): `componentProtocolForVersion('0.6.4')` returns 28.46 from `RELEASE_PROTOCOLS` before it
+  looks at the running build, so the CLI inventory records such a desktop as an official 28.46. Every
+  build that leaves the worktree takes a 0.6.1000 or later version, the Windows e2e archives included.
+  The upgrade archive in `dist-release/upgrade` must then be newer than the first archive, for example
+  0.6.1001 over 0.6.1000. The working rules that name v0.5.11 and v0.5.12 archives change with step 3.
 - `install.sh` now compares `--version` output with `BUILD_VERSION`. The Windows smoke check
   (`cli/src/lib/installation/windows/smoke.ts`) still expects `VERSION` and must read `BUILD_VERSION`
   the same way, or every Windows install of a merged build fails its smoke test (step 4).
@@ -474,7 +564,19 @@ Semantic conflicts with no textual conflict:
   Tests: a session with model X and account flags `--model Y` launches with X only, in the switch
   path too.
 - Antigravity has no upstream managed list. A fork list in its adapter folder refuses its permission
-  and identity flags.
+  and identity flags. Upstream validates in `shared/api/agents/command-flags.ts`, which the web dialog
+  also runs, so the profiles route must call the adapter's list as well before it stores flags.
+- Command flags against Codex remote resumes (checked 2026-12-30). Upstream's Codex managed list
+  refuses the bypass, sandbox, approval, `--remote` and `--cd` options and some `-c` keys. It allows
+  `--add-dir`, `--approve-for-me` (alias `--not-so-yolo`) and the `-c` keys `approvals_reviewer`,
+  `sandbox_workspace_write` and `network`. The fork's K25 reading of Codex 0.154 and later
+  (`agents/codex/permissions.ts`) counts each of these as a permission override that makes a remote
+  TUI refuse a resume or fork. A stored `--add-dir` would then stop a Codex chat from being continued.
+  Rule: user flags for Codex go through `withoutRemotePermissionArgs` on every remote launch, as the
+  fork's own arguments do, and the fork's validation refuses those options so the dialog says so
+  before saving. Test: an account with `--add-dir /x` resumes a remote Codex 0.154 chat with no
+  `--add-dir` in its argument list.
+- Upstream also sends the built-in Codex default `--disable tui_workspace` (2.4).
 
 ### 4.2 Step 2: v0.6.2 (9f9d74e7)
 
@@ -588,6 +690,15 @@ Rules:
   their release cutoffs. The fork still needs a bounded cached probe for Antigravity's floors, Codex
   remote permissions and K23, with the Windows 10 second bound. That code moves to a fork-owned module
   at the `agents/` root (for example `agents/cli-version.ts`), never back to the deleted paths.
+  Fork files that import the deleted modules show no conflict and break only at typecheck (checked
+  2026-12-30): `antigravity/headless.ts`, `antigravity/launch.ts`, `antigravity/login.ts`,
+  `codex/permissions.ts` and the tests `claude-code/agent-view.test.ts`, `gemini-trust.test.ts` and
+  `history/launch-unchanged.test.ts`. `packages/daemon/test/windows-gate.txt` names
+  `agents/lifecycle-version.test.ts`, which upstream deletes. The fork module's own test replaces that
+  entry in the same commit, and the lint check of the gate lists is run before the commit.
+- `shared/src/huddle/authoring/testing.ts` is generated by `scripts/build-huddle-testing.mjs`. Its
+  conflict is resolved by regenerating it from the merged sources and running the script with
+  `--check`, never by editing the bundle.
 - `sessions/migration/service.ts` (our switch is built on it) and the launcher: upstream's launch
   guard and admission shape, our switch steps put back through calls into our modules.
 - `build-tarball.mjs`: our Windows zip path plus upstream's `BUILD_VERSION`.
@@ -625,8 +736,12 @@ on hover, resize grips in the gutter, host accent on backgrounds and highlights 
   for terminal view only (4.4).
 - "Continue on" and the move dialog: in the session actions, which upstream moved to the sidebar rail
   (`SessionActions.tsx` through the rail menu), and from the limit notice.
-- Limit notice: stays in `ChatPane`. In terminal view it joins upstream's session status bar
-  (`SessionStatusBar.tsx`) as one status, because that bar now carries session state.
+- Limit notice: stays in `ChatPane`. In terminal view the limit shows as a mark, as it does today on
+  `SessionRow`. The same mark goes on `CollapsedSessionDot`, which both upstream's collapsed rail and
+  its session status bar draw. (Corrected 2026-12-30: the plan put the notice into
+  `SessionStatusBar.tsx` as a status of the open session. That component is a strip of session dots
+  and project labels for docked sidebar positions, with no per-session text or action, so it can only
+  carry a mark. "Continue on" stays in the session actions.)
 - Auto continue's setting: Settings, Sessions, as now. Upstream adds no equivalent.
 - Shut down: the host identity menu (`IdentityMenuContent`, which upstream kept), Settings, Host, and
   the palette. Its dialog is unchanged and opens at once.
@@ -637,6 +752,10 @@ on hover, resize grips in the gutter, host accent on backgrounds and highlights 
   `SessionListControls.tsx`. Both stay (4.2).
 - Artifacts panel: a tool in upstream's left tool rail (`CanvasRail.tsx` and `ToolCanvas.tsx`),
   beside Files, Search, Changes, Worktrees and Sessions, because the rail now holds every navigator.
+  Upstream derives the open tool from `ui_state.sidebar_mode` and the two collapsed flags, and
+  `sidebar_mode` is a strict enum that older peers and desktop snapshots parse. So the Artifacts tool
+  keeps the fork's window-local choice (`artifacts/artifacts-choice.ts`) and never adds a
+  `sidebar_mode` value (checked 2026-12-30).
 - Peers view: stays in `ChatPane`. Its Settings section stays in Settings, Sessions.
 - Phone layout: upstream's `PhoneSessions.tsx` replaces our phone session archive list. Our
   `LocalPhonePane.tsx` terminal and chat toggle and our `PhoneTerminalBar.tsx` keys are put back on
@@ -665,7 +784,10 @@ state, nothing polls or arms a timer while nothing is open. `perf-popups.mjs`, `
 - Paced SSH traffic: terminal pacing is the same code on every OS. Bulk forwards need a Unix socket
   path without a colon, so on a Windows client the bulk channel never starts and requests use the
   primary tunnel (upstream's own fallback). Left off on Windows clients with that reason. A test checks
-  that the fallback raises no error and leaves no temporary directory.
+  that the fallback raises no error and leaves no temporary directory. Checked 2026-12-30: upstream
+  reaches that fallback only after `mkdtemp` in the temporary folder, whose Windows path holds a colon,
+  and it tries again every two minutes while the frontend uses the tunnel. The port skips the attempt
+  on win32 before `mkdtemp`, so an idle Windows frontend creates nothing in the background.
 - Terminal paths with spaces and Unicode: upstream's parser is for POSIX paths. The fork has no
   Windows drive path links today. Left as POSIX only, recorded.
 - Display build versions: `scripts/lib/build-version.mjs` runs `git` and needs `windowsHide`. The
@@ -721,13 +843,17 @@ state, nothing polls or arms a timer while nothing is open. `perf-popups.mjs`, `
 
 1. A chat cannot be continued after the bridge: covered by 1.4 and the row checks, and by the
    adversarial check.
-2. A double launch of one conversation at boot (reboot resume with auto continue).
-3. A Shut down undone by reboot resume.
-4. The merged web against a pre-merge daemon fails to load the workspace (2.3).
-5. The compact overview breaks on our object fields (4.3).
-6. A pre-merge fork daemon cannot approve its upgrade to the merged build (1.6).
-7. Windows installs fail their smoke test on the display label (3).
-8. Docs drift in the step 4 relocation.
+2. A pre-merge fork build meets an official database and mixes it (1.7a). This can happen before
+   step 1. Covered only by the rule that no pre-merge build runs on a home of unknown kind.
+3. A Codex chat cannot be continued: a stored flag breaks remote resumes, or a 1.3 runtime refuses
+   every Codex launch (2.4, 4.1).
+4. A double launch of one conversation at boot (reboot resume with auto continue).
+5. A Shut down undone by reboot resume.
+6. The merged web against a pre-merge or intermediate daemon fails to load the workspace (2.3).
+7. The compact overview breaks on our object fields (4.3).
+8. A pre-merge fork daemon cannot approve its upgrade to the merged build (1.6).
+9. Windows installs fail their smoke test on the display label (3).
+10. Docs drift in the step 4 relocation.
 
 ### 8.2 Order inside each step
 
@@ -761,6 +887,9 @@ Try to break, and report counts:
 - Open with uncheckpointed WAL frames holding the newest page 1.
 - Run the read-only paths (startup huddles, restart recovery, Windows raw reader) on a legacy file.
 - Try a pre-merge build on a merged file and confirm it refuses or, at ceiling 56, record what it does.
+- Open the mixed files of 1.7a with the merged build and confirm the refusal names the mix and leaves
+  both files unchanged.
+- Refuse a file with committed WAL frames and confirm the main file and the log are unchanged.
 - Upgrade a pre-merge daemon to the merged build through the update continuity harness on Linux (a
   legacy checkpoint), and through the Windows e2e upgrade with a pre-merge archive and a merged one.
 - A pre-merge frontend against a merged daemon, and the merged web against a 28.109 daemon fixture
@@ -770,6 +899,47 @@ Try to break, and report counts:
 - Command flags with `--model` on a session with its own model, through a switch.
 - A pre-merge 1.3 owner adopted, then a new launch with flags refused with a clear message.
 - A Windows `shutdown` request leaves no reboot evidence.
+
+## Checked 2026-12-30
+
+An adversarial check by a second author, before any build. What changed and why:
+
+- 1.2: classification runs on its own read-only connection. A read-write connection checkpointed
+  committed WAL frames into a refused file when it closed.
+- 1.3: a mixed file (official database migrated by a pre-merge fork build) is named in the refusal.
+  It used to read as an official database newer than this build.
+- 1.4: the empty file and the shape mismatch rows now say matched and refused. Added the mixed rows
+  and the second experiment's numbers (21 starts with a row in every table, interruption at every
+  commit and inside every transaction, real process kills, commute, refusals).
+- 1.7: an official build on a legacy file at 56 runs nothing and leaves a legacy file. Only 53 to 55
+  become a mismatch.
+- 1.7a (new): a pre-merge fork build on an official database at 53 to 56 mixes it. This is the
+  likeliest real loss today, because the owner's everyday database kind is unknown. Added the rule
+  that no pre-merge build runs on such a home, and a risk.
+- 2.2: two number forms the rewrite pattern missed.
+- 2.3: no build from P2 to the end of step 3 is installed anywhere, because a later frontend would
+  take its 28.119 for a merged daemon.
+- 2.4 and 4.1: upstream's built-in Codex default makes the runtime floor apply to almost every Codex
+  launch. Decided that the default goes only to a 1.4 runtime. Upstream's Codex flag list allows
+  options the fork's K25 reading says break remote resumes. Those flags now pass through the fork's
+  filter and are refused when stored.
+- 3: a build left at 0.6.4 is taken for official 0.6.4 by the release ledger, and the Windows e2e
+  archive versions change.
+- 4.4: the fork files that import upstream's deleted modules, the Windows gate entry upstream deletes,
+  and the generated huddle testing bundle.
+- 5: the session status bar is a strip of session dots, so the limit shows there as a mark. The
+  Artifacts tool keeps its window-local choice and adds no `sidebar_mode` value.
+- 6: the Windows client skips bulk forwards before creating a temporary folder.
+- 8: risks and adversarial items for the above.
+
+Confirmed as written: the base protocol 28.36, the migration ceilings at each release (52, 53, 54,
+56), the conflict counts 1, 15, 38, 38, 42, 65 and 100 at v0.5.12, v0.5.13, v0.6.0, v0.6.2, v0.6.3,
+v0.6.4 and the head, the three step lists (23, 27 and 35 new files, none dropped between steps), the
+names of every upstream component section 5 uses, the files upstream deleted, the Windows smoke check
+mismatch with `BUILD_VERSION`, and that upstream's source build already refuses win32. Not checked: the
+reboot resume and Shut down claims beyond reading `RuntimeStore.stopRequested` and the Shut down
+attempt, the paced transcript stream, the remaining step conflicts beyond the launch path files, and
+anything that needs a build, a browser or a real agent.
 
 ## Decisions taken while merging
 
