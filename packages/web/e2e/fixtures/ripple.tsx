@@ -127,14 +127,17 @@ installBrowserTransport({
     if (url.pathname.endsWith('/resolve')) {
       const target = url.searchParams.get('path') ?? '';
       resolvedPaths.push(target);
-      const found =
-        target === 'src/example.ts' || target === 'report.pdf'
-          ? { kind: 'file', path: target }
-          : target === '/outside/notes.md'
-            ? { kind: 'file', path: 'notes.md', root: '/outside' }
-            : target === 'docs'
-              ? { kind: 'dir', path: '/workspace/docs', relative_path: 'docs' }
-              : null;
+      const found = [
+        'src/example.ts',
+        'report.pdf',
+        '實驗紀錄!/Cafe\u0301 結果/第 108 次 📹.mp4',
+      ].includes(target)
+        ? { kind: 'file', path: target }
+        : target === '/outside/notes.md'
+          ? { kind: 'file', path: 'notes.md', root: '/outside' }
+          : target === 'docs'
+            ? { kind: 'dir', path: '/workspace/docs', relative_path: 'docs' }
+            : null;
       return Promise.resolve(found ? Response.json(found) : new Response('', { status: 404 }));
     }
     return url.pathname === '/api/sessions'

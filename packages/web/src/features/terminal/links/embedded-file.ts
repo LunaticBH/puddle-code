@@ -12,7 +12,7 @@ export function embeddedFileTarget(
     if (url.hostname && url.hostname !== hostname?.toLowerCase()) return null;
     if (/%2f/i.test(url.pathname)) return null;
     const path = decodeURIComponent(url.pathname);
-    if (!path.startsWith('/') || path.startsWith('//') || /\p{Cc}/u.test(path)) return null;
+    if (!path.startsWith('/') || path.startsWith('//') || path.includes('\0')) return null;
     if (!url.hash) return { path };
     const location = /^#L([1-9]\d{0,8})(?:C([1-9]\d{0,8}))?$/i.exec(url.hash);
     if (!location) return null;

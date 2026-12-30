@@ -62,6 +62,25 @@ describe('findPathCandidates', () => {
     });
   });
 
+  it.each([
+    ['Watch (@ 實驗紀錄!/第一階段/第 108 次 📹.mp4)', '實驗紀錄!/第一階段/第 108 次 📹.mp4'],
+    [
+      'see ./實驗結果!/第一階段/第  108 次 📹.影片:12:3.',
+      './實驗結果!/第一階段/第  108 次 📹.影片',
+    ],
+    ['(@"專案資料!/無副檔名")', '專案資料!/無副檔名'],
+    ['@ "未命名 ! #"', '未命名 ! #'],
+    ['open "實驗結果 (2)/Cafe\u0301: draft #50%.txt"', '實驗結果 (2)/Cafe\u0301: draft #50%.txt'],
+    ['open ./team\\!/my\\ report\\(2\\).txt', './team!/my report(2).txt'],
+  ])('resolves a full path from %s', (text, path) => {
+    const candidate = findPathCandidates(text)[0];
+    expect(candidate?.path).toBe(path);
+    const displayed = text.slice(candidate?.start, candidate?.end);
+    expect(displayed.replace(/\\(.)/gu, '$1')).toBe(
+      path + (text.endsWith(':12:3.') ? ':12:3' : ''),
+    );
+  });
+
   it('captures a path:line inside parens, leaving the closing paren out', () => {
     expect(findPathCandidates('(src/foo.ts:3)')).toEqual([
       { path: 'src/foo.ts', line: 3, column: undefined, start: 1, end: 13 },
@@ -139,6 +158,13 @@ describe('findPathCandidates', () => {
 });
 
 describe('findBufferPathCandidates', () => {
+  it('joins a hard wrap at a non-ASCII character', () => {
+    const buffer = bufferWithLines([{ text: 'see docs/phase-é' }, { text: '    ç!/file.md' }], 22);
+    expect(findBufferPathCandidates(buffer, 1, 22)[0]?.candidate.path).toBe(
+      'docs/phase-éç!/file.md',
+    );
+  });
+
   it('joins indented continuations with a right gutter and keeps the original coordinates', () => {
     const buffer = bufferWithLines(
       [
