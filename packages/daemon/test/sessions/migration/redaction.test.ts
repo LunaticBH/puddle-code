@@ -269,7 +269,7 @@ describe('command redaction after the check of 2026-12-29', () => {
     "awk '{token=$1; print token}' file.txt",
     // A header word inside another word.
     'curl -H "X-Monkey-Id: 42" https://h',
-    'curl -H "X-Author: Jane" https://h',
+    'curl -H "X-Author: someone" https://h',
     'curl -H X-Passthrough: 1 https://h',
     // A registry client's options before another subcommand.
     'docker --config /x run -p 8080:80 image',
