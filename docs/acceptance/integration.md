@@ -2575,9 +2575,70 @@ Not verified:
 - Another writer between the read-only and the read-write open.
 - A whole Linux run and the e2e harnesses at this commit.
 
+### P2: fork minors above upstream's
+
+Commit `74545460`, `refactor(protocol): move fork minors above upstream's`. It merges nothing. The runtime protocol did not change.
+
+What was done:
+
+- The fork's application minors 28.37 to 28.109 became 28.47 to 28.119 in their old order. `PROTOCOL_VERSION` is 28.119. Upstream's 28.37 to 28.46 are named in the comment list of `protocol.ts` with their upstream meaning.
+- `supportsApplicationFeature` gains one call into `packages/shared/src/fork/application-gap.ts`. For major 28 a peer at 28.47 to 28.118 is a pre-merge fork build. It never counts as holding a floor from 28.37 to 28.46. A peer at 28.37 to 28.46, or at 28.119 and above, compares as before, and so does every fork floor.
+- One scripted pass, kept outside the repository, rewrote protocol contexts in 449 files and 2,309 lines. It left out `docs/changelogs/`, the merge plan, the two new tests, the gap module, `pnpm-lock.yaml` and binary or SVG files. Its patterns and their matches: `28.n` 2,297, `major: 28, minor: n` 207, `{28, n}` 1, `major: PROTOCOL_VERSION.major, minor: n` 1, `PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(n)` 5, and 16 single places read by hand. The commit body gives the lines by top folder.
+- The 16 single places: `FEATURE_MINOR` in `history-skill.mjs` (84 to 94), the `{ minor: 56 }` shut down fixtures in two CLI tests (to 66), `v(n)` in `web/test/peers/peer-view.test.ts`, `protocol.minor >= 76` and `>= 70` in the migration preflight fixture (to 86 and 80), and "`minor: 40`" in this record (to 50).
+- 38 matches were rejected and left as written. 13 are numbers of the two branches before their join on 2026-12-08, for example "28.37 to 28.41 on `windows-native`" in this record and "(its 28.41)" in the shut down plan. 24 are in the merge plan, which holds the mapping and upstream's own numbers. One is an SVG path coordinate, "28.68" in `file-icons/material/svelte.svg`.
+- 17 records under `docs/acceptance/` and `docs/roadmap/` gained a dated line under their title. The four that hold pre-join numbers also say those did not change. `docs/huddle.md`, `docs/puddlang.md` and `docs/windows.md` moved without a line, since they describe the current tree.
+- `PROTOCOL.md`, `SPEC.md` (Protocol versioning), `CLAUDE.md`, `CHANGELOG.md` and dated notes in the plan are in the same commit.
+
+Decisions the plan did not hold, each written as a dated note in the plan:
+
+- The gap module sits in `packages/shared/src/fork/`, and its range is one constant.
+- The plan itself stays out of the pass, since it holds both numberings.
+- Pre-join numbers in four documents are protected strings, not rewritten.
+- The dated line goes only in dated records.
+- Five fixture forms beyond the plan's two were rewritten (the single places above).
+- The POSIX invariance fixture's arbitrary `minor: 40` became 50 through the pass. No POSIX command changed.
+- The floors test reads every `major: 28, minor: n` in product source and every comment entry in `protocol.ts`, against a copy of the plan's table.
+
+Tests written first, and how they failed before the change. `shared/test/fork-protocol-gap.test.ts` failed 1 of its 5 tests: a 28.47 peer was granted a 28.37 floor. `shared/test/fork-protocol-floors.test.ts` failed all 4: the version was 109, 28.47 still read "WS transcript subscriptions", 28.37 lacked upstream's meaning, and six web floors sat at 38, 42, 43, 44 and 46. After the change all 9 passed.
+
+Leftovers: `git grep` for 28.37 to 28.46, `minor: 37` to `46` and `{28, 37}` to `{28, 46}` outside `docs/changelogs/` finds 27 lines in 12 files. Each is a new note on the move, the gap module or its test, a protected pre-join number, or the plan.
+
+Floors read by hand: all 51 feature floor constants in product source were read against the table and match. Among them `HOST_SHUTDOWN` 67, `WINDOWS_SHUTDOWN` 74, `CHAT_VIEW` 56, `AUTO_CONTINUE` 53, `ACCOUNT_IMPORT` 84, `PROJECT_MEMORY` 97, the history floors 87 to 96, the huddle floors 99 to 103 and 107, the peer floors 105 to 118 and `CODEX_EFFORTS` 113.
+
+Pinned peer versions, each still meaning what its test is about: the preview peers at 104 (older than peer settings at 105) and the shut down preview at 66 (older than Shut down at 67), the CLI `{ minor: 66 }` daemons (older than 67), `v(118)`, `v(117)`, `v(104)` and `v(109)` in the peer view test, the migration fixture's 86 and 80, `FEATURE_MINOR` 94, the host shut down model test at 67, the shared `toBeGreaterThanOrEqual` checks at 77, 78, 79, 104 and 113, and the browser `?protocol=` pins (account import 83, login 82, folder trust 79, migration preflight 51 and 78, profile parity 53).
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | `@puddle/shared`, whole project | 1 | 109 files passed, 1 skipped. 890 tests passed, 17 skipped |
+| Windows | 116 web files: changed tests and importers of changed modules, two parts | 1 | 1,308 passed |
+| Windows | Connector gate list, 15 files | 1 | 74 passed |
+| Windows | CLI gate list, 75 files, two parts | 1 | 708 passed, 5 skipped |
+| Windows | Daemon gate list, 672 files, eight parts | 1 | 671 files passed, 1 failed. 7,653 tests passed, 1 failed, 146 skipped |
+| Windows | `runtime/execution/agent.test.ts` alone | 3 | 28 passed, each run |
+| Linux in WSL | Whole test run, four parts | 1 | 1,430 files passed, 7 failed, 43 skipped. 14,059 tests passed, 8 failed, 441 skipped |
+| Linux in WSL | `pnpm test:e2e` | 1 | 9 files passed, 1 failed, 6 skipped. 29 tests passed, 1 failed, 8 skipped |
+| Linux in WSL | Five huddle files alone, at the commit and at `8a6e5cbe` | 3 to 5 each | Same flake rate before and after |
+| Linux in WSL | Browser checks, headless Chromium | 1 | 62 of 63 passed |
+
+- Typecheck, lint and build on Windows each exit 0. Linux typecheck, lint and build exit 0.
+- The Windows daemon failure timed out at 60 seconds: "stops a colliding incoming runtime while the existing conversation keeps running". It passed alone three times. It did not run at `8a6e5cbe`. P1's whole gate had it green.
+- The seven Linux failures. Three are known: `web test/ports/forward-link.test.ts`, `huddle/authoring/executable.test.ts` and `updates/continuity/legacy-transition.test.ts`. `huddle/operations/owner-mailbox.test.ts` is a named flake. `huddle/controller/updates`, `huddle/operations/dispatcher` (both "Huddle adoption observation timed out") and `huddle/controller/controls` (a timeout) failed too. The e2e failure is the known `e2e/updates/frontend-inspection.test.ts`. The run at `8b8e1f5f` had 4 failed files of 1,470.
+- The huddle files run alone at the commit: `controller/updates` 5 of 5 passed, `controls` 3 of 3, `dispatcher` 2 of 3, `owner-mailbox` 1 of 3, and `updates` with `dispatcher` together 1 of 3. At `8a6e5cbe`: `dispatcher` 1 of 3, `owner-mailbox` 1 of 3, and the pair 1 of 3. They fail at the same rate before the change, so they are not caused by it.
+- The Linux load was 0.03 with no stalled disk or processor time before the whole run.
+- Browser checks: the 63 fork-added scripts ran in eight calls, `perf-popups.mjs` last. `continue-message.mjs` failed: the continue message field never showed. It fails the same way at `8a6e5cbe` (run once there, twice at the commit), so this change did not cause it. Its cause was not found. `perf-popups.mjs` medians for mount and settle in milliseconds: Settings 58 and 110, New agent 28 and 99, Layouts 13 and 97, the host menu 19 and 92, with 17 frames in 300 ms and a worst frame of 17 ms.
+- No test process was left on either system. The Linux run left 1,301 test homes and 676 empty IPC folders, which were removed afterwards.
+
+Not verified:
+
+- A real pre-merge fork daemon against the merged web, and a real older peer. Only the gap rule's tests and fixtures were used.
+- macOS, packaged builds and the desktop shell.
+- `runtime/execution/agent.test.ts` was not run at `8a6e5cbe`.
+- The cause of the `continue-message.mjs` failure.
+- The web, daemon and CLI files outside the lists above on Windows.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green seven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), and at `08b5e3d5` (see "P1: the fork's own migration track"). No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `08b5e3d5` is covered.
+- The whole Windows daemon gate list has been green seven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), and at `08b5e3d5` (see "P1: the fork's own migration track"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `74545460` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
