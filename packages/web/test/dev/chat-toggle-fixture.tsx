@@ -85,6 +85,10 @@ export function mountChatToggleFixture() {
   let holding = false;
   let held: (() => void)[] = [];
   let tracked = false;
+  // Resume requests (one Resume per view): a count, and a switch that holds the reply.
+  let resumes = 0;
+  let holdingResume = false;
+  let resumeHeld: (() => void)[] = [];
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body, signal) => {
@@ -109,6 +113,11 @@ export function mountChatToggleFixture() {
           },
           { status: 201 },
         );
+      }
+      if (method === 'POST' && route === `/api/sessions/${agent.id}/resume`) {
+        resumes += 1;
+        if (holdingResume) await new Promise<void>((resolve) => resumeHeld.push(resolve));
+        return Response.json(allSessions[0]);
       }
       if (settings && method === 'GET' && route === `/api/sessions/${agent.id}/agent-settings`)
         return Response.json({
@@ -252,6 +261,17 @@ export function mountChatToggleFixture() {
     /** Whether the next upload reply says `uploads/` is tracked in the worktree. */
     trackUploads: (on: boolean) => {
       tracked = on;
+    },
+    /** How many resume requests reached the host. */
+    resumes: () => resumes,
+    /** Holds resume replies until `releaseResume`. */
+    holdResume: (on: boolean) => {
+      holdingResume = on;
+    },
+    releaseResume: () => {
+      const waiting = resumeHeld;
+      resumeHeld = [];
+      for (const resolve of waiting) resolve();
     },
     /** A status broadcast for the agent session, as the daemon sends one. */
     status: (status: 'starting' | 'running' | 'waiting_input' | 'exited') => {

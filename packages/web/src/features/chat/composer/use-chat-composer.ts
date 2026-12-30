@@ -8,7 +8,8 @@ import {
   useTerminalInputReady,
 } from '../../terminal/input/input';
 import { deliveryFailure } from './delivery';
-import { useSessionAction } from '../../../lib/queries/queries';
+import { useSessionAction, useSessionActionPending } from '../../../lib/queries/queries';
+import { liveConversationTarget } from '../../../lib/transport/errors';
 import { chatSendGate, messageProblem, pasteAfterDraft, CHAT_SEND_TEXT } from './send-gate';
 import { useComposerDraft } from './use-composer-draft';
 import { useDraftGuard } from './use-draft-guard';
@@ -51,6 +52,7 @@ export function useChatComposer({
   defaultsOffered = false,
   switching = false,
   events = NO_EVENTS,
+  onOpenSession,
 }: {
   session: Session;
   readOnly: boolean;
@@ -70,6 +72,11 @@ export function useChatComposer({
   switching?: boolean;
   /** The placement events shown, whose account switch markers end pending messages (F16). */
   events?: readonly TranscriptEvent[];
+  /**
+   * Opens another chat. A Resume refused because the conversation is live in
+   * that chat opens it, as the pane's Resume does.
+   */
+  onOpenSession?: (target: { projectId: string; sessionId: string }) => void;
 }) {
   const client = useQueryClient();
   const ready = useTerminalInputReady(session.id, TERM);
@@ -209,6 +216,8 @@ export function useChatComposer({
   }, [session.id]);
 
   const resume = useSessionAction('resume');
+  // A resume sent from the pane's Resume counts too: one pending state.
+  const resumePending = useSessionActionPending('resume', session.id);
   const putBack = useCallback(
     (id: string) => draft.save(pending.putBackInto(id, draft.draftRef.current)),
     [draft, pending],
@@ -246,13 +255,18 @@ export function useChatComposer({
         // resume (C28). Say so beside Resume, and read the header's state again.
         onError: (error) => {
           const refusal = resumeRefusal(error, defaultsOffered);
-          if (refusal === null) return;
+          if (refusal === null) {
+            // The conversation runs in another chat: open it (the cache toasts the rest).
+            const target = liveConversationTarget(error);
+            if (target) onOpenSession?.(target);
+            return;
+          }
           setMessage(refusal);
           void client.invalidateQueries({ queryKey: ['agent-settings', session.id] });
         },
       });
     },
-    resuming: resume.isPending,
+    resuming: resume.isPending || resumePending,
     refresh,
   };
 }

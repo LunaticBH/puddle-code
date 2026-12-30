@@ -3,7 +3,7 @@ import { animateTabPlacement } from '../layout/animate-placement';
 import { compilationSourceKey, sourceExtension } from '../../editor/compilation/compilation-kind';
 import { useEffect, useRef, useState } from 'react';
 import { useDroppable } from '@dnd-kit/core';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { dropPaneWindow, PANE_WINDOW_MIME } from '../../windows/drag/pane-drag';
 import { dropTabWindow } from '../../windows/drag/tab-drag';
 import { toastError } from '../../../lib/transport/errors';
@@ -32,6 +32,7 @@ import { EnvStrip } from '../../env/EnvStrip';
 import { PortsStrip } from '../../ports/PortsStrip';
 import { zoneForPointer } from '../layout/layout-dnd';
 import { PaneSessionOverlay } from './PaneSessionOverlay';
+import { paneResumeControl } from './resume-control';
 import { PaneTabStrip } from './PaneTabStrip';
 import { tabRefKey, type DropEdge } from '../layout/layout-tree';
 import { decodeTabTransferDetails, hasTabTransfer, TAB_MIME } from '../tabs/tab-transfer';
@@ -149,6 +150,7 @@ export function PaneLeaf({
   scrollChannel: string;
 }) {
   const { id: projectId } = useParams();
+  const navigate = useNavigate();
   const activeRef = leaf.tabs.find((t) => tabRefKey(t) === leaf.activeKey) ?? null;
   const terminalKey = activeRef?.type === 'terminal' ? tabRefKey(activeRef) : null;
   const shownSession =
@@ -440,6 +442,9 @@ export function PaneLeaf({
                   requestViewFocus(leaf.id);
                   onSetTerminalView(leaf.id, activeRef, 'terminal');
                 }}
+                onOpenSession={(target) =>
+                  void navigate(`/project/${target.projectId}/session/${target.sessionId}`)
+                }
               />
             </TabViewStateContext.Provider>
           )}
@@ -476,8 +481,13 @@ export function PaneLeaf({
             <DropZoneOverlay zone={indicator.zone} />
           )}
           {nativeZone !== null && <DropZoneOverlay zone={nativeZone} />}
-          {/* The shown session's resume control, inside ITS pane. */}
-          {shownSession && <PaneSessionOverlay session={shownSession} />}
+          {/* The shown session's resume control, inside ITS pane. A chat whose
+            composer stands as Resume keeps that one instead (one per view). */}
+          {shownSession &&
+            paneResumeControl(shownSession, {
+              chat: chatShown,
+              readOnly: terminalViews.availability(shownSession.id) === 'read-only',
+            }) === 'overlay' && <PaneSessionOverlay session={shownSession} />}
           {!activeRef && !chatHome && (
             <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
               <PuddleGlyph className="size-24 text-fg-muted/40" />

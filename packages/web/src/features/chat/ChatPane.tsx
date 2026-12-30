@@ -70,6 +70,7 @@ export function ChatPane({
   agentSettings = false,
   peers = NO_CHAT_PEERS,
   onShowTerminal,
+  onOpenSession,
 }: {
   session: Session;
   readOnly: boolean;
@@ -86,6 +87,8 @@ export function ChatPane({
   peers?: ChatPeerFlags;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
+  /** Opens another chat, where a Resume finds the conversation live in it. */
+  onOpenSession?: (target: { projectId: string; sessionId: string }) => void;
 }) {
   const viewKey = useViewStateKey('chat', session.id);
   // Where this tab last showed the chat, read once when the pane mounts.
@@ -198,6 +201,7 @@ export function ChatPane({
     defaultsOffered: agentSettings && !readOnly,
     switching,
     events: snapshot.events,
+    onOpenSession,
   });
   const withGuard = { ...activityInput, guard: composer.guard?.state ?? null };
   const activity = chatActivity(withGuard);

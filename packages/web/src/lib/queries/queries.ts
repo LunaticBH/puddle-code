@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type {
   Account,
   AccountUsage,
@@ -744,9 +750,24 @@ export function useCreateSession() {
 export function useSessionAction(action: 'resume' | 'kill') {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: ['session-action', action],
     mutationFn: (sessionId: string) => api<Session>('POST', `/api/sessions/${sessionId}/${action}`),
     onSuccess: (session) => invalidateSessions(qc, session),
   });
+}
+
+/**
+ * Whether a `useSessionAction` request for this session is pending from any
+ * control, so the chat's Resume and the pane's share one pending state. It
+ * reads the mutation cache on its changes and runs nothing while idle.
+ */
+export function useSessionActionPending(action: 'resume' | 'kill', sessionId: string): boolean {
+  return (
+    useIsMutating({
+      mutationKey: ['session-action', action],
+      predicate: (mutation) => mutation.state.variables === sessionId,
+    }) > 0
+  );
 }
 
 /**

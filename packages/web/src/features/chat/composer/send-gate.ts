@@ -86,12 +86,22 @@ const blocked = (
   reason: text === null ? null : { text, actions },
 });
 
+/**
+ * Whether the composer stands as Resume. The pane reads the same answer, so it
+ * draws no Resume of its own over the composer's (`workspace/panes/resume-control.ts`).
+ */
+export function composerResumes(
+  input: Pick<ChatSendGateInput, 'status' | 'readOnly' | 'switching'>,
+): boolean {
+  if (input.readOnly || input.switching) return false;
+  return input.status === 'exited' || input.status === 'interrupted';
+}
+
 export function chatSendGate(input: ChatSendGateInput): ChatSendGate {
   const { status } = input;
   if (input.readOnly || status === 'archived') return blocked(null, [], 'hidden');
   if (input.switching) return blocked(CHAT_SEND_TEXT.switching);
-  if (status === 'exited' || status === 'interrupted')
-    return blocked(CHAT_SEND_TEXT.stopped, [], 'resume');
+  if (composerResumes(input)) return blocked(CHAT_SEND_TEXT.stopped, [], 'resume');
   if (status === 'starting') return blocked(CHAT_SEND_TEXT.starting);
   if (!input.ready) return blocked(CHAT_SEND_TEXT.reconnecting);
   const stop = status === 'running';

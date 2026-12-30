@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { liveConversationTarget, toastError } from '../../../lib/transport/errors';
 import type { Session } from '@puddle/shared';
 import { Button } from '../../../components/ui/button';
-import { useSessionAction } from '../../../lib/queries/queries';
+import { useSessionAction, useSessionActionPending } from '../../../lib/queries/queries';
 import { sessionLifecycle } from '../sessions/lifecycle';
 
 /**
@@ -16,10 +16,13 @@ import { sessionLifecycle } from '../sessions/lifecycle';
  * global and detached from its session. The session's PORTS are deliberately
  * NOT overlaid — they sit in flow below the pane body (PaneLeaf), so nothing
  * covers the terminal. The wrapper is click-transparent — only the button
- * takes the pointer.
+ * takes the pointer. Callers draw it only where `paneResumeControl` says so:
+ * a chat whose composer stands as Resume keeps that one instead. Both send
+ * the same resume and share its pending state.
  */
 export function PaneSessionOverlay({ session }: { session: Session }) {
   const resume = useSessionAction('resume');
+  const pending = useSessionActionPending('resume', session.id);
   const navigate = useNavigate();
   const { resumable } = sessionLifecycle(session);
   if (!resumable) return null;
@@ -28,7 +31,8 @@ export function PaneSessionOverlay({ session }: { session: Session }) {
       <Button
         size="sm"
         className="pointer-events-auto"
-        disabled={resume.isPending}
+        data-pane-resume={session.id}
+        disabled={resume.isPending || pending}
         onClick={() =>
           resume.mutate(session.id, {
             onError: (error) => {

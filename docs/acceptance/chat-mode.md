@@ -415,6 +415,29 @@ Tests, each run on Windows and on the Linux clone in WSL:
 
 Not tested: a real recap in a real chat after a real switch, the read-only past chat view in a browser, a phone, and a recap longer than the 1 KiB bound in a browser (the unit tests cover the cut).
 
+### One Resume per view (2026-12-30)
+
+Seen in passing in the real app (`docs/acceptance/integration.md`, "The second switch polish batch in the real app"): an ended chat drew two Resume buttons, one on top of the other. `PaneLeaf` drew the pane's floating Resume for any resumable session it showed, whatever the tab showed, and the chat's composer drew its own in place of Send.
+
+Where a Resume is drawn, from the code:
+
+- A desktop pane, terminal view: the pane's floating Resume (`PaneSessionOverlay`), alone. Unchanged.
+- A desktop pane, chat view: the composer's Resume and, before this change, the pane's on top of it. Now only the composer's. A read-only chat has no composer and keeps the pane's.
+- A split: each pane draws the control of its own view for the session it shows, so two panes on one session draw one each.
+- The phone layout: the chat drew only the composer's, and the terminal view drew none. The terminal view now draws the pane's. The remote phone workspace offers Resume only in its session menu.
+- Outside the pane body, unchanged: the tab's hover tray icon and the session menus.
+
+Tests:
+
+- `web test/workspace/panes/resume-control.test.ts`, new, 5 tests. Against a stub that kept the old rule (the overlay for any resumable session), 2 failed: the ended chat case and the sweep over every status, read-only, switch and missing resource, which also checks that the rule names the composer exactly where `chatSendGate` draws Resume. After the change 5 of 5 passed, 2 runs on Windows and 1 on Linux.
+- The importers of the changed modules, 11 web files with 141 tests, 1 run on Windows and 1 on Linux, all passed.
+- `test/workspace/sessions/lifecycle.browser.mjs`, which mounts the pane's Resume alone, 1 run in headless Chromium in WSL, passed.
+- `chat-resume.mjs`, new, in the UI preview with headless Chromium in WSL, at 1024 by 768 with both side panels open (a pane of 460 px) and at 390 by 844, in light and dark. The ended chat shows one Resume, the composer's, the pane draws none, no other control meets its box, the topmost element at its centre and at the middle of each edge is the button, and no two controls of the composer's band meet. The terminal view of the same session shows the pane's one Resume, also uncovered. A resume sent from the terminal's Resume with its reply held disables the chat's Resume too, and one request reaches the host. With the old rule put back for one run it failed at 1024 in light, with two Resume buttons in the ended chat. After the change it passed 2 runs of 2. Its first runs after the change failed in the check itself: a point just inside a rounded corner hit the form behind it, and the pending state was read before React drew it. Both were fixed in the check.
+- The neighbouring and kept browser checks, 1 run each, all passed: `chat-toggle.mjs`, `chat-phone.mjs`, `chat-composer.mjs`, `chat-switch.mjs`, `chat-states.mjs`, `perf-focus.mjs`, `perf-dialogs.mjs`, `shutdown.mjs` and `perf-popups.mjs` last. Its medians in ms, mount then settle: Settings 58 and 101, New agent 28 and 96, Layouts 15 and 95, the host menu 22 and 99.
+- Typecheck and lint passed on Windows.
+
+Not tested: the real app, a real resume that meets its conversation live in another chat (the navigation from the chat's Resume has no browser check), a read-only chat in a browser, and the remote phone workspace.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.

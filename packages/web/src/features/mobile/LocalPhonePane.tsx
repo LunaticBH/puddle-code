@@ -2,6 +2,7 @@ import { LazyHuddlePane } from '../huddle/lazy-huddle';
 import { Button } from '../../components/ui/button';
 import { fieldSurface } from '../../components/ui/recipes';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { Session, TerminalTabView } from '@puddle/shared';
 import { wsManager } from '../../lib/transport/ws';
 import { useKeepAliveSlot } from '../workspace/keep-alive';
@@ -9,6 +10,8 @@ import { TabViewStateContext } from '../editor/tabs/view-state-context';
 import { ChatPane } from '../chat/ChatPane';
 import type { TerminalViews } from '../chat/use-terminal-views';
 import { TerminalViewToggle } from '../workspace/panes/TerminalViewToggle';
+import { PaneSessionOverlay } from '../workspace/panes/PaneSessionOverlay';
+import { paneResumeControl } from '../workspace/panes/resume-control';
 import { Composer } from './Composer';
 import { PhoneReview } from './PhoneReview';
 import { phoneComposerSendsMessages, phoneShowsReconnecting } from './phone-chat';
@@ -48,6 +51,7 @@ export function LocalPhonePane({
   const huddle = session?.kind === 'huddle' ? session : undefined;
   const [review, setReview] = useState(false);
   const [connected, setConnected] = useState(wsManager.isConnected());
+  const navigate = useNavigate();
   const availability =
     selected && terminalViews ? terminalViews.availability(selected) : 'unavailable';
   const chat = !!session && !review && !huddle && availability !== 'unavailable' && view === 'chat';
@@ -104,11 +108,20 @@ export function LocalPhonePane({
               agentSettings={terminalViews.agentSettings}
               peers={terminalViews.peers}
               onShowTerminal={onSetView ? () => onSetView('terminal') : undefined}
+              onOpenSession={(target) =>
+                void navigate(`/project/${target.projectId}/session/${target.sessionId}`)
+              }
             />
           </TabViewStateContext.Provider>
         ) : (
           <div ref={slot} className="size-full" />
         )}
+        {/* The terminal's Resume, as in a desktop pane. The chat keeps its composer's. */}
+        {session &&
+          !review &&
+          !huddle &&
+          paneResumeControl(session, { chat, readOnly: availability === 'read-only' }) ===
+            'overlay' && <PaneSessionOverlay session={session} />}
       </div>
       {selected && !review && !huddle && !chat && (
         <Composer
