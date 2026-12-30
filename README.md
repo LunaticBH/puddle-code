@@ -149,7 +149,7 @@ Everything lives under `~/.puddle` on the host, installed without sudo — and `
 
 **Build display versions.** Build commands automatically label a clean `vX.Y.Z` checkout as `X.Y.Z`. Other Git builds display `<nearest reachable release>+<7-character commit hash>`, with `.dirty` for staged, unstaged or untracked changes (ignored build outputs do not count). With no reachable release tag, the package version supplies the base; without Git, it supplies the entire label. Fetch tags and history for accurate labels in shallow checkouts. The label is captured at build time, appears in CLI/component version output and the desktop About panel, and never changes release selection, archive names, update ordering or protocol compatibility. Rebuild to refresh it; development watch mode captures it when the watcher starts.
 
-**Install from source.** Use the same component names as release installation:
+**Install from source.** Run `puddle build` to build all four components from the current Puddle checkout, or `puddle install` to build and install them all. Dependencies and shared packages are built once; daemon and runtime share one archive. All packaging must succeed before installation starts. Installation runs daemon, runtime, desktop, then CLI; it stops at the first failure and keeps completed replacements. Quit the desktop before installing. Outside a checkout, use `--source <path|git-url>`. To limit work, use the same component names as release installation:
 
 ```sh
 puddle install cli ./puddle

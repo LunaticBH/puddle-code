@@ -120,6 +120,8 @@ usage:
   puddle updates [user@host] [--operation <id>] [--cancel | --recover | --continue]
   puddle attach  [user@host] <session> [--term <id>]
   puddle logs    [user@host] [session] [--term <id>] [-f|--follow]
+  puddle install                          # build and install all components from .
+  puddle build                            # build all components from .
   puddle install <daemon|runtime|desktop>[@version] [user@host] [--tarball <path>]
   puddle install <cli|daemon|runtime|desktop> <path|git-url> [user@host] [--ref <ref>]
   puddle install <cli|daemon|runtime|desktop>[@version] <package-file|archive-url> [user@host]
@@ -159,7 +161,11 @@ Packaged files skip building, with a caller-supplied-package warning. Versions a
 read passively; a renamed AppImage needs desktop@version. CLI archives must match
 the existing npm/standalone channel. A supplied .sha256 is verified; without one,
 the recorded checksum protects delivery only and does not establish publisher trust.
-build only creates an archive (source defaults to the current directory).
+build only creates archives (source defaults to the current directory).
+Without a component, build/install use all four components from the current checkout.
+Use --source <path|git-url> to select another checkout, or an explicit component to limit work.
+All packaging finishes before installation starts; installation stops on the first failure.
+Completed installations are retained, with the CLI replaced last.
 cli includes the browser UI; desktop is the Electron app.
 Use --source <path> for an ambiguous relative path; --ref builds a committed Git
 revision in a temporary checkout. Without --ref, local edits are included.
@@ -432,6 +438,8 @@ export function parseArgs(argv: string[]): Command {
     case 'install': {
       const source = strFlag('--source');
       if (
+        positionals.length === 0 ||
+        positionals[0] === 'all' ||
         source !== undefined ||
         (positionals[1] !== undefined &&
           (looksLikeSource(positionals[1]) || positionals[0] === 'cli'))

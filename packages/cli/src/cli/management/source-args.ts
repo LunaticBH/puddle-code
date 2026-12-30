@@ -5,7 +5,7 @@ import { statSync } from 'node:fs';
 export interface SourceCommand {
   cmd: 'source';
   action: 'build' | 'install';
-  what: SourceComponent;
+  what: SourceComponent | 'all';
   source: string;
   ref?: string;
   outDir?: string;
@@ -35,6 +35,7 @@ export function sourceCommand(
   source: string | undefined,
   options: Omit<SourceCommand, 'cmd' | 'action' | 'what' | 'source'>,
 ): SourceCommand {
+  what ??= 'all';
   const spec = /^(cli|daemon|runtime|desktop)@v?(\d+\.\d+\.\d+)$/.exec(what ?? '');
   if (spec) {
     if (action !== 'install')
@@ -42,7 +43,7 @@ export function sourceCommand(
     what = spec[1];
     options = { ...options, version: spec[2] };
   }
-  if (!what || !['cli', 'desktop', 'daemon', 'runtime'].includes(what))
+  if (!what || !['all', 'cli', 'desktop', 'daemon', 'runtime'].includes(what))
     throw new CliError(
       'bad_arguments',
       'Source builds take one of: cli | desktop | daemon | runtime',
@@ -62,7 +63,7 @@ export function sourceCommand(
   return {
     cmd: 'source',
     action,
-    what: what as SourceComponent,
+    what: what as SourceCommand['what'],
     source: source ?? '.',
     ...options,
   };

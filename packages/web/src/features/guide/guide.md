@@ -56,7 +56,7 @@ puddle remove  <cli|daemon|desktop> [user@host]
 
 Square brackets describe optional arguments, angle brackets mark a required choice, and `|` means “choose one”; do not type them literally. An SSH destination applies to daemon and runtime components. The CLI and desktop are managed on your current machine. `puddle install cli` without a source is not a release-install command: use npm or `install.sh` for the initial CLI installation.
 
-To replace a release installation with source code:
+From a Puddle checkout, `puddle build` builds all four components and `puddle install` builds and installs them all. Use `--source <path|git-url>` from another directory. All builds finish before installation starts; installation runs daemon, runtime, desktop, then CLI, stopping on failure while keeping completed replacements. Quit the desktop first. To select one component:
 
 ```sh
 puddle install cli ./puddle

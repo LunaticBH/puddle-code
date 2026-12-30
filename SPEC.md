@@ -3398,6 +3398,16 @@ The UI server picks `7433` by default and auto-picks the next free port when it 
 
 ### Source builds and installation
 
+Bare `puddle build` and `puddle install` select all four components from the current
+Puddle checkout. `--source <path|git-url>` selects another source; `all` is an explicit
+alias. A non-checkout reports how to select source instead of discovering releases.
+One checkout/revision, frozen dependency install and shared package compilation
+serve the whole build; daemon and runtime share one verified host archive. Finish
+all packaging before any installation. Install daemon, runtime, desktop, then CLI
+through their existing installers and checks. Stop on the first error/nonzero result;
+completed replacements remain installed (there is no cross-component rollback).
+Packaged files and SSH targets still require an explicit individual component.
+
 `puddle build <cli|daemon|runtime|desktop> [path|git-url] [--ref <ref>] [--out-dir <path>]`
 builds without installation. `puddle install <component> <path|git-url> [user@host]`
 builds and replaces that component, including same-version builds. `--source`

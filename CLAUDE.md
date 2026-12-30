@@ -199,6 +199,12 @@ uncommitted/unpushed work first. cli/desktop are client-machine only;
 `/Applications`, else `~/Applications`); Linux desktop stays in-app-update
 only (an AppImage has no fixed install path).
 
+Bare `puddle build` / `puddle install` build all four components from the current
+checkout (`--source` selects another path/URL; `all` is an explicit alias). Share
+one checkout, frozen dependency install and package compilation; daemon/runtime
+reuse one host archive. Complete all packaging before installation. Apply daemon,
+runtime, desktop, then CLI through existing installers, stopping on failure without
+rolling back completed replacements. Files/SSH targets require individual components.
 Source commands use the same component names: `puddle build <cli|daemon|runtime|desktop>
 [path|git-url] [--ref <ref>] [--out-dir <path>]` builds only; `puddle install
 <component> <path|git-url> [user@host]` builds and replaces. `--source` resolves

@@ -300,7 +300,12 @@ describe('argument parsing', () => {
       version: '1.2.3',
       source: 'Puddle.AppImage',
     });
-    expect(() => parseArgs(['install'])).toThrow(CliError);
+    expect(parseArgs(['install'])).toEqual({
+      cmd: 'source',
+      action: 'install',
+      what: 'all',
+      source: '.',
+    });
     // The CLI installs itself via npm — the hint says so.
     expect(() => parseArgs(['install', 'cli'])).toThrow(CliError);
     // A bare @version has no component to install.
@@ -364,3 +369,36 @@ describe('remote administration arguments', () => {
     ).toThrow();
   });
 });
+
+it.each(['build', 'install'] as const)(
+  'defaults bare %s to all local source components',
+  (action) => {
+    expect(parseArgs([action])).toEqual({ cmd: 'source', action, what: 'all', source: '.' });
+    expect(
+      parseArgs([
+        action,
+        '--source',
+        'https://example.test/puddle.git',
+        '--ref',
+        'main',
+        '--out-dir',
+        '/builds',
+      ]),
+    ).toEqual({
+      cmd: 'source',
+      action,
+      what: 'all',
+      source: 'https://example.test/puddle.git',
+      ref: 'main',
+      outDir: '/builds',
+    });
+    expect(parseArgs([action, 'all', '.'])).toEqual({
+      cmd: 'source',
+      action,
+      what: 'all',
+      source: '.',
+    });
+    expect(() => parseArgs([action, '--tarball', '/archive.tgz'])).toThrow(CliError);
+    expect(() => parseArgs([action, 'all', '.', 'user@host'])).toThrow(CliError);
+  },
+);

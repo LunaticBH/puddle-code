@@ -13,7 +13,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
-- Build and install CLI, daemon, runtime and desktop components from local checkouts, Git revisions or explicitly warned package files, including replacement builds of the same version.
+- Build and install CLI, daemon, runtime and desktop components from local checkouts, Git revisions or explicitly warned package files, including replacement builds of the same version. Bare `puddle build` and `puddle install` handle all four components from the current checkout.
 
 - Open an agent pane immediately and let users draft a message while the session starts. Insert the draft into the new terminal when ready.
 - Show automatic Git tag, commit and dirty build labels in version output and desktop About without changing release identity or protocol compatibility.

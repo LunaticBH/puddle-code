@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { delimiter, dirname } from 'node:path';
-import { buildSource } from '../../lib/installation/source/build.js';
-import type { SourceRunner } from '../../lib/installation/source/types.js';
+import { buildAllSources, buildSource } from '../../lib/installation/source/build.js';
+import type { SourceBuild, SourceRunner } from '../../lib/installation/source/types.js';
 import {
   standaloneInstallation,
   upgradeStandaloneCli,
@@ -62,9 +62,32 @@ export const runSourceCommand: SourceRunner = (command, args, options) =>
   });
 
 export async function runSource(command: SourceCommand, logger: Logger): Promise<number> {
-  const client = command.what === 'cli';
+  const client = command.what === 'cli' || command.what === 'all';
   // Inspect the running installation before a checkout build can replace its dist.
   const standalone = client && command.action === 'install' ? standaloneInstallation() : null;
+  if (command.what === 'all') {
+    if (await isInstallFile(command.source, process.cwd()))
+      throw new CliError('bad_arguments', 'A packaged file needs an explicit component');
+    const builds = await buildAllSources({
+      ...command,
+      cwd: process.cwd(),
+      node: process.execPath,
+      platform: process.platform,
+      arch: process.arch,
+      run: runSourceCommand,
+      logger,
+    });
+    if (command.action === 'build') {
+      logger.info('All components built; no installation was changed.');
+      return 0;
+    }
+    for (const built of builds) {
+      logger.info(`Installing ${built.component} from ${built.archive}`);
+      const code = await installBuiltSource(built, undefined, standalone, logger);
+      if (code !== 0) return code;
+    }
+    return 0;
+  }
   const file = command.action === 'install' && (await isInstallFile(command.source, process.cwd()));
   if (command.version && !file)
     throw new CliError(
@@ -115,8 +138,17 @@ export async function runSource(command: SourceCommand, logger: Logger): Promise
     logger.info('Build complete; no installation was changed.');
     return 0;
   }
-  if (command.what === 'desktop') return installSourceDesktop(built, logger);
-  if (client) {
+  return installBuiltSource(built, command.host, standalone, logger);
+}
+
+async function installBuiltSource(
+  built: SourceBuild,
+  host: string | undefined,
+  standalone: ReturnType<typeof standaloneInstallation>,
+  logger: Logger,
+): Promise<number> {
+  if (built.component === 'desktop') return installSourceDesktop(built, logger);
+  if (built.component === 'cli') {
     if (standalone && built.cliKind === 'npm')
       throw new CliError(
         'bad_arguments',
@@ -140,10 +172,10 @@ export async function runSource(command: SourceCommand, logger: Logger): Promise
   return runInstall(
     {
       cmd: 'install',
-      what: command.what as 'daemon' | 'runtime',
+      what: built.component,
       version: built.version,
       tarball: built.archive,
-      host: command.host,
+      host,
     },
     logger,
   );
