@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { profileSettingsSchema } from '@puddle/shared';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import { SessionsSection } from '../../src/features/settings/sections/sessions';
 import { selectProfile } from '../../src/features/profile/profile-store';
@@ -27,7 +28,12 @@ export function mountContinueMessageFixture() {
             'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
         }
       : {};
-  let settings: Record<string, unknown> = { autoContinue: true, ...retired };
+  // A daemon answers through the shared schema, which fills every default (peerLimits too).
+  let settings: Record<string, unknown> = {
+    ...profileSettingsSchema.parse({}),
+    autoContinue: true,
+    ...retired,
+  };
   const settingsPath = `/api/profiles/${profile.id}/settings`;
   installBrowserTransport({
     scope: 'ui-preview',
