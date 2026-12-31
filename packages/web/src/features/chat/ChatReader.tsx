@@ -572,7 +572,7 @@ export function ChatReader({
                   <p
                     role="status"
                     data-chat-reveal-line={line}
-                    className="pointer-events-auto max-w-sm rounded-xl bg-elevated/85 px-3 py-1.5 text-center text-xs text-fg-muted backdrop-blur-sm"
+                    className="pointer-events-auto max-w-sm rounded-xl bg-elevated/85 px-3 py-1.5 text-center text-xs text-fg-muted"
                   >
                     {revealLine(line, revealWords)}
                   </p>
@@ -589,7 +589,7 @@ export function ChatReader({
                     }}
                     // A small island over the list: translucent backing so it stays
                     // legible, a fill change on hover and no border change.
-                    className="island-outline pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
+                    className="island-outline pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
                   >
                     <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
                     {CHAT_PANE_TEXT.latest}

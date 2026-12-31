@@ -168,6 +168,7 @@ Past releases: see docs/changelogs/.
 - Draw one line for a chat that moved itself to another account of the same agent, "Moved from {A} to {B}" with its Note, where the account line and the move line both said it moved. An ordinary account switch, a hand over and a move that failed or was cancelled keep their own lines.
 - Open Settings on Appearance in about half the time: the controls draw at once and each wallpaper preview fills its tile after the first frame, one per frame, without moving anything. A closed select builds only its chosen option until it opens.
 - Stop terminal, chat and editor output from starting the wallpaper ink scan, which only the chrome around them can change.
+- Draw the chat's "Latest" button and reveal line on their 85 per cent fill without a blur of their own, like the chat's other banners.
 
 ### Daemon
 

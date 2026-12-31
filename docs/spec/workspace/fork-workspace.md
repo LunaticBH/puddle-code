@@ -70,3 +70,6 @@ Extends SPEC §12.
   wallpaper ignores mutations inside a terminal, a chat or an editor
   (`host/background/fork-ink-mutations.ts`). Their output cannot change the chrome's
   backdrop, so streaming text no longer starts a scan.
+- **No blur of their own**: fork overlays draw no backdrop filter. They take official's
+  surfaces, or an opaque or 85 per cent fill such as the chat's banners. Official's
+  translucent panels keep their blur.
