@@ -7,3 +7,17 @@
   -webkit-user-select: text;
   border-bottom: 1px dotted currentColor;
 }
+
+.inline-math-toggle .math > .katex {
+  font-size: 1.26em;
+}
+
+/* The fitted overlay already centres the glyphs in the source cells. Avoid
+   fitting against the prose line box's extra leading. */
+[data-terminal-rich-block].inline-math-toggle .math {
+  display: block;
+  line-height: 0;
+}
+[data-terminal-rich-block].inline-math-toggle .math > .katex {
+  line-height: 0;
+}

@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import type { ProjectDetail, Session } from '@puddle/shared';
 import type { PromptEvent, RenameEvent, StatusEvent } from '../transport/ws';
 
@@ -83,4 +83,38 @@ export function applySessionRename(client: QueryClient, event: RenameEvent): voi
         }
       : session,
   );
+}
+
+// A changed event can arrive after the host took a snapshot for an in-flight
+// read. Let it finish, then take one fresh snapshot for the whole burst.
+export function sessionRefreshes(client: QueryClient) {
+  const waiting = new Map<Query, ReturnType<typeof setTimeout>>();
+  return {
+    invalidate(projectIds: string[], coalesce: boolean) {
+      const keys = [['sessions'], ...projectIds.map((id) => ['project', id])];
+      for (const queryKey of keys) {
+        if (!coalesce) {
+          void client.invalidateQueries({ queryKey });
+          continue;
+        }
+        for (const query of client.getQueryCache().findAll({ queryKey })) {
+          if (waiting.has(query)) continue;
+          const timer = setTimeout(async () => {
+            if (query.state.fetchStatus === 'fetching') await query.promise?.catch(() => {});
+            if (!waiting.delete(query) || client.getQueryCache().get(query.queryHash) !== query)
+              return;
+            void client.invalidateQueries(
+              { queryKey: query.queryKey, exact: true },
+              { cancelRefetch: false },
+            );
+          }, 300);
+          waiting.set(query, timer);
+        }
+      }
+    },
+    dispose() {
+      for (const timer of waiting.values()) clearTimeout(timer);
+      waiting.clear();
+    },
+  };
 }

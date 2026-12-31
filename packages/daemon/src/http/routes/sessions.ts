@@ -3,7 +3,10 @@ import { existsSync } from 'node:fs';
 import { Hono, type Context } from 'hono';
 import {
   agentSettingsRequestSchema,
+  compactSessions,
   createSessionRequestSchema,
+  FORK_OVERVIEW_QUERY,
+  withForkColumns,
   handoffSessionRequestSchema,
   migrateSessionRequestSchema,
   migrationPreflightQuerySchema,
@@ -106,12 +109,19 @@ export function sessionRoutes(deps: {
         if (status && !status.success) {
           throw ApiError.badRequest('invalid_status', `unknown status '${statusRaw}'`);
         }
+        const sessions = deps.service.list({
+          project_id: project,
+          profile_id: profile,
+          status: status?.data,
+        });
         return c.json(
-          deps.service.list({
-            project_id: project,
-            profile_id: profile,
-            status: status?.data,
-          }),
+          c.req.query('overview') === 'list' && !(c.var as { remoteProfile?: string }).remoteProfile
+            ? withForkColumns(
+                compactSessions(sessions),
+                sessions,
+                c.req.query(FORK_OVERVIEW_QUERY) === '1',
+              )
+            : sessions,
         );
       })
       .post('/', async (c) => {

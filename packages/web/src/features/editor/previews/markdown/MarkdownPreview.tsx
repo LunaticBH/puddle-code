@@ -8,7 +8,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { sanitizeMarkdownHtml } from './sanitize';
-import { useClientSettings } from '../../../../lib/settings/client-settings';
+import { useFileEditorSettings } from '../../settings/file-editor-settings';
 import { currentTheme, onThemeChange } from '../../../../lib/appearance/theme';
 import { DomFindController } from '../../../find/dom-find';
 import { EMPTY_FIND_RESULT } from '../../../find/find-types';
@@ -149,7 +149,7 @@ export function MarkdownPreview({
   // The preview is the editor's rendered view, so it follows the editor font
   // size (Settings → Appearance); the md-preview scale is em-based, so
   // headings, code, and spacing all track the base.
-  const fontSize = useClientSettings().editorFontSize;
+  const { editorFontSize } = useFileEditorSettings();
   return (
     <div className="relative size-full">
       <div
@@ -160,7 +160,7 @@ export function MarkdownPreview({
         <div
           ref={bodyRef}
           onClick={onClick}
-          style={{ fontSize }}
+          style={{ fontSize: editorFontSize }}
           className="md-preview mx-auto max-w-3xl px-6 py-5 text-fg-secondary"
           // Sanitised above — DOMPurify with the default profile, no raw input.
           dangerouslySetInnerHTML={renderedHtml}

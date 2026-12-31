@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises';
+import { lastJsonlOutput, transcriptTimestamp } from '../notification-output.js';
 
 const HEADER_BYTES = 64 * 1024;
 
@@ -15,6 +16,8 @@ export interface GeminiChat {
   empty: boolean;
   /** The first record says the chat belongs to a subagent, which Gemini never resumes. */
   subagent: boolean;
+  /** The newest user message time in a fully read chat, or a JSONL tail (upstream 055). */
+  lastPromptAt?: string;
 }
 
 const cache = new Map<string, GeminiChat & { size: number; mtimeMs: number }>();
@@ -51,7 +54,13 @@ export async function geminiHistory(
 ): Promise<GeminiChat> {
   const cached = cache.get(path);
   if (cached?.size === stats.size && cached.mtimeMs === stats.mtimeMs)
-    return { id: cached.id, ref: cached.ref, empty: cached.empty, subagent: cached.subagent };
+    return {
+      id: cached.id,
+      ref: cached.ref,
+      empty: cached.empty,
+      subagent: cached.subagent,
+      ...(cached.lastPromptAt && { lastPromptAt: cached.lastPromptAt }),
+    };
   const file = await open(path, 'r');
   let text: string;
   let complete: boolean;
@@ -89,11 +98,38 @@ export async function geminiHistory(
   if (id === '') id = null;
   const subagent = isRecord(first) && first.kind === 'subagent';
   for (const record of records) content.apply(record);
-  const result = { id, ref: id ?? fallbackRef, empty: complete && !content.resumable(), subagent };
+  let lastPromptAt = complete ? lastUserTime(records) : undefined;
+  if (!complete && path.endsWith('.jsonl')) {
+    lastPromptAt =
+      (await lastJsonlOutput(path, (row) =>
+        row.type === 'user' ? transcriptTimestamp(row.timestamp) : undefined,
+      ).catch(() => null)) ?? undefined;
+  }
+  const result = {
+    id,
+    ref: id ?? fallbackRef,
+    empty: complete && !content.resumable(),
+    subagent,
+    ...(lastPromptAt && { lastPromptAt }),
+  };
   cache.delete(path);
   cache.set(path, { ...result, size: stats.size, mtimeMs: stats.mtimeMs });
   if (cache.size > 4096) cache.delete(cache.keys().next().value!);
   return result;
+}
+
+/** The newest user message time in records read whole, legacy and $set message lists included. */
+function lastUserTime(records: unknown[]): string | undefined {
+  let last: string | undefined;
+  const visit = (row: unknown): void => {
+    if (!isRecord(row)) return;
+    if (Array.isArray(row.messages)) for (const message of row.messages) visit(message);
+    if (isRecord(row.$set) && Array.isArray(row.$set.messages))
+      for (const message of row.$set.messages) visit(message);
+    if (row.type === 'user') last = transcriptTimestamp(row.timestamp) ?? last;
+  };
+  for (const record of records) visit(record);
+  return last;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

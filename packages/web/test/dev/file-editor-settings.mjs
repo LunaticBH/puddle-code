@@ -11,6 +11,12 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
   await closeReleaseNotes(page);
+  const fallback = 3;
+  await page.evaluate(async (editorTabSize) => {
+    const { updateClientSettings } = await import('/src/lib/settings/client-settings.ts');
+    updateClientSettings({ editorTabSize });
+  }, fallback);
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
   await page.locator('[data-path="README.md"]').click();
   await page.locator('.monaco-editor[role=code]').first().waitFor();
   const edge = page.locator('[data-pane-single-edge]');
@@ -51,21 +57,43 @@ try {
   await page.waitForTimeout(250);
   await page.screenshot({ path: '/tmp/puddle-file-editor-settings.png' });
 
-  const modelState = () =>
-    page.evaluate(async () => {
+  const modelState = (path = 'README.md') =>
+    page.evaluate(async (path) => {
       const { monaco } = await import('/src/features/editor/monaco/monaco-setup.ts');
-      const model = monaco.editor
-        .getModels()
-        .find((model) => model.uri.path.endsWith('/README.md'));
-      const editor = monaco.editor.getEditors().find((editor) => editor.getModel() === model);
+      const editor = monaco.editor
+        .getEditors()
+        .find(
+          (editor) =>
+            editor.getDomNode()?.closest('[data-editor-surface]') &&
+            editor.getModel()?.uri.path.endsWith('/' + path),
+        );
+      const model = editor?.getModel();
       return {
         language: model?.getLanguageId(),
         tabSize: model?.getOptions().tabSize,
+        fontSize: editor?.getOption(monaco.editor.EditorOption.fontSize),
         wrap: editor?.getOption(monaco.editor.EditorOption.wordWrap),
         content: model?.getValue(),
       };
-    });
+    }, path);
+  await page.waitForFunction(async (size) => {
+    const { monaco } = await import('/src/features/editor/monaco/monaco-setup.ts');
+    return monaco.editor
+      .getEditors()
+      .some(
+        (editor) =>
+          editor.getDomNode()?.closest('[data-editor-surface]') &&
+          editor.getModel()?.uri.path.endsWith('/README.md') &&
+          editor.getModel()?.getOptions().tabSize === size,
+      );
+  }, fallback);
   const original = await modelState();
+  assert.equal(original.tabSize, fallback, 'unindented Markdown uses the configured fallback');
+  const fontSize = 18.5;
+  const fontSizeSelect = menu.getByRole('combobox', { name: 'Font size', exact: true });
+  assert.equal(await fontSizeSelect.innerText(), `Default (${original.fontSize})`);
+  await fontSizeSelect.click();
+  await page.getByRole('option', { name: String(fontSize), exact: true }).click();
   await menu.getByRole('combobox', { name: 'Tab size', exact: true }).click();
   await page.getByRole('option', { name: '8', exact: true }).click();
   await menu.getByRole('combobox', { name: 'Word wrap', exact: true }).click();
@@ -74,16 +102,19 @@ try {
   await page.getByRole('combobox', { name: 'Find a language' }).fill('python');
   await page.getByRole('option', { name: 'Python', exact: true }).click();
   await page.getByRole('combobox', { name: 'Find a language' }).waitFor({ state: 'detached' });
-  assert.deepEqual(await modelState(), { ...original, language: 'python', tabSize: 8, wrap: 'on' });
+  const overridden = { ...original, language: 'python', tabSize: 8, wrap: 'on', fontSize };
+  assert.deepEqual(await modelState(), overridden);
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'detached' });
   // Remount the source view by opening another file, then return to it.
   await page.locator('[data-path="package.json"]').click();
   await page.locator('[data-pane-tab]').filter({ hasText: 'package.json' }).hover();
   await page.getByRole('button', { name: 'Editor settings', exact: true }).last().click();
-  assert.match(
+  assert.equal((await modelState('package.json')).tabSize, 2, 'detects the JSON file’s indent');
+  assert.equal(await fontSizeSelect.innerText(), `Default (${original.fontSize})`);
+  assert.equal(
     await menu.getByRole('combobox', { name: 'Tab size', exact: true }).innerText(),
-    /Default/,
+    `Automatic (fallback ${fallback})`,
   );
   assert.match(
     await menu.getByRole('combobox', { name: 'Word wrap', exact: true }).innerText(),
@@ -110,11 +141,13 @@ try {
           editor.getOption(monaco.editor.EditorOption.wordWrap) === 'on',
       );
   });
-  assert.deepEqual(await modelState(), { ...original, language: 'python', tabSize: 8, wrap: 'on' });
+  assert.deepEqual(await modelState(), overridden);
   await page.locator('[data-pane-tab]').filter({ hasText: 'README.md' }).hover();
   await page.getByRole('button', { name: 'Editor settings', exact: true }).first().click();
-  await menu.getByRole('combobox', { name: 'Tab size', exact: true }).click();
+  await fontSizeSelect.click();
   await page.getByRole('option', { name: /^Default/ }).click();
+  await menu.getByRole('combobox', { name: 'Tab size', exact: true }).click();
+  await page.getByRole('option', { name: /^Automatic/ }).click();
   await menu.getByRole('combobox', { name: 'Word wrap', exact: true }).click();
   await page.getByRole('option', { name: /^Default/ }).click();
   await menu.getByRole('button', { name: 'Syntax highlighting', exact: true }).click();

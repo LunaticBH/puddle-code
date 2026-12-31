@@ -20,8 +20,12 @@ import { prepare } from './runtime-fixture.js';
 export function runtimeDatabase(
   mode?: 'interactive' | 'headless',
   agentType = 'runtime-test',
-  options?: { historyGrants?: HistoryGrantSink; peerGrants?: HistoryGrantSink },
+  // Upstream passes the boot id here. The fork passes its grant sinks, which may carry one too.
+  options?:
+    string | { historyGrants?: HistoryGrantSink; peerGrants?: HistoryGrantSink; bootId?: string },
 ) {
+  const grants = typeof options === 'string' ? undefined : options;
+  const bootId = typeof options === 'string' ? options : options?.bootId;
   const fixture = prepare(mode);
   const { home, launch, directory } = fixture;
   const paths = resolvePaths(home);
@@ -89,8 +93,9 @@ export function runtimeDatabase(
     sessions,
     conversations,
     events,
-    ...(options?.historyGrants ? { historyGrants: options.historyGrants } : {}),
-    ...(options?.peerGrants ? { peerGrants: options.peerGrants } : {}),
+    ...(grants?.historyGrants ? { historyGrants: grants.historyGrants } : {}),
+    ...(grants?.peerGrants ? { peerGrants: grants.peerGrants } : {}),
+    bootId,
   });
   return {
     ...fixture,

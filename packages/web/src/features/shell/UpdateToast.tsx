@@ -4,16 +4,28 @@ import { desktopBridge } from '../../lib/desktop';
 import { useHostOffersOwner } from '../windows/effects/host-offers';
 
 const TOAST_ID = 'desktop-update';
-let offered: string | null = null;
+let legacyOffered: string | null = null;
 
-/**
- * The desktop shell's update offer, as a dismissable toast (a permanent
- * bottom bar through v0.0.28 — jarring for something that demands nothing).
- * Pops when the shell has staged a release (downloaded and checksum-verified
- * — see the CLI lib's desktop-update); dismissing it parks the offer until
- * the next staged version or the next app launch. Restart uses the normal
- * application-wide checkpoint and recovery path.
- */
+function showOffer(version: string) {
+  toast(`Puddle ${version} is downloaded and ready.`, {
+    id: TOAST_ID,
+    duration: Infinity,
+    closeButton: true,
+    action: {
+      label: 'Restart to update',
+      onClick: () => {
+        desktopBridge()?.installUpdate?.();
+        // Sonner dismisses TOAST_ID after an action.
+        toast.loading(`Restarting into Puddle ${version}…`, {
+          id: `${TOAST_ID}-restarting`,
+          duration: Infinity,
+        });
+      },
+    },
+  });
+}
+
+/** Only the elected renderer presents offers. The app process owns their cadence. */
 export function UpdateToast() {
   const owner = useHostOffersOwner('desktopOffers');
   useEffect(() => {
@@ -23,41 +35,70 @@ export function UpdateToast() {
 }
 
 function OwnedUpdateToast() {
-  // The staged version already offered this launch: a dismissal must stand —
-  // neither a re-render nor a repeat announcement may resurrect the toast.
   useEffect(() => {
     const bridge = desktopBridge();
-    if (bridge?.updateReady === undefined || bridge.onUpdateReady === undefined) return;
-
+    if (!bridge?.onUpdateReady) return;
+    const { claimUpdateOffer, onUpdateReady, updateReady } = bridge;
     let active = true;
-    const offer = (version: string) => {
-      if (!active || offered === version) return;
-      offered = version;
-      toast(`Puddle ${version} is downloaded and ready.`, {
-        id: TOAST_ID,
-        duration: Infinity,
-        closeButton: true,
-        action: {
-          label: 'Restart to update',
-          onClick: () => {
-            desktopBridge()?.installUpdate?.();
-            // A fresh id: sonner dismisses TOAST_ID itself after an action.
-            toast.loading(`Restarting into Puddle ${version}…`, {
-              id: `${TOAST_ID}-restarting`,
-              duration: Infinity,
-            });
-          },
-        },
-      });
-    };
 
-    void bridge.updateReady().then((staged) => {
-      if (staged !== null) offer(staged);
-    });
-    const off = bridge.onUpdateReady(offer);
+    if (!claimUpdateOffer) {
+      // Older desktop shells only have a per-renderer offer.
+      const offer = (version: string) => {
+        if (!active || legacyOffered === version) return;
+        legacyOffered = version;
+        showOffer(version);
+      };
+      let receivedStage = false;
+      const off = onUpdateReady((version) => {
+        receivedStage = true;
+        offer(version);
+      });
+      void updateReady?.()
+        .then((version) => {
+          if (!receivedStage && version) offer(version);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+        off();
+      };
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending = false;
+    let checkAgain = false;
+    const check = () => {
+      if (!active) return;
+      if (pending) {
+        checkAgain = true;
+        return;
+      }
+      clearTimeout(timer);
+      pending = true;
+      void claimUpdateOffer()
+        .then((offer) => {
+          if (!active || !offer) return;
+          if (offer.version) showOffer(offer.version);
+          timer = setTimeout(check, offer.retryInMs);
+        })
+        .catch(() => {})
+        .finally(() => {
+          pending = false;
+          if (checkAgain) {
+            checkAgain = false;
+            check();
+          }
+        });
+    };
+    const off = onUpdateReady(check);
+    // Recheck after a sleep or a backgrounded renderer delays its timer.
+    window.addEventListener('focus', check);
+    check();
     return () => {
       active = false;
+      clearTimeout(timer);
       off();
+      window.removeEventListener('focus', check);
     };
   }, []);
 

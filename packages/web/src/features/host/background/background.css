@@ -412,6 +412,128 @@
   --camp-starlight: 0.8;
   --camp-fly: color-mix(in oklab, var(--wall-hue) 66%, var(--camp-glow));
 }
+[data-host-background='man-o-war'] {
+  --pelagic-blue: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.48 0.12 calc(h - 14)) 80%,
+    var(--wall-hue)
+  );
+  --pelagic-aqua: color-mix(
+    in oklab,
+    oklch(from var(--ansi-cyan) 0.78 0.12 h) 77%,
+    var(--wall-light)
+  );
+  --pelagic-sky: color-mix(in oklab, var(--pelagic-blue) 42%, var(--wall-mist));
+  --pelagic-pearl: color-mix(in oklab, var(--host-paper) 86%, var(--wall-side));
+  --pelagic-water: color-mix(in oklab, var(--pelagic-blue) 68%, var(--pelagic-aqua));
+  --pelagic-trench: color-mix(in oklab, var(--navy-800) 65%, var(--pelagic-depth));
+  --pelagic-depth: color-mix(in oklab, var(--pelagic-blue) 48%, var(--navy-800));
+  --pelagic-orchid: color-mix(
+    in oklab,
+    oklch(from var(--ansi-magenta) 0.72 0.17 calc(h + 36)) 72%,
+    var(--wall-neighbour)
+  );
+  --pelagic-violet: color-mix(in oklab, var(--pelagic-depth) 55%, var(--ansi-magenta));
+  --workspace-image: linear-gradient(
+    165deg,
+    var(--pelagic-sky),
+    var(--pelagic-water) 44%,
+    var(--pelagic-trench)
+  );
+}
+[data-theme='dark'] [data-host-background='man-o-war'] {
+  --pelagic-sky: color-mix(in oklab, var(--pelagic-blue) 36%, var(--bg-base));
+  --pelagic-pearl: color-mix(in oklab, var(--wall-mist) 55%, var(--host-paper));
+  --pelagic-aqua: color-mix(
+    in oklab,
+    oklch(from var(--ansi-cyan) 0.56 0.1 h) 68%,
+    var(--wall-main)
+  );
+  --pelagic-water: color-mix(in oklab, var(--pelagic-blue) 63%, var(--bg-base));
+  --pelagic-trench: color-mix(in oklab, var(--pelagic-depth) 30%, var(--host-shade));
+  --pelagic-depth: color-mix(in oklab, var(--pelagic-blue) 18%, var(--bg-base));
+}
+[data-host-background='alpine-marmot'] {
+  --alp-sky: color-mix(
+    in oklab,
+    oklch(from var(--ansi-cyan) 0.76 0.077 calc(h + 16)) 59%,
+    var(--wall-main)
+  );
+  --alp-haze: color-mix(in oklab, var(--host-paper) 74%, var(--wall-light));
+  --alp-distance: color-mix(in oklab, var(--alp-sky) 62%, var(--wall-side));
+  --alp-slate: color-mix(in oklab, oklch(from var(--ansi-blue) 0.48 0.052 h) 70%, var(--wall-hue));
+  --alp-grass: color-mix(
+    in oklab,
+    oklch(from var(--ansi-green) 0.6 0.077 calc(h - 31)) 79%,
+    var(--wall-light)
+  );
+  --alp-ochre: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.7 0.084 calc(h - 16)) 91%,
+    var(--wall-hue)
+  );
+  --alp-buff: color-mix(in oklab, var(--alp-ochre) 51%, var(--alp-haze));
+  --alp-umber: color-mix(in oklab, oklch(from var(--alp-ochre) 0.37 0.043 h) 84%, var(--alp-slate));
+  --alp-ink: color-mix(in oklab, var(--alp-umber) 48%, var(--host-shade));
+  --workspace-image: linear-gradient(160deg, var(--alp-sky), var(--alp-haze) 57%, var(--alp-slate));
+}
+[data-theme='dark'] [data-host-background='alpine-marmot'] {
+  --alp-sky: color-mix(in oklab, var(--navy-800) 64%, var(--wall-main));
+  --alp-haze: color-mix(
+    in oklab,
+    var(--wall-side) 56%,
+    oklch(from var(--ansi-yellow) 0.66 0.045 h)
+  );
+  --alp-slate: color-mix(in oklab, var(--wall-main) 58%, var(--bg-base));
+  --alp-grass: color-mix(
+    in oklab,
+    oklch(from var(--ansi-green) 0.39 0.046 h) 61%,
+    var(--wall-light)
+  );
+  --alp-ochre: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.56 0.067 calc(h - 14)) 74%,
+    var(--wall-side)
+  );
+}
+
+[data-host-background='capra-ibex'] {
+  --ibex-field: color-mix(in oklab, var(--host-paper) 88%, var(--wall-hue));
+  --ibex-field-end: color-mix(in oklab, var(--host-paper) 78%, var(--wall-neighbour));
+  --ibex-ink: oklch(from var(--wall-hue) 0.22 0.033 h);
+  --ibex-deep: oklch(from var(--wall-hue) 0.35 0.078 h);
+  --ibex-mid: oklch(from var(--wall-hue) 0.52 0.105 h);
+  --ibex-light: oklch(from var(--wall-neighbour) 0.66 0.1 h);
+  --ibex-edge: color-mix(in oklab, var(--ibex-light) 56%, var(--ibex-amber));
+  --ibex-amber: oklch(from var(--ansi-yellow) 0.79 0.12 h);
+  --ibex-thread: color-mix(in oklab, var(--ibex-edge) 60%, var(--host-paper));
+  --workspace-image: linear-gradient(135deg, var(--ibex-field), var(--ibex-field-end));
+}
+[data-theme='dark'] [data-host-background='capra-ibex'] {
+  --ibex-field: color-mix(in oklab, var(--bg-base) 88%, var(--wall-hue));
+  --ibex-field-end: color-mix(in oklab, var(--bg-base) 79%, var(--wall-neighbour));
+  --ibex-ink: oklch(from var(--wall-hue) 0.19 0.035 h);
+  --ibex-deep: oklch(from var(--wall-hue) 0.36 0.09 h);
+  --ibex-mid: oklch(from var(--wall-hue) 0.53 0.13 h);
+  --ibex-light: oklch(from var(--wall-neighbour) 0.64 0.12 h);
+  --ibex-amber: oklch(from var(--ansi-yellow) 0.72 0.1 h);
+}
+.ibex-lit {
+  --plane-light: var(--ibex-edge);
+  --plane-mid: var(--ibex-light);
+  --plane-deep: var(--ibex-mid);
+  --horn-flank: var(--ibex-mid);
+  --horn-ridge: var(--ibex-light);
+  --horn-light: var(--ibex-thread);
+}
+.ibex-shaded {
+  --plane-light: var(--ibex-light);
+  --plane-mid: var(--ibex-mid);
+  --plane-deep: var(--ibex-deep);
+  --horn-flank: var(--ibex-deep);
+  --horn-ridge: var(--ibex-mid);
+  --horn-light: var(--ibex-edge);
+}
 [data-workspace-chrome]:has(> .workspace-wallpaper) {
   isolation: isolate;
 }
@@ -460,4 +582,83 @@
   border-radius: var(--ui-radius);
   background-color: var(--chrome-hover-fill);
   backdrop-filter: blur(4px);
+}
+
+.wallpaper-collection {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(6.5rem, 28%, 10rem);
+  gap: 0.4rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  padding-block: 2px;
+}
+.wallpaper-collection[data-expanded='true'] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr));
+}
+.wallpaper-tile {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border-radius: var(--ui-radius);
+  font-size: 0.75rem;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+.wallpaper-thumbnail {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.wallpaper-add-image {
+  display: grid;
+}
+.wallpaper-selection {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 0.3rem;
+  display: grid;
+  place-items: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  color: var(--accent);
+}
+.wallpaper-upload-actions {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  padding: 0.125rem;
+  border-radius: var(--ui-radius);
+  background: var(--bg-surface);
+}
+.wallpaper-upload-actions button {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.wallpaper-upload-actions button:hover {
+  background: var(--bg-elevated);
+}
+.wallpaper-upload-actions svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+@media (hover: hover) {
+  .wallpaper-upload:not(:hover, :focus-within) .wallpaper-upload-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
 }

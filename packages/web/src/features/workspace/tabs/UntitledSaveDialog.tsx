@@ -14,10 +14,8 @@ import { Label } from '../../../components/ui/label';
 import { ApiError, api } from '../../../lib/transport/api';
 import { deleteUntitled } from '../../../lib/queries/untitled-queries';
 import { rootParam } from '../../../lib/queries/worktree-queries';
-import {
-  forgetUntitledContent,
-  type UntitledSaveRequest,
-} from '../../editor/buffers/untitled-save-store';
+import type { UntitledSaveRequest } from '../../editor/buffers/untitled-save-store';
+import { settleUntitledWriters } from '../../editor/buffers/untitled-writers';
 
 /**
  * The save-as step for an untitled draft (SPEC §8): pick a worktree-relative
@@ -98,6 +96,8 @@ export function UntitledSaveDialog({
         setError(`${rel} already exists in ${targetLabel}.`);
         return;
       }
+      if (profileId !== undefined) await settleUntitledWriters(profileId, request.name);
+      if (!mounted.current || currentRequest.current !== request) return;
       await api(
         'PUT',
         `/api/worktrees/${targetSession.id}/file?path=${encodeURIComponent(rel)}${rootParam(targetRoot)}`,
@@ -106,7 +106,6 @@ export function UntitledSaveDialog({
       if (profileId !== undefined) {
         await deleteUntitled(profileId, request.name).catch(() => undefined);
       }
-      forgetUntitledContent(request.name);
       onSaved(request.name, targetSession.id, rel, targetRoot);
     } catch (e) {
       if (mounted.current && currentRequest.current === request)
@@ -118,7 +117,10 @@ export function UntitledSaveDialog({
   };
 
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open={request !== null}
+      onOpenChange={(open) => !open && !inFlight.current && onClose()}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Save draft into the worktree</DialogTitle>
@@ -152,7 +154,7 @@ export function UntitledSaveDialog({
           </div>
           {error && <p className="text-xs text-danger">{error}</p>}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy || !targetSession}>

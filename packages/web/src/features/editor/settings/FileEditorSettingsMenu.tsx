@@ -16,10 +16,16 @@ import {
   CommandEmpty,
 } from '../../../components/ui/command';
 import { useClientSettings } from '../../../lib/settings/client-settings';
+import { EDITOR_FONT_SIZE } from '../../../lib/appearance/fonts';
 import type { EditorTab } from '../tabs/editor-tabs';
 import { editorLanguages, languageForPath } from '../monaco/languages';
 import { fileSettingsStore } from './file-settings-store';
 import { useFileOverrides } from './file-editor-settings';
+
+const fontSizes = Array.from(
+  { length: (EDITOR_FONT_SIZE.max - EDITOR_FONT_SIZE.min) / EDITOR_FONT_SIZE.step + 1 },
+  (_, index) => EDITOR_FONT_SIZE.min + index * EDITOR_FONT_SIZE.step,
+);
 
 export function FileEditorSettingsMenu({
   tab,
@@ -65,12 +71,35 @@ export function FileEditorSettingsMenu({
           </p>
         </div>
         <div className="space-y-1">
-          <p>Tab size</p>
+          <p>Font size</p>
           <Select
-            value={overrides.tabSize?.toString() ?? 'default'}
+            value={overrides.fontSize?.toString() ?? 'default'}
             onValueChange={(value) =>
               fileSettingsStore.update(key, {
-                tabSize: value === 'default' ? undefined : Number(value),
+                fontSize: value === 'default' ? undefined : Number(value),
+              })
+            }
+          >
+            <SelectTrigger aria-label="Font size">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">Default ({defaults.editorFontSize})</SelectItem>
+              {fontSizes.map((size) => (
+                <SelectItem key={size} value={String(size)}>
+                  {size}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <p>Tab size</p>
+          <Select
+            value={overrides.tabSize?.toString() ?? 'automatic'}
+            onValueChange={(value) =>
+              fileSettingsStore.update(key, {
+                tabSize: value === 'automatic' ? undefined : Number(value),
               })
             }
           >
@@ -78,7 +107,9 @@ export function FileEditorSettingsMenu({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="default">Default ({defaults.editorTabSize})</SelectItem>
+              <SelectItem value="automatic">
+                Automatic (fallback {defaults.editorTabSize})
+              </SelectItem>
               {Array.from({ length: 8 }, (_, index) => index + 1).map((size) => (
                 <SelectItem key={size} value={String(size)}>
                   {size}

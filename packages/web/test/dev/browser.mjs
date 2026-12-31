@@ -128,6 +128,7 @@ try {
   await sessionTool.click();
   const filter = sessions.getByRole('searchbox', { name: 'Search displayed sessions' });
   await expect(filter).toBeVisible();
+  await expect(sessions.locator('.workspace-panel').getByRole('searchbox')).toHaveCount(1);
   await sessionTool.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Search sessions' }).click();
   await expect(filter).toBeFocused();

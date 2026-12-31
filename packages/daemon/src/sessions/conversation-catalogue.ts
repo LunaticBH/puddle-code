@@ -367,6 +367,7 @@ export class ConversationCatalogue extends EventEmitter {
       if (
         before &&
         (before.native_title !== conversation.native_title ||
+          before.native_last_prompt_at !== conversation.native_last_prompt_at ||
           before.parent_conversation_id !== conversation.parent_conversation_id ||
           before.missing !== conversation.missing)
       ) {

@@ -1,4 +1,4 @@
-import type { Crop } from './preferences';
+import type { Crop } from './background-library';
 
 export const INITIAL_CROP: Crop = { x: 0, y: 0, width: 1, height: 1 };
 const MIN_SIZE = 0.08;

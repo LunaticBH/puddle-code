@@ -9,6 +9,7 @@ import {
   runtimeLaunchSchema,
   type RuntimeEventPage,
   type RuntimeJournalRecord,
+  type RuntimeLaunch,
   type RuntimeRetainedEvent,
   type RuntimeSegment,
   type RuntimeState,
@@ -31,6 +32,7 @@ import type { SessionSwitchEvent, StatusEvent } from '../../sessions/service.js'
 import type { RuntimeClient } from '../transport/client.js';
 import { readRuntimeJson, runtimeDirectory } from '../ownership/storage.js';
 import { retireMissingRuntime } from '../ownership/discovery.js';
+import { readSignalShutdownSegment } from '../ownership/shutdown-observation.js';
 import { runtimeBindingIdentity } from '../transport/connections.js';
 import { RuntimeAttentionStore } from '../../db/stores/runtime-attention.js';
 import { RuntimeLimitStore } from '../../db/stores/runtime-limits.js';
@@ -43,6 +45,7 @@ import type { HistoryGrantSink } from '../../security/history-grants.js';
 type PlacementEvent = SessionSwitchEvent | NativeBackgroundFork;
 interface ReconcileDeps {
   home: string;
+  bootId?: string | null;
   db: Db;
   runtimes: RuntimeStore;
   sessions: SessionStore;
@@ -515,7 +518,7 @@ export class RuntimeReconciler extends EventEmitter {
     const retired = retireMissingRuntime(
       this.deps.home,
       runtimeBindingIdentity(binding),
-      (state, journal) => this.commitFinal(id, state, journal),
+      (state, journal, launch) => this.commitFinal(id, state, journal, launch),
     );
     if (retired !== 'retired') return false;
     if (entry?.timer) clearTimeout(entry.timer);
@@ -655,9 +658,11 @@ export class RuntimeReconciler extends EventEmitter {
     id: string,
     state: RuntimeState | null,
     journal: RuntimeJournalRecord | null,
+    launch: RuntimeLaunch,
   ): void {
     const switches: PlacementEvent[] = [];
     let interrupted: string | null = null;
+    let rebootRecovery = false;
     this.deps.db.transaction(() => {
       const original = this.current(id);
       if (
@@ -696,6 +701,36 @@ export class RuntimeReconciler extends EventEmitter {
         throw new Error('Retained runtime journal is missing');
       }
       const current = this.current(id);
+      const stopRequested = this.deps.runtimes.stopRequested(id);
+      // Claims fence delayed launches. A changed kernel boot also proves that
+      // old provider descendants are gone. Keep natural exits and explicit
+      // stops out of recovery, even when the owner was retired after reboot.
+      const changedBoot = !!(
+        this.deps.bootId &&
+        launch.boot_id &&
+        this.deps.bootId !== launch.boot_id
+      );
+      const recoverWhenRebooted = !!(
+        launch.boot_id &&
+        !stopRequested &&
+        this.deps.sessions.get(current.active_session_id).status !== 'archived' &&
+        state &&
+        journal &&
+        !state.persistence_pending &&
+        !state.journal.persistence_pending &&
+        state.journal.cursor === journal.cursor &&
+        (journal.lost_through === 0 || journal.lost_through <= original.event_cursor) &&
+        state.history.current.id === current.active_segment_id &&
+        ((changedBoot &&
+          state.state === 'running' &&
+          state.terminals.some((term) => term.term === 'agent' && term.pid !== null)) ||
+          (state.state === 'exited' &&
+            state.terminals.every((term) => term.pid === null) &&
+            readSignalShutdownSegment(runtimeDirectory(this.deps.home, id), launch.identity) ===
+              current.active_segment_id))
+      );
+      if (recoverWhenRebooted) this.deps.runtimes.recordRebootResume(id, launch.boot_id!);
+      rebootRecovery = recoverWhenRebooted && changedBoot;
       const ended =
         state &&
         ['exited', 'failed'].includes(state.state) &&
@@ -707,10 +742,14 @@ export class RuntimeReconciler extends EventEmitter {
         this.applyState(id, state);
         this.deps.runtimes.finish(id, state.state as 'exited' | 'failed', () => {
           this.observations.interruptRunning(current);
-          this.deps.sessions.setStatus(current.active_session_id, 'exited');
+          this.deps.sessions.setStatus(
+            current.active_session_id,
+            rebootRecovery ? 'interrupted' : 'exited',
+          );
           if (state.state === 'failed')
             this.deps.events.record(current.active_session_id, 'runtime_failed');
         });
+        if (rebootRecovery) interrupted = current.active_session_id;
         if (journal.lost_through === 0) this.observations.retireResults(id);
       } else {
         this.deps.runtimes.interrupt(id, () => {
@@ -723,10 +762,11 @@ export class RuntimeReconciler extends EventEmitter {
         interrupted = current.active_session_id;
       }
     })();
-    // An absent owner does not prove its provider sidecars/descendants ended.
-    // Keep agent recovery explicit until supervisor cleanup provides that proof.
+    // Outside a verified reboot, owner absence does not prove provider
+    // descendants ended. Retain the existing terminal-only recovery policy.
     if (
       interrupted !== null &&
+      !rebootRecovery &&
       this.deps.runtimes.get(id)!.agent_type === null &&
       !this.deps.runtimes.stopRequested(id)
     )

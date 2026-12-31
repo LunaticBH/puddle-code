@@ -401,7 +401,7 @@ async function discoverGeminiConversations(
           const path = join(dir, filename);
           const stats = await stat(path);
           if (!stats.isFile()) continue;
-          const { ref, empty, subagent } = await geminiHistory(
+          const { ref, empty, subagent, lastPromptAt } = await geminiHistory(
             path,
             filename.replace(/\.jsonl?$/, ''),
             stats,
@@ -415,6 +415,7 @@ async function discoverGeminiConversations(
             parentRef: null,
             createdAt: stats.birthtime.toISOString(),
             updatedAt: stats.mtime.toISOString(),
+            lastPromptAt,
           });
         } catch {
           /* vanished during the scan */

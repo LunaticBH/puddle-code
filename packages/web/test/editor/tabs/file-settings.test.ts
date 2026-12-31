@@ -27,13 +27,13 @@ describe('file editor overrides', () => {
     store.update('a', { tabSize: 8, wordWrap: false, language: 'python' });
     store.update('a', { wordWrap: undefined });
     expect(store.get('a')).toEqual({ tabSize: 8, wordWrap: undefined, language: 'python' });
-    store.update('b', { wordWrap: true });
+    store.update('b', { fontSize: 18.5 });
     store.update('c', { tabSize: 4 });
     expect(store.get('a')).toEqual({});
-    expect(store.get('b').wordWrap).toBe(true);
+    expect(store.get('b').fontSize).toBe(18.5);
     expect(notifications).toBe(4);
     unsubscribe();
-    store.update('b', { wordWrap: undefined });
+    store.update('b', { fontSize: undefined });
     expect(store.get('b')).toBe(store.get('missing'));
     expect(notifications).toBe(4);
   });

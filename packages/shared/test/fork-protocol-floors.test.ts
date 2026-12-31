@@ -98,6 +98,9 @@ const UPSTREAM: ReadonlyArray<readonly [minor: number, key: string]> = [
   [46, 'SSH bulk forwards'],
 ];
 
+// Fork minors added after the move, each with its comment line (the plan's 2.3).
+const LATER: ReadonlyArray<readonly [minor: number, key: string]> = [[120, 'upstream 0.6.4']];
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const protocolSource = readFileSync(join(root, 'packages/shared/src/protocol.ts'), 'utf8');
 
@@ -167,7 +170,7 @@ describe('fork application minors above upstream', () => {
   it('names a known minor in every feature floor', () => {
     const lines = entries();
     const fork = new Set(FORK.map(([, next]) => next));
-    const upstream = new Map(UPSTREAM);
+    const upstream = new Map([...UPSTREAM, ...LATER]);
     const found = floors();
     expect(found.length).toBeGreaterThan(40);
     const wrong = found.filter(({ minor }) => {

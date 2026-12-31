@@ -104,10 +104,24 @@ try {
   await page.waitForFunction(() =>
     JSON.stringify(window.workspaceFixture.state()).includes('untitled-2.md'),
   );
+  await page.evaluate(async (profile) => {
+    const { desktopContentState } = await import('/src/features/windows/state/content-state.ts');
+    desktopContentState(profile).restore({
+      buffers: [
+        {
+          session: '00000000-0000-0000-0000-000000000000',
+          path: 'untitled-2.md',
+          content: '',
+          baseMtimeMs: 0,
+        },
+      ],
+      views: {},
+    });
+  }, profile);
   await page.evaluate(() =>
     window.workspaceFixture.saveDraft({
       name: 'untitled-2.md',
-      content: 'Synthetic saved content',
+      content: '',
     }),
   );
   await page.getByLabel('Worktree-relative path').fill('saved-synthetic.md');
@@ -126,6 +140,14 @@ try {
   assert.ok(JSON.stringify(saved.project_layouts[first]).includes('saved-synthetic.md'));
   assert.ok(!JSON.stringify(saved).includes('untitled-2.md'));
   assert.ok(!JSON.stringify(saved.project_layouts[second]).includes('saved-synthetic.md'));
+  assert.ok(
+    await page.evaluate(async (profile) => {
+      const { desktopContentState } = await import('/src/features/windows/state/content-state.ts');
+      return !desktopContentState(profile)
+        .retainedBuffers()
+        .some(({ path }) => path === 'untitled-2.md');
+    }, profile),
+  );
   // A rename may finish after the old editor has flushed and released its model.
   await visit(first, sessions[0]);
   const readme = page

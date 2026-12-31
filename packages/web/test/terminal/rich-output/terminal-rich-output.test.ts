@@ -134,6 +134,51 @@ describe('terminal rich output', () => {
     expect(scan('dᵢ=‖uᵢ-z')).toEqual([]);
   });
 
+  it('keeps a Codex power law and kernel definition intact in inline maths', () => {
+    const powerLaw = 'pₖ=Ck^{-a}';
+    const kernel = 'K_{θ}(x,xᵢ) = ∇_{θ} f(x)^{⊤} ∇_{θ} f(xᵢ)';
+    const blocks = scan(`${powerLaw},   α > 1.\nwhere\n${kernel}.`);
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual([powerLaw, 'α > 1', kernel]);
+    expect(blocks[2]?.source).toContain('^{\\top }');
+    expect(blocks[2]?.source).toContain('\\nabla_{θ}');
+    for (const { source, display } of blocks)
+      expect(renderMathHtml(source, display)).not.toContain('katex-error');
+  });
+
+  it('typesets the detached limits and the following fraction in a Codex derivation', () => {
+    const sum = ['L(t) = ∑ pₖ', '      k>t'];
+    const integral = ['        ∞', '     ≈ C∫ x^{-a} dx', '        t'];
+    const fraction = ['        C', '     =─────t^{1-a}.', '       a-1'];
+    const blocks = scan([...sum, ...integral, ...fraction, 'Then compare the cases.'].join('\n'));
+    expect(blocks.map(({ rawSource }) => rawSource)).toEqual(
+      [sum, integral, fraction].map((rows) => rows.join('\n')),
+    );
+    expect(blocks.map(({ source }) => source)).toEqual([
+      'L(t) = \\sum_{k>t}  pₖ',
+      '≈ C\\int_{t}^{∞}  x^{-a} \\,dx',
+      '=\\frac{C}{a-1}t^{1-a}.',
+    ]);
+    for (const { source, display } of blocks) {
+      expect(display).toBe(true);
+      expect(renderMathHtml(source, display)).not.toContain('katex-error');
+    }
+  });
+
+  it('joins partial derivatives and a single-letter sum limit in one stacked equation', () => {
+    const baseline = 'Δ f(x) ≈ -η∑ K_{θ}(x,xᵢ)'.padEnd(32);
+    const rows = [
+      ' '.repeat(34) + '∂ℓᵢ',
+      baseline + '──────────,',
+      'i'.padStart(baseline.indexOf('∑') + 1).padEnd(32) + '∂ f(xᵢ)',
+    ];
+    const [block, extra] = scan([...rows, 'where'].join('\n'));
+    expect(extra).toBeUndefined();
+    expect(block?.rawSource).toBe(rows.join('\n'));
+    expect(block?.source).toContain('\\sum_{i}');
+    expect(block?.source).toContain('\\frac{\\partial ℓᵢ}{\\partial  f(xᵢ)}');
+    expect(renderMathHtml(block!.source, true)).not.toContain('katex-error');
+  });
+
   it('reconstructs both three-row loss equations, including the detached sum limit', () => {
     const probability = ['     exp(sᵢ)', 'pᵢ=────────────,   ℒ=-log pₜ.', '   ∑ⱼ₌₁⁷exp(sⱼ)'];
     const distance = [

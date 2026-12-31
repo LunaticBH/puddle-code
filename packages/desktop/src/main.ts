@@ -47,6 +47,7 @@ import { readX11Workspace, restoreX11Workspace } from './x11-workspace.js';
 import { refreshNavigation } from './refresh-navigation.js';
 import { hostUpdateApprovals } from './host-updates/approval.js';
 import { WindowEffects } from './windows/effects/coordination.js';
+import { DesktopUpdateOffers } from './desktop-update-offers.js';
 import { registerWindowEffectsIpc } from './windows/effects/ipc.js';
 import { DesktopNotifications } from './notifications.js';
 import { HostConnections, type HostConnection } from './windows/hosts/connections.js';
@@ -1152,6 +1153,7 @@ ipcMain.handle('puddle:workspace-header-height', (event, height: unknown) => {
 // ships, not most of a working day later.
 const UPDATE_POLL_MS = 30 * 60 * 1000;
 let stagedUpdate: StagedDesktopUpdate | null = null;
+const desktopUpdateOffers = new DesktopUpdateOffers();
 
 /** The path the swap replaces, or null when not running from a real install. */
 function installTarget(): string | null {
@@ -1187,6 +1189,11 @@ async function pollForUpdate(): Promise<void> {
 }
 
 ipcMain.handle('puddle:update-ready', () => stagedUpdate?.version ?? null);
+ipcMain.handle('puddle:claim-update-offer', (event) => {
+  const { identity } = windowContext(event);
+  if (quitting || !stagedUpdate || !windowEffects.status(identity.id).desktopOffers) return null;
+  return desktopUpdateOffers.take(stagedUpdate.version);
+});
 ipcMain.on('puddle:install-update', () => {
   const target = installTarget();
   if (stagedUpdate === null || target === null) return;

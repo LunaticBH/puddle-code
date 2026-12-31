@@ -6,6 +6,7 @@ import {
   type RuntimeControllerRecord,
   type RuntimeIdentity,
   type RuntimeJournalRecord,
+  type RuntimeLaunch,
   type RuntimeState,
 } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
@@ -51,7 +52,11 @@ export async function connectRuntimeOwner(
 export function retireMissingRuntime(
   home: string,
   identity: RuntimeIdentity,
-  apply: (finalState: RuntimeState | null, journal: RuntimeJournalRecord | null) => void,
+  apply: (
+    finalState: RuntimeState | null,
+    journal: RuntimeJournalRecord | null,
+    launch: RuntimeLaunch,
+  ) => void,
 ): 'retired' | 'owned' {
   const directory = runtimeDirectory(home, identity.runtime_id);
   let claims: ReturnType<typeof acquireRuntimeRetirementClaims>;
@@ -85,7 +90,7 @@ export function retireMissingRuntime(
       atomicPrivateJson(file, { format: 1, identity }, { syncDirectory: true });
     }
     retireRuntimeMemoryGrant(home, identity, claims);
-    apply(state, journal);
+    apply(state, journal, launch);
     return 'retired';
   } finally {
     claims.release();

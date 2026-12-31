@@ -1,3 +1,5 @@
+import { supportsApplicationFeature } from '@puddle/shared';
+import { BulkForward } from '../transport/bulk-forward.js';
 import type { ConfirmHostUpdateInterruption } from '../installation/host/apply.js';
 import { join } from 'node:path';
 import { AttachedDaemon } from './attached-daemon.js';
@@ -82,6 +84,7 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
   }
   await ssh.open();
 
+  const bulk = platform !== 'win32' ? new BulkForward(opts.host, opts.sshBinary) : undefined;
   let tunnelResource: Awaited<ReturnType<typeof openTunnel>> | undefined;
   let oauthForwardResource: Awaited<ReturnType<typeof openCallbackForward>> | undefined;
   let uiResource: Awaited<ReturnType<typeof startUiServer>> | undefined;
@@ -136,7 +139,10 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
         uiResource?.setTarget({ host: '127.0.0.1', port });
       });
       active.onAvailability((available) => {
-        if (tunnelResource === active) endpoint.authority.setTransportAvailable(available);
+        if (tunnelResource === active) {
+          if (!available) bulk?.reset();
+          endpoint.authority.setTransportAvailable(available);
+        }
       });
       active.onEvent((e) => {
         if (tunnelResource !== active) return;
@@ -180,6 +186,7 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
           await replacement.close();
           throw new Error('Connection generation changed during recovery');
         }
+        bulk?.reset();
         const previous = tunnelResource;
         tunnelResource = replacement;
         remotePort = nextPort;
@@ -193,6 +200,10 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
     const ui = await startUiServer({
       authority: endpoint.authority,
       identity: opts.host,
+      bulkTarget:
+        bulk && supportsApplicationFeature(daemon.protocol, { major: 28, minor: 46 })
+          ? (primary) => bulk.target(primary, remotePort, endpoint.authority.generation)
+          : undefined,
       refreshId: opts.refreshId,
       assetsDir: opts.assetsDir,
       port: opts.port ?? opts.preferPort,
@@ -226,10 +237,12 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
         return () => eventCbs.delete(cb);
       },
       async stop() {
+        bulk?.close();
         await closeRemoteResources(ui, oauthForward, endpoint, tunnelResource, ssh);
       },
     };
   } catch (err) {
+    bulk?.close();
     try {
       await closeRemoteResources(
         uiResource,

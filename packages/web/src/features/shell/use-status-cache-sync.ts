@@ -1,11 +1,17 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { supportsApplicationFeature } from '@puddle/shared';
 import {
   applySessionPrompt,
   applySessionStatus,
   applySessionRename,
   sessionPromptsOnConnection,
+  sessionRefreshes,
 } from '../../lib/queries/session-events';
+import { useDaemonVersion } from '../../lib/queries/queries';
+import { watchSidebar } from '../../lib/queries/worktree-updates';
+import { overSsh } from '../../lib/transport/ssh-traffic';
+import { requestTiming } from '../../lib/transport/request-timing';
 import { applyAccountEvent } from '../../lib/queries/account-events';
 import { missedEventsOnConnection } from '../../lib/queries/missed-events';
 import { wsManager, type StatusEvent } from '../../lib/transport/ws';
@@ -46,6 +52,12 @@ export function statusShownChanged(
 /** Patches live status and rename broadcasts into every cached session list. */
 export function useStatusCacheSync() {
   const qc = useQueryClient();
+  // SSH worktree change hints (upstream 28.44). Nothing is watched on a local host.
+  const watches = supportsApplicationFeature(useDaemonVersion().data?.protocol, {
+    major: 28,
+    minor: 44,
+  });
+  useEffect(() => (watches ? watchSidebar(qc) : undefined), [qc, watches]);
   useEffect(() => {
     let catalogueTimer: ReturnType<typeof setTimeout> | undefined;
     const statuses = new Map<string, string>();
@@ -66,21 +78,20 @@ export function useStatusCacheSync() {
     const offMissed = wsManager.onConnectionChange(missedEventsOnConnection(qc));
     // A verified login (15.1) or an ended background usage read (28.66).
     const offAccount = wsManager.onAccount((event) => void applyAccountEvent(qc, event));
-    const invalidateSessions = (projectIds: string[]) => {
+    const refreshes = sessionRefreshes(qc);
+    const invalidateSessions = (projectIds: string[], switched = false) => {
       refreshCatalogue();
-      void qc.invalidateQueries({ queryKey: ['sessions'] });
-      for (const projectId of projectIds) {
-        void qc.invalidateQueries({ queryKey: ['project', projectId] });
-      }
+      refreshes.invalidate(projectIds, !switched && overSsh() && requestTiming.link() !== 'fast');
     };
     const offSessionsChanged = wsManager.onSessionsChanged((event) =>
       invalidateSessions(event.project_ids),
     );
     const offSwitched = wsManager.onSessionSwitched((event) =>
-      invalidateSessions([event.target_project]),
+      invalidateSessions([event.target_project], true),
     );
     return () => {
       clearTimeout(catalogueTimer);
+      refreshes.dispose();
       offStatus();
       offRenamed();
       offPrompt();

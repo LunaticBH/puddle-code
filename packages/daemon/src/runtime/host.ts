@@ -59,6 +59,7 @@ import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
 import { prepareRuntimeLifetime } from './lifecycle/lifetime.js';
 import { mergeAgentEnv } from '../agents/agent-process.js';
+import { recordSignalShutdown } from './ownership/shutdown-observation.js';
 
 export interface RuntimeHostOptions {
   /** The platform whose handshake the owner speaks; process.platform by default. */
@@ -1208,6 +1209,33 @@ export class RuntimeHost {
   private retirePrompt(): void {
     const open = this.prompts.get();
     if (open?.kind === 'permission') this.prompts.answered(open.id);
+  }
+
+  /**
+   * SIGTERM from a service manager or kernel shutdown leaves reboot evidence for a
+   * running agent (upstream 056). The Windows `shutdown` request is a deliberate
+   * stop and goes through `stop()`, so it never writes that evidence.
+   */
+  stopForSignal(signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
+    const main = this.terminals.get('agent');
+    if (
+      signal === 'SIGTERM' &&
+      this.launch.boot_id &&
+      !this.stopPromise &&
+      !this.expectedExit &&
+      main?.pid != null
+    ) {
+      try {
+        recordSignalShutdown(
+          this.directory,
+          this.launch.identity,
+          this.segments.state().current.id,
+        );
+      } catch {
+        // Shutdown must still proceed if evidence cannot be written.
+      }
+    }
+    return this.stop();
   }
 
   stop(expected = true): Promise<void> {

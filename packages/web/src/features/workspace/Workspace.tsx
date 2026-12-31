@@ -54,7 +54,7 @@ import {
   useRepos,
   refreshProjectConversations,
 } from '../../lib/queries/queries';
-import { mergeOrder, orderByDrag, reorderIds } from './sessions/session-order';
+import { mergeOrder, orderByDrag, orderSessions, reorderIds } from './sessions/session-order';
 import { useNewSession } from '../shell/new-session-context';
 import { EditorProvider } from './editor-context';
 import { toast } from 'sonner';
@@ -279,9 +279,8 @@ function WorkspaceInner() {
       colour: p.colour,
       kind: p.kind,
       repoId: p.repo_id,
-      // Each group applies the same saved order the single-project view uses
-      // (untracked sessions float to the top of their group, newest-first).
-      sessions: orderByDrag(
+      // Untracked rows follow prompt recency within each project.
+      sessions: orderSessions(
         all.filter((s) => s.project_id === p.id && active(s)),
         uiState.snapshot.session_order,
       ),
@@ -305,9 +304,8 @@ function WorkspaceInner() {
     },
     [orderedProjects, patchProfileSettings],
   );
-  // The archived disclosure, NEWEST CONVERSATION FIRST — by the very timestamp
-  // its rows show (last activity, falling back to when it was created), so the
-  // order you read is the order the list is in. Unlike the live groups it takes
+  // The archived disclosure follows the last prompt shown on each row.
+  // Unlike the live groups it takes
   // no saved drag order: nothing is dragged in here, and "what was I last doing"
   // is the only question the list answers.
   //
@@ -317,8 +315,7 @@ function WorkspaceInner() {
   // keep the cross-project list, grouped in the sidebar's project order, when the
   // "all projects' sessions" client setting asks for it.
   const archivedSessions = useMemo(() => {
-    const recency = (s: Session) => Date.parse(s.last_activity_at ?? s.created_at) || 0;
-    const newestFirst = (rows: Session[]) => rows.sort((a, b) => recency(b) - recency(a));
+    const newestFirst = (rows: Session[]) => orderSessions(rows, []);
     const archived = (s: Session) => s.status === 'archived';
     if (projectScoped || !showAllSessions) return newestFirst(sessions.filter(archived));
     const all = allSessions.data ?? sessions;

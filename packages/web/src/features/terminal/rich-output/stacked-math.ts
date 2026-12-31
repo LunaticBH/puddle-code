@@ -1,5 +1,5 @@
 import type { CellPosition } from '../links/link-buffer';
-import { readMathExpression, type DrawnFraction } from './unicode-math';
+import { readMathExpression, type DrawnMath } from './unicode-math';
 
 export interface MathRow {
   text: string;
@@ -13,10 +13,57 @@ function offsetAt(row: MathRow, column: number): number {
   return offset === -1 ? row.text.length : offset;
 }
 
-function wholeExpression(text: string): string | undefined {
+function wholeExpression(text: string, drawn?: DrawnMath): string | undefined {
   const source = text.trim();
-  const match = readMathExpression(source, 0);
+  const match = readMathExpression(source, 0, drawn);
   return match?.length === source.length ? match.tex : undefined;
+}
+
+/** Only consume a detached limit if its entire text is a bound and it is
+ * centred on a single operator. This keeps adjacent text in xterm. */
+function alignedLimit(baseline: MathRow, row: MathRow, from = 0, to = row.text.length) {
+  const region = row.text.slice(from, to);
+  const bound = region.trim();
+  if (!/^(?:[−-]?∞|[a-zA-Zα-ω\d]+)(?:\s*[≠=<>≤≥]\s*[a-zA-Zα-ω\d]+)?$/.test(bound)) return;
+  const tex = wholeExpression(bound);
+  if (!tex) return;
+  const first = from + region.indexOf(bound);
+  const last = first + bound.length - 1;
+  const left = row.cells[first]!.col - 1;
+  const right = row.cells[last]!.col + 1;
+  const operators = [...baseline.text.matchAll(/[∑∏∫]/g)].filter(({ index }) => {
+    const col = baseline.cells[index!]!.col;
+    return left <= col && col <= right;
+  });
+  if (operators.length === 1) return { index: operators[0]!.index!, tex };
+}
+
+function plainRows(rows: MathRow[]): boolean {
+  return rows.every((row) => row.text.length <= 512 && row.cells[0]?.row === row.cells.at(-1)?.row);
+}
+
+export function stackedOperatorLimits(
+  baseline: MathRow,
+  bottom: MathRow,
+  top?: MathRow,
+): string | undefined {
+  if (
+    !/[∑∏∫]/.test(baseline.text) ||
+    !plainRows(top ? [top, baseline, bottom] : [baseline, bottom])
+  )
+    return;
+  const lower = alignedLimit(baseline, bottom);
+  if (!lower) return;
+  const upper = top && alignedLimit(baseline, top);
+  if (top && (!upper || upper.index !== lower.index)) return;
+  const source = baseline.text.trim();
+  const punctuation = /[.,]$/.exec(source)?.[0] ?? '';
+  const expression = wholeExpression(punctuation ? source.slice(0, -1) : source, {
+    limits: new Map([
+      [lower.index - baseline.text.search(/\S/), { lower: lower.tex, upper: upper?.tex }],
+    ]),
+  });
+  return expression === undefined ? undefined : expression + punctuation;
 }
 
 /** Read a single three-row fraction and any sum limits on its baseline.
@@ -27,9 +74,7 @@ export function stackedFraction(
   bottom: MathRow,
 ): string | undefined {
   if (!middle.text.includes('───')) return;
-  const rows = [top, middle, bottom];
-  if (rows.some((row) => row.text.length > 512 || row.cells[0]?.row !== row.cells.at(-1)?.row))
-    return;
+  if (!plainRows([top, middle, bottom])) return;
   const bars = [...middle.text.matchAll(/─+/g)];
   if (bars.length !== 1) return;
   const bar = bars[0]!;
@@ -56,43 +101,32 @@ export function stackedFraction(
   const denominator = wholeExpression(bottom.text.slice(bottomStart, bottomEnd));
   if (!numerator || !denominator) return;
 
-  const sumLimits = new Map<number, string>();
+  const limits = new Map<number, { lower: string }>();
   for (const [from, to] of [
     [0, bottomStart],
     [bottomEnd, bottom.text.length],
   ] as const) {
-    const region = bottom.text.slice(from, to);
-    const lower = region.trim();
-    if (!lower) continue;
-    if (!/^[a-zA-Zα-ω]\s*[≠=<>≤≥]\s*[a-zA-Zα-ω\d]+$/.test(lower)) return;
-    const limit = wholeExpression(lower);
-    if (!limit) return;
-    const first = from + region.indexOf(lower);
-    const last = first + lower.length - 1;
-    const sums = [...middle.text.matchAll(/∑/g)].filter(({ index }) => {
-      const col = middle.cells[index!]!.col;
-      return bottom.cells[first]!.col <= col && col <= bottom.cells[last]!.col;
-    });
-    if (sums.length !== 1) return;
-    sumLimits.set(sums[0]!.index!, limit);
+    if (!bottom.text.slice(from, to).trim()) continue;
+    const limit = alignedLimit(middle, bottom, from, to);
+    if (!limit || limits.has(limit.index)) return;
+    limits.set(limit.index, { lower: limit.tex });
   }
 
-  const fraction: DrawnFraction = {
+  const fraction = {
     start,
     length,
     tex: `\\frac{${numerator}}{${denominator}}`,
-    sumLimits,
   };
   // A comma can separate two complete equations on the same baseline.
   let pos = middle.text.search(/\S/);
   let tex = '';
   while (pos < middle.text.length) {
-    const match = readMathExpression(middle.text, pos, fraction);
+    const match = readMathExpression(middle.text, pos, { fraction, limits });
     if (!match) return;
     tex += match.tex;
     pos += match.length;
     const rest = middle.text.slice(pos).trim();
-    if (!rest || rest === '.') return tex + rest;
+    if (!rest || rest === '.' || rest === ',') return tex + rest;
     const separator = /^\s*,\s*/.exec(middle.text.slice(pos));
     if (!separator) return;
     tex += ',\\quad ';

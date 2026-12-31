@@ -29,6 +29,7 @@ import type {
 } from '@puddle/shared';
 import { api, apiFetchRaw, ApiError } from '../transport/api';
 import { browserTransport } from '../transport/browser-transport';
+import { sidebarCache, worktreeInterval } from './worktree-updates';
 import { focusAwareInterval } from './poll-focus';
 import { downloadBlob } from '../download-blob';
 import { optionalHuddleLayout } from './optional-huddle-layout';
@@ -93,6 +94,7 @@ export function worktreeTreeQuery(sid: string | undefined, path: string, root?: 
         signal,
       ),
     enabled: sid !== undefined,
+    ...sidebarCache(),
     // Opted in to focus (D5): files appear on disk with no event to say so.
     refetchOnWindowFocus: true,
   };
@@ -195,7 +197,8 @@ export function useWorktreeDiff(
       );
     },
     enabled,
-    refetchInterval: focusAwareInterval(10_000),
+    ...sidebarCache(),
+    refetchInterval: worktreeInterval(sid, root),
     ...keepPrevious<DiffResponse>(enabled),
   });
 }
@@ -217,7 +220,8 @@ export function useGitRepositories(
         signal,
       ),
     enabled,
-    refetchInterval: focusAwareInterval(10_000),
+    ...sidebarCache(),
+    refetchInterval: worktreeInterval(sid, root),
     ...keepPrevious<GitRepositoriesResponse>(enabled),
   });
 }
@@ -240,7 +244,8 @@ export function useGitOriginal(
         signal,
       ),
     enabled,
-    refetchInterval: focusAwareInterval(10_000),
+    ...sidebarCache(),
+    refetchInterval: worktreeInterval(sid, root),
   });
 }
 
@@ -317,7 +322,8 @@ export function useWorktreeGitStatus(
         signal,
       ),
     enabled,
-    refetchInterval: focusAwareInterval(10_000),
+    ...sidebarCache(),
+    refetchInterval: worktreeInterval(sid, root),
     ...keepPrevious<GitStatusResponse>(enabled),
   });
 }

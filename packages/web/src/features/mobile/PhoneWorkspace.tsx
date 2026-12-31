@@ -13,7 +13,7 @@ import {
 import { api } from '../../lib/transport/api';
 import { focusAwareInterval } from '../../lib/queries/poll-focus';
 import { applySessionStatus, applySessionRename } from '../../lib/queries/session-events';
-import { orderByDrag } from '../workspace/sessions/session-order';
+import { orderSessions } from '../workspace/sessions/session-order';
 import { loadOrderedProjects } from './project-order';
 import { PhoneTerminalBar } from './PhoneTerminalBar';
 import { wsManager } from '../../lib/transport/ws';
@@ -90,7 +90,7 @@ export function PhoneWorkspace({
     refetchInterval: connected ? focusAwareInterval(10_000) : false,
   });
   const projectRows = orderedProjects.data ?? projects.data ?? [];
-  const sessionRows = orderByDrag(
+  const sessionRows = orderSessions(
     sessions.data ?? [],
     profileState.data?.ui_state.session_order ?? [],
   );

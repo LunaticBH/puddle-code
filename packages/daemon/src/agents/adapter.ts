@@ -281,6 +281,7 @@ export interface NativeConversation {
   parentRef?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  lastPromptAt?: string;
 }
 
 export interface ConversationDiscoveryHooks {

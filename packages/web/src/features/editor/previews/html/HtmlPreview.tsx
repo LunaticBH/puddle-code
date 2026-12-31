@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { useClientSettings } from '../../../../lib/settings/client-settings';
+import { useFileEditorSettings } from '../../settings/file-editor-settings';
 import { useFindControls } from '../../../find/use-find-controls';
 import {
   applyHtmlPreviewScroll,
@@ -42,7 +42,17 @@ export function HtmlPreview({
   // Resolved path → data-URI promise, per mount: an edit re-inlines the
   // document without re-fetching every asset.
   const assets = useRef(new Map<string, Promise<string | null>>());
-  const fontSize = useClientSettings().editorFontSize;
+  const { editorFontSize: fontSize } = useFileEditorSettings();
+  const assetController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    assetController.current = controller;
+    const cache = assets.current;
+    return () => {
+      controller.abort();
+      cache.clear();
+    };
+  }, [session, root, path]);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [bridgeChannel] = useState(createHtmlPreviewScrollChannel);
   const [findChannel] = useState(createHtmlPreviewScrollChannel);
@@ -76,6 +86,7 @@ export function HtmlPreview({
       root,
       bridgeChannel,
       findChannel,
+      assetController.current?.signal,
     ).then((html) => {
       if (!cancelled) setDoc(html);
     });

@@ -67,7 +67,7 @@ if (process.env.FAKE_SSH_PROMPT) {
 if (positionals.some((p) => p.startsWith('-O:'))) process.exit(0);
 
 const forward = positionals.find((p) => p.startsWith('-L:'));
-if (positionals.includes('-N') && forward !== undefined) {
+if ((positionals.includes('-N') || positionals.includes('cat')) && forward !== undefined) {
   const [lp, , rp] = forward.slice(3).split(':');
   const server = createServer((client) => {
     if (process.env.FAKE_SSH_ACCEPTED) appendFileSync(process.env.FAKE_SSH_ACCEPTED, `${lp}\n`);
@@ -87,9 +87,12 @@ if (positionals.includes('-N') && forward !== undefined) {
     client.pipe(upstream);
     upstream.pipe(client);
   });
-  server.listen(Number(lp), '127.0.0.1', () => {
+  const listening = () => {
     if (process.env.FAKE_SSH_LISTENING) appendFileSync(process.env.FAKE_SSH_LISTENING, `${lp}\n`);
-  });
+  };
+  // Fork tests read FAKE_SSH_LISTENING as TCP ports. A bulk socket (upstream) is not one.
+  if (lp.startsWith('/')) server.listen(lp);
+  else server.listen(Number(lp), '127.0.0.1', listening);
   const killFile = process.env.FAKE_SSH_KILL;
   if (killFile) {
     setInterval(() => {

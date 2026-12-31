@@ -391,6 +391,15 @@ import { forkPeerLacksUpstreamFeature } from './fork/application-gap.js';
 // 28.35: compact project catalogues avoid transferring full session lists for dashboard counts.
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
 // 28.37: profile and account command flags for agent launches.
+// 28.38: session responses carry an optional last observed prompt timestamp.
+// 28.39: optional terminal history pages, SSH redraw encoding and ranged media previews.
+// 28.40: predictive terminal scrollback.
+// 28.41: adaptive SSH output pacing.
+// 28.42: incremental terminal reattachment.
+// 28.43: compact workspace overviews.
+// 28.44: SSH worktree invalidations.
+// 28.45: optional media thumbnails.
+// 28.46: independent SSH bulk forwards.
 // 28.37 to 28.46 belong to upstream. The fork's 28.47 to 28.119 were 28.37 to 28.109 before
 // 2026-12-30, and a peer at 28.47 to 28.118 never holds upstream's 37 to 46 (fork/application-gap.ts).
 // 28.47: profile setting transcriptRetentionDays, the agent transcript retention floor.
@@ -535,7 +544,10 @@ import { forkPeerLacksUpstreamFeature } from './fork/application-gap.js';
 // read when he opens it under the move's marker (peer agents X22, 2026-12-29).
 // 28.119: the transcript entry kind `recap`, the agent's short recap of where things stood when
 // a conversation is taken up again after a pause (chat mode, finding R4, 2026-12-29).
-export const PROTOCOL_VERSION = { major: 28, minor: 119 } as const;
+// 28.120: upstream 0.6.4 joins the fork (its 28.38 to 28.46), an optional `fork` list on the
+// session overview behind `fork_columns=1`, and a peer at 28.119 (the first merge) no longer
+// counts as holding upstream's 28.38 to 28.46 (upstream merge step 3, 2026-12-31).
+export const PROTOCOL_VERSION = { major: 28, minor: 120 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

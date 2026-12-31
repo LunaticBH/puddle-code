@@ -70,6 +70,9 @@ it('reads the V1 SQLite catalogue and refuses changed schemas rather than report
     db.exec(
       "create table session(id text primary key, directory text, title text, parent_id text, time_created integer, time_updated integer); insert into session values ('ses_old', '/work', 'Saved V1 chat', null, 1000, 2000)",
     );
+    db.exec(`CREATE TABLE message(session_id TEXT, time_created INTEGER, data TEXT);
+      INSERT INTO message VALUES ('ses_old', 1200, '{"role":"user"}');
+      INSERT INTO message VALUES ('ses_old', 2000, '{"role":"assistant"}');`);
     expect(await opencode.conversationDiscovery!.discover({ config_dir: home } as never)).toEqual([
       {
         ref: 'ses_old',
@@ -78,6 +81,7 @@ it('reads the V1 SQLite catalogue and refuses changed schemas rather than report
         parentRef: null,
         createdAt: new Date(1000).toISOString(),
         updatedAt: new Date(2000).toISOString(),
+        lastPromptAt: new Date(1200).toISOString(),
       },
     ]);
     db.exec('alter table session rename column directory to moved_directory');

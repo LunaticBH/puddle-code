@@ -32,7 +32,8 @@ export function useFileEditorSettings() {
   const file = useContext(FileSettingsContext);
   return {
     ...defaults,
-    editorTabSize: file?.overrides.tabSize ?? defaults.editorTabSize,
+    editorFontSize: file?.overrides.fontSize ?? defaults.editorFontSize,
+    editorTabSizeOverride: file?.overrides.tabSize,
     editorWordWrap: file?.overrides.wordWrap ?? defaults.editorWordWrap,
     editorLanguage: file?.overrides.language,
     fileSettingsKey: file?.key,

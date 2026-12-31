@@ -12,6 +12,7 @@ const interactionReports = [
   '\x1b[<32;11;6M', // drag
   '\x1b[<64;11;6M', // wheel
   '\x1b[<65;100;96M', // pixel coordinates
+  '\x1b[<64;11;6M\x1b[<65;10;5M', // batched wheel input
   '\x1b[M !!', // default mouse encoding
 ];
 
@@ -464,3 +465,72 @@ it.each(interactionReports)(
     }
   },
 );
+
+it('resumes the exact parsed screen from pending and detached output, then retires the token', async () => {
+  const f = fixture();
+  try {
+    f.view.dispose();
+    const open = (resume: { id?: string; offset?: number }) =>
+      f.terminals.open(f.session.id, 'agent', {
+        resume,
+        valid: () => true,
+        send: f.send,
+        reconnect: f.reconnect,
+      });
+    const first = open({});
+    f.finish();
+    await first.start(80, 24);
+    const id = f.send.mock.calls[0]![0].checkpoint;
+    expect(id).toBeTruthy();
+    f.output(6, 'pending');
+    first.dispose(true);
+    f.output(7, ' detached');
+    const next = open({ id, offset: 0 });
+    await next.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0]).toMatchObject({
+      continued: true,
+      data: 'pending detached',
+    });
+    expect(f.client.request.mock.calls.filter(([m]) => m.t === 'snapshot')).toHaveLength(1);
+    next.dispose();
+    const stale = open({ id, offset: 0 });
+    await stale.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0].data).toBe('snapshot-through-five');
+    stale.dispose();
+  } finally {
+    await f.close();
+  }
+});
+
+it('falls back to a canonical replay for a shared grid and an unconfirmed output offset', async () => {
+  const f = fixture();
+  try {
+    f.view.dispose();
+    const open = (resume: { id?: string; offset?: number }) =>
+      f.terminals.open(f.session.id, 'agent', {
+        resume,
+        valid: () => true,
+        send: f.send,
+        reconnect: f.reconnect,
+      });
+    f.finish();
+    const initial = open({});
+    await initial.start(80, 24);
+    const first = f.send.mock.calls.at(-1)![0].checkpoint;
+    initial.dispose(true);
+    const missed = open({ id: first, offset: 1 });
+    await missed.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0].continued).toBeUndefined();
+    const id = f.send.mock.calls.at(-1)![0].checkpoint;
+    const other = open({});
+    await other.start(100, 30);
+    missed.dispose(true);
+    other.dispose();
+    const next = open({ id, offset: 0 });
+    await next.start(80, 24);
+    expect(f.send.mock.calls.at(-1)![0].continued).toBeUndefined();
+    next.dispose();
+  } finally {
+    await f.close();
+  }
+});

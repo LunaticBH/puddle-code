@@ -36,8 +36,9 @@ describe('remote preview asset reads', () => {
       active -= 1;
       return { mime: 'image/png', data: 'AP+A' };
     });
+    const signal = new AbortController().signal;
     const reads = Array.from({ length: 12 }, () =>
-      fetchPreviewAsset('session', 'a b.png', '/outside'),
+      fetchPreviewAsset('session', 'a b.png', '/outside', signal),
     );
     for (let i = 0; i < 6; i++) {
       await vi.waitFor(() => expect(finish).toHaveLength(2));
@@ -48,6 +49,8 @@ describe('remote preview asset reads', () => {
     expect(api).toHaveBeenCalledWith(
       'GET',
       '/api/worktrees/session/preview-asset?path=a%20b.png&root=%2Foutside',
+      undefined,
+      signal,
     );
     expect(blobs[0]!.type).toBe('image/png');
     expect(new Uint8Array(await blobs[0]!.arrayBuffer())).toEqual(new Uint8Array([0, 255, 128]));

@@ -161,11 +161,69 @@ describe('Ripple terminal projection', () => {
     expect(snapshot.parts[0]).toEqual({ kind: 'text', source: 'A formula ' });
     expect(snapshot.parts[2]).toEqual({ kind: 'text', source: ' appears here.\n\n' });
   });
+
+  it('preserves spatial equations when only fragments can be typeset', () => {
+    const lines = [
+      '┌────────────────────────────┐',
+      '│     L(h)ln 2+ln(1/δ)       │',
+      '│ R(h)≤ ──────────────       │',
+      '│             n              │',
+      '└────────────────────────────┘',
+      '',
+      '              ∂ℓᵢ?',
+      'Δ f(x) ≈ −η∑  ────────,',
+      '           i  ∂ f(xᵢ)',
+      '',
+      'where the variables are bounded.',
+    ];
+    const snapshot = readRippleBuffer(
+      bufferWithLines(
+        lines.map((text) => ({ text })),
+        80,
+      ),
+      80,
+    );
+    expect(snapshot.parts).toMatchObject([{ kind: 'text', source: lines.join('\n') }]);
+    const html = rippleHtml(snapshot.text);
+    expect(html).toContain(
+      `<pre class="ripple-terminal-art"><code>${lines.slice(0, 5).join('\n')}</code></pre>`,
+    );
+    expect(html).toContain(lines.slice(6, 9).join('\n'));
+    expect(html).toContain('<p>where the variables are bounded.</p>');
+  });
 });
 
 describe('Ripple formatting', () => {
   it('reflows CLI hard-wrapped prose without extra HTML line breaks', () => {
     expect(rippleHtml('A hard-wrapped\nparagraph.')).toBe('<p>A hard-wrapped\nparagraph.</p>\n');
+  });
+
+  it('reflows a hanging list continuation while preserving its source anchors and styling', () => {
+    const source = 'Earlier prose.\n\n  • First item ends\n      on this line.\n  • Next item.';
+    const start = source.indexOf('on this line');
+    const html = rippleHtml(source, false, false, {
+      anchorText: true,
+      styles: [{ start, end: start + 2, css: 'font-weight:700' }],
+    });
+    expect(html).toContain('First item ends</span>\n');
+    expect(html).toContain(
+      `<span data-ripple-start="${start}" data-ripple-end="${start + 2}" style="font-weight:700">on</span>`,
+    );
+    expect(html.match(/<li>/g)).toHaveLength(2);
+    expect(html).not.toContain('<pre>');
+  });
+
+  it('preserves consecutive standalone calls as code without changing surrounding prose', () => {
+    const source = 'Imagine a planner.\n\ngrasp(egg)\nmove_to(bowl)\ncrack(egg)\n\nNext paragraph.';
+    const start = source.indexOf('move_to');
+    const html = rippleHtml(source, false, false, {
+      styles: [{ start, end: start + 7, css: 'color:#ff0000' }],
+    });
+    expect(html).toContain(
+      '<pre><code>grasp(egg)\n<span style="color:#ff0000">move_to</span>(bowl)\ncrack(egg)</code></pre>',
+    );
+    expect(html).toContain('<p>Next paragraph.</p>');
+    expect(rippleHtml('Meeting(today)\nis on the calendar.')).not.toContain('<pre>');
   });
 
   it('restores ANSI emphasis and Codex gutters while retaining Markdown headings and lists', () => {

@@ -34,6 +34,12 @@ import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
 import { defaultShell } from '../pty/shell.js';
+import { WorktreeWatch } from './worktree-watch.js';
+import { TerminalPacing } from './pacing.js';
+import { RedrawEncoder } from './redraw.js';
+import { ReplayHistory } from './history.js';
+import { RuntimeBufferBudget } from '../runtime/resources/budget.js';
+import { isTerminalSubmission } from '../pty/submission.js';
 
 /** The live transcript followers (`TranscriptFollowers`), as the gateway uses them. */
 export interface TranscriptHintSource {
@@ -131,6 +137,8 @@ export class WsGateway {
   private readonly admission: HostAdmission;
   private readonly terminalIO: HostAdmission;
   private readonly externalViews = new Map<string, Map<WSContext, RuntimeTerminalView>>();
+  private readonly historyBudget = new RuntimeBufferBudget({ bytes: 32 * 1024 * 1024, count: 128 });
+  private readonly histories = new WeakMap<WSContext, Map<string, ReplayHistory>>();
   private readonly resources = new Map<WSContext, AuthorityResource>();
   private readonly viewers = new Map<string, Set<WSContext>>();
   private readonly statusSubs = new Set<WSContext>();
@@ -306,6 +314,9 @@ export class WsGateway {
     let resource: AuthorityResource | null = null;
     const attached = new Set<string>();
     const transcripts = new Map<string, TranscriptSubscription>();
+    const redraw = new RedrawEncoder();
+    const pacing = new TerminalPacing();
+    let watch: WorktreeWatch | undefined;
 
     const onMessage = (evt: { data: unknown }, ws: WSContext): void => {
       const parsed = wsClientMessageSchema.safeParse(this.decode(evt.data));
@@ -345,8 +356,16 @@ export class WsGateway {
             'profile_scope',
             'This session is outside the registered profile',
           );
+        if (msg.t === 'received') {
+          if (!resource.profile) pacing.received(msg.frame);
+          return;
+        }
         const admission =
-          msg.t === 'attach' || msg.t === 'stdin' || msg.t === 'resize' || msg.t === 'theme'
+          msg.t === 'attach' ||
+          msg.t === 'history' ||
+          msg.t === 'stdin' ||
+          msg.t === 'resize' ||
+          msg.t === 'theme'
             ? this.terminalIO
             : this.admission;
         // Following a transcript holds no writers, so maintenance does not refuse it.
@@ -358,6 +377,25 @@ export class WsGateway {
         )
           admission.assertOpen();
         switch (msg.t) {
+          case 'watch-worktrees': {
+            if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
+            watch ??= new WorktreeWatch(
+              (id) => this.deps.service.get(id).worktree_path,
+              (session) => this.send(ws, { t: 'worktree-changed', session }),
+            );
+            this.send(ws, { t: 'worktrees-watched', sessions: watch.set(msg.sessions) });
+            break;
+          }
+          case 'history': {
+            if (resource.profile) throw ApiError.badRequest('profile_scope', 'Unavailable');
+            const key = this.key(msg.session, msg.term);
+            const history = this.histories.get(ws)?.get(key);
+            const page = history?.take(msg.before, msg.pages);
+            if (!page) break; // stale attachment or duplicate request
+            if (!page.before) this.dropHistory(ws, key);
+            this.send(ws, { t: 'history', session: msg.session, term: msg.term, ...page });
+            break;
+          }
           case 'attach': {
             const external = this.deps.runtimeTerminals?.hasSession(msg.session) ?? false;
             if (external) this.deps.service.get(msg.session);
@@ -368,6 +406,33 @@ export class WsGateway {
             // this new viewer would receive it once in the snapshot and once
             // as live output.
             this.flushOutput(key);
+            this.dropHistory(ws, key);
+            const paged = msg.paged && !resource.profile;
+            const viewer = msg.redraw && !resource.profile ? Symbol() : null;
+            const paced = !!viewer && !!msg.pace;
+            const send = (message: WsServerMessage) => {
+              if (paged && message.t === 'replay' && !message.continued) {
+                // An observer (28.56) has no size of its own: page by the PTY's.
+                const rows = msg.rows ?? message.rows;
+                const history =
+                  rows === undefined
+                    ? null
+                    : ReplayHistory.create(message.data, rows, this.historyBudget);
+                if (history) {
+                  let histories = this.histories.get(ws);
+                  if (!histories) this.histories.set(ws, (histories = new Map()));
+                  histories.set(key, history);
+                  message = { ...message, ...history.initial() };
+                }
+              }
+              if (viewer && message.t === 'output') {
+                message = redraw.encode(viewer, message, paced);
+                const frame = paced && pacing.sample();
+                if (frame && (message.t === 'redraw' || message.t === 'output'))
+                  message = { ...message, frame };
+              }
+              this.send(ws, message);
+            };
             let set = this.viewers.get(key);
             if (!set) this.viewers.set(key, (set = new Set()));
             set.add(ws);
@@ -388,7 +453,20 @@ export class WsGateway {
                     !!this.resources.get(ws)?.valid() &&
                     (!resource?.profile ||
                       !!this.deps.profileAccess?.session(resource.profile, msg.session)),
-                  send: (message) => this.send(ws, message),
+                  send,
+                  pacing: paced ? pacing : undefined,
+                  resume: resource.profile ? undefined : msg.resume,
+                  takeHistory: () => {
+                    const histories = this.histories.get(ws);
+                    const history = histories?.get(key);
+                    histories?.delete(key);
+                    return history;
+                  },
+                  restoreHistory: (history) => {
+                    let histories = this.histories.get(ws);
+                    if (!histories) this.histories.set(ws, (histories = new Map()));
+                    histories.set(key, history);
+                  },
                   reconnect: () => ws.close(1012, 'runtime_terminal_changed'),
                 });
               } catch (error) {
@@ -430,6 +508,7 @@ export class WsGateway {
                   ws,
                   pending,
                   attached,
+                  send,
                 ),
               )
               .catch(() => {
@@ -448,11 +527,21 @@ export class WsGateway {
               responder === undefined || responder === ws ? msg.data : stripDeviceReplies(msg.data);
             if (data !== '') {
               this.deps.ownerInput?.(msg.session, data, msg.term);
-              if (external)
-                this.externalCommand(admission, ws, msg.session, msg.term, (view) =>
-                  view.input(data),
-                );
-              else this.deps.ptys.write(msg.session, msg.term, data);
+              const promptAt =
+                msg.term === 'agent' && isTerminalSubmission(data)
+                  ? new Date().toISOString()
+                  : null;
+              if (external) {
+                this.externalCommand(admission, ws, msg.session, msg.term, async (view) => {
+                  await view.input(data);
+                  if (promptAt) this.deps.service.recordPrompt(msg.session, promptAt);
+                });
+              } else {
+                const submittedAt =
+                  promptAt && this.deps.ptys.has(msg.session, msg.term) ? promptAt : null;
+                this.deps.ptys.write(msg.session, msg.term, data);
+                if (submittedAt) this.deps.service.recordPrompt(msg.session, submittedAt);
+              }
             }
             break;
           }
@@ -552,6 +641,7 @@ export class WsGateway {
     };
 
     const onClose = (_evt: unknown, ws: WSContext): void => {
+      watch?.dispose();
       resource?.release();
       this.resources.delete(ws);
       for (const key of attached) this.dropViewer(key, ws);
@@ -716,7 +806,8 @@ export class WsGateway {
    */
   private dropViewer(key: string, ws: WSContext): void {
     const external = this.externalViews.get(key);
-    external?.get(ws)?.dispose();
+    external?.get(ws)?.dispose(true);
+    this.dropHistory(ws, key);
     external?.delete(ws);
     if (external?.size === 0) this.externalViews.delete(key);
     const pendingForKey = this.pendingAttaches.get(key);
@@ -738,6 +829,12 @@ export class WsGateway {
       for (const viewer of set) last = viewer;
       if (last) this.responders.set(key, last);
     }
+  }
+
+  private dropHistory(ws: WSContext, key: string): void {
+    const histories = this.histories.get(ws);
+    histories?.get(key)?.release();
+    histories?.delete(key);
   }
 
   private broadcast(key: string, msg: WsServerMessage): void {
@@ -768,6 +865,7 @@ export class WsGateway {
     ws: WSContext,
     pending: PendingAttach,
     attached: Set<string>,
+    send: (message: WsServerMessage) => void,
   ): Promise<void> {
     try {
       // An observer (28.56) gets the screen as it is and never resizes the PTY.
@@ -779,7 +877,7 @@ export class WsGateway {
       const size = observe
         ? wsTerminalSizeSchema.safeParse(this.deps.ptys.size(stream, term))
         : null;
-      this.send(ws, {
+      send({
         t: 'replay',
         session: stream,
         term,

@@ -151,7 +151,13 @@ export function useWorkspaceDrafts({
           const saved = saving;
           setSaving((current) => (current === saved ? null : current));
           void qc.invalidateQueries({ queryKey: ['wt-tree', session] });
-          if (!mounted.current || profileRef.current !== saved?.profileId) return;
+          if (!saved?.profileId) return;
+          desktopContentState(saved.profileId).discardBuffer({
+            session: UNTITLED_SESSION,
+            path: name,
+          });
+          if (!mounted.current || profileRef.current !== saved.profileId) return;
+          forgetUntitledContent(name);
           const tab: EditorTab =
             root === undefined
               ? { kind: 'file', session, path }

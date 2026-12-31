@@ -10,6 +10,29 @@ export interface Projection {
   fontSize: number;
 }
 
+export interface RichBlockBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Clip the cell layer in its own coordinates. Projected source boxes are disjoint. */
+export function clipSourceCells(width: number, height: number, boxes: readonly RichBlockBox[]) {
+  const rectangle = (left: number, top: number, right: number, bottom: number) =>
+    `M ${left} ${top} H ${right} V ${bottom} H ${left} Z`;
+  const holes = boxes.flatMap(({ left, top, width: boxWidth, height: boxHeight }) => {
+    const x = Math.max(0, left);
+    const y = Math.max(0, top);
+    const right = Math.min(width, left + boxWidth);
+    const bottom = Math.min(height, top + boxHeight);
+    return x < right && y < bottom ? [rectangle(x, y, right, bottom)] : [];
+  });
+  return holes.length
+    ? `path(evenodd, "${rectangle(0, 0, width, height)} ${holes.join(' ')}")`
+    : '';
+}
+
 /** Preserve React state identity when a scan finds the same content and geometry. */
 export function sameProjection(previous: Projection | null, next: Projection): boolean {
   return (

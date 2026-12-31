@@ -92,6 +92,8 @@ contextBridge.exposeInMainWorld('puddleDesktop', {
   closeWindow: () => ipcRenderer.send('puddle:close-window'),
   /** The staged update's version, or null — for banners mounting late. */
   updateReady: (): Promise<string | null> => ipcRenderer.invoke('puddle:update-ready'),
+  claimUpdateOffer: (): Promise<{ version: string | null; retryInMs: number } | null> =>
+    ipcRenderer.invoke('puddle:claim-update-offer'),
   /** Fires when a poll stages an update; returns the unsubscribe. */
   onUpdateReady: (callback: (version: string) => void): (() => void) => {
     const handler = (_event: unknown, version: string) => callback(version);

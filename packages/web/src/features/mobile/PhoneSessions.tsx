@@ -31,6 +31,7 @@ import { useSessionTitleRenderer } from '../profile/use-session-title';
 import { SessionGlyph } from '../status/SessionGlyph';
 import { sessionLifecycle } from '../workspace/sessions/lifecycle';
 import { sessionAlerts } from '../workspace/sessions/session-alerts';
+import { orderSessions, sessionPromptTime } from '../workspace/sessions/session-order';
 import { shownStatus } from '../workspace/sessions/shown-status';
 import { useSidebarSessionSelection } from '../workspace/sessions/use-sidebar-session-selection';
 import { ProjectSessionsToggle, SessionIslandToggle } from '../workspace/sessions/sidebar/controls';
@@ -101,11 +102,10 @@ export function PhoneSessions({
   const terms = sessionSearchTerms(query);
   const filtered = filterSessionGroups(groups, terms, title, accountLabels);
   const { waiting, displayedGroups } = sessionActivitySections(filtered, sessionActivityGroups);
-  const archiveRows = sessions
-    .filter((entry) => entry.project_id === projectId && entry.status === 'archived')
-    .sort((a, b) =>
-      (b.last_activity_at ?? b.created_at).localeCompare(a.last_activity_at ?? a.created_at),
-    );
+  const archiveRows = orderSessions(
+    sessions.filter((entry) => entry.project_id === projectId && entry.status === 'archived'),
+    [],
+  );
   const currentGroup = groups.find((group) => group.projectId === projectId);
   const archived = currentGroup
     ? (filterSessionGroups(
@@ -132,7 +132,7 @@ export function PhoneSessions({
   };
 
   const row = (entry: Session, isArchive = false) => {
-    const activity = entry.last_activity_at ?? entry.created_at;
+    const activity = sessionPromptTime(entry);
     const bulk = !isArchive && selected.length > 1 && selection.ids.has(entry.id);
     const alerts = sessionAlerts(entry);
     return (
@@ -182,9 +182,11 @@ export function PhoneSessions({
               <TooltipContent>{label}</TooltipContent>
             </Tooltip>
           ))}
-          <time dateTime={activity}>
-            {relativeTime(activity, undefined, { alwaysRelative: true })}
-          </time>
+          {activity && (
+            <time dateTime={activity}>
+              {relativeTime(activity, undefined, { alwaysRelative: true })}
+            </time>
+          )}
         </span>
         {bulk ? (
           <DropdownMenu>
@@ -253,10 +255,6 @@ export function PhoneSessions({
           <DialogTitle>Sessions</DialogTitle>
           <DialogDescription>{project?.name}</DialogDescription>
         </DialogHeader>
-        <div className="grid min-w-0 gap-1">
-          <SessionSearch query={query} setQuery={setQuery} />
-          <SessionSelectionControls selection={selection} visibleIds={visibleIds} />
-        </div>
         <div className="phone-sessions-scroll">
           {waiting.length > 0 && (
             <section aria-label="Attention" className="workspace-surface workspace-panel">
@@ -271,6 +269,10 @@ export function PhoneSessions({
             </section>
           )}
           <section aria-label="Project sessions" className="workspace-surface workspace-panel">
+            <div className="grid min-w-0 gap-1 p-2">
+              <SessionSearch query={query} setQuery={setQuery} />
+              <SessionSelectionControls selection={selection} visibleIds={visibleIds} />
+            </div>
             {displayedGroups.map((group) => {
               const collapsed = showAllProjectSessions && collapsedProjects.has(group.projectId);
               return (

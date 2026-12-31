@@ -1,3 +1,6 @@
+import { migration056 } from './056-runtime-reboot-resume.js';
+import { migration055 } from './055-native-prompt-time.js';
+import { migration054 } from './054-session-last-prompt.js';
 import { migration053 } from './053-agent-command-flags.js';
 import { migration052 } from './052-session-history.js';
 import { migration051 } from './051-huddle-recoveries.js';
@@ -113,6 +116,9 @@ export const MIGRATIONS: Migration[] = [
   migration051,
   migration052,
   migration053,
+  migration054,
+  migration055,
+  migration056,
 ];
 
 /** Highest application database migration understood by this daemon build. */

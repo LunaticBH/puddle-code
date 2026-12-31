@@ -9,7 +9,8 @@ import {
   DialogTitle,
 } from '../../../components/ui/dialog';
 import { adjustCrop, fitCrop, INITIAL_CROP, renderBackground } from './crop';
-import { useBackgroundUrl, type BackgroundImage, type Crop } from './preferences';
+import { useBackgroundUrl } from './preferences';
+import type { BackgroundImage, Crop } from './background-library';
 
 export function BackgroundCrop({
   source,

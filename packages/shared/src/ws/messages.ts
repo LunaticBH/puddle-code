@@ -44,6 +44,16 @@ const attachMessageSchema = z
     cols: dims.cols.optional(),
     rows: dims.rows.optional(),
     observe: z.literal(true).optional(),
+    paged: z.literal(true).optional(),
+    redraw: z.literal(true).optional(),
+    pace: z.literal(true).optional(),
+    resume: z
+      .object({
+        id: z.string().uuid().optional(),
+        offset: z.number().int().nonnegative().optional(),
+        before: z.string().uuid().optional(),
+      })
+      .optional(),
   })
   .refine(
     (message) =>
@@ -88,6 +98,15 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
       .optional(),
   }),
   attachMessageSchema,
+  z.object({
+    t: z.literal('history'),
+    session: z.string(),
+    term: termId,
+    before: z.string().uuid(),
+    pages: z.number().int().min(1).max(4).optional(),
+  }),
+  z.object({ t: z.literal('watch-worktrees'), sessions: z.array(z.string().uuid()).max(8) }),
+  z.object({ t: z.literal('received'), frame: z.number().int().positive() }),
   z.object({ t: z.literal('stdin'), session: z.string(), term: termId, data: z.string() }),
   z.object({ t: z.literal('resize'), session: z.string(), term: termId, ...dims }),
   z.object({ t: z.literal('detach'), session: z.string(), term: termId }),
@@ -129,6 +148,8 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('host-stopping-cancelled'), attempt_id: z.uuid() }),
   agentNotificationSchema,
   z.object({ t: z.literal('authenticated') }),
+  z.object({ t: z.literal('worktrees-watched'), sessions: z.array(z.string().uuid()).max(8) }),
+  z.object({ t: z.literal('worktree-changed'), session: z.string().uuid() }),
   z.object({ t: z.literal('shell-spawned'), session: z.string(), term: z.string() }),
   /**
    * `cols` and `rows` (28.56) are the PTY's size when the daemon knows it, so a
@@ -137,17 +158,45 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   z
     .object({
       t: z.literal('replay'),
+      checkpoint: z.string().uuid().optional(),
+      continued: z.literal(true).optional(),
       session: z.string(),
       term: z.string(),
       data: z.string(),
       cols: dims.cols.optional(),
       rows: dims.rows.optional(),
+      before: z.string().uuid().optional(),
     })
     .refine(
       (message) => (message.cols === undefined) === (message.rows === undefined),
       'A replay carries both cols and rows or neither',
     ),
-  z.object({ t: z.literal('output'), session: z.string(), term: z.string(), data: z.string() }),
+  z.object({
+    t: z.literal('history'),
+    session: z.string(),
+    term: termId,
+    id: z.string().uuid(),
+    data: z.string(),
+    before: z.string().uuid().optional(),
+  }),
+  z.object({
+    t: z.literal('redraw'),
+    session: z.string(),
+    term: termId,
+    delta: z.boolean(),
+    frame: z.number().int().positive().optional(),
+    splice: z
+      .tuple([z.number().int().min(0).max(65536), z.number().int().min(0).max(65536)])
+      .optional(),
+    data: z.string().max(65536),
+  }),
+  z.object({
+    t: z.literal('output'),
+    session: z.string(),
+    term: z.string(),
+    data: z.string(),
+    frame: z.number().int().positive().optional(),
+  }),
   z.object({
     t: z.literal('status'),
     session: z.string(),

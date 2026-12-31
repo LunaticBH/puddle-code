@@ -14,19 +14,32 @@ export async function lastJsonlOutput(
     const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
     const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
     if (start) lines.shift();
-    for (const line of lines.reverse()) {
-      try {
-        const record: unknown = JSON.parse(line);
-        if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
-        const result = pick(record as Record<string, unknown>);
-        // null is a newer user turn: do not resurrect an older reply.
-        if (result !== undefined) return result;
-      } catch {
-        /* A partial trailing record is normal while the agent flushes. */
-      }
-    }
-    return null;
+    return lastJsonlValue(lines, pick);
   } finally {
     await file.close();
   }
+}
+
+export function lastJsonlValue(
+  lines: string[],
+  pick: (record: Record<string, unknown>) => string | null | undefined,
+): string | null {
+  for (let index = lines.length - 1; index >= 0; index--) {
+    try {
+      const record: unknown = JSON.parse(lines[index]!);
+      if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+      const result = pick(record as Record<string, unknown>);
+      // null stops the search, such as a newer user message after a reply.
+      if (result !== undefined) return result;
+    } catch {
+      /* The last record may still be flushing. */
+    }
+  }
+  return null;
+}
+
+export function transcriptTimestamp(timestamp: unknown): string | undefined {
+  if (typeof timestamp !== 'string') return;
+  const time = Date.parse(timestamp);
+  if (Number.isFinite(time)) return new Date(time).toISOString();
 }

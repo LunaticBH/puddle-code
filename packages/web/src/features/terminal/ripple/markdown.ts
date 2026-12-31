@@ -6,6 +6,7 @@ import {
   ripplePromptSummary,
   rippleWorkingLine,
 } from './agent-layout';
+import { rippleFence, rippleLineLayout } from './line-layout';
 
 /** Keep aligned output literal even when it resembles Markdown. */
 export function rippleHtml(
@@ -67,11 +68,18 @@ export function rippleHtml(
       (line) =>
         !line.trim() || rippleWorkingLine(line, options.agentType) || /^ {2}|^[•●⏺✦›❯]/.test(line),
     );
-  const lines = rawLines.map((line) =>
-    (gutter ? line.replace(/^ {2}/, '') : line)
-      .replace(/^[•●⏺✦] (?=#)/, '')
-      .replace(/^(\s*)[•●⏺✦] /, '$1- '),
-  );
+  const removeGutter = (line: string) => (gutter ? line.replace(/^ {2}/, '') : line);
+  const sourceLines = originalLines.map(removeGutter);
+  const { fixed, listIndents } = rippleLineLayout(sourceLines);
+  const lines = rawLines.map((line, index) => {
+    line = removeGutter(line);
+    const column = listIndents[index];
+    if (column !== undefined) line = ' '.repeat(column) + line.trimStart();
+    return line.replace(/^[•●⏺✦] (?=#)/, '').replace(/^(\s*)[•●⏺✦] /, '$1- ');
+  });
+  const isLiteral = (index: number) =>
+    fixed[index] ||
+    (listIndents[index] === undefined && /^(?: {4}|\t)|\S {2,}\S/.test(sourceLines[index]!));
   const output: string[] = [];
   const promptBorders = new Set<number>();
   for (let row = 0; row < prefixes.length; row++) {
@@ -122,7 +130,7 @@ export function rippleHtml(
       );
       continue;
     }
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    const fence = rippleFence.exec(line);
     if (fence) {
       flush();
       const block = [line];
@@ -137,24 +145,15 @@ export function rippleHtml(
         }
       }
       output.push(complete ? render(block.join('\n')) : literal(block.join('\n')));
-    } else if (
-      /^(?: {4}|\t|\s*\d+\s*[+-])|[\u2500-\u259f]|\S {2,}\S/.test(
-        gutter ? originalLines[index]!.replace(/^ {2}/, '') : originalLines[index]!,
-      ) ||
-      /^(?:const|let|var)\s+\w+\s*[:=]|^console\.\w+\(/.test(originalLines[index]!.trimStart())
-    ) {
+    } else if (isLiteral(index)) {
       flush();
       const block = [line];
       while (
         index + 1 < lines.length &&
         !prefixes[index + 1] &&
         !promptBorders.has(index + 1) &&
-        (/^(?: {4}|\t|\s*\d+\s*[+-])|[\u2500-\u259f]|\S {2,}\S/.test(
-          gutter ? originalLines[index + 1]!.replace(/^ {2}/, '') : originalLines[index + 1]!,
-        ) ||
-          /^(?:const|let|var)\s+\w+\s*[:=]|^console\.\w+\(/.test(
-            originalLines[index + 1]!.trimStart(),
-          ))
+        !rippleFence.test(lines[index + 1]!) &&
+        isLiteral(index + 1)
       )
         block.push(lines[++index]!);
       output.push(literal(block.join('\n')));

@@ -18,7 +18,7 @@ import {
   useHostAppearance,
 } from '../host/host-appearance';
 import './shell-header.css';
-import { StorageBanner } from './StorageBanner';
+import { StorageToast } from './StorageToast';
 import { useEffect } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { ErrorBoundary } from '../../components/error-boundary';
@@ -341,7 +341,7 @@ function ShellBody() {
         </ErrorBoundary>
       </main>
       {/* Bottom-anchored, like the workspace's resume banner. */}
-      <StorageBanner />
+      <StorageToast />
       <ConnectionBanner />
       <ShutdownHost />
       <UpdateToast />

@@ -44,6 +44,14 @@ import type {
 import { api, ApiError } from '../transport/api';
 import { historySkillReportKey, historySkillReportStale } from './history-skill-queries';
 import { markProfileParityStale } from './parity-queries';
+import { overSsh } from '../transport/ssh-traffic';
+import {
+  expandSessions,
+  FORK_OVERVIEW_QUERY,
+  mergeForkColumns,
+  type WorkspaceOverview,
+  type SessionOverview,
+} from '@puddle/shared';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
 import { projectCacheScope } from './project-scope';
@@ -176,10 +184,39 @@ export function fetchProfileProjects(qc: QueryClient, profileId: string): Promis
  * data for the project in the URL; `Workspace` does.
  */
 export function useProjectDetail(projectId: string | undefined) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: ['project', projectId],
-    queryFn: ({ signal }) =>
-      api<ProjectDetail>('GET', `/api/projects/${projectId}`, undefined, signal),
+    queryFn: async ({ signal, queryKey }) => {
+      const mode = !overSsh()
+        ? ''
+        : client.getQueryData(queryKey)
+          ? `?overview=list&${FORK_OVERVIEW_QUERY}=1`
+          : `?overview=open&${FORK_OVERVIEW_QUERY}=1`;
+      const result = await api<ProjectDetail | WorkspaceOverview>(
+        'GET',
+        `/api/projects/${projectId}${mode}`,
+        undefined,
+        signal,
+      );
+      if (!('overview' in result)) return result;
+      // The fork fields chat, the switch and the peer view read come in `fork` (28.120).
+      const sessions = mergeForkColumns(expandSessions(result.overview), result.overview);
+      const profile = result.project.profile_id;
+      if (!signal.aborted && result.project.id === projectId && overSsh()) {
+        const seed = (key: string[], data: unknown) => {
+          if (
+            data &&
+            client.getQueryData(key) === undefined &&
+            !client.isFetching({ queryKey: key })
+          )
+            client.setQueryData(key, data);
+        };
+        seed(['profile-settings', profile], result.settings);
+        seed(['projects', profile, projectCacheScope()], result.projects);
+      }
+      return { project: result.project, sessions };
+    },
     enabled: projectId !== undefined,
     placeholderData: (previous) => previous,
   });
@@ -208,8 +245,15 @@ export function useSessions(projectId: string | undefined, enabled = true) {
  */
 const allSessionsQuery = {
   queryKey: ['sessions', 'all'],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    api<Session[]>('GET', '/api/sessions', undefined, signal),
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const result = await api<Session[] | SessionOverview>(
+      'GET',
+      overSsh() ? `/api/sessions?overview=list&${FORK_OVERVIEW_QUERY}=1` : '/api/sessions',
+      undefined,
+      signal,
+    );
+    return Array.isArray(result) ? result : mergeForkColumns(expandSessions(result), result);
+  },
 };
 
 export function useAllSessions(enabled = true) {

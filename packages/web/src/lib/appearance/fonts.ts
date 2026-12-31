@@ -22,6 +22,8 @@ export const CODE_FONTS = [
 export type UiFont = (typeof UI_FONTS)[number];
 export type CodeFont = (typeof CODE_FONTS)[number];
 
+export const EDITOR_FONT_SIZE = { min: 9, max: 32, step: 0.5 } as const;
+
 export function appearanceFont(family: unknown, monospace = false): string {
   const names: readonly string[] = monospace ? CODE_FONTS : UI_FONTS;
   const fallback = monospace ? 'ui-monospace, monospace' : 'system-ui, sans-serif';

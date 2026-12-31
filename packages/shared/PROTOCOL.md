@@ -21,6 +21,20 @@ A profile default or account flag stored for Codex that sets a permission option
 resume refuses is refused on PUT with 400, and so is an option Puddle manages for Antigravity.
 No application, database or remote-framing version changes beyond 28.37 and migration 053.
 
+Application **28.120** joins upstream 0.6.4 (2026-12-31, `docs/roadmap/upstream-merge.md`
+step 3). It brings upstream's 28.38 to 28.46, listed below at their own numbers, and adds two
+things of its own. First, `fork_columns=1` beside upstream's `?overview=list` or `?overview=open`
+(28.43) adds `fork` to the overview: one object per row, in row order, holding the session fields
+upstream's overview leaves out and the fork's views read (`agent_session_ref`, `agent_model`,
+`agent_effort`, `peer_control`, `peer`, `limit_reached_at`, `pending_prompt`,
+`account_switching`). A field a session lacks is absent from its object, so null keeps its
+meaning. Upstream's columns stay exactly upstream's, and the fork-only fields never appear among
+them, so an upstream client reads the reply unchanged. A host without 28.120 ignores the query,
+and a client then sees the sessions as upstream's expansion makes them. Second, a peer at 28.119
+is a build of the first merge, which holds upstream's 28.37 and none of 28.38 to 28.46, so
+`supportsApplicationFeature` refuses it those floors (`fork/application-gap.ts`). No runtime,
+database or remote-framing version changes beyond upstream's migrations 054 to 056.
+
 Application **28.119** also moves the fork's own minors above upstream's (2026-12-30,
 `docs/roadmap/upstream-merge.md` 2.1 to 2.3). Upstream's 28.37 to 28.46 keep upstream's
 meaning. The fork's 28.37 to 28.109 became 28.47 to 28.119 in their old order, and every entry,
@@ -1614,6 +1628,54 @@ each account's own transcript retention (Claude Code's `cleanupPeriodDays`).
 `GET /api/profiles/:id/settings` now always returns it, and PATCH refuses a value
 outside the range with 400. Older clients ignore the key. No runtime, database or
 remote-framing version changes.
+
+Application **28.46** adds an ephemeral per-daemon `X-Puddle-Instance` marker to rejected, originless `HEAD /api/version` requests with `X-Puddle-Forward-Probe: 1`. These credential-free probes still return 401, carry no host data and grant no access. The CLI checks that two trusted SSH paths reach the same process before using a separate bulk forward.
+
+Application **28.45** advertises optional JPEG previews with `X-Puddle-Thumbnail: jpeg` on the first range of eligible large media. A separate `?thumbnail=1` GET with the exact source ETag in If-Match returns a JPEG or 204 if unavailable. Ordinary and legacy media reads are unchanged.
+
+Application **28.44** adds a local/SSH `watch-worktrees` subscription replacing up to eight session ids per socket. `worktrees-watched` reports the admitted subset. Coalesced `worktree-changed` messages identify a session only. No file names or contents are sent. Older hosts retain polling.
+
+Application **28.43** adds optional local/SSH `?overview=list` on session lists and project detail. Column names travel once per list. Native references, conversation ids, shell cwd and git details stay on the existing detail endpoints. `?overview=open` on project detail also includes the profile’s project list and settings. Older hosts return ordinary records and the relay keeps its existing projection.
+
+Application **28.42** adds optional `attach.resume` for independent terminal viewers. An empty object requests support. `replay.checkpoint` is a random, single-use identifier. A later attach can present its `id`, the UTF-16 `offset` of parsed live output since that replay and the remaining `before` history cursor. Only `replay.continued: true` appends missing bytes to the same emulator. All other replays replace it. Older hosts ignore resume.
+
+Application **28.41** adds SSH bridge opt-in `attach.pace` with `redraw`. A sampled output or redraw carries `frame`, acknowledged by the bridge with cumulative `received.frame`. A delta redraw may carry `splice: [prefix, suffix]` in UTF-16 units copied from the same attachment’s previous redraw around the new `data`. Older bridges retain the zlib path. Neither operation is available to profile leases.
+
+Application **28.40** adds optional `pages` (1–4) on a history request. The host may return multiple adjacent logical pages in one response with one next cursor. Older hosts ignore the hint.
+
+Application **28.39** adds two independent, optional terminal attach flags.
+With `paged: true`, a `replay` may include a `before` UUID. The snapshot still
+restores the visible screen, cursor and modes. The client can request older
+normal-buffer rows with `{t:'history',session,term,before}`. The response has
+the same stream, `id` equal to that one-use UUID, ANSI `data` ending at a
+logical line boundary, and an optional next `before`. Each page precedes the
+previous one. Tokens belong to one socket and attachment, and expire on
+replacement or detach. Without a token the replay or history is complete.
+Older clients omit the flag and older hosts ignore it.
+
+Only the SSH frontend bridge asks for `redraw: true`. For live output a
+`redraw` message with `delta: false` supplies ordinary output and seeds a
+dictionary. With `delta: true`, `data` holds base64 zlib data. The input to
+zlib is the UTF-8 JSON string encoding of the output text, capped at 64 KiB.
+Its dictionary is the final 32 KiB of the preceding decoded redraw's JSON
+string on that socket, always from the same attachment. Ordinary messages
+leave the dictionary unchanged. The bridge emits ordinary `output` locally
+and disconnects on invalid data. Profile leases cannot use either extension.
+No runtime or encrypted relay protocol change is required.
+
+Worktree media GETs accept an optional single closed byte range and return
+206 with Content-Range and ETag. Subsequent ranges can send If-Match to
+reject a changed file with 412. A full initial 200 remains supported.
+
+Application **28.38** adds optional `last_prompt_at` to session responses,
+stored by SQLite migration 054. The timestamp records an explicit launch
+prompt or a submission observed at the main interactive terminal. It is
+independent of process output and holds no prompt content. With migration 055,
+the daemon can supply the timestamp of the latest user message observed in a
+native transcript when the placement has no recorded timestamp. Null means
+neither timestamp is available. Older clients ignore the field and older hosts
+omit it. The existing sessions-changed event refreshes the list.
+
 Application **28.37** adds local/SSH GET and PUT
 `/api/profiles/:id/agents/:agent/command-flags/:scope`. Scope is `default` or a
 numeric account id belonging to that profile and adapter. Both return `{flags: string}`;

@@ -39,6 +39,7 @@ export async function inlineWorktreeAssets(
   root?: string,
   bridgeChannel?: string,
   findChannel?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const parsed = new DOMParser().parseFromString(annotateHtmlSourceLocations(text), 'text/html');
   // The preview follows the editor font size, as a ZERO-specificity default
@@ -57,7 +58,7 @@ export async function inlineWorktreeAssets(
       if (!resolved) continue;
       el.removeAttribute(attr); // never let the iframe chase the raw reference
       jobs.push(
-        fetchDataUri(session, resolved, cache, root).then((uri) => {
+        fetchDataUri(session, resolved, cache, root, signal).then((uri) => {
           if (uri) el.setAttribute(attr, uri);
         }),
       );
@@ -74,7 +75,7 @@ export async function inlineWorktreeAssets(
           candidates.map(async (candidate, index) => {
             const resolved = paths[index];
             if (!resolved) return candidate;
-            const ref = await fetchDataUri(session, resolved, cache, root);
+            const ref = await fetchDataUri(session, resolved, cache, root, signal);
             return ref ? { ...candidate, ref } : null;
           }),
         ).then((rewritten) => {
@@ -110,10 +111,12 @@ function fetchDataUri(
   path: string,
   cache: Map<string, Promise<string | null>>,
   root?: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const hit = cache.get(path);
   if (hit) return hit;
-  const job = fetchPreviewAsset(session, path, root)
+  const job = fetchPreviewAsset(session, path, root, signal)
     .then(async (blob) => {
       if (blob.size > MAX_INLINE_ASSET_BYTES) return null;
       return `data:${inlineMime(path, blob.type)};base64,${base64Of(await blob.arrayBuffer())}`;

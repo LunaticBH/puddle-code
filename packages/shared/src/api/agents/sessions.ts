@@ -181,6 +181,7 @@ export const sessionSchema = z.object({
   created_at: isoTimestamp,
   updated_at: isoTimestamp,
   last_activity_at: isoTimestamp.nullable(),
+  last_prompt_at: isoTimestamp.nullable().optional(),
   /**
    * Computed on read: when the agent's runtime owner reported that the account
    * reached its usage limit (SPEC §5, "Limit detection"). Only the open condition

@@ -403,7 +403,7 @@
 }
 
 .phone-sessions-dialog {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   gap: var(--ui-surface-gap);
   background: var(--workspace-panel-fill, var(--bg-surface));

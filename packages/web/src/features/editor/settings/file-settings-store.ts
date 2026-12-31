@@ -1,6 +1,7 @@
 import type { EditorTab } from '../tabs/editor-tabs';
 
 export interface FileEditorOverrides {
+  fontSize?: number;
   tabSize?: number;
   wordWrap?: boolean;
   language?: string;
@@ -35,7 +36,12 @@ export class FileSettingsStore {
   update(key: string, patch: FileEditorOverrides): void {
     const next = { ...this.get(key), ...patch };
     this.entries.delete(key);
-    if (next.tabSize !== undefined || next.wordWrap !== undefined || next.language !== undefined) {
+    if (
+      next.fontSize !== undefined ||
+      next.tabSize !== undefined ||
+      next.wordWrap !== undefined ||
+      next.language !== undefined
+    ) {
       this.entries.set(key, next);
     }
     while (this.entries.size > this.limit) {

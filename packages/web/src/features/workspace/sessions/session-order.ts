@@ -1,8 +1,7 @@
 /**
  * Pure ordering for the sessions sidebar (SPEC §8). The list is user-orderable
  * by drag; this applies the persisted order (`ui_state.session_order`) and puts
- * any session NOT in that order at the top, newest-first — so a freshly created
- * session always appears on top until the user drags it. Session-type-agnostic:
+ * any session outside that order at the top, most recent prompt first. Session-type-agnostic:
  * it keys purely on `id`, so agent and terminal sessions order the same way.
  * Side-effect-free and DOM-free — unit-testable.
  */
@@ -23,6 +22,7 @@ function createdMs(item: { created_at: string }): number {
 export function orderByDrag<T extends { id: string; created_at: string }>(
   items: readonly T[],
   order: readonly string[],
+  recency: (item: T) => number = createdMs,
 ): T[] {
   const rank = new Map(order.map((id, i) => [id, i]));
   const known: T[] = [];
@@ -31,13 +31,22 @@ export function orderByDrag<T extends { id: string; created_at: string }>(
     (rank.has(item.id) ? known : unknown).push(item);
   }
   known.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
-  unknown.sort((a, b) => createdMs(b) - createdMs(a));
+  unknown.sort((a, b) => recency(b) - recency(a));
   return [...unknown, ...known];
 }
 
-/** Orders sessions by the saved `session_order` — see {@link orderByDrag}. */
+/** The daemon can fill a missing prompt from its native transcript catalogue. */
+export function sessionPromptTime(session: Session): string {
+  return session.last_prompt_at ?? session.created_at;
+}
+
+function promptRecency(session: Session): number {
+  return Date.parse(sessionPromptTime(session)) || 0;
+}
+
+/** Orders sessions by prompt recency, with saved manual order where present. */
 export function orderSessions(sessions: readonly Session[], order: readonly string[]): Session[] {
-  return orderByDrag(sessions, order);
+  return orderByDrag(sessions, order, promptRecency);
 }
 
 /**

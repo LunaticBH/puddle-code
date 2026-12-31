@@ -4,13 +4,16 @@ import type { RuntimeRetainedEvent } from '@puddle/shared';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { atomicPrivateJson } from '@puddle/shared/node';
+import { readHostBootIdentity } from '@puddle/shared/node/host-control';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { RuntimeConnections } from '../../../src/runtime/transport/connections.js';
 import { readRuntimeJournal } from '../../../src/runtime/state/journal.js';
+import { recordSignalShutdown } from '../../../src/runtime/ownership/shutdown-observation.js';
 import {
   acquireRuntimeControllerWhenAvailable,
   readRuntimeJson,
 } from '../../../src/runtime/ownership/storage.js';
+import { readSignalShutdownSegment } from '../../../src/runtime/ownership/shutdown-observation.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import {
   clients,
@@ -28,6 +31,35 @@ async function until(check: () => boolean, message: string) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+// Windows: an owner stops through the runtime `shutdown` request, and a signal there
+// ends the process outright, so no evidence is written. The Windows case is tested below.
+it.skipIf(process.platform === 'win32')(
+  'retains exact shutdown evidence when the runtime receives SIGTERM',
+  async (context) => {
+    const boot = await readHostBootIdentity();
+    if (!boot) return context.skip('The test environment does not expose its kernel boot identity');
+    const f = runtimeDatabase(undefined, 'runtime-test', randomUUID());
+    try {
+      f.launch.boot_id = boot;
+      atomicPrivateJson(join(f.directory, 'launch.json'), f.launch);
+      const owner = launchOwner(f.home, f.binding.runtime_id);
+      await waitForOwner(owner, f.directory);
+      const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+      clients.push(client);
+      await f.reconciler.attach(f.binding.runtime_id, client);
+      const exited = once(owner.child, 'exit');
+      owner.child.kill('SIGTERM');
+      expect((await exited)[0]).toBe(0);
+      expect(readSignalShutdownSegment(f.directory, f.launch.identity)).toBe(f.binding.runtime_id);
+      expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(true);
+      expect(f.sessions.get(f.session.id).status).toBe('interrupted');
+    } finally {
+      await f.reconciler.close();
+      f.db.close();
+    }
+  },
+);
 
 // Windows: stage 2 follow-up. The fixture types POSIX sh (stty, printf, $var) into
 // the owner's main terminal, which is PowerShell on Windows.
@@ -187,6 +219,49 @@ it.each([false, true])(
       expect(f.sessions.get(f.session.id).status).toBe('interrupted');
       expect(f.events.list(f.session.id).map((event) => event.type)).toEqual(['interrupted']);
       expect(f.reconciler.autoResumeIds()).toEqual(stopRequested ? [] : [f.session.id]);
+    } finally {
+      await f.reconciler.close();
+      f.db.close();
+    }
+  },
+);
+
+it.each([
+  ['shutdown before reconciliation', true, false, true],
+  ['already reconciled shutdown', true, false, false],
+  ['natural exit', false, false, true],
+  ['intentional stop', true, true, true],
+] as const)(
+  'only recovers an eligible placement after a boot change (%s)',
+  async (_, signal, stop, rebooted) => {
+    const previousBoot = randomUUID();
+    const nextBoot = randomUUID();
+    const f = runtimeDatabase(undefined, 'runtime-test', rebooted ? nextBoot : previousBoot);
+    try {
+      const owner = launchOwner(f.home, f.binding.runtime_id);
+      await waitForOwner(owner, f.directory);
+      const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+      clients.push(client);
+      await f.reconciler.attach(f.binding.runtime_id, client);
+      const current = placement(client);
+      if (stop)
+        f.runtimes.requestStop(f.binding.runtime_id, current.session_id, current.segment_id);
+      if (signal) recordSignalShutdown(f.directory, f.launch.identity, current.segment_id);
+      const exited = once(owner.child, 'exit');
+      await client.request({ t: 'stop', placement: current });
+      await exited;
+      atomicPrivateJson(join(f.directory, 'launch.json'), { ...f.launch, boot_id: previousBoot });
+      expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(true);
+      const eligible = signal && !stop;
+      expect(f.runtimes.rebootResumeCandidates(previousBoot)).toEqual([]);
+      expect(f.runtimes.rebootResumeCandidates(nextBoot)).toEqual(
+        eligible ? [f.binding.runtime_id] : [],
+      );
+      expect(f.runtimes.takeRebootResume(f.binding.runtime_id, nextBoot, true)).toBe(
+        eligible ? f.session.id : null,
+      );
+      expect(f.sessions.get(f.session.id).status).toBe(eligible ? 'interrupted' : 'exited');
+      expect(f.runtimes.takeRebootResume(f.binding.runtime_id, nextBoot, true)).toBeNull();
     } finally {
       await f.reconciler.close();
       f.db.close();

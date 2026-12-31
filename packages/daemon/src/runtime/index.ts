@@ -68,6 +68,9 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
         onShutdown: stopAndExit,
       });
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-    process.on(signal, () => stopAndExit(host));
+    // SIGTERM may leave reboot evidence (upstream 056). The `shutdown` request does not.
+    process.on(signal, () =>
+      stopAndExit(host instanceof RuntimeHost ? { stop: () => host.stopForSignal(signal) } : host),
+    );
   }
 }

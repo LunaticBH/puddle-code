@@ -95,40 +95,50 @@ test('renders diagrams and equations directly in their source rows, with theme c
   expect(errors).toEqual([]);
 });
 
-test('translucent maths masks just its source cells over the wallpaper', async ({ page }) => {
-  await page.evaluate(() => {
-    document.documentElement.dataset.translucentPanels = 'true';
-    document.body.style.backgroundImage = 'linear-gradient(90deg, #486578, #b5be94)';
-    return window.richTerminal.write('Before $x^2$ after');
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'phone terminal' : 'desktop terminal', () => {
+    if (mobile) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    test('translucent maths hides just its source cells over the wallpaper', async ({ page }) => {
+      await page.evaluate((mobile) => {
+        if (mobile) window.richTerminal.resize(36);
+        document.documentElement.dataset.translucentPanels = 'true';
+        document.body.style.backgroundImage = 'linear-gradient(90deg, #486578, #b5be94)';
+        return window.richTerminal.write('Before $x^2$ after');
+      }, mobile);
+      const block = page.locator('[data-terminal-rich-block="math"]');
+      await expect(block).toHaveAttribute('data-rendered', 'true');
+      await expect(block).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const rows = page.locator('.xterm-rows');
+      const box = (await block.boundingBox())!;
+      // Compare the paper behind the typeset glyphs with the bare pane at the
+      // same pixels. Neighbouring prose must keep its normal native rendering.
+      const style = '[data-terminal-rich-block] { opacity: 0 !important }';
+      const paper = await page.screenshot({ clip: box, style });
+      expect(
+        paper.equals(
+          await page.screenshot({ clip: box, style: style + '.xterm-rows { visibility: hidden }' }),
+        ),
+      ).toBe(true);
+      const prefix = { ...box, x: box.x - box.width, width: box.width };
+      const prose = await page.screenshot({ clip: prefix });
+      expect(
+        prose.equals(
+          await page.screenshot({
+            clip: prefix,
+            style: '.xterm-rows { clip-path: none !important }',
+          }),
+        ),
+      ).toBe(true);
+      if (mobile) await block.tap();
+      else await block.click();
+      await expect(block).toHaveAttribute('data-rendered', 'false');
+      await expect(block).toHaveText(/\$x\^2\$/);
+      await page.evaluate(() => window.richTerminal.select(7, 0, 5));
+      await expect(rows).toHaveCSS('clip-path', 'none');
+      expect(await page.evaluate(() => window.richTerminal.selection())).toBe('$x^2$');
+    });
   });
-  const block = page.locator('[data-terminal-rich-block="math"]');
-  await expect(block).toHaveAttribute('data-rendered', 'true');
-  await expect(block).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const rows = page.locator('.xterm-rows');
-  const box = (await block.boundingBox())!;
-  // Compare the paper behind the typeset glyphs with the bare pane at the
-  // same pixels. Neighbouring prose must keep its normal native rendering.
-  const style = '[data-terminal-rich-block] { opacity: 0 !important }';
-  const paper = await page.screenshot({ clip: box, style });
-  expect(
-    paper.equals(
-      await page.screenshot({ clip: box, style: style + '.xterm-rows { visibility: hidden }' }),
-    ),
-  ).toBe(true);
-  const prefix = { ...box, x: box.x - box.width, width: box.width };
-  const prose = await page.screenshot({ clip: prefix });
-  expect(
-    prose.equals(
-      await page.screenshot({ clip: prefix, style: '.xterm-rows { mask-image: none !important }' }),
-    ),
-  ).toBe(true);
-  await block.click();
-  await expect(block).toHaveAttribute('data-rendered', 'false');
-  await expect(block).toHaveText(/\$x\^2\$/);
-  await page.evaluate(() => window.richTerminal.select(7, 0, 5));
-  await expect(rows).toHaveCSS('mask-image', 'none');
-  expect(await page.evaluate(() => window.richTerminal.selection())).toBe('$x^2$');
-});
+}
 
 test('source toggles and local selection expose the original terminal text', async ({ page }) => {
   await page.evaluate((text) => window.richTerminal.write(text), equation);
@@ -144,6 +154,56 @@ test('source toggles and local selection expose the original terminal text', asy
   expect(await page.evaluate(() => window.richTerminal.selection())).toBe('J\\dddot e+(b');
   await page.evaluate(() => window.richTerminal.clearSelection());
   await expect(page.getByRole('math')).toBeVisible();
+});
+
+test('inline maths fits the cells at a readable size next to terminal prose', async ({ page }) => {
+  await page.evaluate(() => window.richTerminal.write('Fix xᵢ in the programme.'));
+  const block = page.locator('[data-terminal-rich-block="math"]');
+  await expect(block).toHaveAttribute('data-rendered', 'true');
+  await page.evaluate(() => document.fonts.ready);
+  const metrics = await block.evaluate((frame) => {
+    const body = frame.firstElementChild!;
+    const katex = body.querySelector('.katex')!;
+    return {
+      mathFont:
+        parseFloat(getComputedStyle(katex).fontSize) *
+        new DOMMatrix(getComputedStyle(body).transform).a,
+      terminalFont: parseFloat(getComputedStyle(frame).fontSize),
+      frameHeight: frame.getBoundingClientRect().height,
+      bodyHeight: body.getBoundingClientRect().height,
+    };
+  });
+  expect(metrics.mathFont).toBeGreaterThan(metrics.terminalFont * 1.05);
+  expect(metrics.bodyHeight).toBeLessThanOrEqual(metrics.frameHeight + 1);
+});
+
+test('maths retains ANSI backgrounds and their ink through attribute-only redraws', async ({
+  page,
+}) => {
+  const block = page.locator('[data-terminal-rich-block="math"]');
+  const fill = page.locator('.xterm-rows span').filter({ hasText: '$' }).first();
+  await page.evaluate(() => window.richTerminal.write('Before \x1b[30;42m$x^2$\x1b[0m after'));
+  await expect(block).toHaveAttribute('data-rendered', 'true');
+  const green = await fill.evaluate((span) => getComputedStyle(span).backgroundColor);
+  await expect(block).toHaveCSS('background-image', new RegExp(green.replace(/[()]/g, '\\$&')));
+  await expect(block.getByRole('math')).toHaveCSS(
+    'color',
+    await fill.evaluate((span) => getComputedStyle(span).color),
+  );
+
+  await page.evaluate(() =>
+    window.richTerminal.write('\rBefore \x1b[30;42m$x\x1b[97;44m^2$\x1b[0m after'),
+  );
+  await expect(block).toHaveCSS('background-image', /linear-gradient.*linear-gradient/);
+
+  await page.evaluate(() =>
+    window.richTerminal.write('\rBefore \x1b[97;48;2;40;50;60m$x^2$\x1b[0m after'),
+  );
+  await expect(block).toHaveCSS('background-image', /rgb\(40, 50, 60\)/);
+  await expect(block).toHaveAttribute('data-rendered', 'true');
+  await block.click();
+  await expect(block).toHaveText(/\$x\^2\$/);
+  await expect(block).toHaveCSS('background-image', /rgb\(40, 50, 60\)/);
 });
 
 test('incomplete output stays literal and overwritten output loses its overlay', async ({

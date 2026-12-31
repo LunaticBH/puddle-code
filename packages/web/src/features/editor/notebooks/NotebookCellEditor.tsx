@@ -4,7 +4,7 @@ import { bindNotebookIntelligence } from './notebook-intelligence';
 import { useContext, useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { monaco, THEME_NAME } from '../monaco/monaco-setup';
-import { editorIndentationOptions } from '../monaco/monaco-options';
+import { useEditorIndentation } from '../monaco/monaco-options';
 import { registerEditorKeybindings } from '../monaco/editor-keybindings';
 import { useFileEditorSettings } from '../settings/file-editor-settings';
 
@@ -33,6 +33,7 @@ export function NotebookCellEditor({
   match?: { start: number; end: number };
 }) {
   const settings = useFileEditorSettings();
+  const bindIndentation = useEditorIndentation(settings);
   const lineHeight = Math.round(settings.editorFontSize * 1.5);
   const notebook = useContext(NotebookRenderingContext);
   const [mounted, setMounted] = useState<monaco.editor.ITextModel | null>(null);
@@ -142,6 +143,7 @@ export function NotebookCellEditor({
           keepCurrentModel
           saveViewState={false}
           onMount={(instance) => {
+            bindIndentation(instance);
             if (model.current) {
               const temporary = instance.getModel();
               instance.setModel(model.current);
@@ -231,7 +233,6 @@ export function NotebookCellEditor({
             fontFamily: appearanceFont(settings.editorFont, true),
             fontSize: settings.editorFontSize,
             lineHeight,
-            ...editorIndentationOptions(settings.editorTabSize),
             wordWrap: settings.editorWordWrap ? 'on' : 'off',
             minimap: { enabled: false },
             glyphMargin: false,

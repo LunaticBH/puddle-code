@@ -4,6 +4,8 @@ export interface TerminalScrollPosition {
   viewportY: number;
   /** Follow newly appended output instead of pinning an old buffer line. */
   atBottom: boolean;
+  /** Partial SSH history has no stable absolute origin until all pages arrive. */
+  fromBottom?: number;
 }
 
 export interface TerminalScrollAnchor extends TerminalScrollPosition {
@@ -70,6 +72,7 @@ export function terminalScrollPosition(viewportY: number, baseY: number): Termin
 /** Resolve a saved viewport against the scrollback that is available now. */
 export function terminalScrollLine(position: TerminalScrollPosition, baseY: number): number {
   const safeBase = bufferLine(baseY);
+  if (position.fromBottom !== undefined) return Math.max(0, safeBase - position.fromBottom);
   return position.atBottom ? safeBase : Math.min(position.viewportY, safeBase);
 }
 
@@ -215,9 +218,16 @@ export class TerminalScrollStore {
 
   constructor(private readonly maxEntries = 500) {}
 
-  set(stream: string, term: string, viewportY: number, baseY: number): TerminalScrollPosition {
+  set(
+    stream: string,
+    term: string,
+    viewportY: number,
+    baseY: number,
+    partial = false,
+  ): TerminalScrollPosition {
     const key = keyFor(stream, term);
     const position = terminalScrollPosition(viewportY, baseY);
+    if (partial && !position.atBottom) position.fromBottom = bufferLine(baseY) - position.viewportY;
     // Refresh insertion order so active terminals are the last to be evicted.
     this.positions.delete(key);
     this.positions.set(key, position);

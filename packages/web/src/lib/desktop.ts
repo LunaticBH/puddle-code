@@ -37,9 +37,11 @@ interface PuddleDesktopBridge {
   closeWindow?(): void;
   // Self-update (optional: absent on shells older than the feature). The
   // shell polls GitHub releases and stages updates itself; the renderer only
-  // learns a version is ready and asks for the restart (UpdateBanner).
+  // learns a version is ready and asks for the restart (UpdateToast).
   /** The staged update's version, or null when current. */
   updateReady?(): Promise<string | null>;
+  /** Offer the staged version when due, or report when the renderer should check again. */
+  claimUpdateOffer?(): Promise<{ version: string | null; retryInMs: number } | null>;
   /** Fires when a poll stages an update; returns the unsubscribe. */
   onUpdateReady?(callback: (version: string) => void): () => void;
   /** Quit, swap the install, relaunch. */

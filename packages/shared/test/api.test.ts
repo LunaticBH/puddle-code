@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.117 for the peer move', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 119 });
+  it('declares protocol 28.120 for the second upstream merge', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 120 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.64)', () => {

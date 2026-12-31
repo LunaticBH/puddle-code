@@ -2,7 +2,7 @@ import type { IBuffer } from '@xterm/xterm';
 import { matchMathAt } from '../../editor/previews/markdown/math-delimiters';
 import { readRow, type CellPosition } from '../links/link-buffer';
 import { matchUnicodeMathAt, UNICODE_MATH } from './unicode-math';
-import { stackedFraction, type MathRow } from './stacked-fraction';
+import { stackedFraction, stackedOperatorLimits, type MathRow } from './stacked-math';
 
 export interface TerminalRichBlock {
   kind: 'mermaid' | 'math';
@@ -181,10 +181,13 @@ export function terminalRichBlocks(
 
     const middle = lines[index + 1];
     const bottom = lines[index + 2];
-    if (middle && bottom) {
-      const tex = stackedFraction(line, middle, bottom);
+    if (middle) {
+      const stacked =
+        bottom &&
+        (stackedFraction(line, middle, bottom) ?? stackedOperatorLimits(middle, bottom, line));
+      const tex = stacked ?? stackedOperatorLimits(line, middle);
       if (tex) {
-        const rows = [line, middle, bottom];
+        const rows = stacked && bottom ? [line, middle, bottom] : [line, middle];
         add(
           'math',
           tex,
@@ -192,7 +195,7 @@ export function terminalRichBlocks(
           rows.flatMap((row) => row.cells),
           rows.map((row) => row.text).join('\n'),
         );
-        index += 2;
+        index += rows.length - 1;
         continue;
       }
     }

@@ -1,29 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Code, Eye } from 'lucide-react';
 import type { ThemeName } from '../../../lib/appearance/theme';
 import { cn } from '../../../lib/utils';
 import type { TerminalRichBlock as RichBlock } from './rich-output-buffer';
 import { useInlineMathToggle } from './inline-math-toggle';
 import { renderRichContent } from './render-rich-content';
-
-export interface RichBlockBox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
+import type { RichBlockBox } from './projection';
 
 /** A fitted DOM layer; source cells, PTY geometry and input remain xterm-owned. */
 export function TerminalRichBlock({
   block,
-  mask,
+  blockKey,
+  clipSource,
+  onSourceCovered,
   box,
   theme,
   fontSize,
 }: {
   block: RichBlock;
-  mask: SVGMaskElement | null;
+  blockKey: string;
+  clipSource: boolean;
+  onSourceCovered: (key: string, covered: boolean) => void;
   box: RichBlockBox;
   theme: ThemeName;
   fontSize: number;
@@ -89,6 +86,11 @@ export function TerminalRichBlock({
 
   const rendered = ready && !sourceVisible;
   const coversSource = rendered || (inline && sourceVisible);
+  useLayoutEffect(() => {
+    if (!coversSource) return;
+    onSourceCovered(blockKey, true);
+    return () => onSourceCovered(blockKey, false);
+  }, [blockKey, coversSource, onSourceCovered]);
   const label = rendered
     ? 'Show terminal source'
     : `Render ${kind === 'math' ? 'LaTeX' : 'Mermaid'}`;
@@ -96,8 +98,8 @@ export function TerminalRichBlock({
     <div
       ref={frameRef}
       className={cn(
-        'absolute overflow-hidden',
-        coversSource && !mask && 'bg-ground',
+        'absolute overflow-hidden bg-no-repeat',
+        coversSource && !clipSource && 'bg-ground',
         inline && ready && 'inline-math-toggle pointer-events-auto',
       )}
       style={{ ...box, fontSize }}
@@ -105,19 +107,17 @@ export function TerminalRichBlock({
       data-rendered={rendered}
       {...(inline && ready ? inlineToggle.props : {})}
     >
-      {coversSource &&
-        mask &&
-        createPortal(
-          <rect x={box.left} y={box.top} width={box.width} height={box.height} fill="black" />,
-          mask,
-        )}
       <div
         ref={bodyRef}
-        className={cn('absolute w-max origin-top-left text-fg', !rendered && 'invisible')}
+        className={cn(
+          'absolute w-max origin-top-left text-[var(--terminal-rich-ink,var(--text-primary))]',
+          inline && 'leading-none',
+          !rendered && 'invisible',
+        )}
         aria-hidden={!rendered}
       />
       {inline && sourceVisible && (
-        <span className="absolute inset-0 flex items-center whitespace-pre font-mono text-fg">
+        <span className="absolute inset-0 flex items-center whitespace-pre font-mono text-[var(--terminal-rich-ink,var(--text-primary))]">
           {rawSource}
         </span>
       )}

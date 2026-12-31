@@ -167,3 +167,44 @@ describe('compact project catalogue', () => {
     expect(value.project_order[other.id]).toBeUndefined();
   });
 });
+
+it('bundles profile navigation and settings once and leaves ordinary project detail unchanged', async () => {
+  const { workspaceOverviewSchema, expandSessions } = await import('@puddle/shared');
+  const url = '/api/projects/' + fx.ids.project;
+  const open = workspaceOverviewSchema.parse(
+    await (await app.request(url + '?overview=open')).json(),
+  );
+  expect(open.projects?.some((p) => p.id === fx.ids.project)).toBe(true);
+  expect(open.settings).toBeDefined();
+  const list = workspaceOverviewSchema.parse(
+    await (await app.request(url + '?overview=list')).json(),
+  );
+  expect(list.projects).toBeUndefined();
+  expect(list.settings).toBeUndefined();
+  expect(expandSessions(list.overview)).toEqual(expandSessions(open.overview));
+  expect(await (await app.request(url)).json()).toHaveProperty('sessions');
+});
+
+it('adds the fork fields beside the overview only when asked (28.120)', async () => {
+  const { expandSessions, mergeForkColumns, workspaceOverviewSchema } =
+    await import('@puddle/shared');
+  const url = '/api/projects/' + fx.ids.project;
+  const detail = (await (await app.request(url)).json()) as {
+    sessions: Array<{ id: string; agent_session_ref: string | null }>;
+  };
+  expect(detail.sessions.length).toBeGreaterThan(0);
+  const plain = (await (await app.request(url + '?overview=list')).json()) as {
+    overview: object;
+  };
+  expect(plain.overview).not.toHaveProperty('fork');
+  const reply = (await (await app.request(url + '?overview=list&fork_columns=1')).json()) as {
+    overview: { fork: unknown[] };
+  };
+  // Upstream's schema still reads the reply; the fork list rides beside its rows.
+  const parsed = workspaceOverviewSchema.parse(reply);
+  expect(reply.overview.fork).toHaveLength(detail.sessions.length);
+  const merged = mergeForkColumns(expandSessions(parsed.overview), reply.overview);
+  expect(merged.map(({ id, agent_session_ref }) => [id, agent_session_ref])).toEqual(
+    detail.sessions.map(({ id, agent_session_ref }) => [id, agent_session_ref]),
+  );
+});

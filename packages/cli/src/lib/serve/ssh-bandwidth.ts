@@ -3,6 +3,35 @@
 export class SshBandwidth {
   private generation: string | null = null;
   private fastUntil = 0;
+  private interactiveUntil = 0;
+  private nextBulk = 0;
+  private rate = 0;
+  private measured = -Infinity;
+
+  interactive() {
+    this.interactiveUntil = this.now() + 450;
+  }
+
+  delivery(bytes: number, started: number) {
+    const elapsed = this.now() - started;
+    if (bytes < 4096 || elapsed <= 0) return;
+    this.rate = bytes / elapsed;
+    this.measured = this.now();
+  }
+
+  /** Shared across background response streams, including forwarded apps.
+   * Reserve roughly half of observed slow throughput for interactive traffic.
+   * Backpressure the source and always release the queue when typing pauses. */
+  wait(bytes: number) {
+    const now = this.now();
+    const rate = now - this.measured > 30000 ? 64 : this.rate;
+    if (now >= this.interactiveUntil || rate >= 512) return 0;
+    this.nextBulk = Math.min(
+      this.interactiveUntil,
+      Math.max(now, this.nextBulk) + bytes / Math.max(2, rate / 2),
+    );
+    return Math.ceil(this.nextBulk - now);
+  }
 
   constructor(private readonly now = () => performance.now()) {}
 

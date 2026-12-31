@@ -10,6 +10,7 @@ import {
   moveWithinGroups,
   orderSessions,
   reorderIds,
+  sessionPromptTime,
 } from '../../../src/features/workspace/sessions/session-order';
 
 function session(id: string, createdAt: string, status: SessionStatus = 'running'): Session {
@@ -29,6 +30,7 @@ function session(id: string, createdAt: string, status: SessionStatus = 'running
     created_at: createdAt,
     updated_at: createdAt,
     last_activity_at: null,
+    last_prompt_at: createdAt,
   };
 }
 
@@ -37,8 +39,23 @@ describe('orderSessions', () => {
   const b = session('b', '2026-07-14T09:00:00.000Z');
   const c = session('c', '2026-07-14T10:00:00.000Z');
 
-  it('with no saved order, sorts newest-created first (new-on-top default)', () => {
-    expect(orderSessions([a, b, c], []).map((s) => s.id)).toEqual(['c', 'b', 'a']);
+  it('sorts by last prompt despite creation order and newer background output', () => {
+    const prompted = { ...a, last_prompt_at: '2026-08-01T08:00:00.000Z' };
+    const background = { ...c, last_activity_at: '2026-08-02T08:00:00.000Z' };
+    expect(orderSessions([prompted, b, background], []).map((s) => s.id)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('falls back to creation time for both older hosts and sessions without a prompt', () => {
+    expect(
+      sessionPromptTime({ ...a, last_prompt_at: undefined, last_activity_at: c.created_at }),
+    ).toBe(a.created_at);
+    expect(sessionPromptTime({ ...a, last_prompt_at: null, last_activity_at: c.created_at })).toBe(
+      a.created_at,
+    );
+    expect(orderSessions([{ ...a, last_prompt_at: null }, b], []).map((s) => s.id)).toEqual([
+      'b',
+      'a',
+    ]);
   });
 
   it('follows the saved order for tracked sessions', () => {

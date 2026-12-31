@@ -66,6 +66,10 @@ import {
 import { readTuiDraft, TUI_DRAFT_CLOCK } from './ripple/tui-draft';
 import { useRippleBoundary } from './ripple/preferences';
 import { RIPPLE_RESERVED_ROWS } from './ripple/view';
+import { overSsh } from '../../lib/transport/ssh-traffic';
+import { requestTiming } from '../../lib/transport/request-timing';
+import { ScrollPreview } from './scroll/preview';
+import { TerminalHistory } from './scroll/history';
 import { preserveXtermScrollUp } from './scroll/xterm-scrollback';
 import { preserveXtermSynchronisedDirtyRows } from './xterm-synchronised-output';
 import { attachTerminalTouchScroll } from './scroll/touch-scroll';
@@ -234,6 +238,15 @@ function TerminalView({
   // An empty held cell still offers Paste; null means the touch menu is closed.
   const [touchSelection, setTouchSelection] = useState<string | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  // Only the same live emulator can consume incremental output. Advance the
+  // cursor after xterm parses a write, never on receipt or animation scheduling.
+  const checkpoint = useRef<{
+    terminal: XTerm;
+    id: string;
+    offset: number;
+    before?: string;
+  } | null>(null);
+  const historyRef = useRef<TerminalHistory | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const resizeScrollGuardRef = useRef(new TerminalResizeScrollGuard());
   // True while the buffer is replaying history: OSC side effects (clipboard
@@ -285,7 +298,10 @@ function TerminalView({
   const visible = useDocumentVisible();
   const activeRef = useRef(!paused && visible);
   activeRef.current = !paused && visible;
-  const attached = useLingeringTrue(!paused && visible, DETACH_LINGER_MS);
+  const attached = useLingeringTrue(
+    !paused && visible,
+    overSsh() && requestTiming.link() !== 'fast' ? 120 : DETACH_LINGER_MS,
+  );
   // Both the mount and attach effects key on this: xterm must not exist —
   // let alone measure glyphs — before the webfont it measures is loaded.
   const fontReady = useTerminalFontReady();
@@ -344,13 +360,25 @@ function TerminalView({
     onCloseFocus: () => xtermRef.current?.focus(),
   });
 
+  const searching = useRef(false);
+  useEffect(() => {
+    searching.current = find.open && !!find.query;
+    historyRef.current?.search(searching.current);
+  }, [find.open, find.query]);
+
   const restoreResizeScroll = useCallback(
     (xterm: XTerm) => {
       if (!hasReplayRef.current || replayingRef.current) return;
       resizeScrollGuardRef.current.restore(xterm);
       const buffer = xterm.buffer.active;
       if (buffer.type === 'normal') {
-        terminalScrollStore.set(stream, term, buffer.viewportY, buffer.baseY);
+        terminalScrollStore.set(
+          stream,
+          term,
+          buffer.viewportY,
+          buffer.baseY,
+          historyRef.current?.partial,
+        );
       }
     },
     [stream, term],
@@ -521,7 +549,8 @@ function TerminalView({
       // Alternate-screen applications own their viewport. Do not let opening
       // an overlay replace the normal transcript's saved scroll position.
       if (buffer.type === 'normal') {
-        terminalScrollStore.set(stream, term, viewportY, buffer.baseY);
+        terminalScrollStore.set(stream, term, viewportY, buffer.baseY, historyRef.current?.partial);
+        historyRef.current?.scrolled();
       }
     });
 
@@ -597,6 +626,7 @@ function TerminalView({
           ? TUI_DRAFT_CLOCK.now()
           : screenChangedAt,
     });
+    const preview = overSsh() ? new ScrollPreview(xterm) : undefined;
     const stdin = xterm.onData((data) => {
       if (capturedPaste) {
         capturedPaste.push(data);
@@ -611,6 +641,7 @@ function TerminalView({
       // synchronously inside the replay write, so the gate drops exactly
       // them — at worst also a keystroke typed mid-repaint.
       if (replayingRef.current) return;
+      preview?.input(data, activeRef.current && requestTiming.link() !== 'fast');
       clipboard.input(data);
       wsManager.write(stream, term, consumeTerminalModifiers(stream, term, data));
     });
@@ -681,7 +712,10 @@ function TerminalView({
     // Usually the resulting onScroll cancels the guard. Cancel at the gesture
     // boundary too so a wheel event that lands while output is being parsed is
     // never mistaken for part of the application redraw.
-    const onWheel = () => resizeScrollGuardRef.current.release();
+    const onWheel = () => {
+      resizeScrollGuardRef.current.release();
+      historyRef.current?.gesture();
+    };
     container.addEventListener('wheel', onWheel, { capture: true, passive: true });
     const detachTouchScroll = attachTerminalTouchScroll(
       xterm,
@@ -751,7 +785,9 @@ function TerminalView({
       unregisterDraft();
       writeParsed.dispose();
       screenResized.dispose();
+      preview?.dispose();
       stdin.dispose();
+      checkpoint.current = null;
       xterm.dispose();
       setRichTerminal(null);
       xtermRef.current = null;
@@ -809,9 +845,11 @@ function TerminalView({
       const guard = resizeScrollGuardRef.current;
       guard.beginManagedScroll();
       screenWritesRef.current += 1;
+      const base = checkpoint.current;
       xterm.write(data, () => {
         screenWritesRef.current -= 1;
         try {
+          if (base && checkpoint.current === base) base.offset += data.length;
           // Most applications merely repaint the visible screen and leave the
           // marker intact. A TUI that purges and replays its transcript after
           // SIGWINCH disposes it; restore proportional progress after every
@@ -832,9 +870,43 @@ function TerminalView({
         outputFrame = requestAnimationFrame(flushOutput);
       }
     };
+    const history = new TerminalHistory(
+      xterm,
+      (before, pages) => wsManager.history(stream, term, before, pages),
+      () => {
+        searchRef.current?.clearDecorations();
+        find.refresh();
+      },
+    );
+    historyRef.current = history;
+    history.search(searching.current);
     const handlers: TerminalHandlers = {
-      onData: (data, kind, size) => {
+      resume: () => {
+        const state = checkpoint.current;
+        if (
+          state?.terminal !== xterm ||
+          history.busy ||
+          replayingRef.current ||
+          (historyRef.current === history && history.invalidated)
+        )
+          return {};
+        return { id: state.id, offset: state.offset, before: state.before };
+      },
+      pageHistory: () => {
+        const saved = terminalScrollStore.get(stream, term);
+        return !saved || saved.atBottom || saved.fromBottom !== undefined;
+      },
+      onHistory: (id, data, before) => {
+        const base = checkpoint.current;
+        void history.receive(id, data, before).then(() => {
+          if (base && checkpoint.current === base && historyRef.current === history)
+            base.before = history.cursor;
+        });
+      },
+      onData: (data, kind, before, id, continued, size) => {
         if (kind === 'replay') {
+          checkpoint.current = id ? { terminal: xterm, id, offset: 0, before } : null;
+          history.reset(before);
           // A replay is the complete daemon snapshot at the attach boundary;
           // discard an old attachment's unpainted frame rather than duplicate it.
           if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
@@ -849,8 +921,7 @@ function TerminalView({
             stream,
             term,
           );
-          // Start from a clean screen: the self-contained snapshot restores
-          // the buffer rather than appending to what it already shows.
+          // Only a matched continuation appends to the retained emulator.
           clipboardRef.current?.reset();
           replayingRef.current = true;
           const guard = resizeScrollGuardRef.current;
@@ -860,7 +931,10 @@ function TerminalView({
           const grid = replayGrid(observingRef.current, size);
           if (grid && (grid.cols !== xterm.cols || grid.rows !== xterm.rows))
             xterm.resize(grid.cols, grid.rows);
-          xterm.reset();
+          if (!continued) xterm.reset();
+          // A detached application can clear its screen and history. Track the
+          // old origin before parsing the continuation, so it cannot reappear.
+          else history.markOrigin();
           screenWritesRef.current += 1;
           xterm.write(data, () => {
             screenWritesRef.current -= 1;
@@ -868,17 +942,18 @@ function TerminalView({
               if (xtermRef.current !== xterm) return;
               replayingRef.current = false;
               hasReplayRef.current = true;
+              history.ready(continued ? 0 : savedScroll?.fromBottom);
               // A large replay after this terminal has been parked can update
               // the buffer while the renderer keeps some rows marked clean. Selection
               // dirties those cells and reveals the text, but the replay itself
               // is the right boundary to repaint the whole restored viewport.
               xterm.refresh(0, xterm.rows - 1);
-              if (savedScroll) {
+              if (savedScroll && !continued) {
                 xterm.scrollToLine(terminalScrollLine(savedScroll, xterm.buffer.active.baseY));
                 // The daemon resizes the PTY after this snapshot boundary. A
                 // scrolled restored viewer therefore needs a guard before the
                 // application's resulting redraw arrives.
-                guard.capture(xterm);
+                if (!savedScroll.fromBottom) guard.capture(xterm);
               }
               restoreResizeScroll(xterm);
             } finally {
@@ -896,6 +971,9 @@ function TerminalView({
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
       screenQueuedRef.current = 0;
       clipboardRef.current?.reset();
+      if (history.busy || history.invalidated || replayingRef.current) checkpoint.current = null;
+      history.reset();
+      historyRef.current = null;
       detach();
     };
     // `fontReady` because the attach reads xtermRef, a REF: when the font gate
@@ -909,6 +987,7 @@ function TerminalView({
     daemonAnswersColours,
     fitPreservingScroll,
     restoreResizeScroll,
+    find.refresh,
     localReplayReady,
   ]);
 

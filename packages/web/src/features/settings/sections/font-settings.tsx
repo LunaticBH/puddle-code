@@ -5,7 +5,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../../components/ui/select';
-import { appearanceFont, CODE_FONTS, UI_FONTS } from '../../../lib/appearance/fonts';
+import {
+  appearanceFont,
+  CODE_FONTS,
+  EDITOR_FONT_SIZE,
+  UI_FONTS,
+} from '../../../lib/appearance/fonts';
 import { updateClientSettings, useClientSettings } from '../../../lib/settings/client-settings';
 import { NumberField, SettingRow } from '../parts';
 
@@ -38,9 +43,7 @@ export function FontSettings() {
       size: 'editorFontSize',
       options: CODE_FONTS,
       id: 'editor-font',
-      min: 9,
-      max: 32,
-      step: 0.5,
+      ...EDITOR_FONT_SIZE,
     },
   ] as const;
 

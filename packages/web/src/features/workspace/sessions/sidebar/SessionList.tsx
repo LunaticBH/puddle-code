@@ -266,10 +266,6 @@ export function SessionListBody({
 
   return (
     <>
-      <div className="mb-[var(--ui-surface-gap)] flex shrink-0 flex-col gap-1">
-        <SessionSearch query={query} setQuery={setQuery} focusRequest={searchFocusRequest} />
-        <SessionSelectionControls selection={selection} visibleIds={visibleIds} />
-      </div>
       {waiting.length > 0 && (
         <>
           <section
@@ -305,6 +301,10 @@ export function SessionListBody({
         </>
       )}
       <div className="workspace-surface workspace-panel flex min-h-0 flex-1 flex-col p-2">
+        <div className="mb-2 flex shrink-0 flex-col gap-1">
+          <SessionSearch query={query} setQuery={setQuery} focusRequest={searchFocusRequest} />
+          <SessionSelectionControls selection={selection} visibleIds={visibleIds} />
+        </div>
         <SessionHoverList className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {terms.length === 0 &&
             groups.every(({ sessions }) => sessions.length === 0) &&
@@ -504,7 +504,6 @@ export function SessionListBody({
                                   accountLabel={accountLabel}
                                   onArchived={onArchived}
                                   ellipsis
-                                  lastActive
                                   peerTooltip={tooltipOf(session)}
                                 />
                               </li>

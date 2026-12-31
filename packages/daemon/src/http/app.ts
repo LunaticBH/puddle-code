@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isStorageFull } from '../storage/errors.js';
 import { storageUnavailable, type StorageMonitor } from '../storage/monitor.js';
 import { Hono } from 'hono';
@@ -202,6 +203,21 @@ export function buildApp(deps: AppDeps): Hono {
   });
 
   app.use('/api/*', hostOriginGuard());
+  // A per-process, non-authorising marker for matching two SSH forwards.
+  // The request still goes through bearer auth and must be rejected with 401.
+  const instance = randomUUID();
+  app.use('/api/version', async (c, next) => {
+    await next();
+    if (
+      c.req.method === 'HEAD' &&
+      c.res.status === 401 &&
+      !c.req.header('origin') &&
+      c.req.header('x-puddle-forward-probe') === '1'
+    ) {
+      c.header('x-puddle-instance', instance);
+      c.header('cache-control', 'no-store');
+    }
+  });
   app.use('/api/*', bearerAuth(deps.authority));
   if (deps.api) app.use('/api/*', profileAccessMiddleware(deps.api));
   app.use('/api/*', compressJson);

@@ -7,6 +7,7 @@ import type { RipplePalette } from './xterm-style';
 import { rippleActions, rippleActionStyles, type RippleAction } from './interactions';
 import type { RippleInputSnapshot } from './input';
 import type { RippleSourceMap } from './source-map';
+import { rippleLineLayout } from './line-layout';
 
 export const RIPPLE_MAX_ROWS = 600;
 // Match the shared rich-output detector's scan budget.
@@ -156,6 +157,14 @@ export function readRippleBuffer(
       ...(ranges.length ? { styles: ranges } : {}),
     });
   };
+  const { fixed } = rippleLineLayout(lines);
+  const fixedRanges: { from: number; to: number }[] = [];
+  let lineStart = 0;
+  for (const [index, line] of lines.entries()) {
+    const lineEnd = lineStart + line.length;
+    if (fixed[index]) fixedRanges.push({ from: lineStart, to: lineEnd });
+    lineStart = lineEnd + 1;
+  }
   let at = 0;
   for (const block of terminalRichBlocks(buffer, cols, first, last - first, view)) {
     const start = rows.get(block.start.row);
@@ -174,6 +183,9 @@ export function readRippleBuffer(
     const from = start.offset + Math.min(start.length, startIndex);
     const to = Math.min(text.length, end.offset + Math.min(end.length, endIndex));
     if (from < at || to <= from) continue;
+    // A partial match would split the drawing or code into separate HTML
+    // blocks. Keep the original cells together when the layout owns the row.
+    if (!block.display && fixedRanges.some((range) => range.from < to && range.to > from)) continue;
     if (from > at) addText(at, from);
     parts.push({
       kind: block.kind,
