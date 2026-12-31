@@ -66,3 +66,7 @@ Extends SPEC §12.
   closed select draws only its chosen option on the first frame, which is all its
   trigger shows, and draws the whole list after that frame or at once when it opens
   (`components/ui/fork-select-first-frame.tsx`).
+- **Wallpaper ink reads only the chrome**: the scan that picks light or dark ink over the
+  wallpaper ignores mutations inside a terminal, a chat or an editor
+  (`host/background/fork-ink-mutations.ts`). Their output cannot change the chrome's
+  backdrop, so streaming text no longer starts a scan.

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { onThemeChange } from '../../../lib/appearance/theme';
+import { skipContentMutations } from './fork-ink-mutations';
 
 const selector = '[data-wallpaper-ink]';
 const samples = [0.1, 0.3, 0.5, 0.7, 0.9];
@@ -171,7 +172,8 @@ export function useWallpaperInk(
         void sample();
       });
     }
-    const changes = new MutationObserver(scan);
+    // Fork: terminal, chat and editor output does not rescan (fork-ink-mutations.ts).
+    const changes = new MutationObserver(skipContentMutations(scan));
     changes.observe(root, { childList: true, subtree: true });
     resize.observe(root);
     scan();
