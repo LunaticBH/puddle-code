@@ -616,6 +616,7 @@ packages/daemon/test/sessions/prompt-answer-service.test.ts
 packages/daemon/test/sessions/reboot-resume.test.ts
 packages/daemon/test/sessions/runtime-provider.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
+packages/daemon/test/sessions/runtime/launch-guard.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/skip-downgrade.test.ts

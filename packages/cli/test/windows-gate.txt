@@ -9,6 +9,7 @@ packages/cli/test/cli/puddlang-connection.test.ts
 packages/cli/test/cli/puddlang-mcp.test.ts
 packages/cli/test/cli/puddlang-outcomes.test.ts
 packages/cli/test/cli/registry.test.ts
+packages/cli/test/cli/source.test.ts
 packages/cli/test/cli/terminate.test.ts
 packages/cli/test/cli/updates.test.ts
 packages/cli/test/connection/attach.test.ts
@@ -48,6 +49,8 @@ packages/cli/test/installation/host/remove.test.ts
 packages/cli/test/installation/host/restore.test.ts
 packages/cli/test/installation/host/updates.test.ts
 packages/cli/test/installation/host/upgrade.test.ts
+packages/cli/test/installation/source/build.test.ts
+packages/cli/test/installation/source/checkout.test.ts
 packages/cli/test/installation/sqlite-schema.test.ts
 packages/cli/test/installation/windows-installer-units.test.ts
 packages/cli/test/installation/windows-installer.test.ts
