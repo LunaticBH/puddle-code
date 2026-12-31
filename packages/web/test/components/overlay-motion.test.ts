@@ -69,7 +69,10 @@ describe('overlay motion', () => {
     expect(rule).toBeGreaterThan(start);
     const before = motion.slice(motion.lastIndexOf('@layer base', rule), rule);
     expect(before).toMatch(/^@layer base \{\s*:where\(/);
-    expect(before).toMatch(/\.overlay-content-motion:is\(\.overlay-surface, \.island-outline\)/);
+    // Since 0.6 a dialogue's surface is known by its fill (`bg-surface`) as well as an outline.
+    expect(before).toMatch(
+      /\.overlay-content-motion:is\(\.overlay-surface, \.island-outline, \.bg-surface\)/,
+    );
     // Its own children that are not disabled rows (see the case on disabled rows below).
     expect(before).toMatch(/\)\s*>\s*:where\(:not\([^)]*\)\)\s*\{\s*animation:\s*$/);
   });
@@ -115,10 +118,12 @@ describe('overlay motion', () => {
   });
 
   it('fades the content of each island in a dialogue that has no surface of its own', () => {
-    const at = motion.indexOf('.overlay-content-motion:not(.overlay-surface, .island-outline)');
+    const at = motion.indexOf(
+      '.overlay-content-motion:not(.overlay-surface, .island-outline, .bg-surface)',
+    );
     expect(at).toBeGreaterThan(motion.indexOf('@layer base'));
     const rule = motion.slice(at, motion.indexOf('}', at));
-    expect(rule).toMatch(/>\s*\.island-outline,/);
+    expect(rule).toMatch(/>\s*:is\(\.island-outline, \.bg-surface\),/);
     expect(rule).toMatch(
       />\s*\*\s*>\s*\.control-tray\s*\)\s*>\s*:where\(:not\([^)]*\)\)\s*\{\s*animation:\s*overlay-content-appear 90ms ease-out;/,
     );

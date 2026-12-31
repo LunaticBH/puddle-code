@@ -120,6 +120,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep the fork's chat and pane controls working under the 0.6.2 appearance: the content of Settings and the command palette fades in again, the chat's Attach, Send and Stop stay finger-sized on a touch screen, an agent tab's hover tray no longer covers its Terminal button, and closing project memory returns focus to the project switcher.
 - Keep a chat's or a past conversation's line about a message it could not open there, such as "This conversation has changed since that message was found", when a diagram above is drawn. It used to vanish as if you had scrolled.
 - Show one Resume in an ended chat, the composer's, where the pane's floating Resume sat on top of it. The terminal view keeps the pane's Resume, the phone's terminal view now has it too, and a resume sent from either disables both until it answers. The chat's Resume opens the other chat when the conversation is live there, as the pane's did.
 - Show a disabled row of a menu, such as the current account under "Continue on…", at its own dimmed look from the moment the menu opens. It used to start brighter and dim over 90 ms.

@@ -132,7 +132,7 @@ export function ChatComposer({
             aria-label="Stop"
             title="Stop"
             onClick={() => void composer.stop()}
-            className={cn(compactAction, 'pointer-coarse:size-9')}
+            className={cn(compactAction, 'pointer-coarse:size-10')}
           >
             <Square aria-hidden="true" className="size-3.5" strokeWidth={2} />
           </button>
@@ -155,7 +155,7 @@ export function ChatComposer({
             aria-label="Send"
             title="Send"
             disabled={!composer.canSend}
-            className={cn(compactAction, 'pointer-coarse:size-9')}
+            className={cn(compactAction, 'pointer-coarse:size-10')}
           >
             <ArrowUp aria-hidden="true" className="size-4" strokeWidth={2} />
           </button>

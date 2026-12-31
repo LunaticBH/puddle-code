@@ -50,13 +50,14 @@
 /* The content of the surface that moves. Where the moving node has no surface
    of its own, as Settings, whose islands are its children, the content of each
    island fades instead, so no island lets what lies behind it show through.
+   Since 0.6 a dialog's surface is known by its fill (`bg-surface`), not an outline.
    A disabled row is left out, so a dimmed row shows at its own opacity from
    its first frame and never brighter than it rests. The base layer and
    :where() let a child's own animation win. Reduced motion turns this off with
    every other animation. */
 @layer base {
   :where(
-      .overlay-content-motion:is(.overlay-surface, .island-outline):is(
+      .overlay-content-motion:is(.overlay-surface, .island-outline, .bg-surface):is(
           [data-state='open'],
           [data-state='delayed-open'],
           [data-state='instant-open']
@@ -64,13 +65,13 @@
     )
     > :where(:not([data-disabled], [aria-disabled='true'], :disabled)),
   :where(
-      .overlay-content-motion:not(.overlay-surface, .island-outline):is(
+      .overlay-content-motion:not(.overlay-surface, .island-outline, .bg-surface):is(
           [data-state='open'],
           [data-state='delayed-open'],
           [data-state='instant-open']
         )
-        > .island-outline,
-      .overlay-content-motion:not(.overlay-surface, .island-outline):is(
+        > :is(.island-outline, .bg-surface),
+      .overlay-content-motion:not(.overlay-surface, .island-outline, .bg-surface):is(
           [data-state='open'],
           [data-state='delayed-open'],
           [data-state='instant-open']

@@ -1138,6 +1138,14 @@ conversation catalogue.
 - The artifacts index on worktree change hints.
 - A session at its usage limit across a real Windows restart, including Fast Startup.
 - A browser check of a bulk archive where the host refuses one session (step 2).
+- Settings opens in about 145 ms, over the 100 ms bound of `perf-popups.mjs` (step 2). Upstream's
+  Appearance section, the first section, draws every wallpaper preview as a live SVG scene: 1,231
+  of the dialogue's 1,467 elements. Upstream at `9f9d74e7` measures the same. Drawing the previews
+  after the first frame, or as images, is a change to upstream's picker for the lead to choose.
+- Translucent panels, upstream's default, drop popup frames to 7 to 14 in 300 ms with 50 ms
+  frames in headless software rendering (step 2). Opaque panels give 17 frames of 17 ms. Not
+  measured on a real GPU.
+- `perf-popups.mjs` cannot pass its bounds until the two items above are settled (step 2).
 
 ### Known before the merges
 
@@ -1288,6 +1296,18 @@ conversation catalogue.
 - The appearance section keeps upstream's rows and adds the fork's "Claude Code sessions open in"
   after them. `client-settings.ts` runs upstream's appearance normalisation, then the fork's
   `agentSessionView` check.
+- Upstream removed the `island-outline` utility: every surface is borderless and told apart by fill
+  and spacing. The fork's islands that used it (the parity account island, the chat banners and the
+  prompt card) keep their fill and lose the outline. The parity check now asserts no outline, and
+  SPEC says so. Upstream's dialogues are known by `bg-surface`, so the fork's content fade in
+  `overlay-motion.css` matches that fill as well as the old outline.
+- The 15 px default type made `size-9` 33.75 px. The chat's Attach, Send and Stop take `size-10` on a
+  coarse pointer, so they stay at least 36 px.
+- Upstream wrapped a pane tab's title in `.pane-tab-label`. The fork's rule that reserves room for
+  the Chat and Terminal toggle now names that element, so the hover tray sits beside the toggle.
+- On one project the project's menu is the top bar's switcher, as upstream draws it. The memory
+  dialogue returns focus to the sessions list's project header when one is shown, else to the
+  switcher.
 
 ## Deviations
 

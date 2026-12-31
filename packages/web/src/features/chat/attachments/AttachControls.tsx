@@ -31,7 +31,7 @@ export function AttachButton({ attachments }: { attachments: ChatAttachments }) 
         title="Attach files"
         disabled={attachments.attaching > 0}
         onClick={() => input.current?.click()}
-        className={cn(compactAction, 'text-fg-muted hover:text-fg pointer-coarse:size-9')}
+        className={cn(compactAction, 'text-fg-muted hover:text-fg pointer-coarse:size-10')}
       >
         <Paperclip aria-hidden="true" className="size-4" strokeWidth={1.75} />
       </button>

@@ -114,8 +114,9 @@
 }
 /* The title takes the chip's spare width, so the toggle always ends the chip
    where the tray expects it. A short title left the toggle further in, and the
-   tray opened over it, so a click aimed at Terminal stopped the session (K20). */
-[data-pane-tab][data-view-toggle] > .truncate {
+   tray opened over it, so a click aimed at Terminal stopped the session (K20). Since
+   0.6.2 the title sits in `.pane-tab-label`. */
+[data-pane-tab][data-view-toggle] > .pane-tab-label {
   flex: 1 1 auto;
 }
 

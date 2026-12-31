@@ -38,9 +38,13 @@ export function ProjectMemoryDialog({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          document
-            .querySelector<HTMLElement>(`[data-sidebar-motion="sessions-project-${projectId}"]`)
-            ?.focus();
+          // The sessions list names projects only for all projects. On one project the
+          // top bar's project switcher holds the project's menu (0.6.2).
+          (
+            document.querySelector<HTMLElement>(
+              `[data-sidebar-motion="sessions-project-${projectId}"]`,
+            ) ?? document.querySelector<HTMLElement>('button.shell-project')
+          )?.focus();
         }}
       >
         <DialogHeader>
