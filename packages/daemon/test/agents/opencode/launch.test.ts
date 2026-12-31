@@ -74,6 +74,13 @@ printf '%s\\n' '{"type":"text","sessionID":"ses_fixture","part":{"text":"answer"
   };
 }
 
+/** Replaces the fake: upstream's POSIX script, or the same behaviour as a module on Windows. */
+function replaceFake(context: LifecycleLaunchContext, posix: string, windows: string): void {
+  const home = context.opts.worktreePath;
+  if (process.platform === 'win32') writeFakeExecutable(home, 'opencode', windows);
+  else writeFileSync(join(home, 'opencode'), posix);
+}
+
 describe('OpenCode server lifetime', () => {
   it.each(['1.18.9', '2.0.0', '2.2.4', '2.2.5', '3.0.0'])(
     'keeps %s interactive launches private',
@@ -134,7 +141,7 @@ describe('OpenCode server lifetime', () => {
     const first = await prepareOpenCodeInteractive(context);
     expect(first.args).not.toContain('--standalone');
     await first.dispose();
-    writeFileSync(join(context.opts.worktreePath, 'opencode'), '#!/bin/sh\necho 2.0.0\n');
+    replaceFake(context, '#!/bin/sh\necho 2.0.0\n', "process.stdout.write('2.0.0\\n');\n");
     const next = await prepareOpenCodeInteractive(context);
     expect(next.args[0]).toBe('--standalone');
     await next.dispose();
@@ -142,11 +149,14 @@ describe('OpenCode server lifetime', () => {
 
   it('uses an advertised standalone flag when the build has no release banner', async () => {
     const context = fixture('custom');
-    writeFileSync(
-      join(context.opts.worktreePath, 'opencode'),
+    replaceFake(
+      context,
       `#!/bin/sh
 [ "$1" = "--help" ] || exit 1
 echo '  --standalone  private server'
+`,
+      `if (process.argv[2] !== '--help') process.exit(1);
+process.stdout.write('  --standalone  private server\\n');
 `,
     );
     const resource = await prepareOpenCodeInteractive(context);
