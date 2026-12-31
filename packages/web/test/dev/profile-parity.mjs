@@ -104,7 +104,9 @@ try {
         background: hex(getComputedStyle(behind ?? document.body).backgroundColor),
       };
     });
-    assert.equal(look.outline, 'solid', `${theme}: the island is outlined`);
+    // Since 0.6.2 surfaces are borderless and told apart by fill and spacing: the
+    // island-outline utility is gone, so an account's island has neither outline nor border.
+    assert.equal(look.outline, 'none', `${theme}: the island has no outline`);
     assert.equal(look.border, '0px', `${theme}: the island has no border`);
     assert.equal(look.ink, look.warning, `${theme}: a logged-out account reads as a warning`);
     assert.ok(

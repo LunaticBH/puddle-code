@@ -76,7 +76,8 @@ try {
       await check(page, header.getByRole('button', { name, exact: true }), name, scheme, rows);
     await check(page, page.locator('header .profile-trigger'), 'Profile', scheme, rows);
 
-    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    // Since 0.6.2 Files is a tool rail button named "Show files".
+    await page.getByRole('button', { name: 'Show files', exact: true }).click();
     await page.locator('[data-path="examples"]').click();
     await page.locator('[data-path="examples/preview.ipynb"]').dblclick();
     await page

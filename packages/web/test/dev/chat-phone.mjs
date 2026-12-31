@@ -1,4 +1,4 @@
-/* global window, document */
+/* global window, document, getComputedStyle */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -12,8 +12,9 @@ import { chromium } from '@playwright/test';
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/chat-toggle-fixture.html', base).href;
-// Narrower than the phone's grid once the terminal was shown there, so no line wraps.
-const RULE = '─'.repeat(30);
+// Narrower than the phone's grid once the terminal was shown there, so no line wraps. The
+// default appearance since 0.6.2 has a larger terminal font, which leaves fewer columns.
+const RULE = '─'.repeat(16);
 const screen = (lines) => `\x1b[?2004h\x1b[2J\x1b[H${lines.join('\r\n')}`;
 const idle = screen([
   '⏺ A synthetic reply.',
@@ -75,9 +76,15 @@ try {
   assert.equal(await phoneTerminal.count(), 0, 'The chat hides the terminal');
   assert.equal(await keys.count(), 0, 'No terminal keys in the chat');
   assert.equal(await phoneComposer.count(), 0, 'Only the chat composer in the chat');
-  // A finger-sized toggle.
+  // A finger-sized toggle: the 2.75rem of the phone's other controls, whatever the UI scale.
   const box = await chatButton.boundingBox();
-  assert.ok(box.width >= 43 && box.height >= 43, `Toggle target ${box.width}x${box.height}`);
+  const finger = await page.evaluate(
+    () => 2.75 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+  );
+  assert.ok(
+    box.width >= finger - 0.5 && box.height >= finger - 0.5,
+    `Toggle target ${box.width}x${box.height}, wanted ${finger}`,
+  );
   // The toggle leaves the session picker wide enough to read the session's name (C20 review).
   const picker = await selectors.getByLabel('Session').boundingBox();
   console.log(`Session picker ${Math.round(picker.width)} px wide at 390 px`);

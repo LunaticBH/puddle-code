@@ -112,7 +112,7 @@ async function collect(page) {
 
 /** The top bar's command field opens the palette, as a click does for the owner. */
 const palette = (page) =>
-  page.locator('header button').filter({ hasText: 'puddle' }).first().click();
+  page.getByRole('button', { name: 'Open command palette', exact: true }).click();
 
 const ENTRIES = [
   {
@@ -136,7 +136,7 @@ const ENTRIES = [
   },
   {
     label: 'Host menu',
-    prepare: (page) => page.getByTitle('All projects', { exact: true }).click({ button: 'right' }),
+    prepare: (page) => page.getByRole('link', { name: /all projects/i }).click({ button: 'right' }),
     open: (page) => page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click(),
   },
 ];
@@ -263,7 +263,7 @@ try {
     // 2. Review, then Stopping, Stopped, the strip, no requests, Start Puddle.
     {
       const { context, page, errors } = await open('review', { colorScheme: scheme }, 600);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await shoot(page, `cached-${scheme}`);
       await page.locator('[data-shutdown-state="review"]').waitFor();
@@ -330,7 +330,7 @@ try {
     // left running and no Remote access step.
     {
       const { context, page, errors } = await open('nohup', { colorScheme: scheme }, 0);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       const text = await dialog(page).innerText();
@@ -378,7 +378,7 @@ try {
     // step. Review, Stopping held at its Daemon step, Stopped, and the supervisor left running.
     {
       const { context, page, errors } = await open('windows', { colorScheme: scheme }, 600);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await dialog(page).waitFor();
       // Known from the frontend's status, before the review: it never moves anything.
@@ -419,7 +419,7 @@ try {
     {
       // A connector another process serves keeps running, said as on a nohup host (28.75).
       const { context, page, errors } = await open('windows-kept', { colorScheme: scheme }, 0);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       const text = await dialog(page).innerText();
@@ -448,7 +448,7 @@ try {
       const entry = await page.locator('[data-shutdown-setting]').innerText();
       assert.ok(entry.includes('Stops every session and the daemon on this computer.'), entry);
       await page.keyboard.press('Escape');
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       const text = await dialog(page).innerText();
@@ -460,7 +460,7 @@ try {
     }
     {
       const { context, page, errors } = await open('windows-stopping', { colorScheme: scheme }, 0);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       await page.locator('[data-shutdown-confirm]').click();
@@ -475,7 +475,7 @@ try {
         { colorScheme: scheme },
         0,
       );
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       await page.locator('[data-shutdown-confirm]').click();
@@ -520,7 +520,7 @@ try {
         { colorScheme: scheme },
         0,
       );
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       await page.locator('[data-shutdown-state="review"]').waitFor();
       await page.locator('[data-shutdown-confirm]').click();
@@ -557,7 +557,7 @@ try {
       ['refusal-shutdown_in_progress', 'An earlier shut down is still running.'],
     ]) {
       const { context, page, errors } = await open(scenario, { colorScheme: scheme }, 0);
-      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
       if (!scenario.startsWith('refusal-')) {
         await page.locator('[data-shutdown-state="review"]').waitFor();
@@ -583,7 +583,7 @@ try {
   // next Shut down consents to what that new review shows.
   {
     const { context, page, errors } = await open('changed', {}, 0);
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
     await page.locator('[data-shutdown-state="review"]').waitFor();
     const first = await workingIds(page);
@@ -613,14 +613,14 @@ try {
   // palette and the host menu no longer offer Shut down.
   {
     const { context, page, errors } = await open('review', {}, 0);
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
     await page.locator('[data-shutdown-state="review"]').waitFor();
     await page.locator('[data-shutdown-confirm]').click();
     await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
     await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
     await page.locator('[data-stopped-strip]').waitFor();
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Host updates', exact: true }).waitFor();
     assert.equal(await page.getByRole('menuitem', { name: 'Shut down Puddle…' }).count(), 0);
     await page.keyboard.press('Escape');
@@ -636,7 +636,7 @@ try {
   // 7. Hidden on an older host and where the frontend cannot stop the daemon.
   for (const scenario of ['old-host', 'none']) {
     const { context, page, errors } = await open(scenario, {}, 0);
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Host updates', exact: true }).waitFor();
     assert.equal(await page.getByRole('menuitem', { name: 'Shut down Puddle…' }).count(), 0);
     await page.keyboard.press('Escape');
@@ -657,7 +657,7 @@ try {
   // 8. Reduced motion: the dialog opens with no animation running.
   {
     const { context, page, errors } = await open('review', { reducedMotion: 'reduce' }, 0);
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
     await dialog(page).waitFor();
     const running = await page.evaluate(

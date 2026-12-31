@@ -71,7 +71,10 @@ try {
     assert.match(await tooltip.innerText(), /Usage limit reached\. Continue on another account/);
     await page.waitForTimeout(300);
     await shot('session-limit-tooltip');
-    await page.mouse.move(600, 460);
+    // Leave in steps, as a pointer does. Since 0.6.2 the row's actions no longer cover the
+    // badge, so one jump makes the leave point the far corner, and the tooltip's grace area
+    // (from that point to its content) still holds the pointer.
+    await page.mouse.move(600, 460, { steps: 8 });
     await tooltip.waitFor({ state: 'detached' });
   }
 
@@ -84,6 +87,10 @@ try {
     const labels = await menu.getByRole('menuitem').allInnerTexts();
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'detached' });
+    // Since 0.6.2 the row's title has a tooltip below it, over the next row. Leave in steps,
+    // as a pointer does, so it closes before the next row is hovered.
+    await page.mouse.move(600, 460, { steps: 8 });
+    await page.waitForFunction(() => !document.querySelector('[role="tooltip"]'));
     return labels.map((label) => label.trim());
   };
   const limited = await menuLabel(rows.nth(0));

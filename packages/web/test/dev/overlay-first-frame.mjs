@@ -310,7 +310,7 @@ async function workspacePopups(scheme, accent) {
   await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
   await page.waitForTimeout(1000);
   const tag = `${scheme} ${accent ?? 'default'}`;
-  const host = page.getByTitle('All projects', { exact: true });
+  const host = page.getByRole('link', { name: /all projects/i });
   let palette = {};
   if (accent) {
     // Set as the header menu sets it, then keep what it wrote for the fixture page.
@@ -349,7 +349,8 @@ async function workspacePopups(scheme, accent) {
       `${tag} Settings dialog`,
       dialog,
       () => page.getByRole('button', { name: 'Settings', exact: true }).first().click(),
-      { surface: ':scope > .island-outline' },
+      // Upstream's 0.6 islands have no outline. The content island is the one with a fill.
+      { surface: ':scope > .bg-surface' },
     )),
   );
   await page.waitForTimeout(200);
@@ -367,7 +368,7 @@ async function workspacePopups(scheme, accent) {
   await closeAll(page, dialog);
   failures.push(
     ...(await check(page, `${tag} command palette`, dialog, () =>
-      page.locator('header button').filter({ hasText: 'puddle' }).first().click(),
+      page.getByRole('button', { name: 'Open command palette', exact: true }).click(),
     )),
   );
   await closeAll(page, dialog);

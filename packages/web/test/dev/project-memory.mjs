@@ -90,7 +90,10 @@ async function home(page) {
 
 const fixtureUrl = new URL('/test/dev/chat-projects-fixture.html', base).href;
 const shellUrl = new URL(`project/${CODE}`, base).href;
-const header = (page) => page.locator(`[data-sidebar-motion="sessions-project-${CODE}"]`);
+// Since 0.6.2 a workspace on one project names it in the top bar's project switcher, whose
+// context menu is the project's menu. The sessions list names projects only for all projects.
+const header = (page) =>
+  page.getByRole('button', { name: /^Switch project, current project /, exact: false });
 const memoryItem = (page) => page.getByRole('menuitem', { name: 'Memory', exact: true });
 
 /** The preview shell on the code project, its header shown. */
@@ -810,7 +813,8 @@ if (wanted(18)) {
     await page.evaluate(
       (project) =>
         document.activeElement ===
-        document.querySelector(`[data-sidebar-motion="sessions-project-${project}"]`),
+        (document.querySelector(`[data-sidebar-motion="sessions-project-${project}"]`) ??
+          document.querySelector('button.shell-project')),
       CODE,
     ),
     true,

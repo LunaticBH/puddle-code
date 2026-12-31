@@ -206,7 +206,7 @@ const POPUPS = [
   {
     label: 'Host menu',
     kind: 'menu',
-    open: (page) => page.getByTitle('All projects', { exact: true }).click({ button: 'right' }),
+    open: (page) => page.getByRole('link', { name: /all projects/i }).click({ button: 'right' }),
   },
 ];
 
@@ -259,7 +259,7 @@ try {
 
   if (process.env.SCREENSHOT_DIR) {
     // The same dialog under a host accent, set as the header menu sets it.
-    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('link', { name: /all projects/i }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Change host colour', exact: true }).click();
     const accents = page.getByRole('group', { name: 'Host accent', exact: true });
     await accents.getByRole('button', { name: 'blue', exact: true }).click();

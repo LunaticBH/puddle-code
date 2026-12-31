@@ -76,7 +76,8 @@ const shot = async (page, name) => {
 };
 
 /** The top bar's command field, as the owner clicks it. */
-const headerButton = (page) => page.locator('header button').filter({ hasText: 'puddle' }).first();
+const headerButton = (page) =>
+  page.getByRole('button', { name: 'Open command palette', exact: true });
 async function openPalette(page) {
   await headerButton(page).click();
   await input(page).waitFor();

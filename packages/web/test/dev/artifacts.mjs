@@ -55,7 +55,12 @@ async function open({ at = `project/${CHAT}`, scheme = 'light', viewport = WIDE,
   return { context, page, errors };
 }
 
-const icon = (page) => page.locator('[data-sidebar-motion="navigator-mode-artifacts"]').first();
+// The tool rail's button since 0.6.2, or the narrow layout's collapsed navigator rail.
+const tool = (page, key) =>
+  page
+    .locator(`button[aria-label="Show ${key}"], [data-sidebar-motion="navigator-mode-${key}"]`)
+    .first();
+const icon = (page) => tool(page, 'artifacts');
 const panel = (page) => page.locator('[data-artifacts-navigator]');
 const reads = (page) => page.evaluate(() => window.__previewArtifactReads ?? 0);
 const fileRequests = (page) =>
@@ -66,7 +71,11 @@ async function openMode(page) {
   await icon(page).waitFor();
   await icon(page).click();
   await panel(page).locator('[data-artifact-row]').first().waitFor();
-  assert.equal(await icon(page).getAttribute('aria-current'), 'page');
+  const current = await icon(page).evaluate(
+    (el) =>
+      el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-current') === 'page',
+  );
+  assert.equal(current, true, 'the Artifacts tool is not shown as current');
 }
 
 /** Lets the tray's selection marker finish sliding before a screenshot. */
@@ -97,7 +106,10 @@ await run('icon-without-read', async () => {
 
 await run('code-project-without-artifacts', async () => {
   const { context, page, errors } = await open({ at: `project/${CODE}` });
-  await page.locator('[data-sidebar-motion="navigator-mode-files"]').first().waitFor();
+  await tool(page, 'files').waitFor();
+  // The tool rail may open on another tool. Show Files so its tree reads the root.
+  if ((await tool(page, 'files').getAttribute('aria-pressed')) === 'false')
+    await tool(page, 'files').click();
   // The Files tree of the sample project has loaded its root, which has no artifacts folder.
   await page.locator('[data-path="README.md"]').first().waitFor();
   assert.equal(await icon(page).count(), 0, 'a project without artifacts/ offers the mode');
@@ -460,7 +472,7 @@ await run('closed-mid-send', async () => {
   await page.waitForTimeout(200);
   assert.equal(await popover(page).count(), 1, 'Escape closed the popover mid-send');
   // Leaving the mode unmounts the row and its popover anyway.
-  await page.locator('[data-sidebar-motion="navigator-mode-files"]').first().click();
+  await tool(page, 'files').click();
   await popover(page).waitFor({ state: 'detached' });
   await icon(page).click();
   await panel(page).locator('[data-artifact-row]').first().waitFor();
@@ -470,7 +482,7 @@ await run('closed-mid-send', async () => {
   assert.equal((await send.innerText()).trim(), 'Starting…');
   assert.equal(await send.isDisabled(), true, 'a second send was offered while in flight');
   // Close it again by leaving the mode, then let the reply be lost.
-  await page.locator('[data-sidebar-motion="navigator-mode-files"]').first().click();
+  await tool(page, 'files').click();
   await popover(page).waitFor({ state: 'detached' });
   await page.evaluate(() => window.__releaseChat());
   // The outcome reaches the owner as a toast with no popover open.

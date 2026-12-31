@@ -26,7 +26,12 @@ const fixture = new URL('/test/dev/chat-toggle-fixture.html', base).href;
 async function trayLeavesToggle(page, label) {
   const agent = await page.evaluate(() => window.chatToggleFixture.agent);
   const chip = page.locator(`[data-pane-tab="term:${agent}"]`);
-  await chip.evaluate((node) => (node.querySelector(':scope > .truncate').textContent = 'a'));
+  // Since 0.6.2 the title sits in `.pane-tab-label`, whose data attribute reserves its width.
+  await chip.evaluate((node) => {
+    const label = node.querySelector(':scope > .pane-tab-label');
+    label.dataset.tabLabel = 'a';
+    label.querySelector(':scope > .truncate').textContent = 'a';
+  });
   await page.waitForTimeout(100);
   await chip.hover({ position: { x: 8, y: 8 } });
   await page.waitForFunction(
