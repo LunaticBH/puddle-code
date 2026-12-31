@@ -1391,6 +1391,9 @@ conversation catalogue.
 - The Windows smoke check reads the tree's `BUILD_VERSION` through official `readBuildVersion`,
   as `install.sh` does, and falls back to the release version. The build label's `git` calls pass
   `windowsHide`.
+- A launch binds its conversation at the session start hook, as official does, and reaches full
+  synchronisation there, not at preparation. Keys the owner typed before that hook keep the draft
+  guard through the first bind (peer agents X50). A switch or an end still clears it.
 - Documents follow section 7. Each fork addition to an official topic file was moved to a fork
   file when it was a whole added line or paragraph. A fork change inside an official line stays in
   that line, as the smallest seam. Added code blocks in official files stay where they are.

@@ -2947,16 +2947,113 @@ Not verified:
 - `pnpm test:mobile`, `pnpm test:e2e`, `pnpm test:ssh`, macOS, the desktop shell and packaged builds.
 - The popup timings on a real GPU.
 
+### Step 4: a2413fbd
+
+Merge commit `758cf599`, `merge(upstream): a2413fbd (after v0.6.4)`. It joins the official repository up to `a2413fbd`, the 23 commits after v0.6.4. They bring native capabilities in place of the Claude Code and Gemini CLI version cutoffs, agent launch panes with drafts and `inputReady`, launch owner checks against a prepared runtime, launch memory admission with `checkDispatch`, build display labels, source builds and the documentation reorganisation. The fork's later commits are listed below.
+
+`PROTOCOL_VERSION` stays 28.120 and the runtime protocol 1.4. No wire shape changed: `checkDispatch` is private and `inputReady` lives in the web.
+
+Conflict groups, 49 files:
+
+- Native capabilities (Claude Code control, headless, index and share, Gemini CLI control, headless and index, Codex launch and lifecycle, `agents/cli-version`). Upstream removed both cutoffs and `checkLifecycleSupport`, and deleted `lifecycle-version.ts` and `version-cache.ts`. They stay removed. The fork's version reads that still need a number moved to `agents/cli-version.ts` on upstream's `foregroundProbe`. Claude Code's prompt hook gate and Gemini CLI's 0.73.0 folder trust stay. Codex picks `--no-daemon` from its help text, with the K25 permission rules on top.
+- Launch admission (bootstrap, launcher, huddle launch and their tests). Upstream's `admitRuntimeLaunchMemory` is the base. The fork's contention wait runs inside it. The peer creation caller implements `checkDispatch`.
+- Launch owner checks (`sessions/migration/service.ts`, `continue-source.ts`, `sessions/service.ts`). Upstream's `matchesLaunchOwner` with the prepared runtime. The fork's preflight order and kept sign-in answers stay, with upstream's shared check as the fallback.
+- Agent launch panes (`Workspace`, `PaneLeaf`, `NewSessionDialog`, `queries`, `ws`). Upstream's panes and `inputReady`. In chat view the chat composer takes the launch draft (`chat/composer/launch-draft.ts`).
+- Repositories (`worktrees/manager.ts`). Upstream's open throttle and fetch coalescing. A fetch the user starts never joins an unattended one.
+- Runtime and puddlang (`runtime/execution/agent.ts`, `puddlang/service.ts`, daemon `index.ts`). Upstream's text with the fork's imports.
+- Build labels (package files, `build-tarball`, `build-cli-tarball`, `test-cli-tarball`, shared `security.ts`). Upstream's `BUILD_VERSION` with the fork's build steps. The Windows smoke check reads `BUILD_VERSION`.
+- Tests (jobs, Codex launch and helper, provider status, database migration tests). Upstream's new cases with the fork's Windows skips and fields.
+- Huddle kit (shared `huddle/authoring/testing.ts`). Regenerated on Linux. The portable file limit is 512 KiB.
+- Documents (`SPEC.md`, `CLAUDE.md`, `PROTOCOL.md`, `CHANGELOG.md`, `phase-7-agents.md`, `.prettierignore`). Upstream's index files. Fork additions moved to topic files under `docs/spec` and `docs/engineering`, fork protocol entries to `packages/shared/protocol/fork.md`, fork acceptance records to `docs/acceptance/workspace` and `docs/acceptance/host`. `docs/README.md` lists every fork document. The changelog keeps upstream's lines first in each category.
+
+The merge commit also put `windowsHide` on upstream's new spawns (source builds, the build label and the host archive test, with their tests).
+
+Commits after the merge:
+
+- `d2a3b5a2`, `fix(daemon)`: upstream binds a resumed conversation only at its session start hook, and that first bind cleared the draft guard. Keys the owner typed before the hook keep it now (peer agents X50). `terminal-report-idle.test.ts` failed before the fix and passes after it.
+- `f92f606f`, `test(daemon)`: the limit and resume status fixtures reach full synchronisation at the session start hook, the prompt hook probe test gives its launch an owning terminal, and the ConPTY build test expects upstream's build label step.
+- `9083302f`, `test(daemon)`: upstream's two OpenCode launch cases write Windows fakes.
+- `8f0c8b08`, `test(cli)`: the POSIX installer snapshot holds upstream's `install.sh`.
+- `e292ac3a`, `test(shared)`: the huddle kit asset limit is 512 KiB.
+- `741476ed`, `test(web)`: the WebSocket tests import the transport before their cases. The first import took about 6 s on Windows, above the 5 s bound.
+- `eff230c1`, `test`: `sessions/runtime/launch-guard` joined the daemon gate list, and the source build, checkout and command tests the CLI list.
+- `fab844e6`, `test(daemon)`: the Windows OpenCode 2 fake offers `session.create`. Upstream's V2 bridge loads only when the TUI context has every method it may call, so the fake's bridge never started and the whole gate run failed that case.
+
+Where official did the same job, step 4:
+
+- Launch owner check: official as the base with fork extras. The switch, the continue source and the peer start and move compare through `matchesLaunchOwner` with the prepared runtime. The fork keeps its preflight order.
+- `checkDispatch`: adopted official's interface. The peer creation caller implements it: it reruns the authority check and requires the exact runtime it bound for the chat it recorded. `peers/peer-links.test.ts` shows a changed runtime is refused.
+- Sign-in checks: official as the base with fork extras. The kept answers (`LoginAnswers`) stay, and upstream's shared check is the fallback. On the switch, continue and peer start flows the kept answer makes one probe where the shared check alone made three.
+- Native capabilities: adopted official. The fork's remaining version reads run on `foregroundProbe` through `execAgent`.
+- Agent panes and drafts: official as the base with fork extras. In chat view the chat composer owns the draft and keeps its idle-screen check.
+- The Windows smoke check: adopted official `readBuildVersion`.
+- Launch hand-off copies: adopted official. The fork carries no copy of a hand-off upstream now provides.
+
+Native capabilities against the Claude adapter:
+
+- The agent view variable is set on every launch, resume, sign-in terminal, headless turn and probe, as before (`agents/claude-code/agent-view.test.ts`, 10 tests).
+- The prompt hook gate still reads the version, with agent view off, and is off by default (`CLAUDE_PROMPT_HOOKS_FROM` is unset). Its tests pass with the same results.
+- The lifecycle floor (2.1.300 for hooks, 2.1.238 for a launch without them, a refusal below) is gone, as upstream decided. The turn hooks are always installed and synchronisation is full once the session start hook binds. A launch is never refused for its version.
+- The launcher's options, the recap, the chat stream and the peer helper read no CLI version. The peer helper has its own number in the runtime capabilities.
+- Gemini CLI's 0.73.0 folder trust, the Codex K25 permission rules and the Antigravity floors decide the same way through `agents/cli-version.ts` (`cli-version.test.ts` and each adapter's tests).
+
+Agent launch panes against the switch:
+
+- A launch pane opens only from the new session dialogue and from a spawn on another account in the session menu. A switch goes through the move dialogue, not through a launch pane. So a switch cannot show a launch pane.
+- A pane's draft is delivered only once the terminal is `inputReady`, the socket open and the replay of its current generation arrived, or by the chat composer through its idle-screen check. Terminal input stays refused through a reattach until the replay arrives.
+- The switch, auto continue, move and launch tests of both sides passed on Windows and Linux (see the runs).
+
+Source builds and display labels on Windows:
+
+- `pnpm build` exits 0. Every package writes `BUILD_VERSION`. This clone has release tags only up to v0.5.11, so a build of this tree reports `0.5.11+<commit>`, with `.dirty` when the tree has changes. The release identity (`VERSION`) is 0.6.4. The label is display only and never selects or compares a release.
+- `node scripts/build-tarball.mjs --development-node <node.exe>` writes `puddled-v0.6.4-win32-x64.zip`, a development archive that must never be published. Its smoke tests pass: puddled, puddler and the connector report `0.5.11+998e97c.dirty` (built before the merge commit), protocol 28.120 and runtime protocol 1.4.
+- `build-cli-tarball.mjs` refuses Windows (`Unsupported CLI platform: win32-x64`), on both sides of the merge. On Linux in WSL it writes `puddle-cli-v0.6.4-linux-x64.tar.gz` from the cached pinned Node.
+- A test build that installs over 0.5.29 needs a release version of 0.6.1000 or later (plan section 3), with `PUDDLE_REPO_SLUG` and `PUDDLE_REPO` unset. The host archive takes `--version 0.6.1000`. `build-cli-tarball.mjs` requires its `--version` to equal the CLI package's version, so the CLI needs that version in its package too. Its label still shows `0.5.11+<commit>` unless a local `v0.6.1000` tag is on the commit. No installer was run.
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | Typecheck, lint and build at the merge, and again after the repairs | 2 | Exit 0. Gate lists daemon 686, CLI 80, connector 15, CLI e2e 5 |
+| Windows | `node --test scripts/test/*.test.mjs` | 1 | 1 passed |
+| Windows | Daemon gate files that changed, import a changed file, or test the Claude, Gemini, Codex, Antigravity, version, switch, auto continue, move, migration, launch and peer paths, 197 | 1 | 196 passed. `opencode/launch.test.ts` failed on its POSIX fakes, fixed in `9083302f`, then 11 passed |
+| Windows | CLI changed and importing files, 39 | 1 | 26 passed. 12 are not on the Windows gate and fail as before (ACL homes, `tar`, `sh`). `posix-invariance` failed on the new `install.sh`, fixed in `8f0c8b08` |
+| Windows | `@puddle/shared`, whole project | 1 | 109 passed, 1 skipped, 2 failed: the kit limit (fixed in `e292ac3a`) and the process table case below |
+| Windows | Web changed and importing files, 20 | 1 | 18 passed. The two WebSocket files timed out on the first import, fixed in `741476ed`, then 36 tests passed |
+| Windows | `build-tarball.mjs --development-node` | 1 | Exit 0, smoke tests passed |
+| Windows | Daemon gate list, 686 files, 16 parts, at `eff230c1` | 1 | 685 files passed, 7,805 tests passed and 153 skipped. Part 2 failed in `windows-gemini-opencode-owner.test.ts`, fixed in `fab844e6`. That file then passed 3 times alone and part 2 passed at `fab844e6`, 43 files and 537 tests |
+| Linux in WSL | Daemon changed and importing files, 341 | 1 | 314 passed. 6 failed: the known `legacy-transition`, and five fixed in `d2a3b5a2` and `f92f606f`. Those five and 11 neighbours then passed, 16 files and 231 tests |
+| Linux in WSL | CLI, shared and web changed and importing files, 78 | 1 | 71 passed, 6 skipped. `cli test/installation/source/file.test.ts` needs `zip`, which WSL lacks |
+| Linux in WSL | `build-cli-tarball.mjs` | 1 | Exit 0 |
+| Linux in WSL | Whole run at `fab844e6`: setup, typecheck, lint, build, four shards, e2e | 1 | Exit 0 for every step but shard 4, whose vitest run passed (see below). 1,462 files and 14,383 tests passed, 4 tests failed in 3 files. e2e 10 files and 30 tests passed |
+| Linux in WSL | Fork browser checks, 57, headless Chromium | 1 to 2 | All pass |
+| Linux in WSL | Upstream's `test:preview` checks at `a2413fbd`, 37 | 1 each | 19 fail, every one on the list known since step 2 |
+| Linux in WSL | `perf-popups.mjs`, last, as is and with opaque panels | 1 each | Fails its bounds as at step 3, medians within 20 ms of step 3 |
+
+- The whole Linux run's failures: `daemon test/updates/continuity/legacy-transition.test.ts` (2 tests, known on upstream), `cli test/installation/source/file.test.ts` (no `zip` in WSL) and `daemon test/huddle/operations/owner-mailbox.test.ts` ("Huddle adoption observation timed out", a named huddle flake). `owner-mailbox` then passed alone twice. Shard 4's step reported exit 1, while its vitest run ended with 366 files passed and exit 0.
+- The shared Windows case `windows-process-table.test.ts`, "stops a prepared worker that is never asked once it has been idle", failed three times of three. With a 100 ms idle bound the table closes before the new process writes its id. The code is unchanged in this step, except a comment, and the file is not on a Windows gate list.
+- Fork browser checks: the first pass lost the start of its log, since standard error overwrote it through the WSL bridge. The first 34 checks were run again with the log kept in WSL, and all passed. `shutdown.mjs` passed in 308 s under a 600 s bound: Settings 13 and 98, the palette 40 and 100, the host menu 21 and 92. `perf-dialogs.mjs` passed (Import mount 70 to 74 ms) and `perf-focus.mjs` passed (4 requests per focus, 0 shell renders).
+- Upstream's checks: `agent-launch.mjs` and `inline-math.mjs`, new in this range, pass. The 19: `ripple-fit`, `ripple-seam`, `ripple-styles`, `ripple-interactions`, `ripple-input`, `ripple-mobile`, `pane-drag`, `dirty-peek`, `close.browser`, `duplicates.browser`, `editor-save-conflict`, `appearance-motion`, `ui-quality`, `single-pane`, `rail-focus`, `host-appearance`, `host-peek`, `workspace-transitions` and `workspace-actions`.
+- `perf-popups.mjs`, medians for mount and settle in milliseconds. As it is: Settings 196 and 148 (6 frames, worst 50), New agent 30 and 96, Layouts 16 and 115, the host menu 26 and 98. With translucent panels off in the WSL copy only: Settings 200 and 109, New agent 27 and 99, Layouts 12 and 99, the host menu 18 and 95, with 17 frames and a worst frame of 17 ms. Against step 3 no median moved more than 20 ms (the host menu mount is 7 ms higher).
+- The Linux load before the browser runs was 0.03 on 32 cores, with I/O pressure 0.25 over 300 seconds. Before the whole Linux run it was 0.04, 0.03 and 0.01, with I/O pressure 0.10 and CPU pressure 0.00. Another session's collector loop was running in WSL and was not touched.
+- Upstream test files added in the range: `sessions/runtime/launch-guard` is in the daemon gate list, and `cli/source`, `installation/source/build` and `installation/source/checkout` in the CLI list. `installation/source/file` is not, as it needs `zip`, and `scripts/test/build-version.test.mjs` runs under `node --test`.
+
+Not verified:
+
+- A real Claude Code, Gemini CLI, Codex or OpenCode launch through the new capability checks. Fakes only.
+- A real Windows install of a 0.6.1000 test build over 0.5.29.
+- `pnpm test:mobile`, `pnpm test:e2e`, `pnpm test:ssh`, macOS, the desktop shell and packaged builds.
+- `cli test/installation/source/file.test.ts` on Linux: WSL has no `zip` command, and nothing was downloaded.
+- The popup timings on a real GPU.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green ten times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2") and at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `6b83f86a` is covered.
+- The whole Windows daemon gate list has been green eleven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) and at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `fab844e6` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
 - Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
-- Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
+- Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/host/shutdown.md` has the manual script for the owner.
 - Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1, `preflight-owner.test.ts` since W2, and since W9 `shared-links` (its three case tests skipped on Windows), `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner`. The rest of its daemon, CLI and web tests have not been run on Windows.
 - The whole switch (stop, adopt the conversation store, resume on the other account) has run on Windows with a real `claude` and two real signed-in accounts, by hand and at a faked limit, but only in a throwaway test home (see the real account sections from 2026-12-10 on). It has not run at a spent limit, with more than two accounts, in the desktop shell or on Linux with a real `claude`. Corrected on 2026-12-30: this line still said that no real `claude` had run it.
 - The permission card is off on every host until a version of `claude` is checked (`CLAUDE_PROMPT_HOOKS_FROM` is null), and on Windows its hooks would also need a shell other than `/bin/sh`.
