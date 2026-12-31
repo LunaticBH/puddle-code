@@ -3,9 +3,15 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
+import { AutoContinueStore } from '../../src/db/stores/auto-continue.js';
 import { PASSIVE_EVENTS } from '../../src/db/stores/auto-continue-redecisions.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
-import { disposeFixture, fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
+import {
+  disposeFixture,
+  fakeAdapter,
+  fixture,
+  fixtureDatabase,
+} from '../helpers/daemon-fixtures.js';
 
 /**
  * Upstream's reboot recovery (migration 056) beside the fork's account switch
@@ -191,4 +197,38 @@ it('resumes nothing when only an older runtime of the placement was marked', asy
   expect(await bootPass(f)).toEqual([]);
   expect(launch).not.toHaveBeenCalled();
   expect(f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)).toEqual([]);
+});
+
+// A Windows reboot loses the owner while its agent runs, so its runtime ends
+// interrupted. A usage limit it reported is then no longer automatic
+// continue's to decide: the reboot resume is the one launch, on the account
+// the placement holds, and no switch follows from the old limit.
+it('resumes a session at its usage limit once and leaves its old limit undecided', async () => {
+  const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  const old = runtime(f, session.id, true);
+  fixtureDatabase(f)
+    .prepare(
+      `INSERT INTO runtime_limits (runtime_id, limit_id, session_id, segment_id, source, observed_at)
+      VALUES (?, ?, ?, ?, 'hook', ?)`,
+    )
+    .run(old.runtime_id, 'limit-1', session.id, old.active_segment_id, new Date().toISOString());
+  const limits = new AutoContinueStore(fixtureDatabase(f));
+  // The same limit counts while its runtime runs: only the interrupted end excludes it.
+  const state = fixtureDatabase(f).prepare(
+    'UPDATE runtime_bindings SET state = ? WHERE runtime_id = ?',
+  );
+  state.run('running', old.runtime_id);
+  expect(limits.pending().map((row) => row.limitId)).toEqual(['limit-1']);
+  state.run('interrupted', old.runtime_id);
+  expect(limits.pending()).toEqual([]);
+  launch.mockClear();
+
+  expect(await bootPass(f)).toEqual([session.id]);
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(launch.mock.calls[0]![2]?.provider?.config_dir).toBe(source.config_dir);
+  expect(limits.pending()).toEqual([]);
+  expect(await bootPass(f)).toEqual([]);
+  expect(launch).toHaveBeenCalledTimes(1);
 });
