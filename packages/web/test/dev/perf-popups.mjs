@@ -1,4 +1,4 @@
-/* global document, window, performance, requestAnimationFrame, MutationObserver, getComputedStyle, Element, CSSAnimation */
+/* global document, window, performance, requestAnimationFrame, MutationObserver, getComputedStyle, Element, CSSAnimation, localStorage */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -18,6 +18,9 @@ import { closeReleaseNotes } from './release-notes.mjs';
 // regressions on a slow graphics path. It does not show what a release build does on a real GPU.
 // Set SCREENSHOT_DIR to keep the Settings dialog in light, under a host accent and in dark.
 // RUNS sets the opens per popup (at least five).
+// Under software rendering (WebGL names SwiftShader or llvmpipe, or there is no WebGL) the bounds are
+// asserted with translucentPanels off, as they were decided, and the default appearance is measured
+// and printed only. Under hardware rendering they are asserted with the default appearance.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const RUNS = Math.max(5, Number(process.env.RUNS ?? 5));
 // The bounds decided for L1 (roadmap section 4). settle: the 90 ms animation, read on a frame.
@@ -41,13 +44,38 @@ const SELECTOR = {
 const browser = await chromium.launch({ headless: true });
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-/** Opens the workspace in a fresh context with no popup showing. */
-async function workspace(options = {}) {
+/** The WebGL renderer string, or null without WebGL, read in a blank page of its own. */
+async function webglRenderer() {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (!gl) return null;
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return String(name);
+  });
+  await context.close();
+  return renderer;
+}
+
+/**
+ * Opens the workspace in a fresh context with no popup showing. `translucent: false` stores
+ * translucentPanels off before the app loads, as the Appearance switch does.
+ */
+async function workspace({ translucent = true, ...options } = {}) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     ...options,
   });
+  if (!translucent)
+    await context.addInitScript(() => {
+      const key = 'puddle.client-settings';
+      const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+      localStorage.setItem(key, JSON.stringify({ ...stored, translucentPanels: false }));
+    });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -57,6 +85,11 @@ async function workspace(options = {}) {
   await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
   await page.waitForTimeout(1500);
   assert.equal(await page.locator('[role="dialog"],[role="menu"]').count(), 0, 'nothing open');
+  assert.equal(
+    await page.evaluate(() => document.documentElement.dataset.translucentPanels),
+    String(translucent),
+    'translucent panels as asked',
+  );
   return { context, page, errors };
 }
 
@@ -210,15 +243,8 @@ const POPUPS = [
   },
 ];
 
-try {
-  // Timing, as built, in the light theme.
-  const { context, page, errors } = await workspace({ colorScheme: 'light' });
-  console.log(
-    'ms. mount: pointer event to the popup node entering the page. settle: from mount to the end ' +
-      'of the overlay animation. inner: from mount to the end of any motion inside the popup (not ' +
-      `bounded). frames: frames in the ${FRAMES_WINDOW} ms after mount. worst: the longest of them. ` +
-      'runs: mount/settle/inner/frames/worst@where the worst frame starts, from mount.',
-  );
+/** Times every popup in `page` and returns the bounds it exceeds. */
+async function measure(page) {
   const failures = [];
   for (const popup of POPUPS) {
     const row = await time(page, popup);
@@ -234,6 +260,40 @@ try {
     if (row.worst > WORST_FRAME)
       failures.push(`${popup.label} worst frame ${row.worst} > ${WORST_FRAME}`);
   }
+  return failures;
+}
+
+let mode = 'mode not decided';
+try {
+  const renderer = await webglRenderer();
+  const software = renderer === null || /swiftshader|llvmpipe/i.test(renderer);
+  mode = software
+    ? `Mode: software rendering (${renderer ?? 'no WebGL'}): bounds asserted with translucent ` +
+      'panels off, the default appearance printed only.'
+    : `Mode: hardware rendering (${renderer}): bounds asserted with the default appearance.`;
+  console.log(
+    'ms. mount: pointer event to the popup node entering the page. settle: from mount to the end ' +
+      'of the overlay animation. inner: from mount to the end of any motion inside the popup (not ' +
+      `bounded). frames: frames in the ${FRAMES_WINDOW} ms after mount. worst: the longest of them. ` +
+      'runs: mount/settle/inner/frames/worst@where the worst frame starts, from mount.',
+  );
+  let failures = [];
+  if (software) {
+    // Translucent panels off, as the bounds were decided. These are the asserted numbers.
+    console.log('Translucent panels off (asserted):');
+    const opaque = await workspace({ colorScheme: 'light', translucent: false });
+    failures = await measure(opaque.page);
+    assert.deepEqual(opaque.errors, []);
+    await opaque.context.close();
+  }
+  // Timing, as built, in the light theme: asserted under hardware rendering, printed under software.
+  const { context, page, errors } = await workspace({ colorScheme: 'light' });
+  console.log(`Default appearance (${software ? 'printed, not asserted' : 'asserted'}):`);
+  const defaults = await measure(page);
+  if (software) {
+    if (defaults.length > 0)
+      console.log(`Default appearance over the bounds: ${defaults.join('; ')}`);
+  } else failures = defaults;
 
   // The overlays animate with the shared short durations and no backdrop filter.
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
@@ -314,11 +374,16 @@ try {
   assert.deepEqual(reduced.errors, []);
   await reduced.context.close();
 
-  assert.deepEqual(failures, [], `over budget: ${failures.join('; ')}`);
-  console.log(
-    'Popups: Settings, New agent, Layouts and the host menu open within their budgets, overlays ' +
-      'use 90 ms with no backdrop filter, and reduced motion animates none of them.',
-  );
+  if (failures.length > 0) {
+    console.error(`over budget: ${failures.join('; ')}`);
+    process.exitCode = 1;
+  } else
+    console.log(
+      'Popups: Settings, New agent, Layouts and the host menu open within their budgets, overlays ' +
+        'use 90 ms with no backdrop filter, and reduced motion animates none of them.',
+    );
 } finally {
   await browser.close();
+  // The last line names the mode that ran.
+  console.log(mode);
 }
