@@ -14,7 +14,9 @@ it('lists bounded portable assets and reads only exact names without filesystem 
   expect(files).toHaveProperty('testing/run.mjs');
   expect(files).toHaveProperty('examples/feed-report.json');
   for (const [path, content] of Object.entries(files)) {
-    expect(Buffer.byteLength(content)).toBeLessThan(256 * 1024);
+    // The fork's limit (scripts/lib/huddle/testing.mjs): its shared package makes
+    // the testing chunk larger than official's 256 KiB.
+    expect(Buffer.byteLength(content)).toBeLessThan(512 * 1024);
     expect(readHuddleAuthoring(path)).toMatchObject({ path, content });
     expect(content).not.toContain('/Users/');
   }
