@@ -1910,6 +1910,12 @@ Runs on 2026-12-30. Windows 11: `acceptance-gates.test.ts` 5 of 5, three runs af
 
 Not tested: the full Windows gate (the lead runs it after this workflow). The desktop shell. Neither way around a grant was tried against a real daemon: they rest on reading the code (roadmap 2.7). The memory admission bound of about 100 runtimes on a 16 GiB host is arithmetic from `policy.ts`, not a measurement, and a runtime whose buffers grow is charged more.
 
+### Upstream merge step 3, 2026-12-31
+
+Built: official 0.6.4 records a session's last prompt time when a person sends a prompt. A dispatched peer ask is a prompt the child receives, so `PeerAsks.onSent` now records it for the child's session. The record is in `docs/acceptance/integration.md` under step 3.
+
+- `packages/daemon/test/peers/fork-ask-prompt-time.test.ts`, 1 test, in `daemon/test/windows-gate.txt`: an accepted ask calls `onSent` once with the child's session id after it has been sent. Runs on 2026-12-31: Windows 11 and Linux in WSL, 1 of 1 each.
+
 ### Outside the Windows gate
 
 Test files this coverage names by path that are in no Windows gate list, each with its reason. The gate check above accepts only these.
