@@ -157,11 +157,22 @@ it.each(['protocol', 'cursor', 'identity', 'unknown-directory'])(
 // docs/roadmap/upstream-merge.md 1.6: restart recovery reads both counters
 // read-only, never migrates and never bridges. A legacy file is classified and
 // compared as its pair. A bridged file has the same schema as the legacy file
-// it came from, so rewriting its two header words back makes a legacy file.
+// it came from, so rewriting its two header words back makes a legacy file once the columns
+// of upstream's migrations above 52, which no legacy file has, are dropped.
+const UPSTREAM_ABOVE_LEGACY_BASE = [
+  ['accounts', 'command_flags'], // 053
+  ['sessions', 'last_prompt_at'], // 054
+  ['agent_conversations', 'native_last_prompt_at'], // 055
+  ['runtime_bindings', 'reboot_resume_boot_id'], // 056
+] as const;
+
 it('reads a legacy single-counter file as its pair without bridging or copying it', async () => {
   const f = await fixture();
   try {
     f.db.pragma('wal_autocheckpoint = 0');
+    f.db.exec('DROP INDEX idx_runtime_reboot_resume'); // 056
+    for (const [table, column] of UPSTREAM_ABOVE_LEGACY_BASE)
+      f.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
     f.db.pragma('application_id = 0');
     f.db.pragma(`user_version = ${LEGACY_CEILING}`);
     const main = readFileSync(f.paths.dbFile);
