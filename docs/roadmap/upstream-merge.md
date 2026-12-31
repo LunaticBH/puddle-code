@@ -1146,6 +1146,14 @@ conversation catalogue.
   frames in headless software rendering (step 2). Opaque panels give 17 frames of 17 ms. Not
   measured on a real GPU.
 - `perf-popups.mjs` cannot pass its bounds until the two items above are settled (step 2).
+- The chat project home orders its list by `last_activity_at` (`chat/projects/chat-projects.ts`).
+  The sidebar and the phone list order by upstream's `sessionPromptTime` since step 3. The chat
+  home should follow them (step 3).
+- `shutdown.mjs` fails its 115 ms settle bound for Settings and the host menu under translucent
+  panels (132 and 135 ms) and passes with opaque panels (step 3). This is the same cause as the
+  translucent panels item above.
+- Settings mounts in about 197 ms under `perf-popups.mjs` at step 3, up from 144. Upstream 0.6.4
+  alone measures 218 under the same script, so the growth is upstream's (step 3).
 
 ### Known before the merges
 
@@ -1309,6 +1317,42 @@ conversation catalogue.
   dialogue returns focus to the sessions list's project header when one is shown, else to the
   switcher.
 
+2026-12-31, step 3 (v0.6.4, b3db9b4a):
+
+- The list overview (28.43) keeps upstream's columns and cells exactly. A fork client adds
+  `fork_columns=1`, and each row then carries a separate fork list beside upstream's cells:
+  `agent_session_ref`, `agent_model`, `agent_effort`, `peer_control`, `peer`, `limit_reached_at`,
+  `pending_prompt` and `account_switching` (`shared/fork/session-overview.ts`). The web always asks
+  for it over SSH and merges it back into each row. No view falls back to a request per session.
+  This is application 28.120.
+- A peer at 28.119 is a build of the first merge, which holds upstream only up to 28.37. The gap
+  rule refuses it 28.38 to 28.46 (`fork/application-gap.ts`, `firstMerge`).
+- The host boot read starts beside the database open, not after the boot pass. The daemon still
+  waits for it before the reconciler and before it listens, because the reconciler needs the boot
+  id. On Windows each of its two registry queries is bounded at 30 seconds and they run in
+  parallel. Measured on Windows 11, the read took 44 to 50 ms in three runs.
+- Messages Puddle sends itself record a prompt time through upstream's
+  `SessionService.recordPrompt`: a kept continue message, a switch's prompt and a dispatched peer
+  turn, for the child's session (`PeerAsks.onSent`). A restart note is not recorded, as upstream's
+  restart records none. The fork has no scheduled chats yet, so none record one.
+- Upstream's prompt time sees a terminal submission only. The composer's paste and Enter reach it
+  through the gateway's input path, so the chat needs no change there. The fork's `observeInput`
+  stays for its own job: the unattended mark, the peer takeover and the capture burst on any line
+  end.
+- Over SSH, chat transcript pages and the move review's preflight read share the `sessions` class
+  with the session lists (`web/lib/transport/fork-read-priority.ts`). Before, they waited behind
+  sidebar reads. Session, switch and peer events arrive on the WebSocket, which upstream does not
+  pace. Chat sends go through terminal input. Attachments use upstream's upload, which it treats as
+  bulk. That is upstream's intent and stays.
+- Upstream's SSH bulk channel is not opened on a Windows client (`cli/lib/connection/connect.ts`).
+  No skip of our own was added.
+- The storage toast keeps the fork's poll that runs only while the window has focus, every 30
+  seconds.
+- `test/runtime/restart/database.test.ts` drops upstream's 056 index and its 054 to 056 columns
+  before it rewrites a file to the legacy fork number 67, as a pre-merge fork file has none.
+- The build version `git` call named in section "Step 3 (v0.6.4)" is not in this range. It arrives
+  with step 4.
+
 ## Deviations
 
 2026-12-30, preparatory commit P1:
@@ -1350,3 +1394,30 @@ conversation catalogue.
   session and settles each alone (`Promise.allSettled`). The web tests have no React renderer to
   drive the hook. A browser check of a bulk archive with one refused session is a named follow-up.
 - `HUMANS.md` is upstream's file byte for byte. The fork never changed it.
+
+2026-12-31, step 3 (v0.6.4, b3db9b4a):
+
+- The merge had 37 conflicted files, not 27. The other ten are `SPEC.md`, `sessions/service.ts`,
+  `shared/protocol.ts`, `shared/test/api.test.ts` and six web files that step 2 touched:
+  `PhoneSessions.tsx`, `ShellLayout.tsx`, `Terminal.tsx`, `SessionList.tsx`, `SessionRow.tsx` and
+  `session-presentation.ts`.
+- Section 4.3 said a reboot resume sends a kept continue message once. It does not. The boot pass
+  calls `SessionService.resume` with no continue flag, and that clears a kept message, as a boot
+  auto-resume does. The session comes back once, on the account it was on, with the unattended
+  environment in place. A test pins this (`sessions/reboot-resume.test.ts`).
+- Section 4.3 asked for a test with a due second decision. A reboot-marked runtime is interrupted,
+  and the continue decision only takes runtimes that are prepared, running or exited. So a usage
+  limit on that runtime is not taken, and the boot pass resumes it once on its own account. A
+  decision held from before is withdrawn by the resume, which is not a passive event. The test
+  checks both, with the limit's pending list empty before and after.
+- Section "Step 3 (v0.6.4)" asked that a session at its usage limit keeps its mark and goes through
+  the continue decision after a restart. It keeps its mark. It does not go through the decision,
+  for the reason above. The owner continues it by hand, as after any resume.
+- Section 4.3 asked for a test that a transcript change reaches a paced SSH viewer while bulk
+  traffic is queued. Upstream's daemon pacing governs terminal output only, and the transcript
+  stream does not pass through it. The fix above moved the chat's page reads into the `sessions`
+  class, and a unit test pins the classes. No test drives a real SSH link.
+- A switch now sends one more `sessions-changed`, from the prompt time of the switch's prompt.
+  `sessions/switching-state.test.ts` expects it.
+- `peers/acceptance-gates.test.ts` requires every peer test file to be named in the peer
+  acceptance coverage, so `docs/acceptance/peer-agents.md` names the new prompt time test.
