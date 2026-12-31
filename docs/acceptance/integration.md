@@ -2710,7 +2710,61 @@ Not verified:
 - The command flags dialog in a browser, and its refusal on Save. No browser check opens it.
 - Windows drive paths in OSC 8 file URLs.
 - A whole Linux run, `pnpm test:e2e`, `pnpm test:ssh`, macOS and packaged builds.
-- The cause of the `past-chats-conversation.mjs` failure and of `continue-message.mjs`.
+- The cause of the `past-chats-conversation.mjs` failure and of `continue-message.mjs`. Both are found in the repair below.
+
+### Repair after step 1: two browser checks
+
+Two commits on `437b4696`: `e9655c0e`, `test(web)`, for `continue-message.mjs`, and `adac37d0`, `fix(web)`, for `past-chats-conversation.mjs`.
+
+`continue-message.mjs` failed because its fixture went stale. The product is right.
+
+- `continue-message-fixture.tsx` answered the settings read with a bare object that had no `peerLimits`.
+- The peer control row in Settings → Sessions reads `peerLimits.neverSkip`. The render threw, so the page went blank before the continue message field showed.
+- Before the change, a scratch probe printed the page error "Cannot read properties of undefined (reading 'neverSkip')". The check timed out waiting for `#auto-continue-template`.
+- The fixture now starts from `profileSettingsSchema.parse({})`, as a daemon answers, and sets `autoContinue` and the retired text on top. The check then passed in both themes. The screenshot with the refusal was looked at: the reason sits beside Save.
+
+`past-chats-conversation.mjs` lost its "reveal lines" line because of a product fault in the chat's reading surface.
+
+- The sample conversation's turn `long-think` holds a Mermaid diagram. It is drawn late, after the lazy Mermaid chunk loads, and takes 73 pixels less than its source did.
+- The reader sits at the end, so the browser clamps the scroll to the new end and fires a scroll event.
+- `reading-place.ts` counted a scroll as the pane's own only when the pane had just placed it. When the clamp's event came before the pane's resize handler in that frame, `ChatReader` read it as the reader moving and dropped the line. A person can lose the line the same way, with no input at all.
+- Traced with a scratch copy of the case that logged scrolls, scroll writes, focus calls, history calls, mounts, resizes, style sheets and the request log. In every failing run the clamp's scroll event came first and the line went in the next commit.
+- Ruled out: a route change (only the check's push and the view clearing its router state), a tab or a second render (the view and the pane never remounted), a focus move (none during the reveal), and a settings write (the only requests were the two transcript reads).
+- The release note only shifts the timing. Under the label 0.5.11 the diagram was drawn after the line too, but the resize handler ran first, so its own write made the scroll its own. With the note, the clamp's event came first in every traced run. Which code forces that early layout was not found.
+- The 1 run in 8 that failed in step 1 with a wait for the note: that wait was on the wrong condition. The line goes when the diagram is drawn, which can still land while a line shows after the note has gone.
+- The fix: `ownScroll` also calls a scroll its own when the last known place was past the new end and the scroll now sits at the end. Only a clamp does that. The reader's own scrolls still drop the line.
+- The release note stays as upstream wrote it. Finding for the lead: it opens on first load over whatever view the address names, a past conversation included. That did not lose fork state here.
+
+Tests written first. `test/chat/reading-place.test.ts` is new. Before the change 3 of its 6 tests failed, the three clamp cases. After it all 6 passed.
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Linux in WSL | `continue-message.mjs` before the fixture change | 1 | Failed, field never visible |
+| Linux in WSL | `continue-message.mjs` after it | 1 | Passed, both themes |
+| Linux in WSL | Scratch trace of the reveal-lines case, 1.5 seconds after each line, before the fix | 6, 2 and 2 | Line lost in 10 of 10 |
+| Linux in WSL | The same under the label 0.5.11, before the fix | 3 | Line kept in 3 of 3 |
+| Linux in WSL | The same at the tip after the fix | 6, then 2 | Line kept in 8 of 8. Of the 2 traced, one had the clamp after the line, scroll event first |
+| Linux in WSL | `past-chats-conversation.mjs` at the tip before the fix | 20 | 12 passed, 8 failed, all in "reveal lines" |
+| Linux in WSL | `past-chats-conversation.mjs` after the fix | 20 | 20 passed |
+| Windows | `reading-place.test.ts` before the fix | 1 | 3 failed, 3 passed |
+| Windows | `reading-place.test.ts`, `test/chat/reveal/`, `scroll-anchor.test.ts`, `view-state.test.ts` | 1 | 9 files, 64 tests passed |
+| Linux in WSL | The same files | 1 | 9 files, 64 tests passed |
+| Linux in WSL | Browser list, one run each | 1 | 95 of 100 passed, 5 of upstream's failed, see below |
+
+- The 40 counted runs of `past-chats-conversation.mjs` ran one script at a time against one warm preview, in batches of 5 to 7. An earlier batch of 7 before the fix lost its output to interleaving and is not counted.
+- The load before the counted runs: WSL load 0.79, 1.05 and 0.72, disk pressure 0.36, CPU pressure 0.82 over ten seconds. During the runs the load rose to about 2.6 with the browsers. The other session's collector loop was sleeping and was not touched.
+- The browser list, `perf-popups.mjs` last. Step 1's 64: the 63 scripts the fork added under `test/dev` and upstream's `embedded-file.browser.mjs`. All 64 passed, `continue-message.mjs` and `past-chats-conversation.mjs` included.
+- Also run: the fork's `test/terminal/past-chat-links.browser.mjs`, passed. Upstream's other 35 entries of its `test:preview` at `229c2813`, which step 1 did not run: 30 passed. `restore.browser.mjs` was first given a wrong path by my list and passed when run again.
+- Five of upstream's checks failed: `ripple-fit.mjs` ("first native row is fully exposed"), `ripple-interactions.mjs` ("Working has a breathing row"), `ripple-input.mjs` (a deep equal), `workspace-actions.mjs` (no Monaco editor within 30 seconds) and `ripple-seam.mjs` (the reading view top line). `ripple-seam.mjs` passed on a second run. All five failed the same way with this step's two files put back to `437b4696`, so this step did not cause them. Their causes were not looked for.
+- `perf-popups.mjs` medians for mount and settle in milliseconds: Settings 54 and 106, New agent 30 and 97, Layouts 18 and 104, the host menu 24 and 97, with 17 frames and a worst frame of 17 ms.
+- Windows: typecheck, lint and build exit 0. The fixture's page also logs a React warning that an input changes from controlled to uncontrolled. The check does not depend on it and its source was not found.
+
+Not verified:
+
+- The fix in a real browser window or the desktop app, and with a real long chat that holds diagrams.
+- Which code makes the clamp's scroll event come first when the release note has loaded.
+- Upstream's five failing checks above, and the React warning in the continue message fixture.
+- Linux typecheck, lint and build after these commits, and any daemon test. No daemon code changed.
 
 ## Not tested
 

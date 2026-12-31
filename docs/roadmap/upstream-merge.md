@@ -1140,10 +1140,9 @@ conversation catalogue.
 
 ### Known before the merges
 
-- The browser check `continue-message.mjs` fails at the tip before step 1 and at its parent, the
-  same way both times: the automatic continue template field never becomes visible. It passed in
-  an earlier batch. The cause is not found. No merge step caused it. The verify step finds the
-  cause. If it is a product fault, the fix-up step repairs it with a failing test first.
+- The browser check `continue-message.mjs` failed because its fixture answered settings with no
+  `peerLimits`, which the peer control row reads, so the page went blank. Fixed in the fixture
+  (`e9655c0e`), which now starts from the shared settings schema. The product was right.
 - `runtime/execution/agent.test.ts` timed out once in the whole Windows daemon gate at the P2
   commit and passed alone three times. Treat one such timeout as a flake and rerun the file alone.
 
@@ -1245,6 +1244,13 @@ conversation catalogue.
   merged build, (52, 1) to (52, 15). `interruptions.test.ts` gives its two loops 180 seconds.
 - Upstream's embedded file links take POSIX paths only. A Windows drive path in an OSC 8 URL is not
   read as a Windows path. Named follow-up below.
+
+2026-12-30, repair after step 1 (two browser checks):
+
+- Upstream's release note at first load stays as upstream wrote it. It only shifted the timing of
+  a fork fault: the chat's reading surface read the browser's clamp of the scroll, after a late
+  diagram shrank the content, as the reader scrolling, and dropped a reveal's line. The fix is in
+  the fork's `chat/reading-place.ts` (`adac37d0`). No upstream file changed.
 
 ## Deviations
 
