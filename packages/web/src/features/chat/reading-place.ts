@@ -50,9 +50,12 @@ export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string | nul
   const { scrollerRef, contentRef, storeRef, cursorsRef, following, opened, anchors, inner } = refs;
   // Where the pane last put the scroll itself, until the scroll event that follows.
   let ownTop: number | null = null;
+  // Where the scroll was when the pane last put it or heard a scroll event.
+  let lastTop: number | null = null;
   const setScroll = (scroller: HTMLElement, top: number) => {
     scroller.scrollTop = top;
     ownTop = scroller.scrollTop;
+    lastTop = ownTop;
   };
   const parts = () => {
     const scroller = scrollerRef.current;
@@ -205,12 +208,23 @@ export function createReadingPlace(refs: ReadingPlaceRefs, viewKey: string | nul
       setScroll(scroller, scroller.scrollTop + top - offset);
       return true;
     },
-    /** Whether the scroll now is where the pane put it, for the scroll event that follows. */
+    /**
+     * Whether the scroll now is the pane's or the browser's, for the scroll event
+     * that follows: where the pane put it, or clamped to the end because content
+     * shrank under a place past the new end. The clamp's event can come before
+     * the pane's resize handler in a frame, so it is recognised by itself.
+     */
     ownScroll() {
       const scroller = scrollerRef.current;
-      const own = ownTop !== null && !!scroller && Math.abs(scroller.scrollTop - ownTop) < 1;
+      const before = lastTop;
+      const placed = ownTop;
       ownTop = null;
-      return own;
+      if (!scroller) return false;
+      const top = scroller.scrollTop;
+      lastTop = top;
+      if (placed !== null && Math.abs(top - placed) < 1) return true;
+      const end = scroller.scrollHeight - scroller.clientHeight;
+      return before !== null && before > end + 0.5 && Math.abs(top - end) < 1;
     },
     /**
      * Saves the reading position in the tab's view state. `atEnd` is the

@@ -117,6 +117,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep a chat's or a past conversation's line about a message it could not open there, such as "This conversation has changed since that message was found", when a diagram above is drawn. It used to vanish as if you had scrolled.
 - Show one Resume in an ended chat, the composer's, where the pane's floating Resume sat on top of it. The terminal view keeps the pane's Resume, the phone's terminal view now has it too, and a resume sent from either disables both until it answers. The chat's Resume opens the other chat when the conversation is live there, as the pane's did.
 - Show a disabled row of a menu, such as the current account under "Continue on…", at its own dimmed look from the moment the menu opens. It used to start brighter and dim over 90 ms.
 - Show the recap Claude Code writes when a chat is taken up again after a pause, such as after an account switch, as one quiet line with its text at its place in the chat (protocol 28.119). The chat used to say "1 system:away_summary record not shown".
