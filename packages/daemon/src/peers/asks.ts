@@ -231,6 +231,11 @@ export class PeerAsks {
   /** The request ids of sets and stops (X14) and reports (X15), in the caller's key space. */
   private readonly attached: PeerControlRequests[] = [];
   private closed = false;
+  /**
+   * Told once a peer turn's prompt left for the child, so the child's prompt
+   * time counts it (upstream 054). Set once the session service exists.
+   */
+  onSent?: (sessionId: string) => void;
 
   constructor(private readonly deps: PeerAskDeps) {
     this.store = new PeerTurnStore(deps.db);
@@ -674,6 +679,7 @@ export class PeerAsks {
           dispatched = true;
           release?.();
           release = undefined;
+          this.onSent?.(row.target_session_id);
         },
         this.settles,
       );

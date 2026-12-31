@@ -332,7 +332,7 @@ Past releases: see docs/changelogs/.
 - Remove the model and effort options from a launch's command flags when the session sets its own model or effort, on a new chat, a resume and a move to another account, which uses the target account's own flags.
 - Pass command flags to Antigravity first on each launch, resume and headless turn, and refuse the options Puddle manages for it.
 - Count the account's command flags in the Windows command line budget of a new chat, with the onboarding notes.
-- Record the prompt time when a Resume sends a kept continue message or a switch's prompt, so the sidebar orders those chats like a typed prompt. The interruption note still leaves it alone.
+- Record the prompt time when a Resume sends a kept continue message or a switch's prompt, and when a peer turn's prompt leaves for the child, so the sidebar orders those chats like a typed prompt. The interruption note still leaves it alone.
 
 #### Fixed
 

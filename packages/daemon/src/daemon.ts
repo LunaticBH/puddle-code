@@ -665,6 +665,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });
+    // A peer turn's prompt counts as the child's latest prompt (upstream 054).
+    peerAsks.onSent = (id) => service.recordPrompt(id);
+
     // Set, stop and the caller-end rule (X14): exact stops through the queued
     // runtime stop, and the session service's kill and archive end callers.
     const peerControl = new PeerControl({
