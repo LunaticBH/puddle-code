@@ -117,6 +117,7 @@ Past releases: see docs/changelogs/.
 - Say in the "Continue on <account>?" dialog on hosts with application 28.79 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran. The line now wraps, so it reads whole on a phone.
 - Say which limit a Claude Code chat reached when Claude names a model, as in "Fable limit reached on b.", and in the transcript's error line. The account is named only when the limit is known to be the chat's current account's, never while a switch runs. On local and SSH hosts with application 28.81 or later the limit banner offers "Continue on <account>" only for an account with capacity left for the session's model, and says "No other account has capacity left for Fable." when every other signed-in account is known to have none. It asks the host once per limit, with no polling, and an unknown capacity offers nothing. The banner keeps its one line, and nothing types `/model` or changes the session's model.
 - Title the add-account dialog with "an" before an agent name that starts with a vowel ("Add an OpenCode account").
+- Queue a chat's transcript pages and the move dialog's review with the session lists over SSH, ahead of sidebar polls, so the paced reads of 0.6.4 never hold them back.
 
 #### Fixed
 

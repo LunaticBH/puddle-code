@@ -4680,6 +4680,9 @@ input are discarded or replayed by these optimisations.
 On SSH connections the browser estimates link quality from existing reads and
 terminal attach times. A new or slow link prioritises workspace restoration and
 terminal replay, then session lists and sidebar reads, then preview assets.
+A chat's transcript pages and the move dialog's review queue with the session
+lists, ahead of sidebar polls. Session, switch and peer events arrive on the
+WebSocket and are not paced.
 Background work yields briefly during input and history requests. Waiting reads
 and previews eventually get a turn even during continuous interaction. Two
 background reads and one media range can run concurrently, increasing to six

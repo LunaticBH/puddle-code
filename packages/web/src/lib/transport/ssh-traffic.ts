@@ -1,6 +1,7 @@
 import { browserTransport } from './browser-transport';
 import { requestTiming, type RequestTiming } from './request-timing';
 import { sshMode } from './ssh-mode';
+import { forkForegroundRead } from './fork-read-priority';
 
 export function overSsh(): boolean {
   return !browserTransport() && typeof localStorage !== 'undefined' && !!sshMode();
@@ -18,7 +19,7 @@ export function readPriority(path: string): Priority {
     path.startsWith('/api/sessions?project=')
   )
     return 'restore';
-  return route === '/api/sessions' ? 'sessions' : 'sidebar';
+  return route === '/api/sessions' || forkForegroundRead(route) ? 'sessions' : 'sidebar';
 }
 
 interface Waiting {
