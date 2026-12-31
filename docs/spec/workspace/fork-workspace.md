@@ -55,3 +55,14 @@ Extends SPEC §12.
   opens something changes colour on hover, and nothing in the panel draws a border.
   A row's action floats over its top right corner on a fill, without moving the row,
   and shows on the selected or focused row as well as on hover.
+- **Settings at its first frame**: the dialogue and the open section's controls draw on
+  the first frame. Each wallpaper scene of the Appearance picker draws after that frame,
+  one scene per animation frame, in a tile that already holds its room, so nothing moves
+  and nothing fades in (`lib/hooks/fork-after-first-frame.ts`). The queue keeps at most
+  one frame request and drops it when it empties, when the section changes or when
+  Settings closes. A section without scenes asks for no frame. The patterns block lies
+  below the dialogue's fold, so the browser skips its style and layout until it nears
+  view (`content-visibility: auto`, with the block's own height as the fallback). A
+  closed select draws only its chosen option on the first frame, which is all its
+  trigger shows, and draws the whole list after that frame or at once when it opens
+  (`components/ui/fork-select-first-frame.tsx`).

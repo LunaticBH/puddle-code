@@ -13,6 +13,8 @@ import {
   type SavedImage,
 } from './background-library';
 import { useBackgroundUrl, useHostBackground } from './preferences';
+// Fork: each scene comes after the dialogue's first frame, one per frame.
+import { AfterFirstFrame } from '../../../lib/hooks/fork-after-first-frame';
 
 function WallpaperTile({
   name,
@@ -154,7 +156,13 @@ export function BackgroundSettings() {
           Could not open background settings.
         </p>
       ) : (
-        <div className="mt-4 grid min-w-0 gap-4" role="group" aria-label="Background patterns">
+        // Fork: the patterns lie below the dialogue's fold, so the browser skips their style
+        // and layout until they come near view. The fallback height is the block's own.
+        <div
+          className="mt-4 grid min-w-0 gap-4 [contain-intrinsic-block-size:auto_37.9rem] [content-visibility:auto]"
+          role="group"
+          aria-label="Background patterns"
+        >
           {Object.entries(BACKGROUND_GROUPS).map(([name, patterns]) => (
             <WallpaperGroup key={name} name={name} count={patterns.length}>
               {patterns.map(([pattern, label]) => (
@@ -169,7 +177,9 @@ export function BackgroundSettings() {
                     className="host-background-sample wallpaper-thumbnail"
                     data-host-background={pattern}
                   >
-                    <LandscapeWallpaper pattern={pattern} />
+                    <AfterFirstFrame>
+                      <LandscapeWallpaper pattern={pattern} />
+                    </AfterFirstFrame>
                   </span>
                 </WallpaperTile>
               ))}

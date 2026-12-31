@@ -3,8 +3,10 @@ import { Check, ChevronDown } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
 import { fieldSurface, menuHighlightRadix, menuRow, menuSurface } from './recipes';
+// Fork: a closed list renders only its chosen option on the first frame.
+import { SelectRoot, useFirstFrameOptions } from './fork-select-first-frame';
 
-export const Select = SelectPrimitive.Root;
+export const Select = SelectRoot;
 export const SelectValue = SelectPrimitive.Value;
 
 export function SelectTrigger({
@@ -35,6 +37,7 @@ export function SelectContent({
   position = 'popper',
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const options = useFirstFrameOptions(children);
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -48,7 +51,7 @@ export function SelectContent({
         )}
         {...props}
       >
-        <SelectPrimitive.Viewport>{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport>{options}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );
