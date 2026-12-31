@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserTransport } from '../../../src/lib/transport/browser-transport';
 
 /**
@@ -48,6 +48,14 @@ function storageStub(): Storage {
     },
   } as Storage;
 }
+
+// The first import of the transport transforms its whole graph, which takes
+// more than the 5 second test bound on a cold Windows run. Later imports after
+// `vi.resetModules` reuse the transform and are fast.
+beforeAll(async () => {
+  await import('../../../src/lib/transport/ws');
+  await import('../../../src/features/terminal/input/input');
+}, 60_000);
 
 beforeEach(() => {
   vi.useFakeTimers();

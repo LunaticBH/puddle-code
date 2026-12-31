@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Drives WsManager with a scripted WebSocket double: asserts auth-first,
@@ -68,6 +68,12 @@ async function manager() {
   const { WsManager } = await import('../../../src/lib/transport/ws');
   return new WsManager();
 }
+
+// Fork seam: the first transform of the transport's graph can pass the 5
+// second test bound on a cold Windows run; resetModules reuses it afterwards.
+beforeAll(async () => {
+  await import('../../../src/lib/transport/ws');
+}, 60_000);
 
 describe('WsManager', () => {
   it.each(['exit', 'status', 'historical'] as const)(
