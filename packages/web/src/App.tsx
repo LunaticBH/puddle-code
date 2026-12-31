@@ -13,8 +13,9 @@ import { useCurrentProfileId } from './features/profile/profile-store';
 import { ShellLayout } from './features/shell/ShellLayout';
 import { tokenStore } from './lib/transport/auth';
 import { queryClient } from './lib/queries/client';
-import { useProfiles } from './lib/queries/queries';
+import { useHostInfo, useProfiles } from './lib/queries/queries';
 import { DesktopWindowGate, desktopWindowContext } from './features/windows/window-context';
+import { useDocumentTitle } from './features/shell/title/document-title';
 import { ProjectWindowRouter } from './features/windows/navigation/project-router';
 
 // Route-level chunks: each page loads on first visit, not up front.
@@ -47,6 +48,8 @@ const PreviewNavigation =
 function Gated() {
   const profileId = useCurrentProfileId();
   const profiles = useProfiles();
+  const host = useHostInfo();
+  useDocumentTitle('hostname', host.data?.hostname);
   const nativeIdentity = desktopWindowContext()?.identity;
   const fixedNativeProfile = nativeIdentity !== undefined && nativeIdentity.kind !== 'host';
   // A stored profile id that merely LOOKS valid (10-hex) but is no longer a real

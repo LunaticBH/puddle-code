@@ -10,7 +10,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
   await closeReleaseNotes(page);
-  await page.getByTitle('All projects', { exact: true }).waitFor();
+  await page.getByRole('link', { name: /all projects/i }).waitFor();
   await page.evaluate(async () => {
     const { browserTransport } = await import('/src/lib/transport/browser-transport.ts');
     const transport = browserTransport();
@@ -25,7 +25,7 @@ try {
       return request(method, path, ...args);
     };
   });
-  await page.getByTitle('All projects', { exact: true }).click();
+  await page.getByRole('link', { name: /all projects/i }).click();
   await page.waitForFunction(() => typeof window.releaseCatalogue === 'function');
   // Navigation remains available while the fresh aggregate response is stalled.
   await page.getByRole('heading', { name: 'puddle', exact: true }).waitFor();

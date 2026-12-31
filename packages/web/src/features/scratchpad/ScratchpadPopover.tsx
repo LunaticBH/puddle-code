@@ -8,7 +8,12 @@ import { toast } from 'sonner';
 import type { ScratchpadEntry } from '@puddle/shared';
 import { AgentIcon } from '../../components/agent-icon';
 import { Button } from '../../components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
 import { registerHotkey } from '../../lib/navigation/hotkeys';
 import {
@@ -36,7 +41,7 @@ import {
  * Create and edit happen inline in the list (no modal): `+` opens a composer
  * at the top, clicking an entry expands it into the same editor in place.
  */
-export function ScratchpadPopover() {
+export function ScratchpadPopover({ showTrigger = true }: { showTrigger?: boolean } = {}) {
   const open = useScratchpadOpen();
   const profileId = useCurrentProfileId();
   // Inside a project route the popover shows that project's entries too and
@@ -146,18 +151,25 @@ export function ScratchpadPopover() {
 
   return (
     <Popover open={open} onOpenChange={setScratchpadOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            {/* compact: narrower box, so the top-bar cluster closes up (§12). */}
-            <Button variant="ghost" size="icon" className="compact:h-7 compact:w-7">
-              <NotebookPen />
-              <span className="sr-only">Scratchpad</span>
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent>Scratchpad</TooltipContent>
-      </Tooltip>
+      {showTrigger ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              {/* compact: narrower box, so the top-bar cluster closes up (§12). */}
+              <Button variant="ghost" size="icon" className="compact:h-7 compact:w-7">
+                <NotebookPen />
+                <span className="sr-only">Scratchpad</span>
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent>Scratchpad</TooltipContent>
+        </Tooltip>
+      ) : (
+        <PopoverAnchor
+          aria-hidden
+          className="pointer-events-none absolute right-0 bottom-0 size-px"
+        />
+      )}
       <PopoverContent className="w-[34rem] max-w-[calc(100vw-1rem)] p-0">
         <div className="flex items-center gap-2 px-5 pb-2 pt-4">
           <span className="text-2xs font-medium uppercase tracking-wide text-fg-gold">

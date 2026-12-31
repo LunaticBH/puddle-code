@@ -23,7 +23,7 @@ try {
     await page.waitForFunction(() => window.rippleFixture?.messages.some((m) => m.t === 'attach'));
     await page.evaluate(() =>
       window.rippleFixture.output(
-        '\x1b[?1000h\x1b[?1006hBefore $E=mc^2$ and \\( x^2 \\) after.\r\n',
+        '\x1b[?1000h\x1b[?1006hBefore $E=mc^2$ and \\( x^2 \\) after.\r\nLet t∈{1,…,7} be the index.\r\n',
       ),
     );
     const selector =
@@ -61,6 +61,11 @@ try {
     await parenthesised.click();
     assert.equal(await parenthesised.innerText(), '\\( x^2 \\)');
     assert.equal(await formula.getAttribute('aria-pressed'), 'false');
+    const unicode = page.locator(selector).nth(2);
+    await unicode.locator('.katex:visible').waitFor();
+    assert.match(await unicode.innerText(), /\{/);
+    await unicode.click();
+    assert.equal(await unicode.innerText(), 't∈{1,…,7}');
     await formula.focus();
     await page.keyboard.press('Space');
     await page.waitForFunction(
@@ -85,6 +90,36 @@ try {
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await formula.click();
     await formula.locator('.katex:visible').waitFor();
+    await page.evaluate(() =>
+      window.rippleFixture.output(
+        [
+          'sᵢ=-‖ uᵢ-z‖₂².',
+          '     exp(sᵢ)',
+          'pᵢ=────────────,   ℒ=-log pₜ.',
+          '   ∑ⱼ₌₁⁷exp(sⱼ)',
+          '',
+          '                    e^{-dₜ}',
+          'ℒ_{distance} =-log──────────── =log(1+  ∑  e^{ dₜ-dⱼ}).',
+          '                  ∑ⱼ₌₁⁷e^{-dⱼ}         j≠ t',
+          '',
+        ].join('\r\n'),
+      ),
+    );
+    const norm = page.locator(selector).nth(3);
+    await norm.locator('.katex:visible').waitFor();
+    await norm.click();
+    assert.equal(await norm.innerText(), 'sᵢ=-‖ uᵢ-z‖₂²');
+    const displays = page.locator(
+      surface === 'terminal'
+        ? '[data-terminal-rich-block="math"]:not(.inline-math-toggle)'
+        : '.ripple .ripple-rich-display[data-ripple-rich="math"]',
+    );
+    await displays.nth(1).locator('.mfrac:visible').waitFor();
+    assert.equal(await displays.locator('.mfrac:visible').count(), 2);
+    assert.match(
+      await displays.nth(1).locator('[role="math"]').getAttribute('aria-label'),
+      /\\sum_\{j≠ t\}/,
+    );
     assert.equal(await inputs(), before, 'toggle gestures do not become terminal input');
     assert.deepEqual(errors, []);
     await page.close();

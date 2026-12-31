@@ -33,6 +33,7 @@ const sessions = [sessionA, sessionB].map((id, i) =>
     agent_session_ref: id,
     title: `Conversation ${i + 1}`,
     status: 'waiting_input',
+    ...(i === 0 ? { native_sync: 'fallback' } : {}),
     skip_permissions: false,
     created_at: stamp,
     updated_at: stamp,
@@ -177,7 +178,7 @@ test('keeps a cold notification destination through the sign-in redirect', async
   await expect.poll(() => callback).toBe(destination);
 });
 
-test('mobile dropdown replaces the sidebar across projects including empty projects', async ({
+test('mobile session picker replaces the sidebar across projects including empty projects', async ({
   page,
 }) => {
   await prepare(page);
@@ -185,28 +186,63 @@ test('mobile dropdown replaces the sidebar across projects including empty proje
     `${fixture.origin}/?notificationHost=${host}&notificationProject=${projectA}&notificationSession=${sessionA}`,
   );
   const selector = page.getByRole('button', { name: 'Switch session', exact: true });
-  const menu = page.getByRole('menu', { name: 'Switch session' });
+  const menu = page.getByRole('dialog', { name: 'Sessions', exact: true });
   await expect(selector).toHaveText('Conversation 1');
   await expect(page.getByRole('complementary', { name: 'Sessions' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+  await page.getByRole('switch', { name: 'All projects in the session list' }).tap();
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).tap();
   await selector.tap();
-  await menu.getByRole('menuitem', { name: 'Switch to Project 2', exact: true }).tap();
+  const search = menu.getByRole('searchbox');
+  await search.fill('codex project 2 main');
+  await expect(menu.getByRole('button', { name: 'Conversation 2', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Conversation 1', exact: true })).toHaveCount(0);
+  await menu.getByRole('button', { name: 'Clear session search' }).tap();
+  const attention = menu.getByRole('region', { name: 'Attention', exact: true });
+  await expect(attention.getByRole('button', { name: 'Attention 2' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(attention.locator('time').first()).toHaveText(/\d+d ago/);
+  await attention.getByRole('button', { name: 'Attention 2' }).tap();
+  await expect(attention.getByRole('button', { name: 'Conversation 1' })).toHaveCount(0);
+  await attention.getByRole('button', { name: 'Attention 2' }).tap();
+  await attention
+    .getByRole('button', { name: 'Select sessions starting with Conversation 1' })
+    .tap();
+  const select = menu.getByRole('group', { name: 'Session selection' });
+  await expect(attention.getByRole('checkbox', { name: 'Select Conversation 1' })).toBeChecked();
+  await expect(menu.getByRole('checkbox', { checked: true })).toHaveCount(1);
+  await select.getByRole('button', { name: 'Select all', exact: true }).tap();
+  await expect(menu.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await attention.getByRole('button', { name: 'Actions for 2 selected sessions' }).first().tap();
+  await expect(page.getByRole('menuitem', { name: 'Archive all', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await select.getByRole('button', { name: 'Select none', exact: true }).tap();
+  await expect(menu.getByRole('checkbox')).toHaveCount(0);
+  await attention.getByRole('button', { name: 'Details for Conversation 1', exact: true }).tap();
+  const details = page.getByRole('dialog', { name: /Conversation 1$/ });
+  await expect(details.getByRole('list', { name: 'Session alerts' })).toContainText(
+    'In-agent conversation switches are not synchronised',
+  );
+  await details.getByRole('button', { name: 'Close', exact: true }).tap();
+  await selector.tap();
+  await menu.getByRole('button', { name: 'Switch to Project 2', exact: true }).tap();
   await expect(selector).toHaveText('Conversation 2');
   await selector.tap();
-  await menu.getByRole('menuitem', { name: 'Switch to Project 3', exact: true }).tap();
+  await menu.getByRole('button', { name: 'Switch to Project 3', exact: true }).tap();
   await expect(selector).toHaveText('No sessions');
   await expect(selector).toBeEnabled();
   await selector.tap();
-  await menu.getByRole('menuitem', { name: 'New terminal', exact: true }).tap();
+  await menu.getByRole('button', { name: 'New terminal', exact: true }).tap();
   await expect(page.getByRole('dialog', { name: 'New terminal', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await selector.tap();
-  await menu.getByRole('menuitem', { name: 'Archived sessions', exact: true }).tap();
-  await expect(page.getByRole('dialog', { name: 'Archived sessions' })).toContainText(
-    'No archived sessions',
-  );
+  await menu.getByRole('button', { name: /^Archived / }).tap();
+  await expect(menu).toContainText('No archived sessions');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await selector.tap();
-  await menu.getByRole('menuitem', { name: 'Switch to Project 1', exact: true }).tap();
+  await menu.getByRole('button', { name: 'Switch to Project 1', exact: true }).tap();
   await expect(selector).toHaveText('Conversation 1');
   await page.getByRole('button', { name: 'Files', exact: true }).tap();
   await expect(page.getByRole('button', { name: 'Open file or directory' })).toBeVisible();

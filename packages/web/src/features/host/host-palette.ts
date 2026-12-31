@@ -36,14 +36,14 @@ function luminance(hex: string): number {
   }, 0);
 }
 
-/** Bound both text legibility and surface separation, including black/white accents. */
-function withContrast(colour: string, backgrounds: string[], ink: string, floor = 4.5): string {
+/** Keep accents legible, including black/white accents. */
+function withContrast(colour: string, backgrounds: string[], ink: string): string {
   const backdrop = backgrounds.map(luminance);
   for (let step = 0; step <= 100; step++) {
     const candidate = mix(colour, ink, 1 - step / 100);
     const light = luminance(candidate);
     if (
-      backdrop.every((bg) => (Math.max(light, bg) + 0.05) / (Math.min(light, bg) + 0.05) >= floor)
+      backdrop.every((bg) => (Math.max(light, bg) + 0.05) / (Math.min(light, bg) + 0.05) >= 4.5)
     ) {
       return candidate;
     }
@@ -51,7 +51,7 @@ function withContrast(colour: string, backgrounds: string[], ink: string, floor 
   return ink;
 }
 
-/** Whole-chrome palette. Semantic statuses, explicit identities and ANSI hues stay independent. */
+/** Tint surfaces and accent highlights while keeping the theme’s default ink. */
 export function hostPalette(
   colour: string,
   theme: ThemeName,
@@ -64,11 +64,6 @@ export function hostPalette(
   const black = read('--host-shade');
   const white = read('--host-paper');
   const dark = theme === 'dark';
-  const ground = dark ? black : white;
-  let primary = dark ? mix(accent, white, 0.18) : mix(accent, black, 0.45);
-  let secondary = dark ? mix(accent, white, 0.4) : mix(accent, black, 0.65);
-  let selection = dark ? accent : mix(accent, black, 0.75);
-  let muted = dark ? mix(accent, white, 0.55) : mix(primary, white, 0.76);
   // Keep the default reading surface: white in light mode, deep navy in dark.
   // Island depth is shared by pane frames and sidebars; nested trays step once
   // further in the same direction. A neutral foundation also gives white/black
@@ -82,31 +77,21 @@ export function hostPalette(
   const surface = mix(tintedSurface, read('--bg-surface'), 1 / 3);
   const elevated = mix(tintedElevated, read('--bg-elevated'), 1 / 3);
   const tray = mix(tintedElevated, read('--bg-tray'), 1 / 3);
-  const backgrounds = [ground, base, surface, elevated, tray];
-  const border = withContrast(mix(accent, tray, 0.3), backgrounds, ink, 1.5);
-  primary = withContrast(primary, backgrounds, ink);
-  secondary = withContrast(secondary, backgrounds, ink);
-  muted = withContrast(muted, backgrounds, ink);
-  selection = withContrast(selection, backgrounds, ink);
+  const backgrounds = [base, surface, elevated, tray, read('--bg-workspace')];
+  const selection = withContrast(
+    dark ? accent : mix(accent, black, 0.75),
+    [...backgrounds, read('--nav-selection-ink')],
+    ink,
+  );
+  const hover = withContrast(mix(accent, ink, dark ? 0.7 : 0.45), backgrounds, ink);
   return {
     '--bg-surface': surface,
     '--bg-elevated': elevated,
     '--bg-tray': tray,
-    '--border': border,
-    '--text-primary': primary,
-    '--text-secondary': secondary,
-    '--text-muted': muted,
-    '--text-gold': selection,
-    '--explorer-foreground': primary,
-    '--explorer-folder': primary,
     '--accent': selection,
-    '--accent-hover': primary,
+    '--accent-hover': hover,
     '--focus-ring': selection,
     '--nav-selection': selection,
-    '--nav-selection-ink': ground,
-    '--action': primary,
-    '--action-hover': secondary,
-    '--action-ink': ground,
     '--selection': selection + (dark ? '4d' : '33'),
     '--explorer-selection': selection + '2e',
     '--explorer-hover': selection + '0d',

@@ -20,11 +20,19 @@ export async function checkProjectReturns({
     .dispatchEvent('contextmenu', { button: 2 });
   const [project] = await Promise.all([
     application.waitForEvent('window'),
-    host.getByRole('menuitem', { name: 'Open project in window', exact: true }).click(),
+    host.getByRole('menuitem', { name: 'Open project in new window', exact: true }).click(),
   ]);
   await expect.poll(() => draft(project)).toBe(text);
   await expect.poll(async () => Object.keys((await state()).pending).length).toBe(0);
   const { identity } = await project.evaluate(() => window.puddleDesktop.windows.context());
+  await project.getByRole('button', { name: 'Settings', exact: true }).click();
+  await project.getByRole('button', { name: 'Appearance', exact: true }).click();
+  const projectScope = project.getByRole('switch', { name: 'All projects in the session list' });
+  if ((await projectScope.getAttribute('aria-checked')) === 'false') await projectScope.click();
+  await project
+    .getByRole('dialog', { name: 'Settings' })
+    .getByRole('button', { name: 'Close' })
+    .click();
   const beginReturn = async () => {
     await project
       .locator('[data-sidebar-motion="sessions-project-0000000002"]')

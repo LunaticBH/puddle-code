@@ -9,7 +9,8 @@ import {
 } from '@puddle/shared';
 import { Button } from '../../components/ui/button';
 import { Disclosure } from '../../components/ui/disclosure';
-import { ProjectCardContent, projectCardSurface } from '../dashboard/ProjectCardContent';
+import { ProjectFolder } from '../dashboard/ProjectFolder';
+import { ProjectCardContent } from '../dashboard/ProjectCardContent';
 import { loadBrowserHost } from './identity-store';
 import { watchPushNotifications } from './push-notifications';
 import { RemoteClient } from './client';
@@ -171,16 +172,17 @@ export function HostProjects({
               </Button>
             )}
             {catalogue && (
-              <div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3">
                 {catalogue.projects
                   .filter((project) => !project.archived)
                   .map((project) => (
                     <button
                       key={project.id}
-                      className={projectCardSurface}
+                      className="phone-project-card group"
                       onClick={() => open(project)}
                       aria-label={`Open ${project.name}`}
                     >
+                      <ProjectFolder project={project} />
                       <ProjectCardContent
                         project={project}
                         repoPath={catalogue.paths[project.repo_id]}

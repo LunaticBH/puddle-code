@@ -38,19 +38,39 @@
   border-radius: var(--ui-radius);
 }
 
-/* Keep tab fills and hover trays inside the rounded island. Paint its edge last. */
+/* Clip tab fills and hover controls to the pane. */
 .workspace-pane {
   overflow: clip;
-  outline: none;
 }
-.workspace-pane::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  pointer-events: none;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--border);
+
+.pane-tab-strip {
+  padding-block: var(--ui-tab-strip-padding-y);
+  box-shadow: inset 0 -1px var(--workspace-divider-colour);
+}
+
+/* Reserve the wider label weight so changing the active tab only changes its ink. */
+.pane-tab-label {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pane-tab-label > *,
+.pane-tab-label::before,
+.pane-tab-label::after {
+  grid-area: 1 / 1;
+}
+
+.pane-tab-label::before,
+.pane-tab-label::after {
+  content: attr(data-tab-label) / '';
+  visibility: hidden;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.pane-tab-label::after {
+  font-weight: 700;
 }
 
 /* A new tab has no counterpart, so it fades in place with a slight growth. Its
@@ -107,4 +127,17 @@
 [data-pane-tab][data-view-toggle][data-lone-chip] {
   min-width: min(10.25rem, 100%);
   justify-content: flex-end;
+}
+[data-appearance-preset='puddle-4'] .pane-tab-strip {
+  box-shadow: none;
+}
+[data-appearance-preset='puddle-4'] .pane-tab-strip [data-pane-tab] {
+  border-radius: var(--ui-radius);
+}
+[data-appearance-preset='puddle-4'] .pane-tab-strip [data-pane-tab][aria-current='true'] {
+  background: var(--workspace-action-fill, var(--bg-base));
+}
+[data-appearance-preset='puddle-4'] .pane-tab-strip [aria-current='true'] .pane-tab-label > span {
+  color: var(--text-primary);
+  font-weight: inherit;
 }

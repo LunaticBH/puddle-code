@@ -41,7 +41,7 @@ export function ConflictSurface({
 
   if (conflict.phase === 'load-error') {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-ground px-4 text-center text-sm text-fg-muted">
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-fg-muted">
         <span>The disk version could not be loaded.</span>
         <span className="max-w-lg text-xs text-fg-secondary">{conflict.message}</span>
         <button
@@ -56,7 +56,7 @@ export function ConflictSurface({
   }
 
   return (
-    <div className="flex h-full items-center justify-center bg-ground text-sm text-fg-muted">
+    <div className="flex h-full items-center justify-center text-sm text-fg-muted">
       Loading the disk version…
     </div>
   );

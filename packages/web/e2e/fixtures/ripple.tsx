@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Group, Panel } from 'react-resizable-panels';
-import { IslandSeparator } from '../../src/features/workspace/layout/IslandSeparator';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { MemoryRouter } from 'react-router';
 import type { Session, WsClientMessage, WsServerMessage } from '@puddle/shared';
 import '../../src/styles/app.css';
@@ -22,8 +21,11 @@ import { tokenStore } from '../../src/lib/transport/auth';
 import { profileStore } from '../../src/features/profile/profile-store';
 import { applyTheme } from '../../src/lib/appearance/theme';
 import { initClientSettings } from '../../src/lib/settings/client-settings';
-import { setRippleBoundary } from '../../src/features/terminal/ripple/preferences';
-import { updateClientSettings } from '../../src/lib/settings/client-settings';
+import {
+  rippleBoundaries,
+  setRippleBoundary,
+} from '../../src/features/terminal/ripple/preferences';
+import { localValue } from '../../src/lib/persistence/local-store';
 import type { FileLinkTarget } from '../../src/features/terminal/links/file-links';
 
 const split = new URLSearchParams(location.search).get('split');
@@ -151,8 +153,12 @@ tokenStore.set('sample-only');
 profileStore.set(profile.id);
 initClientSettings();
 // The demo URL enables the reading view on this isolated preview origin.
-if (new URLSearchParams(location.search).has('ripple'))
-  updateClientSettings({ rippleEnabled: true });
+if (
+  new URLSearchParams(location.search).has('ripple') &&
+  rippleBoundaries(localValue('puddle.ripple.boundaries').get())[session.id] === undefined
+) {
+  setRippleBoundary(session.id, 0);
+}
 
 Object.assign(window, {
   rippleFixture: {
@@ -172,10 +178,7 @@ Object.assign(window, {
       socket.emit({ t: replay ? 'replay' : 'output', session: session.id, term: 'agent', data }),
     theme: applyTheme,
     boundary: (rows: number | 'cli' | null) => setRippleBoundary(session.id, rows),
-    enable: (value: boolean | null) => {
-      setRippleBoundary(session.id, null);
-      if (value !== null) updateClientSettings({ rippleEnabled: value });
-    },
+    enable: (value: boolean) => setRippleBoundary(session.id, value ? 0 : 'cli'),
   },
 });
 
@@ -204,7 +207,7 @@ function Fixture() {
           <AppearanceSection />
         </div>
       )}
-      <main className="island-outline relative min-h-0 flex-1 overflow-hidden rounded-[var(--ui-radius)] p-3">
+      <main className="relative min-h-0 flex-1 overflow-hidden rounded-[var(--ui-radius)] p-3">
         {mobile ? (
           <MobileTerminal
             session={shell ? sessions[1]!.id : session.id}
@@ -233,7 +236,7 @@ createRoot(document.getElementById('root')!).render(
           <Panel>
             <Fixture />
           </Panel>
-          <IslandSeparator
+          <Separator
             className={
               split === 'horizontal' ? 'workspace-divider-vertical' : 'workspace-divider-horizontal'
             }

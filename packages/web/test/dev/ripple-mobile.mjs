@@ -162,14 +162,12 @@ try {
   await page.reload();
   await boundary.waitFor();
   assert.equal(await page.locator('.ripple-scroll').count(), 0, 'top anchor survives reload');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).tap();
-  await page.locator('#ripple-enabled').tap();
-  await page.getByRole('button', { name: 'Appearance', exact: true }).tap();
+  await dragBoundary('bottom');
   await reader.waitFor();
   assert.equal(
     Number(await boundary.getAttribute('aria-valuenow')),
     0,
-    'appearance setting restores the bottom endpoint',
+    'the divider can reopen Ripple after a reload',
   );
   assert.deepEqual(errors, []);
   await touch.detach();

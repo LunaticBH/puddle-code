@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { terminalRichBlocks } from '../../../src/features/terminal/rich-output/rich-output-buffer';
 import { bufferWithLines } from '../../helpers/terminal-buffer';
+import { renderMathHtml } from '../../../src/features/editor/previews/markdown/math';
 
 function scan(text: string, viewport = 0, visibleRows = 24) {
   const buffer = bufferWithLines(
@@ -75,6 +76,100 @@ describe('terminal rich output', () => {
       end: { row: 0, col: 27 },
       display: false,
     });
+  });
+
+  it('leaves shell path expansions literal alongside real equations', () => {
+    const blocks = scan('export PATH="$HOME/.nvm/bin:$PATH" then $a/b$');
+    expect(blocks.map((block) => block.source)).toEqual(['a/b']);
+  });
+
+  it('typesets undelimited Codex notation and retains the exact source cells', () => {
+    const cases: [string, string[]][] = [
+      [
+        'Let z∈ℝ¹⁶ be the message, xᵢ the image, and t∈{1,…,7} the index.',
+        ['z∈ℝ¹⁶', 'xᵢ', 't∈{1,…,7}'],
+      ],
+      ['vᵢ=C_{θ}(xᵢ)∈ℝ⁶⁴,   g=G_{ϕ}(z)∈ℝ⁶⁴.', ['vᵢ=C_{θ}(xᵢ)∈ℝ⁶⁴', 'g=G_{ϕ}(z)∈ℝ⁶⁴']],
+      ['sᵢ=M_{ψ}([ vᵢ, g, vᵢ⊙ g ])∈ℝ.', ['sᵢ=M_{ψ}([ vᵢ, g, vᵢ⊙ g ])∈ℝ']],
+      [
+        'Here G_{ϕ} has widths 16→64→64, and M_{ψ} has widths 192→64→1.',
+        ['G_{ϕ}', '16→64→64', 'M_{ψ}', '192→64→1'],
+      ],
+    ];
+    for (const [line, sources] of cases) {
+      const blocks = scan(line);
+      expect(blocks.map((block) => block.rawSource)).toEqual(sources);
+      for (const block of blocks) {
+        expect(line.slice(block.start.col, block.end.col + 1)).toBe(block.rawSource);
+        expect(renderMathHtml(block.source, block.display)).not.toContain('katex-error');
+      }
+    }
+    expect(scan('t∈{1,…,7}')[0]?.source).toBe('t∈\\{1,…,7\\}');
+    expect(scan('For −1 ≤ x_i^2 ≤ 1, continue.')[0]?.source).toBe('−1 ≤ x_i^2 ≤ 1');
+  });
+
+  it('keeps code, paths, menu labels, and ordinary prose literal around Unicode maths', () => {
+    const blocks = scan(
+      [
+        '`vᵢ` and $x²$ then x².',
+        '~~~txt',
+        'z∈ℝ¹⁶',
+        '~~~',
+        'Settings → Appearance · 64-dimensional features …',
+        'https://example.com/x² and ./x².ts and file₁ and snake_xᵢ',
+        'unfinished z∈{1,2',
+      ].join('\n'),
+    );
+    expect(blocks.map((block) => block.rawSource)).toEqual(['$x²$', 'x²']);
+  });
+
+  it('keeps a signed norm and its scripts in one inline formula', () => {
+    const blocks = scan('sᵢ=-‖ uᵢ-z‖₂². For dᵢ=‖ uᵢ-z‖₂² compare dₜ-dⱼ.');
+    expect(blocks.map((block) => block.rawSource)).toEqual([
+      'sᵢ=-‖ uᵢ-z‖₂²',
+      'dᵢ=‖ uᵢ-z‖₂²',
+      'dₜ-dⱼ',
+    ]);
+    expect(blocks[0]?.source).toContain('\\rVert₂²');
+    expect(scan('dᵢ=‖uᵢ-z')).toEqual([]);
+  });
+
+  it('reconstructs both three-row loss equations, including the detached sum limit', () => {
+    const probability = ['     exp(sᵢ)', 'pᵢ=────────────,   ℒ=-log pₜ.', '   ∑ⱼ₌₁⁷exp(sⱼ)'];
+    const distance = [
+      '                    e^{-dₜ}',
+      'ℒ_{distance} =-log──────────── =log(1+  ∑  e^{ dₜ-dⱼ}).',
+      '                  ∑ⱼ₌₁⁷e^{-dⱼ}         j≠ t',
+    ];
+    const blocks = scan([...probability, '', ...distance].join('\n'));
+    expect(blocks.map((block) => block.rawSource)).toEqual([
+      probability.join('\n'),
+      distance.join('\n'),
+    ]);
+    expect(blocks.map((block) => block.display)).toEqual([true, true]);
+    expect(blocks[0]!.source).toContain('\\frac{\\exp (sᵢ)}{\\sumⱼ₌₁⁷ \\exp (sⱼ)}');
+    expect(blocks[0]!.source).toContain('ℒ=-\\log  pₜ.');
+    expect(blocks[1]!.source).toContain('\\frac{e^{-dₜ}}{\\sumⱼ₌₁⁷ e^{-dⱼ}}');
+    expect(blocks[1]!.source).toContain('\\sum_{j≠ t}');
+    for (const block of blocks) {
+      const html = renderMathHtml(block.source, true);
+      expect(html).toContain('mfrac');
+      expect(html).not.toContain('katex-error');
+    }
+  });
+
+  it('declines a stacked preview when a row has unrelated cells or is incomplete', () => {
+    const rows = ['    x²', 'y = ────', '     k'];
+    expect(scan(rows.join('\n'))[0]?.display).toBe(true);
+    for (const lines of [
+      rows.slice(0, 2),
+      ['1', '─'.repeat(72), '2'],
+      ['prose x²', ...rows.slice(1)],
+      [...rows.slice(0, 2), '     k   j≠t'],
+      [rows[0], rows[1] + '───  ───', rows[2]],
+      ['```text', ...rows, '```'],
+    ])
+      expect(scan(lines.join('\n')).some((block) => block.display)).toBe(false);
   });
 
   it('joins soft-wrapped TeX without inserting whitespace', () => {

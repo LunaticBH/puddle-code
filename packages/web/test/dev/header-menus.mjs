@@ -9,7 +9,15 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
   await closeReleaseNotes(page);
-  const host = page.getByTitle('All projects', { exact: true });
+  const host = page.getByRole('link', { name: /all projects/i });
+  const colour = (el) => ({
+    fill: getComputedStyle(el).backgroundColor,
+    ink: getComputedStyle(el).color,
+  });
+  const atRest = await host.evaluate(colour);
+  await host.hover();
+  assert.deepEqual(await host.evaluate(colour), atRest);
+  assert.equal(await host.getAttribute('title'), null);
   // The preview opens its project from /, so read the route only once the workspace shows.
   await page.getByRole('group', { name: 'Workspace controls' }).waitFor();
   const route = page.url();

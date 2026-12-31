@@ -21,10 +21,8 @@ try {
   await page.locator('.ripple-boundary').waitFor();
   assert.equal(await page.locator('.ripple-scroll').count(), 0, 'full CLI is the default');
 
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  await page.locator('#ripple-enabled').click();
+  await page.evaluate(() => window.rippleFixture.enable(true));
   await page.locator('.ripple-scroll').waitFor();
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
   await page.locator('[data-ripple-rich="mermaid"] svg').waitFor();
   await page.locator('[data-ripple-rich="math"] .katex').waitFor();
   assert.equal(await page.locator('.ripple button[aria-label="Show terminal source"]').count(), 0);

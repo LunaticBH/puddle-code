@@ -51,24 +51,31 @@ export async function checkMobileHeader(page: Page, testInfo: TestInfo) {
     page.locator('.phone-terminal-title').getByRole('button', { name: 'Session details' }),
   ).toBeVisible();
   await selector.tap();
-  const menu = page.getByRole('menu', { name: 'Switch session' });
-  await expect(menu.getByRole('menuitemcheckbox')).toHaveText(['Active agent', 'Project terminal']);
-  await expect(menu.getByRole('menuitem', { name: /^Switch to / })).toHaveText([
+  const menu = page.getByRole('dialog', { name: 'Sessions', exact: true });
+  const projectSessions = menu.getByRole('region', { name: 'Project sessions', exact: true });
+  await expect(
+    menu.getByRole('button', { name: 'Other project terminal', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    projectSessions.getByRole('button', { name: 'Project terminal', exact: true }),
+  ).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Active agent', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: /^Switch to / })).toHaveText([
     'fixture',
     'Second project',
   ]);
-  for (const name of ['New agent', 'New terminal', 'Archived sessions']) {
-    const item = menu.getByRole('menuitem', { name, exact: true });
+  for (const name of ['New agent', 'New terminal']) {
+    const item = menu.getByRole('button', { name, exact: true });
     await expect(item).toBeVisible();
     // The menu enters with a scale animation; measure its settled hit target.
     await expect.poll(async () => (await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
-  await expect(menu.getByRole('menuitemcheckbox', { name: /Active agent$/ })).toHaveAttribute(
-    'aria-checked',
+  await expect(menu.getByRole('button', { name: 'Active agent', exact: true })).toHaveAttribute(
+    'aria-current',
     'true',
   );
   await page.screenshot({ path: testInfo.outputPath('phone-session-switcher.png') });
-  await menu.getByRole('menuitemcheckbox', { name: /Project terminal$/ }).tap();
+  await menu.getByRole('button', { name: 'Project terminal', exact: true }).tap();
   await expect(selector).toContainText('Project terminal');
 
   await page.getByRole('button', { name: 'Session details' }).click();
@@ -76,7 +83,10 @@ export async function checkMobileHeader(page: Page, testInfo: TestInfo) {
   await page.getByRole('button', { name: 'Archive session', exact: true }).click();
   await expect(selector).toContainText('Active agent');
   await selector.click();
-  await expect(menu.getByRole('menuitemcheckbox')).toHaveText(['Active agent']);
+  await expect(
+    projectSessions.getByRole('button', { name: 'Project terminal', exact: true }),
+  ).toHaveCount(0);
+  await expect(menu.getByRole('button', { name: 'Active agent', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // The host/project breadcrumb returns to the host-grouped home cards directly.

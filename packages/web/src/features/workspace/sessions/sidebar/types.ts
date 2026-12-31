@@ -16,8 +16,6 @@ export interface SessionGroup {
   /** The project's repository — seeds the create dialogue for "new … in project". */
   repoId: number;
   sessions: Session[];
-  /** Keep rows mounted while the inactive project folds away. */
-  collapsed?: boolean;
 }
 
 /** Callbacks every project header carries (context menu + drag reorder). */
@@ -33,8 +31,17 @@ export interface ProjectHeaderActions {
 
 /** Selection state shared by the expanded list and collapsed rail. */
 export interface SidebarSessionSelection {
+  selecting: boolean;
   ids: ReadonlySet<string>;
-  onSelect: (id: string, modifiers: SessionSelectionModifiers) => void;
+  onStartSelection: (id: string) => void;
+  onEndSelection: () => void;
+  onSelect: (
+    id: string,
+    modifiers: SessionSelectionModifiers,
+    visibleIds?: readonly string[],
+  ) => void;
   onSelectOnly: (id: string) => void;
+  onSetSelection: (ids: readonly string[]) => void;
   onArchive: (ids: readonly string[]) => void;
+  onLifecycle: (action: 'resume' | 'kill', ids: readonly string[]) => void;
 }

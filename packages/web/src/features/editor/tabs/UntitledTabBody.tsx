@@ -1,5 +1,6 @@
+import { appearanceFont } from '../../../lib/appearance/fonts';
 import { languageForPath } from '../monaco/languages';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -43,12 +44,6 @@ export function UntitledTabBody({ name }: { name: string }) {
   const saveKey = useHotkeyLabel('editor.save');
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const writerRef = useRef<Debounced<[content: string]> | null>(null);
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
 
   useEffect(() => {
     if (profileId === null) return;
@@ -78,7 +73,7 @@ export function UntitledTabBody({ name }: { name: string }) {
   const windowContent = desktopWindowContext() ? desktopContentState(profileId) : null;
   if (file.error) {
     return (
-      <div className="flex h-full items-center justify-center bg-ground text-sm text-fg-muted">
+      <div className="flex h-full items-center justify-center text-sm text-fg-muted">
         {file.error instanceof Error ? file.error.message : 'Failed to load the draft'}
       </div>
     );
@@ -95,7 +90,7 @@ export function UntitledTabBody({ name }: { name: string }) {
   };
 
   return (
-    <div className="flex h-full flex-col bg-ground">
+    <div className="flex h-full flex-col">
       <div className="bg-surface px-3 py-1 text-xs text-fg-muted">
         Draft — not in any worktree; {saveKey} saves it into one
       </div>
@@ -132,8 +127,9 @@ export function UntitledTabBody({ name }: { name: string }) {
             writerRef.current?.(content);
           }}
           options={{
+            cursorBlinking: 'solid',
             automaticLayout: true,
-            fontFamily: fontMono,
+            fontFamily: appearanceFont(settings.editorFont, true),
             fontSize: settings.editorFontSize,
             ...editorIndentationOptions(settings.editorTabSize),
             minimap: { enabled: false },

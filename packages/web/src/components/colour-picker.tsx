@@ -82,7 +82,7 @@ export function ColourPicker({
         </button>
       ))}
       {onCustomChange && (
-        <>
+        <div className="relative flex">
           <button
             type="button"
             title="Custom colour"
@@ -104,12 +104,12 @@ export function ColourPicker({
           <input
             ref={input}
             type="color"
-            aria-label={`${label} custom colour picker`}
+            aria-hidden="true"
             disabled={disabled}
             tabIndex={-1}
-            className="sr-only"
+            className="pointer-events-none absolute inset-0 size-full opacity-0"
           />
-        </>
+        </div>
       )}
     </div>
   );

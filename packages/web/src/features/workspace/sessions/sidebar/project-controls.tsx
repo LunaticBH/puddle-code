@@ -2,6 +2,8 @@ import { PuddleGlyph } from '../../../../components/puddle-glyph';
 import type { Account, Project } from '@puddle/shared';
 import { Bot, Brain, Palette, Pencil, SquareTerminal } from 'lucide-react';
 import { useState } from 'react';
+import { Button } from '../../../../components/ui/button';
+import { Input } from '../../../../components/ui/input';
 import { ColourPicker } from '../../../../components/colour-picker';
 import {
   ContextMenuContent,
@@ -64,10 +66,11 @@ export function ProjectMenuBody({
   /** The project's kind, absent from an older host: a code project. */
   kind?: Project['kind'];
   accounts: readonly Pick<Account, 'id' | 'label'>[];
-  actions: ProjectHeaderActions;
-  editLabel: { label: string; onSelect: () => void };
+  actions: Omit<ProjectHeaderActions, 'onMoveProject'>;
+  editLabel?: { label: string; onSelect: () => void };
 }) {
   const [choosingColour, setChoosingColour] = useState(false);
+  const [rename, setRename] = useState<string | null>(null);
   const memoryOffered = useProjectMemoryOffered();
   const [memoryOpen, setMemoryOpen] = useState(false);
   const showMemory = memoryOffered && kind !== 'chat' && projectId !== '';
@@ -98,9 +101,9 @@ export function ProjectMenuBody({
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={editLabel.onSelect}>
+        <ContextMenuItem onSelect={editLabel?.onSelect ?? (() => setRename(name))}>
           <Pencil />
-          {editLabel.label}
+          {editLabel?.label ?? 'Change project name'}
         </ContextMenuItem>
         {colourSupported && (
           <ContextMenuItem onSelect={() => setChoosingColour(true)}>
@@ -115,6 +118,47 @@ export function ProjectMenuBody({
           </ContextMenuItem>
         )}
       </ContextMenuContent>
+      <Dialog
+        open={rename !== null}
+        onOpenChange={(open) => {
+          if (!open) setRename(null);
+        }}
+      >
+        <DialogContent aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>Change project name</DialogTitle>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const next = rename?.trim();
+              if (!next) return;
+              if (next === name) setRename(null);
+              else
+                patch.mutate(
+                  { id: projectId, name: next },
+                  { onSuccess: () => setRename(null), onError: toastError },
+                );
+            }}
+          >
+            <Input
+              aria-label="Project name"
+              value={rename ?? ''}
+              maxLength={100}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => setRename(event.target.value)}
+            />
+            <Button
+              type="submit"
+              className="self-end"
+              disabled={!rename?.trim() || patch.isPending}
+            >
+              Save
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
       <Dialog open={choosingColour} onOpenChange={setChoosingColour}>
         <DialogContent>
           <DialogHeader>

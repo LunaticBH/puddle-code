@@ -366,9 +366,10 @@ export function useDaemonVersion() {
   });
 }
 
-export function useHostInfo() {
+export function useHostInfo(enabled = true) {
   return useQuery({
     queryKey: ['host'],
+    enabled,
     queryFn: ({ signal }) => api<HostInfo>('GET', '/api/host', undefined, signal),
     staleTime: Infinity, // the box does not change under a running daemon
   });

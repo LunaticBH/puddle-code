@@ -1,3 +1,4 @@
+import { appearanceFont } from '../../../lib/appearance/fonts';
 import { NotebookRenderingContext } from './NotebookRenderingContext';
 import { bindNotebookIntelligence } from './notebook-intelligence';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -225,10 +226,9 @@ export function NotebookCellEditor({
           }}
           options={{
             ariaLabel: label,
+            cursorBlinking: 'solid',
             automaticLayout: false,
-            fontFamily: getComputedStyle(document.documentElement)
-              .getPropertyValue('--font-mono')
-              .trim(),
+            fontFamily: appearanceFont(settings.editorFont, true),
             fontSize: settings.editorFontSize,
             lineHeight,
             ...editorIndentationOptions(settings.editorTabSize),

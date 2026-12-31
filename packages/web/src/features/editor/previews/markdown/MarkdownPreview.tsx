@@ -151,7 +151,7 @@ export function MarkdownPreview({
   // headings, code, and spacing all track the base.
   const fontSize = useClientSettings().editorFontSize;
   return (
-    <div className="relative size-full bg-ground">
+    <div className="relative size-full">
       <div
         ref={scrollerRef}
         tabIndex={-1}

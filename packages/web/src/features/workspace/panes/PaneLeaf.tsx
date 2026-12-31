@@ -319,7 +319,7 @@ export function PaneLeaf({
 
   return (
     <div
-      className="workspace-pane workspace-surface island-outline relative isolate flex h-full min-w-0 flex-col bg-[var(--bg-pane)]"
+      className="workspace-pane workspace-surface relative isolate flex h-full min-w-0 flex-col workspace-panel"
       data-workspace-pane={leaf.id}
       data-single-tab={loneEdge || undefined}
       onMouseDownCapture={() => interact('press')}
@@ -363,11 +363,7 @@ export function PaneLeaf({
         data-editor-surface={activeRef?.type === 'editor' || undefined}
         data-pane-drop-target={leaf.id}
         data-pane-view={activeRef ? tabRefKey(activeRef) : undefined}
-        className={cn(
-          'relative isolate min-h-0 flex-1',
-          loneEdge && 'mt-1',
-          activeRef && 'mx-1 mb-1 overflow-hidden rounded-[var(--ui-radius)] bg-ground',
-        )}
+        className={cn('relative isolate min-h-0 flex-1', activeRef && 'overflow-hidden')}
       >
         <ContentMotion
           className="absolute inset-0"
@@ -380,7 +376,7 @@ export function PaneLeaf({
           preview={!!leaf.previewKey && leaf.previewKey === leaf.activeKey}
         >
           {activeRef?.type === 'editor' && (
-            <div className="absolute inset-1 overflow-hidden rounded-[var(--ui-radius)]">
+            <div className="absolute inset-0 overflow-hidden">
               <TabViewStateContext.Provider
                 value={JSON.stringify([scrollChannel, leaf.id, tabRefKey(activeRef)])}
               >

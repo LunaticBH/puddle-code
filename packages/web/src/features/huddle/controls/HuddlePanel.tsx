@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { overlayMotion, overlaySurface } from '../../../components/ui/recipes';
 import { HuddleAction } from './HuddleAction';
 
-export const nestedIsland = 'island-outline rounded-[var(--ui-surface-radius)] bg-surface p-3';
+export const nestedIsland = 'rounded-[var(--ui-surface-radius)] bg-surface p-3';
 
 export function HuddlePanel({
   title,

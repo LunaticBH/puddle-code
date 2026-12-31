@@ -26,16 +26,16 @@ export function RippleRichPart({
     if (!body || !active) return;
     const abort = new AbortController();
     setReady(false);
-    body.textContent = source;
+    body.textContent = rawSource;
     void renderRichContent(body, { kind, source, display }, theme, abort.signal)
       .then(() => {
         if (!abort.signal.aborted) setReady(true);
       })
       .catch(() => {
-        if (!abort.signal.aborted) body.textContent = source;
+        if (!abort.signal.aborted) body.textContent = rawSource;
       });
     return () => abort.abort();
-  }, [source, kind, display, theme, active]);
+  }, [source, rawSource, kind, display, theme, active]);
   return (
     <span
       data-ripple-rich={kind}
@@ -48,7 +48,11 @@ export function RippleRichPart({
       }
       {...(inline ? props : {})}
     >
-      <span ref={bodyRef} hidden={inline && sourceVisible} />
+      <span
+        ref={bodyRef}
+        hidden={inline && sourceVisible}
+        className={!ready && display && part.rawSource ? 'whitespace-pre font-mono' : undefined}
+      />
       {inline && sourceVisible && <span>{rawSource}</span>}
     </span>
   );

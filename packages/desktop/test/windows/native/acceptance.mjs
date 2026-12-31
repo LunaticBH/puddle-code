@@ -118,7 +118,7 @@ try {
   const paneIdentity = await identity(pane);
   assert.equal(paneIdentity.identity.kind, 'pane');
   await expect.poll(async () => Object.keys((await state()).pending).length).toBe(0);
-  await checkNativeTitle(application, pane, expect, 'README.md');
+  await checkNativeTitle(application, pane, expect, 'puddle — UI preview · sample data');
   console.log('Native pane context action and acknowledged dirty-editor transfer passed.');
   await measure('host-and-pane', pane);
 
@@ -128,11 +128,11 @@ try {
   await host.locator('a[href="/project/0000000002"]').first().click({ button: 'right' });
   const [project] = await Promise.all([
     application.waitForEvent('window'),
-    host.getByRole('menuitem', { name: 'Open project in window', exact: true }).click(),
+    host.getByRole('menuitem', { name: 'Open project in new window', exact: true }).click(),
   ]);
   await expect.poll(async () => (await identity(project)).identity.kind).toBe('project');
   await expect.poll(async () => Object.keys((await state()).pending).length).toBe(0);
-  await checkNativeTitle(application, project, expect, 'puddle');
+  await checkNativeTitle(application, project, expect, 'puddle — UI preview · sample data');
   await checkCleanPaneClose(application, project, expect, state);
   await checkRecoveryClose(application, project, expect, state);
   await checkIndependentDrafts(application, project, expect, state);

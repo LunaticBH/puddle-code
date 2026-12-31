@@ -17,7 +17,11 @@
 :root {
   /* Shared frontend rhythm; scales with the user's UI font size. */
   --ui-row-height: 1.875rem;
+  --ui-workspace-header-height: 2.125rem;
+  --ui-tool-button-size: 2rem;
   --ui-tab-strip-height: 2.75rem;
+  --ui-tab-strip-padding-y: 0.25rem;
+  --workspace-divider-colour: color-mix(in srgb, var(--border) 32%, transparent);
   --ui-control-height: 1.75rem;
   --ui-field-height: 2rem;
   --ui-large-control-height: 2.25rem;
@@ -63,6 +67,7 @@
   /* neutral (light-theme grounds — white, not paper; HUMANS.md) */
   --neutral-0: #ffffff;
   --neutral-950: #000000;
+  --neutral-850: #28292c;
   --neutral-50: #f7f7f7;
   --neutral-100: #efefef;
   --neutral-200: #e5e5e5;
@@ -109,6 +114,18 @@
   --violet-600: #6d4fc4; /* derived: deep step */
 }
 
+:root {
+  --chrome-hover-fill: color-mix(in srgb, var(--bg-pane) 68%, transparent);
+}
+
+/* Workspace panels paint the tint once, behind their editor or terminal. */
+[data-translucent-panels='true'] {
+  --workspace-panel-fill: color-mix(in srgb, var(--bg-pane) 81%, transparent);
+  --workspace-panel-blur: blur(4px);
+  --workspace-line-highlight: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --workspace-action-fill: color-mix(in srgb, var(--bg-pane) 32%, transparent);
+}
+
 /*
  * Dark (default): storm-navy ground, the pastel family as light.
  */
@@ -119,9 +136,10 @@
   --host-paper: var(--neutral-0);
   color-scheme: dark;
 
+  --bg-workspace: var(--neutral-850);
   --bg-base: var(--navy-950);
   --bg-surface: var(--navy-900);
-  --bg-pane: var(--bg-surface);
+  --bg-pane: var(--bg-base);
   --bg-elevated: var(--navy-800);
   --bg-tray: var(--navy-800);
   --border: var(--navy-600);
@@ -195,9 +213,10 @@
   --host-paper: var(--neutral-0);
   color-scheme: light;
 
+  --bg-workspace: var(--neutral-100);
   --bg-base: var(--neutral-0);
   --bg-surface: var(--neutral-50);
-  --bg-pane: var(--bg-surface);
+  --bg-pane: var(--bg-base);
   --bg-elevated: var(--neutral-100);
   --bg-tray: var(--neutral-50);
   --border: var(--neutral-200);
@@ -375,5 +394,22 @@
 
 [data-density='compact'] {
   --ui-row-height: 1.625rem;
+  --ui-workspace-header-height: 1.875rem;
+  --ui-tool-button-size: 1.75rem;
+  --ui-tab-strip-height: 1.875rem;
+  --ui-tab-strip-padding-y: 0.125rem;
+}
+
+/* Puddle 4 uses v0.5.13's navy/paper ground, full-strength edges and tab sizes. */
+[data-appearance-preset='puddle-4'] {
+  --bg-workspace: var(--bg-base);
+  --bg-pane: var(--bg-surface);
+  --ui-workspace-header-height: 2.25rem;
+  --ui-tab-strip-padding-y: 0.25rem;
+  --workspace-divider-colour: var(--border);
+  --appearance-island-fill: var(--workspace-panel-fill, var(--bg-pane));
+}
+
+[data-appearance-preset='puddle-4'][data-density='compact'] {
   --ui-tab-strip-height: 2.5rem;
 }

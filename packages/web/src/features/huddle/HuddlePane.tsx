@@ -255,7 +255,7 @@ function HuddleEditor({
         layout.buffer.status === 'error' ||
         (layout.buffer.status === 'ready' && layout.error) ||
         document.error) && (
-        <div className="island-outline absolute left-3 top-[var(--huddle-toolbar-bottom,4rem)] z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2 rounded-[var(--ui-surface-radius)] bg-elevated py-3">
+        <div className="absolute left-3 top-[var(--huddle-toolbar-bottom,4rem)] z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2 rounded-[var(--ui-surface-radius)] bg-elevated py-3">
           {buffer.peerBadge && (
             <p className="px-4 text-xs text-fg-muted">
               This definition has changes in another window.

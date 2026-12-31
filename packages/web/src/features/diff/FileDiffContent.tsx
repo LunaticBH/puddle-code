@@ -1,5 +1,6 @@
+import { appearanceFont } from '../../lib/appearance/fonts';
 import { languageForPath } from '../editor/monaco/languages';
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import type { DiffEntry, GitArea } from '@puddle/shared';
 import { useFileEditorSettings } from '../editor/settings/file-editor-settings';
@@ -85,12 +86,6 @@ export function ReadOnlyView({
 }) {
   const settings = useFileEditorSettings();
   const restoreView = useCodeViewState([session, refName, path]);
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
   return (
     <Editor
       path={viewerUri('puddle-view', session, refName, path)}
@@ -103,7 +98,7 @@ export function ReadOnlyView({
       options={{
         readOnly: true,
         automaticLayout: true,
-        fontFamily: fontMono,
+        fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
         ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
@@ -203,13 +198,6 @@ function ModifiedContent({
   const saveRef = useRef(buffer.save);
   saveRef.current = buffer.save;
 
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
-
   // The base blob does not exist at the ref (`not_at_ref`): treat as a new file
   // and render it as a plain editable buffer, not a diff (SPEC §8).
   const baseMissing = base.error instanceof ApiError && base.error.status === 404;
@@ -265,7 +253,7 @@ function ModifiedContent({
         originalEditable: false,
         renderSideBySide: true,
         automaticLayout: true,
-        fontFamily: fontMono,
+        fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
         ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',
@@ -300,12 +288,6 @@ function StagedContent({
     root,
     enabled: entry.status !== 'deleted',
   });
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
 
   if (entry.status === 'deleted') {
     return <DeletedContent session={session} against={against} path={basePath} root={root} />;
@@ -342,7 +324,7 @@ function StagedContent({
         originalEditable: false,
         renderSideBySide: true,
         automaticLayout: true,
-        fontFamily: fontMono,
+        fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
         ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',

@@ -72,11 +72,10 @@ export function SidebarTargetHeader({
       <PathScroller text={title} path={resolvedLocation} />
       {/* Controls overlay the right edge, revealed on hover/focus, so at rest
           the title uses the full width — no hidden icon reserves space (the pin
-          stays shown while pinned to keep that state visible). The `bg-surface`
-          (the sidebar's colour) masks the title tail beneath them. */}
+          stays shown while pinned to keep that state visible). */}
       <div
         className={cn(
-          'absolute inset-y-0 right-1 flex items-center gap-1 bg-surface pl-2 opacity-0 transition-opacity',
+          'sidebar-target-actions absolute inset-y-0 right-1 flex items-center gap-1 pl-2 opacity-0 transition-opacity',
           'pointer-events-none focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
           pinned && 'pointer-events-auto opacity-100',
         )}
@@ -148,7 +147,7 @@ function ExplorerActions() {
     else if (key === 'collapse') ex.collapseAll();
   };
   // `hidden` (not opacity-0) so at rest the cluster takes NO layout width —
-  // otherwise the header's bg-surface overlay masks that phantom span over the
+  // otherwise the header's overlay masks that phantom span over the
   // path tail, which is visible whenever the header is pinned (overlay always
   // shown). Revealed by the parent header's hover/focus (HUMANS.md).
   return (

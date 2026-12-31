@@ -12,6 +12,7 @@ import { anchorShift, pickAnchors, type ChatAnchor } from '../../chat/scroll-anc
 import { markRevealed } from '../../chat/reveal/mark';
 import { reducedMotion } from '../../../lib/appearance/motion';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { useDocumentTitle } from '../../shell/title/document-title';
 import { ContinueAction } from '../continue/ContinueAction';
 import { ArchivedPart } from './ArchivedPart';
 import { ChatTable } from './ChatTable';
@@ -86,6 +87,7 @@ function ChatView({
   const location = useLocation();
   const navigate = useNavigate();
   const [header, setHeader] = useState<HistoryArchiveHeader | null>(null);
+  useDocumentTitle('page', header?.title || 'Claude app chat');
   const [held, setHeld] = useState<MessageWindow>(emptyWindow);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [failure, setFailure] = useState<unknown>(null);

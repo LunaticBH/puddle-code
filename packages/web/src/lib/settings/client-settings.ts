@@ -1,25 +1,66 @@
 import { useSyncExternalStore } from 'react';
 import type { TerminalTabView } from '@puddle/shared';
 import {
+  appearanceFont,
+  CODE_FONTS,
+  UI_FONTS,
+  type CodeFont,
+  type UiFont,
+} from '../appearance/fonts';
+import {
   DEFAULT_CURSOR_PACKAGE,
   normaliseCursorPackage,
   type CursorPackageId,
 } from '../appearance/cursor-packages';
+import {
+  APPEARANCE_PRESETS,
+  DEFAULT_APPEARANCE_PRESET,
+  isAppearancePreset,
+  type AppearancePreset,
+} from '../appearance/presets';
+import { notifyThemeChange } from '../appearance/theme';
+
+export const SIDEBAR_POSITIONS = ['left', 'right', 'top', 'bottom'] as const;
+export type SidebarPosition = (typeof SIDEBAR_POSITIONS)[number];
+
+export function isSidebarPosition(value: unknown): value is SidebarPosition {
+  return SIDEBAR_POSITIONS.some((position) => position === value);
+}
+
+export const SIDEBAR_ALIGNMENTS = ['stretch', 'start', 'centre', 'end'] as const;
+export type SidebarAlignment = (typeof SIDEBAR_ALIGNMENTS)[number];
+
+export function isSidebarAlignment(value: unknown): value is SidebarAlignment {
+  return SIDEBAR_ALIGNMENTS.some((alignment) => alignment === value);
+}
+
+export function isHorizontalDock(position: SidebarPosition) {
+  return position === 'top' || position === 'bottom';
+}
+
+export function dockTooltipSide(position: SidebarPosition): SidebarPosition {
+  return { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[
+    position
+  ] as SidebarPosition;
+}
 
 /**
  * Client-scope settings (SPEC §11): per-browser, in localStorage. Profile and
  * daemon scopes live server-side and have their own settings sections.
  */
 export interface ClientSettings {
+  appearancePreset: AppearancePreset;
   uiFontSize: number;
+  uiFont: UiFont;
+  translucentPanels: boolean;
   reduceMotion: boolean;
   /** Briefly identify the host when returning to this window or browser tab. */
   showHostOnFocus: boolean;
   /** Pointer, interactive-hover, and text-caret treatment across the UI. */
   cursorPackage: CursorPackageId;
   terminalFontSize: number;
-  /** Experimental reading view for agent main terminals; session choices override it. */
-  rippleEnabled: boolean;
+  terminalFont: CodeFont;
+  editorFont: CodeFont;
   /**
    * What an agent session tab shows when it has no stored view of its own
    * (chat-mode C7): the chat or the terminal. Applies only where the chat is
@@ -31,6 +72,10 @@ export interface ClientSettings {
   /** Monaco text size; intentionally independent from the terminal size. */
   editorFontSize: number;
   density: 'compact' | 'comfortable';
+  sidebarPosition?: SidebarPosition;
+  sidebarAlignment: SidebarAlignment;
+  sessionStatusBar: boolean;
+  sessionStatusBarPosition: SidebarPosition;
   terminalScrollback: number;
   /** Editor keys are stored now, consumed when the editor lands in Phase 3. */
   editorTabSize: number;
@@ -51,24 +96,27 @@ export interface ClientSettings {
    * focused session list, and vice versa (see the load() migration).
    */
   showAllProjectSessions: boolean;
+  sessionActivityGroups: boolean;
 }
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
-  // 1.1× the browser default (16px) — the whole rem-based scale follows.
-  uiFontSize: 16,
+  appearancePreset: DEFAULT_APPEARANCE_PRESET,
+  ...APPEARANCE_PRESETS[DEFAULT_APPEARANCE_PRESET].fonts,
+  translucentPanels: true,
   reduceMotion: false,
   showHostOnFocus: false,
   cursorPackage: DEFAULT_CURSOR_PACKAGE,
-  terminalFontSize: 13,
-  rippleEnabled: false,
-  editorFontSize: 14,
   density: 'compact',
+  sidebarAlignment: 'stretch',
+  sessionStatusBar: true,
+  sessionStatusBarPosition: 'left',
   terminalScrollback: 20000,
   editorTabSize: 2,
   editorWordWrap: false,
   editorLinkSshHost: '',
   projectBasedLayout: true,
-  showAllProjectSessions: true,
+  showAllProjectSessions: false,
+  sessionActivityGroups: true,
 };
 
 const KEY = 'puddle.client-settings';
@@ -140,15 +188,11 @@ export function normaliseAgentSessionView(value: unknown): TerminalTabView | und
   return value === 'terminal' || value === 'chat' ? value : undefined;
 }
 
-/** Enumerated values a stored snapshot or an import may carry in any shape. */
-function normalise(settings: ClientSettings): ClientSettings {
+/** The fork's enumerated values, after upstream's appearance normalisation. */
+function withAgentSessionView(settings: ClientSettings): ClientSettings {
   const { agentSessionView, ...rest } = settings;
   const view = normaliseAgentSessionView(agentSessionView);
-  return {
-    ...rest,
-    cursorPackage: normaliseCursorPackage(settings.cursorPackage),
-    ...(view ? { agentSessionView: view } : {}),
-  };
+  return { ...rest, ...(view ? { agentSessionView: view } : {}) };
 }
 
 function load(): ClientSettings {
@@ -159,18 +203,60 @@ function load(): ClientSettings {
   } catch {
     // Corrupt JSON → fall back to defaults.
   }
-  cache = normalise({
+  const preset = stored?.appearancePreset;
+  const merged = {
     ...DEFAULT_CLIENT_SETTINGS,
+    ...APPEARANCE_PRESETS[isAppearancePreset(preset) ? preset : DEFAULT_APPEARANCE_PRESET].fonts,
     ...reconcileTerminalScrollback(reconcileProjectScopeSettings(stored)),
-  });
+  };
+  cache = withAgentSessionView(normaliseClientAppearance(merged));
   return cache;
+}
+
+function normaliseClientAppearance(settings: ClientSettings): ClientSettings {
+  const appearancePreset = isAppearancePreset(settings.appearancePreset)
+    ? settings.appearancePreset
+    : DEFAULT_APPEARANCE_PRESET;
+  const { fonts } = APPEARANCE_PRESETS[appearancePreset];
+  return {
+    ...settings,
+    appearancePreset,
+    translucentPanels: settings.translucentPanels !== false,
+    sidebarAlignment: isSidebarAlignment(settings.sidebarAlignment)
+      ? settings.sidebarAlignment
+      : DEFAULT_CLIENT_SETTINGS.sidebarAlignment,
+    sessionStatusBar: settings.sessionStatusBar !== false,
+    sessionStatusBarPosition: isSidebarPosition(settings.sessionStatusBarPosition)
+      ? settings.sessionStatusBarPosition
+      : DEFAULT_CLIENT_SETTINGS.sessionStatusBarPosition,
+    uiFont: UI_FONTS.includes(settings.uiFont) ? settings.uiFont : fonts.uiFont,
+    terminalFont: CODE_FONTS.includes(settings.terminalFont)
+      ? settings.terminalFont
+      : fonts.terminalFont,
+    editorFont: CODE_FONTS.includes(settings.editorFont) ? settings.editorFont : fonts.editorFont,
+    sidebarPosition: isSidebarPosition(settings.sidebarPosition)
+      ? settings.sidebarPosition
+      : undefined,
+    cursorPackage: normaliseCursorPackage(settings.cursorPackage),
+  };
 }
 
 /** Non-colour knobs still flow through CSS variables / data attributes. */
 function applyToDocument(settings: ClientSettings): void {
   document.documentElement.style.setProperty('--ui-font-size', `${settings.uiFontSize}px`);
+  document.documentElement.style.setProperty('--font-sans', appearanceFont(settings.uiFont));
+  document.documentElement.style.setProperty(
+    '--editor-font',
+    appearanceFont(settings.editorFont, true),
+  );
+  document.documentElement.style.setProperty(
+    '--terminal-font',
+    appearanceFont(settings.terminalFont, true),
+  );
   // Drives the `compact:` utilities (app.css @custom-variant).
   document.documentElement.dataset['density'] = settings.density;
+  document.documentElement.dataset['appearancePreset'] = settings.appearancePreset;
+  document.documentElement.dataset['translucentPanels'] = String(settings.translucentPanels);
   document.documentElement.dataset['reduceMotion'] = String(
     settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -182,9 +268,17 @@ export function clientSettings(): ClientSettings {
 }
 
 export function updateClientSettings(patch: Partial<ClientSettings>): void {
-  cache = normalise({ ...load(), ...patch });
+  const current = load();
+  const fonts =
+    isAppearancePreset(patch.appearancePreset) &&
+    patch.appearancePreset !== current.appearancePreset
+      ? APPEARANCE_PRESETS[patch.appearancePreset].fonts
+      : undefined;
+  const merged = { ...current, ...fonts, ...patch };
+  cache = withAgentSessionView(normaliseClientAppearance(merged));
   localStorage.setItem(KEY, JSON.stringify(cache));
   applyToDocument(cache);
+  if (cache.appearancePreset !== current.appearancePreset) notifyThemeChange();
   for (const listener of listeners) listener();
 }
 

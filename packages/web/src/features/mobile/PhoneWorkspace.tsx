@@ -17,7 +17,8 @@ import { orderByDrag } from '../workspace/sessions/session-order';
 import { loadOrderedProjects } from './project-order';
 import { PhoneTerminalBar } from './PhoneTerminalBar';
 import { wsManager } from '../../lib/transport/ws';
-import { ProjectCardContent, projectCardSurface } from '../dashboard/ProjectCardContent';
+import { ProjectFolder } from '../dashboard/ProjectFolder';
+import { ProjectCardContent } from '../dashboard/ProjectCardContent';
 import { profileStore } from '../profile/profile-store';
 import { NewSessionDialog } from '../workspace/sessions/NewSessionDialog';
 import { MobileTerminal } from './MobileTerminal';
@@ -192,16 +193,17 @@ export function PhoneWorkspace({
           {showProjects && (
             <div className="overflow-auto p-4">
               <h2 className="mb-3 text-xs text-fg-muted">{hostName}</h2>
-              <div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3">
                 {projectRows
                   .filter((project) => !project.archived)
                   .map((project) => (
                     <button
                       key={project.id}
-                      className={projectCardSurface}
+                      className="phone-project-card group"
                       aria-label={`Open ${project.name}`}
                       onClick={() => chooseProject(project.id)}
                     >
+                      <ProjectFolder project={project} />
                       <ProjectCardContent
                         project={project}
                         repoPath={repos.data?.find((repo) => repo.id === project.repo_id)?.path}
@@ -235,7 +237,10 @@ export function PhoneWorkspace({
               files={() => setView('files')}
             />
           )}
-          <div className="phone-view" hidden={showProjects}>
+          <div
+            className="phone-view workspace-pane workspace-surface workspace-panel"
+            hidden={showProjects}
+          >
             {terminals
               .filter(
                 (entry) =>

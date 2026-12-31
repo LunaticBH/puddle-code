@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { useDocumentTitle } from './title/document-title';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -56,11 +55,10 @@ export function decideNotification(args: {
 }
 
 /**
- * Follows the sessions that wait for input, behind the window title's count,
- * and says whether this status event made the session start waiting. During
- * an account switch the session keeps the status it showed at the decision
- * (28.77, `shownStatus`), so the count does not drop through the old owner's
- * stop and the new one's start.
+ * Follows the sessions that wait for input and says whether this status event
+ * made the session start waiting. During an account switch the session keeps
+ * the status it showed at the decision (28.77, `shownStatus`), so the old
+ * owner's stop and the new one's start do not raise a second alert.
  */
 export function followWaiting(
   waiting: Set<string>,
@@ -110,7 +108,7 @@ function playPing(): void {
     }
     setTimeout(() => void ctx.close(), 400);
   } catch {
-    // No audio context (autoplay policy, headless) — the badge still shows.
+    // No audio context (autoplay policy, headless) — notification delivery can continue.
   }
 }
 
@@ -118,8 +116,7 @@ function playPing(): void {
  * waiting_input delivery (SPEC §11, task of the Notifications settings tab):
  * on a session's live transition to waiting_input — the WS status feed only
  * carries real transitions — raise a desktop notification (clicking focuses
- * the session), play the optional sound, and keep a "(n)" badge of currently
- * waiting agent sessions in the document title. Mounted once in the shell.
+ * the session) and play the optional sound. Mounted once in the shell.
  */
 export function useWaitingNotifications(): void {
   const navigate = useNavigate();
@@ -168,20 +165,12 @@ export function useAgentNotifications(
   openRef.current = openSession;
   const focusedRef = useRef(isSessionFocused);
   focusedRef.current = isSessionFocused;
-  // The title's base is the machine's label (display-name customisation
-  // first, then hostname) — same base the workspace title builds on. A ref,
-  // so a late-loaded label doesn't tear down the WS subscription (that would
-  // drop the waiting set).
   const host = useHostInfo();
-  const baseTitle = hostLabel(host.data) ?? 'Puddle';
-  const baseRef = useRef(baseTitle);
-  baseRef.current = baseTitle;
-  const [waitingCount, setWaitingCount] = useState(0);
-  useDocumentTitle('shell', waitingCount > 0 ? `(${waitingCount}) ${baseTitle}` : baseTitle);
+  const hostRef = useRef('Puddle');
+  hostRef.current = hostLabel(host.data) ?? 'Puddle';
 
   useEffect(() => {
     const waiting = new Set<string>();
-    setWaitingCount(0);
 
     let active = true;
     const effects = desktopBridge()?.windows?.effects;
@@ -268,7 +257,7 @@ export function useAgentNotifications(
           () => {
             if (active) openRef.current(found);
           },
-          { host: baseRef.current, project },
+          { host: hostRef.current, project },
         );
       }
     };
@@ -276,9 +265,7 @@ export function useAgentNotifications(
       void deliver(event);
     });
     const off = wsManager.onStatus((event) => {
-      const began = followWaiting(waiting, event);
-      setWaitingCount(waiting.size);
-      if (!began) return;
+      if (!followWaiting(waiting, event)) return;
       // Older daemons have only status events; current ones explicitly report
       // notifications, including terminal agents and unrequested process exits.
       void qc

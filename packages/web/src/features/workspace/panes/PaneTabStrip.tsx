@@ -72,7 +72,7 @@ type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 // tab would be left with a highlighted filename nobody asked to select and no
 // way to copy it from anyway.
 const TAB_CLASS =
-  'group relative flex min-w-[calc(var(--spacing)*28.8)] max-w-52 cursor-pointer select-none items-center gap-1.5 rounded-[var(--ui-radius)] px-2.5 text-xs transition-colors';
+  'group relative flex min-w-[calc(var(--spacing)*28.8)] max-w-52 cursor-pointer select-none items-center gap-1.5 rounded-[var(--ui-radius)] px-2.5 text-xs transition-colors hover:bg-surface';
 
 // The same constant-speed reveal as a too-long commit/file name in History,
 // driven by this tab chip's own hover. Literal so Tailwind generates it.
@@ -233,7 +233,7 @@ export function PaneTabStrip({
       className={
         single
           ? 'pane-single-tab-edge cursor-grab'
-          : 'flex h-[var(--ui-tab-strip-height)] shrink-0 cursor-grab items-stretch gap-1 overflow-x-auto bg-[var(--bg-pane)] p-1 active:cursor-grabbing'
+          : 'pane-tab-strip flex h-[var(--ui-tab-strip-height)] shrink-0 cursor-grab items-stretch gap-1 overflow-x-auto p-1 active:cursor-grabbing'
       }
       // Blank space only: a double-click on a tab bubbles here with the tab
       // as the target, and that gesture is already "promote to permanent".
@@ -345,7 +345,7 @@ function TabControls({ children }: { children: ReactNode }) {
   return (
     <span
       ref={trayRef}
-      className="pane-tab-controls sliding-hover-tray island-outline pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-full bg-elevated px-1 py-1 shadow-sm opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [&_button]:size-5 [&_button]:items-center [&_button]:justify-center [&_button]:rounded-full"
+      className="pane-tab-controls sliding-hover-tray pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-full bg-elevated px-1 py-1 compact:py-0.5 shadow-sm opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-has-[:focus-visible]:pointer-events-auto group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [&_button]:size-5 [&_button]:items-center [&_button]:justify-center [&_button]:rounded-full"
     >
       <span ref={hoverRef} aria-hidden className="tray-hover-surface" />
       {children}
@@ -584,13 +584,16 @@ function PaneTab({
     single
       ? 'pane-single-tab group relative flex h-2 w-full cursor-grab items-center text-xs'
       : TAB_CLASS,
-    !single && (active ? 'bg-ground text-fg' : 'text-fg-secondary hover:bg-elevated'),
+    !single && (active ? 'text-fg' : 'text-fg-secondary'),
     // A preview (ephemeral) tab reads as italic, like VSCode — it will be
     // replaced by the next single-click open until a double-click pins it.
     preview && 'italic',
     isDragging && 'opacity-40',
   );
 
+  const activeLabel = !single && active && 'font-bold text-accent';
+  const sessionLabel =
+    tab.type === 'editor' ? '' : session ? renderTitle(session) : tab.session.slice(0, 8);
   const body = (
     <div
       ref={setRefs}
@@ -623,6 +626,7 @@ function PaneTab({
       onDoubleClick={onPromote}
       className={cn(cls, renaming && 'pane-tab-renaming cursor-text select-text')}
       data-pane-tab={key}
+      aria-current={active || undefined}
       data-view-toggle={(terminalView && !single) || undefined}
       data-lone-chip={(lone && !single) || undefined}
       aria-label={
@@ -647,8 +651,8 @@ function PaneTab({
               stale={session.stale_running}
             />
           )}
-          <span className="truncate">
-            {session ? renderTitle(session) : tab.session.slice(0, 8)}
+          <span className="pane-tab-label" data-tab-label={sessionLabel}>
+            <span className={cn('truncate', activeLabel)}>{sessionLabel}</span>
           </span>
           {/* In flow and always visible on a chip (SPEC §8: the switch does not
               depend on hover); the hover tray opens to its left. A tab that
@@ -714,24 +718,21 @@ function PaneTab({
             />
           ) : (
             <>
-              <HoverMarquee
-                text={label}
-                hoverClass={TAB_MARQUEE}
-                // Sidebar rows fill their line (`flex-1`); a tab must neither grow
-                // nor refuse to shrink, so its resting width follows the filename
-                // until the chip reaches its cap.
-                containerClassName="flex-[0_1_auto]"
-                // Keep the revealed tail to the left of the controls laid over
-                // this edge. The matching negative margin removes the padding
-                // from the label's intrinsic width while leaving it inside the
-                // measured scroll width for the marquee.
-                className={
-                  (tabKind(tab.tab) === 'file' || tabKind(tab.tab) === 'external') &&
-                  (previewKind(tab.tab.path) !== null || compilable)
-                    ? '-mr-20 pr-20'
-                    : '-mr-11 pr-11'
-                }
-              />
+              <span className="pane-tab-label" data-tab-label={label}>
+                <HoverMarquee
+                  text={label}
+                  hoverClass={TAB_MARQUEE}
+                  // The padding reserves space for hover controls when the label scrolls.
+                  // The matching negative margin keeps it out of the tab's resting width.
+                  className={cn(
+                    activeLabel,
+                    (tabKind(tab.tab) === 'file' || tabKind(tab.tab) === 'external') &&
+                      (previewKind(tab.tab.path) !== null || compilable)
+                      ? '-mr-20 pr-20'
+                      : '-mr-11 pr-11',
+                  )}
+                />
+              </span>
               {/* In flow AFTER the filename — the chip widens for it (to its cap;
                   past that the name truncates), and it never occludes the name.
                   Hidden on hover, where the overlay × appears. */}

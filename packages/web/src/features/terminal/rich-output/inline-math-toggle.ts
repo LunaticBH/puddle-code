@@ -15,7 +15,7 @@ export function useInlineMathToggle(source: string, enabled: boolean) {
   const props: HTMLAttributes<HTMLElement> = {
     role: 'button',
     tabIndex: 0,
-    'aria-label': sourceVisible ? 'Show LaTeX preview' : 'Show LaTeX source',
+    'aria-label': sourceVisible ? 'Show typeset maths' : 'Show original maths source',
     'aria-pressed': sourceVisible,
     'aria-disabled': !enabled,
     onPointerDown: (event) => {

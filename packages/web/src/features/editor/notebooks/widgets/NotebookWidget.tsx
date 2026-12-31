@@ -79,7 +79,7 @@ function themeVariables(): Record<string, string> {
     '--jp-info-color1': read('--accent'),
     '--jp-brand-color1': read('--accent'),
     '--jp-ui-font-family': read('--font-sans'),
-    '--jp-code-font-family': read('--font-mono'),
+    '--jp-code-font-family': read('--editor-font'),
     '--danger': read('--danger'),
   };
 }

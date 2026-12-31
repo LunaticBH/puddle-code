@@ -10,7 +10,17 @@ export function ProjectWindowMenu({ projectId }: { projectId: string }) {
   const profileId = useCurrentProfileId();
   const bridge = desktopBridge();
   const identity = desktopWindowContext()?.identity;
-  if (!profileId || !bridge?.windows?.projects) return null;
+  if (!profileId) return null;
+  if (!bridge)
+    return (
+      <ContextMenuItem asChild>
+        <a href={`/project/${projectId}`} target="_blank" rel="noopener noreferrer">
+          <AppWindow />
+          Open project in new window
+        </a>
+      </ContextMenuItem>
+    );
+  if (!bridge.windows?.projects || !bridge.windows.transfers) return null;
   if (identity?.kind === 'project' && identity.projectId === projectId)
     return bridge.closeWindow ? (
       <ContextMenuItem
@@ -29,7 +39,7 @@ export function ProjectWindowMenu({ projectId }: { projectId: string }) {
       }}
     >
       <AppWindow />
-      Open project in window
+      Open project in new window
     </ContextMenuItem>
   );
 }

@@ -19,7 +19,7 @@ export async function warmTerminalChunk(): Promise<void> {
 export function LazyTerminal(props: TerminalProps) {
   if (Ready) return <Ready {...props} />;
   return (
-    <Suspense fallback={<div className="size-full bg-ground" />}>
+    <Suspense fallback={<div className="size-full" />}>
       <Inner {...props} />
     </Suspense>
   );

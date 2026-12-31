@@ -33,7 +33,7 @@ export async function startPairingFixture() {
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.build.config.ts', import.meta.url)),
     define: { 'import.meta.env.VITE_PUDDLE_REMOTE_SERVICE': JSON.stringify(service) },
-    server: { host: '127.0.0.1', port: 0, headers: { 'Permissions-Policy': policy } },
+    server: { host: '127.0.0.1', port: 0, hmr: false, headers: { 'Permissions-Policy': policy } },
     logLevel: 'error',
   });
   await server.listen();

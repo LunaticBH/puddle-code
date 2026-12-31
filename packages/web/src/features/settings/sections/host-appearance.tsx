@@ -34,7 +34,7 @@ export function HostAppearance() {
 
   return (
     <>
-      <SettingRow label="Icon">
+      <SettingRow label="Host icon">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button
@@ -80,7 +80,7 @@ export function HostAppearance() {
         </Popover>
       </SettingRow>
 
-      <SettingRow label="Accent">
+      <SettingRow label="Host accent">
         <ColourPicker
           onCustomChange={customHostColourSupported(version.data?.protocol) ? setColour : undefined}
           value={colour}

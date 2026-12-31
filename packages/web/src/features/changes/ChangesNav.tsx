@@ -58,7 +58,7 @@ export function ChangesNav({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <section
-        className="workspace-surface island-outline flex shrink-0 flex-col bg-surface"
+        className="workspace-surface flex shrink-0 flex-col workspace-panel [--panel-base:var(--bg-surface)]"
         style={{ height, maxHeight: '70%' }}
       >
         {header}
@@ -103,7 +103,7 @@ export function ChangesNav({
         )}
       </section>
       <HeightHandle handle={handle} label="Resize the uncommitted changes" />
-      <div className="workspace-surface island-outline flex min-h-0 flex-1 flex-col bg-surface">
+      <div className="workspace-surface flex min-h-0 flex-1 flex-col workspace-panel [--panel-base:var(--bg-surface)]">
         <div className="flex h-7 shrink-0 items-center px-3">
           <span className="text-2xs font-medium uppercase tracking-wide text-fg-gold">History</span>
         </div>

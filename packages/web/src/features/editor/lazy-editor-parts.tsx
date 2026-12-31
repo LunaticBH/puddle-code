@@ -52,7 +52,7 @@ export function LazyPaneEditorBody(props: BodyProps) {
   return (
     <Suspense
       fallback={
-        <div className="flex h-full items-center justify-center bg-ground text-xs text-fg-muted">
+        <div className="flex h-full items-center justify-center text-xs text-fg-muted">
           Loading editor…
         </div>
       }

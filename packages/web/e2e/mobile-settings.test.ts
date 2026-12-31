@@ -22,7 +22,7 @@ test.beforeAll(async () => {
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.build.config.ts', import.meta.url)),
     define: { 'import.meta.env.VITE_PUDDLE_REMOTE_SERVICE': JSON.stringify(service) },
-    server: { host: '127.0.0.1', port: 0 },
+    server: { host: '127.0.0.1', port: 0, hmr: false },
     logLevel: 'error',
   });
   await server.listen();
@@ -80,16 +80,22 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).tap();
 });
 
-test('Ripple is available in mobile settings and persists its shared appearance default', async ({
-  page,
-}) => {
-  const setting = page.getByRole('switch', { name: /Ripple/ });
-  await expect(setting).not.toBeChecked();
-  await setting.tap();
-  await expect(setting).toBeChecked();
+test('workspace appearance settings persist on mobile', async ({ page }) => {
+  const groups = page.getByRole('switch', { name: 'Session activity groups' });
+  const translucency = page.getByRole('switch', { name: 'Translucent panels' });
+  await expect(groups).toBeChecked();
+  await expect(translucency).toBeChecked();
+  await groups.tap();
+  await translucency.tap();
+  await expect(page.locator('html')).toHaveAttribute('data-translucent-panels', 'false');
+  await page.getByRole('combobox', { name: 'Interface font' }).tap();
+  await page.getByRole('option', { name: 'Lato', exact: true }).tap();
+  await expect(page.locator('body')).toHaveCSS('font-family', /Lato/);
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).tap();
-  await expect(page.getByRole('switch', { name: /Ripple/ })).toBeChecked();
+  await expect(groups).not.toBeChecked();
+  await expect(translucency).not.toBeChecked();
+  await expect(page.locator('body')).toHaveCSS('font-family', /Lato/);
 });
 
 async function attachHost(page: Page, outcome: 'shown' | 'failed' | 'stalled') {

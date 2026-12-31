@@ -49,6 +49,8 @@ interface PuddleDesktopBridge {
   // bar must drop the inset it keeps for them.
   /** Whether this window is full-screen right now. */
   isFullScreen?(): Promise<boolean>;
+  /** Align macOS window controls with the measured renderer toolbar. */
+  setWorkspaceHeaderHeight?(height: number): Promise<void>;
   /** Fires on enter/leave full-screen; returns the unsubscribe. */
   onFullScreenChange?(callback: (full: boolean) => void): () => void;
   /** Native window activation, including Mission Control / desktop switches. */

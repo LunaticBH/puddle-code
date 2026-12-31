@@ -69,7 +69,7 @@ function Fixture() {
     };
   }, []);
   return (
-    <div className="group/terminal relative h-screen bg-ground p-4">
+    <div className="group/terminal workspace-pane workspace-panel relative h-screen p-4">
       <div ref={ref} />
       {terminal && <TerminalRichOutput terminal={terminal} />}
     </div>

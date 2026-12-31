@@ -1,0 +1,463 @@
+/* Mix the artwork into the workspace surface so exposed shell controls stay legible. */
+[data-workspace-chrome],
+.host-background-sample {
+  --wall-strength: 44%;
+  --wall-hue: oklch(from var(--accent) 0.65 0.2 h);
+  --wall-neighbour: oklch(from var(--accent) 0.7 0.17 calc(h + 56));
+  --wall-counterpoint: oklch(from var(--accent) 0.8 0.16 calc(h - 118));
+  --wall-main: color-mix(in oklab, var(--wall-hue) var(--wall-strength), var(--bg-workspace));
+  --wall-side: color-mix(in oklab, var(--wall-neighbour) var(--wall-strength), var(--bg-workspace));
+  --wall-light: color-mix(
+    in oklab,
+    var(--wall-counterpoint) var(--wall-strength),
+    var(--bg-workspace)
+  );
+  --wall-mist: color-mix(in oklab, var(--wall-main) 35%, var(--bg-workspace));
+}
+[data-theme='dark'] :is([data-workspace-chrome], .host-background-sample) {
+  --wall-strength: 32%;
+}
+
+/* Overlapping translucent washes follow the same palette as the geometric presets. */
+[data-workspace-chrome],
+[data-host-background='wash'] {
+  --workspace-image:
+    radial-gradient(ellipse 78% 95% at 4% -18%, var(--wall-main), transparent 88%),
+    radial-gradient(ellipse 57% 76% at 51% -16%, var(--wall-side), transparent 85%),
+    radial-gradient(
+      ellipse 46% 62% at 82% 0%,
+      color-mix(in oklab, var(--wall-light) 55%, var(--bg-workspace)),
+      transparent 92%
+    );
+}
+
+/* Three diffuse curtains of light. */
+[data-host-background='horizon'] {
+  --workspace-image:
+    radial-gradient(
+      ellipse 66% 118% at 14% -38%,
+      transparent 38%,
+      var(--wall-light) 56%,
+      transparent 76%
+    ),
+    radial-gradient(
+      ellipse 76% 118% at 55% 138%,
+      transparent 42%,
+      var(--wall-side) 61%,
+      transparent 80%
+    ),
+    linear-gradient(112deg, var(--wall-main), var(--wall-mist) 46%, var(--bg-workspace) 73%);
+}
+
+/* Facets meet at a single point; each plane catches a different shade. */
+[data-host-background='diagonal'] {
+  --workspace-image: conic-gradient(
+    from 18deg at 68% 62%,
+    var(--wall-light),
+    var(--wall-mist) 58deg,
+    var(--wall-side) 58deg,
+    var(--wall-main) 122deg,
+    var(--wall-mist) 122deg,
+    var(--bg-workspace) 206deg,
+    var(--wall-main) 206deg,
+    var(--wall-side) 274deg,
+    var(--wall-mist) 274deg,
+    var(--wall-light)
+  );
+}
+
+/* Cropped discs and a fine orbital ring maintain their circular silhouettes. */
+[data-host-background='halo'] {
+  --workspace-image:
+    radial-gradient(
+      circle closest-side at 77% 29%,
+      var(--wall-light),
+      var(--wall-side) 57%,
+      transparent 58%
+    ),
+    radial-gradient(
+      circle farthest-side at 16% 100%,
+      transparent 50%,
+      var(--wall-main) 50.2% 50.5%,
+      transparent 50.7%
+    ),
+    radial-gradient(
+      circle farthest-side at 0% 106%,
+      var(--wall-main),
+      var(--wall-side) 38%,
+      transparent 38.2%
+    ),
+    linear-gradient(125deg, var(--bg-workspace) 32%, var(--wall-mist));
+}
+
+/* Crisp pleats radiate from the lower left, then fade into the paper. */
+[data-host-background='corners'] {
+  --workspace-image:
+    linear-gradient(
+      20deg,
+      transparent 22%,
+      color-mix(in srgb, var(--bg-workspace) 72%, transparent) 95%
+    ),
+    repeating-conic-gradient(
+      from 5deg at 9% 89%,
+      var(--wall-side) 0deg,
+      var(--wall-main) 5deg,
+      var(--wall-mist) 12deg,
+      var(--wall-light) 14deg
+    );
+}
+
+/* Two curved folds cross, with narrow highlights along their creases. */
+[data-host-background='waves'] {
+  --workspace-image:
+    radial-gradient(
+      ellipse 89% 108% at 83% -47%,
+      transparent 76%,
+      var(--wall-side) 80%,
+      var(--wall-light) 82%,
+      var(--wall-main) 84%,
+      transparent 91%
+    ),
+    radial-gradient(
+      ellipse 78% 120% at 14% 147%,
+      transparent 66%,
+      var(--wall-main) 72%,
+      var(--wall-light) 74%,
+      var(--wall-side) 76%,
+      transparent 86%
+    ),
+    linear-gradient(112deg, var(--wall-mist), var(--bg-workspace) 53%, var(--wall-side));
+}
+[data-host-background='alpamayo'] {
+  --alpa-sky: color-mix(in oklab, var(--wall-main) 72%, var(--bg-workspace));
+  --alpa-rock: color-mix(in oklab, var(--wall-main) 75%, var(--text-secondary));
+  --alpa-ice: color-mix(in oklab, var(--wall-side) 52%, var(--alpa-sky));
+  --alpa-snow: color-mix(in oklab, var(--alpa-sky) 23%, var(--host-paper));
+  --alpa-sun: color-mix(in oklab, var(--alpa-snow) 30%, var(--host-paper));
+  --workspace-image: linear-gradient(164deg, var(--alpa-sky), var(--bg-workspace) 64%);
+}
+[data-theme='dark'] [data-host-background='alpamayo'] {
+  --alpa-rock: color-mix(in oklab, var(--wall-main) 55%, var(--bg-workspace));
+  --alpa-snow: color-mix(in oklab, var(--alpa-ice) 68%, var(--text-secondary));
+  --alpa-sun: color-mix(in oklab, var(--alpa-snow) 80%, var(--host-paper));
+}
+[data-host-background='hong-kong'] {
+  --hk-haze: color-mix(in oklab, var(--wall-side) 45%, var(--bg-workspace));
+  --hk-ridge: color-mix(in oklab, var(--wall-main) 68%, var(--hk-haze));
+  --hk-far: color-mix(in oklab, var(--hk-ridge) 77%, var(--text-secondary));
+  --hk-glass: color-mix(in oklab, var(--wall-main) 70%, var(--text-secondary));
+  --hk-silver: color-mix(in oklab, var(--wall-main) 58%, var(--bg-workspace));
+  --hk-slate: color-mix(in oklab, var(--hk-glass) 62%, var(--text-primary));
+  --hk-pearl: color-mix(in oklab, var(--host-paper) 80%, var(--wall-main));
+  --hk-sign: var(--hk-pearl);
+  --hk-jade: var(--wall-light);
+  --hk-lamp: color-mix(in oklab, var(--wall-light) 58%, var(--hk-pearl));
+  --hk-harbour: color-mix(in oklab, var(--wall-main) 67%, var(--wall-light));
+  --hk-deep: color-mix(in oklab, var(--hk-harbour) 44%, var(--bg-workspace));
+  --hk-waterline: var(--hk-harbour);
+  --hk-reflection: 0.46;
+  --workspace-image: linear-gradient(174deg, var(--wall-mist), var(--hk-pearl) 64%, var(--hk-haze));
+}
+[data-theme='dark'] [data-host-background='hong-kong'] {
+  --hk-haze: color-mix(in oklab, var(--wall-side) 21%, var(--bg-workspace));
+  --hk-ridge: color-mix(in oklab, var(--wall-main) 45%, var(--bg-base));
+  --hk-far: color-mix(in oklab, var(--hk-ridge) 58%, var(--bg-base));
+  --hk-glass: color-mix(in oklab, var(--wall-main) 68%, var(--bg-base));
+  --hk-slate: color-mix(in oklab, var(--wall-side) 34%, var(--bg-base));
+  --hk-silver: color-mix(in oklab, var(--wall-side) 77%, var(--bg-workspace));
+  --hk-pearl: color-mix(in oklab, var(--accent) 46%, var(--host-paper));
+  --hk-sign: color-mix(in oklab, var(--wall-neighbour) 58%, var(--host-paper));
+  --hk-jade: color-mix(in oklab, var(--wall-counterpoint) 75%, var(--host-paper));
+  --hk-lamp: color-mix(in oklab, var(--ansi-yellow) 73%, var(--accent));
+  --hk-harbour: color-mix(in oklab, var(--wall-main) 40%, var(--bg-base));
+  --hk-deep: color-mix(in oklab, var(--wall-side) 18%, var(--bg-base));
+  --hk-reflection: 0.9;
+  --workspace-image: linear-gradient(
+    170deg,
+    var(--bg-base),
+    var(--hk-ridge) 47%,
+    var(--wall-side) 73%,
+    var(--hk-haze)
+  );
+}
+[data-host-background='san-francisco'] {
+  --sf-apricot: oklch(from var(--ansi-yellow) 0.84 0.105 calc(h - 25));
+  --sf-horizon: color-mix(in oklab, var(--sf-apricot) 43%, var(--bg-workspace));
+  --sf-rim: color-mix(in oklab, var(--sf-horizon) 72%, var(--host-paper));
+  --sf-distance: color-mix(in oklab, var(--wall-side) 69%, var(--sf-horizon));
+  --sf-steel: color-mix(in oklab, var(--wall-main) 56%, var(--text-secondary));
+  --sf-shadow: color-mix(in oklab, var(--sf-steel) 58%, var(--text-primary));
+  --sf-shed: color-mix(in oklab, var(--sf-steel) 46%, var(--sf-horizon));
+  --sf-tide: color-mix(in oklab, var(--sf-horizon) 52%, var(--wall-main));
+  --sf-bay: color-mix(in oklab, var(--wall-side) 48%, var(--bg-workspace));
+  --sf-lamp: color-mix(in oklab, var(--sf-apricot) 40%, var(--host-paper));
+  --workspace-image:
+    radial-gradient(ellipse at 10% 51%, var(--sf-rim), transparent 72%),
+    linear-gradient(165deg, var(--sf-apricot) -35%, var(--wall-main) 41%, var(--sf-horizon) 72%);
+}
+[data-theme='dark'] [data-host-background='san-francisco'] {
+  --sf-horizon: color-mix(in oklab, var(--sf-apricot) 24%, var(--wall-side));
+  --sf-rim: color-mix(in oklab, var(--sf-horizon) 67%, var(--wall-main));
+  --sf-steel: color-mix(in oklab, var(--wall-main) 62%, var(--bg-base));
+  --sf-shadow: color-mix(in oklab, var(--sf-steel) 40%, var(--bg-base));
+  --sf-tide: color-mix(in oklab, var(--wall-main) 49%, var(--bg-base));
+  --sf-bay: color-mix(in oklab, var(--wall-side) 28%, var(--bg-base));
+  --sf-lamp: color-mix(in oklab, var(--sf-apricot) 71%, var(--host-paper));
+  --workspace-image:
+    radial-gradient(ellipse at 12% 68%, var(--sf-horizon), transparent 65%),
+    linear-gradient(155deg, var(--bg-base), var(--wall-main) 62%, var(--sf-horizon));
+}
+[data-host-background='vaughan-library'] {
+  --vl-sky: color-mix(in oklab, var(--wall-main) 65%, var(--ansi-blue));
+  --vl-haze: color-mix(in oklab, var(--wall-light) 42%, var(--host-paper));
+  --vl-brick: color-mix(
+    in oklab,
+    oklch(from var(--ansi-red) 0.61 0.105 calc(h + 12)) 74%,
+    var(--wall-side)
+  );
+  --vl-stone: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.88 0.06 h) 71%,
+    var(--wall-light)
+  );
+  --vl-roof: color-mix(in oklab, var(--vl-brick) 45%, var(--text-primary));
+  --vl-shade: color-mix(in oklab, var(--vl-roof) 76%, var(--host-shade));
+  --vl-reveal: color-mix(in oklab, var(--vl-brick) 54%, var(--vl-shade));
+  --vl-house-brick: color-mix(in oklab, var(--vl-stone) 38%, var(--vl-reveal));
+  --vl-house-shadow: color-mix(in oklab, var(--vl-house-brick) 62%, var(--vl-shade));
+  --vl-glass: color-mix(in oklab, var(--vl-sky) 40%, var(--vl-shade));
+  --vl-lawn: color-mix(
+    in oklab,
+    oklch(from var(--ansi-green) 0.72 0.095 calc(h - 35)) 72%,
+    var(--wall-light)
+  );
+  --vl-leaf: color-mix(in oklab, var(--vl-lawn) 55%, var(--vl-shade));
+  --workspace-image: linear-gradient(162deg, var(--vl-sky), var(--vl-haze) 80%);
+}
+[data-theme='dark'] [data-host-background='vaughan-library'] {
+  --vl-sky: color-mix(in oklab, var(--wall-main) 45%, var(--bg-base));
+  --vl-haze: color-mix(in oklab, var(--wall-neighbour) 31%, var(--bg-workspace));
+  --vl-brick: color-mix(
+    in oklab,
+    oklch(from var(--ansi-red) 0.55 0.085 calc(h + 12)) 46%,
+    var(--wall-side)
+  );
+  --vl-stone: color-mix(in oklab, var(--wall-light) 75%, var(--ansi-yellow));
+  --vl-roof: color-mix(in oklab, var(--wall-side) 64%, var(--bg-base));
+  --vl-glass: color-mix(in oklab, var(--ansi-yellow) 62%, var(--wall-side));
+  --vl-lawn: color-mix(in oklab, var(--wall-main) 58%, oklch(from var(--ansi-green) 0.32 0.055 h));
+}
+[data-host-background='club-room'] {
+  --club-wall: color-mix(in oklab, var(--wall-main) 76%, var(--ansi-yellow));
+  --club-ink: color-mix(in oklab, var(--wall-side) 42%, var(--text-primary));
+  --club-wood: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.57 0.085 calc(h - 20)) 62%,
+    var(--wall-main)
+  );
+  --club-binding: color-mix(in oklab, var(--wall-hue) 51%, var(--club-wood));
+  --club-amber: oklch(from var(--ansi-yellow) 0.83 0.115 h);
+  --club-paper: color-mix(in oklab, var(--club-amber) 34%, var(--host-paper));
+  --club-cord: color-mix(in oklab, var(--wall-counterpoint) 37%, var(--club-amber));
+  --club-brass: color-mix(in oklab, var(--club-wood) 68%, var(--club-amber));
+  --workspace-image: radial-gradient(
+    ellipse at 48% 62%,
+    var(--club-paper),
+    var(--club-wall) 64%,
+    var(--wall-mist)
+  );
+}
+[data-theme='dark'] [data-host-background='club-room'] {
+  --club-wall: color-mix(in oklab, var(--wall-hue) 34%, var(--bg-workspace));
+  --club-ink: color-mix(in oklab, var(--wall-main) 27%, var(--bg-base));
+  --club-wood: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.47 0.08 calc(h - 20)) 59%,
+    var(--club-ink)
+  );
+  --club-paper: color-mix(in oklab, var(--club-amber) 63%, var(--wall-light));
+  --club-cord: color-mix(in oklab, var(--wall-counterpoint) 33%, var(--club-amber));
+  --workspace-image: radial-gradient(
+    ellipse at 48% 62%,
+    var(--club-wood),
+    var(--club-wall) 51%,
+    var(--club-ink)
+  );
+}
+[data-host-background='half-moon-bay'] {
+  --bay-peach: oklch(from var(--ansi-yellow) 0.86 0.083 calc(h - 31));
+  --bay-sky: color-mix(in oklab, var(--wall-main) 64%, var(--host-paper));
+  --bay-upper-glow: var(--bay-afterglow);
+  --bay-lower-glow: var(--bay-haze);
+  --bay-horizon: var(--bay-distance);
+  --bay-starlight: 0;
+  --bay-afterglow: color-mix(in oklab, var(--bay-peach) 80%, var(--host-paper));
+  --bay-haze: color-mix(in oklab, var(--wall-side) 64%, var(--bay-peach));
+  --bay-distance: color-mix(in oklab, var(--wall-hue) 38%, var(--bay-haze));
+  --bay-water: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.61 0.082 calc(h - 19)) 68%,
+    var(--wall-hue)
+  );
+  --bay-shale: color-mix(in oklab, var(--wall-side) 47%, var(--text-primary));
+  --bay-clay: color-mix(
+    in oklab,
+    oklch(from var(--ansi-red) 0.67 0.114 calc(h + 20)) 75%,
+    var(--wall-side)
+  );
+  --bay-rim: color-mix(in oklab, var(--bay-peach) 76%, var(--bay-clay));
+  --bay-grass: color-mix(in oklab, var(--bay-shale) 51%, var(--bay-clay));
+  --bay-foam: color-mix(in oklab, var(--host-paper) 77%, var(--wall-main));
+  --workspace-image: linear-gradient(
+    175deg,
+    var(--bay-sky),
+    var(--bay-afterglow) 36%,
+    var(--bay-water) 74%
+  );
+}
+[data-theme='dark'] [data-host-background='half-moon-bay'] {
+  --bay-sky: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.26 0.046 calc(h + 12)) 60%,
+    var(--bg-base)
+  );
+  --bay-afterglow: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.38 0.048 calc(h + 18)) 80%,
+    oklch(from var(--wall-neighbour) 0.38 0.048 h)
+  );
+  --bay-upper-glow: color-mix(in oklab, var(--bay-sky) 52%, var(--bay-afterglow));
+  --bay-lower-glow: color-mix(in oklab, var(--bay-sky) 23%, var(--bay-afterglow));
+  --bay-horizon: var(--bay-afterglow);
+  --bay-distance: color-mix(in oklab, var(--bay-sky) 44%, var(--bay-afterglow));
+  --bay-starlight: 0.56;
+  --bay-haze: color-mix(in oklab, var(--wall-neighbour) 49%, var(--wall-main));
+  --bay-water: color-mix(in oklab, oklch(from var(--wall-hue) 0.45 0.092 h) 62%, var(--bg-base));
+  --bay-shale: color-mix(in oklab, var(--wall-side) 56%, var(--bg-base));
+  --bay-clay: color-mix(
+    in oklab,
+    oklch(from var(--ansi-red) 0.54 0.095 calc(h + 20)) 54%,
+    var(--wall-side)
+  );
+  --bay-rim: color-mix(in oklab, var(--bay-peach) 47%, var(--bay-clay));
+  --bay-foam: color-mix(in oklab, var(--wall-main) 44%, var(--host-paper));
+}
+[data-host-background='zhangjiajie'] {
+  --zj-jade: color-mix(in oklab, oklch(from var(--ansi-green) 0.46 0.075 h) 82%, var(--wall-hue));
+  --zj-mist: color-mix(in oklab, var(--host-paper) 78%, var(--wall-main));
+  --zj-distance: color-mix(in oklab, var(--wall-main) 67%, var(--zj-jade));
+  --zj-rock: color-mix(
+    in oklab,
+    var(--wall-hue) 22%,
+    oklch(from var(--ansi-yellow) 0.65 0.053 calc(h - 15))
+  );
+  --zj-sun: color-mix(in oklab, var(--zj-rock) 41%, var(--host-paper));
+  --zj-ink: color-mix(in oklab, var(--zj-jade) 53%, var(--host-shade));
+  --zj-lichen: color-mix(in oklab, var(--zj-jade) 59%, var(--wall-light));
+  --workspace-image: linear-gradient(
+    164deg,
+    var(--zj-distance) -31%,
+    var(--zj-mist) 44%,
+    var(--zj-distance)
+  );
+}
+[data-theme='dark'] [data-host-background='zhangjiajie'] {
+  --zj-jade: color-mix(in oklab, oklch(from var(--ansi-green) 0.35 0.055 h) 51%, var(--wall-main));
+  --zj-mist: color-mix(in oklab, oklch(from var(--wall-hue) 0.64 0.07 h) 62%, var(--bg-workspace));
+  --zj-distance: color-mix(in oklab, var(--wall-side) 39%, var(--bg-base));
+  --zj-rock: color-mix(in oklab, var(--wall-side) 65%, oklch(from var(--ansi-yellow) 0.42 0.047 h));
+  --zj-sun: color-mix(in oklab, var(--zj-rock) 61%, var(--zj-mist));
+  --zj-ink: color-mix(in oklab, var(--zj-jade) 41%, var(--bg-base));
+}
+[data-host-background='trail-camp'] {
+  --camp-sky: color-mix(in oklab, oklch(from var(--ansi-blue) 0.79 0.06 h) 66%, var(--wall-main));
+  --camp-glow: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.92 0.065 calc(h - 15)) 74%,
+    var(--wall-side)
+  );
+  --camp-granite: color-mix(
+    in oklab,
+    oklch(from var(--ansi-yellow) 0.64 0.055 calc(h - 23)) 78%,
+    var(--wall-hue)
+  );
+  --camp-sun: color-mix(in oklab, var(--camp-granite) 51%, var(--camp-glow));
+  --camp-shadow: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.43 0.047 h) 72%,
+    var(--camp-granite)
+  );
+  --camp-ink: color-mix(in oklab, var(--camp-shadow) 53%, var(--host-shade));
+  --camp-snow: color-mix(in oklab, var(--host-paper) 89%, var(--camp-glow));
+  --camp-ice: color-mix(in oklab, var(--camp-snow) 68%, var(--camp-sky));
+  --camp-starlight: 0;
+  --camp-fly: var(--wall-hue);
+  --workspace-image: linear-gradient(
+    174deg,
+    var(--camp-sky),
+    var(--camp-glow) 52%,
+    var(--camp-granite)
+  );
+}
+[data-theme='dark'] [data-host-background='trail-camp'] {
+  --camp-sky: color-mix(in oklab, var(--wall-main) 42%, var(--bg-base));
+  --camp-glow: color-mix(in oklab, var(--wall-side) 57%, oklch(from var(--ansi-red) 0.58 0.065 h));
+  --camp-granite: color-mix(
+    in oklab,
+    oklch(from var(--ansi-blue) 0.43 0.035 h) 66%,
+    var(--wall-side)
+  );
+  --camp-shadow: color-mix(in oklab, var(--camp-granite) 48%, var(--bg-base));
+  --camp-snow: color-mix(in oklab, var(--camp-glow) 48%, var(--host-paper));
+  --camp-starlight: 0.8;
+  --camp-fly: color-mix(in oklab, var(--wall-hue) 66%, var(--camp-glow));
+}
+[data-workspace-chrome]:has(> .workspace-wallpaper) {
+  isolation: isolate;
+}
+.host-background-sample:has(> .workspace-wallpaper) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.workspace-wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+[data-host-background='image'] {
+  --workspace-image:
+    linear-gradient(var(--workspace-image-overlay), var(--workspace-image-overlay)),
+    var(--host-background-image, none);
+  --workspace-image-overlay: color-mix(in srgb, var(--bg-workspace) 81%, transparent);
+}
+[data-workspace-chrome],
+.host-background-sample {
+  background-color: var(--bg-workspace);
+  background-image: var(--workspace-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+.host-crop-selection {
+  outline: 2px solid var(--host-paper);
+  box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--host-shade) 50%, transparent);
+}
+
+[data-wallpaper-ink='dark'] {
+  --wallpaper-ink: var(--navy-800);
+  --chrome-hover-fill: color-mix(in srgb, var(--host-paper) 52%, transparent);
+}
+[data-wallpaper-ink='light'] {
+  --wallpaper-ink: var(--mist-100);
+  --chrome-hover-fill: color-mix(in srgb, var(--host-shade) 50%, transparent);
+}
+[data-wallpaper-backing] {
+  border-radius: var(--ui-radius);
+  background-color: var(--chrome-hover-fill);
+  backdrop-filter: blur(4px);
+}

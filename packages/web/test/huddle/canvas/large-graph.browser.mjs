@@ -24,7 +24,7 @@ try {
   await viewport.getByRole('button', { name: 'Input n0.in0', exact: true }).waitFor();
   const counts = () =>
     viewport.evaluate((element) => ({
-      nodes: element.querySelectorAll('.island-outline').length,
+      nodes: element.querySelectorAll('[data-huddle-node]').length,
       wires: element.querySelectorAll('svg [role="button"]').length,
       elements: element.querySelectorAll('*').length,
     }));

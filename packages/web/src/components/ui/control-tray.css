@@ -43,10 +43,10 @@
   cursor: default;
 }
 .control-tray > button:not(:disabled):hover {
-  background: var(--bg-base);
+  background: var(--chrome-hover-fill);
 }
 .control-tray[data-variant='actions'] > button:not(:disabled):hover {
-  background: var(--bg-elevated);
+  background: var(--chrome-hover-fill);
 }
 .control-tray > button:is([aria-current='page'], [aria-pressed='true'], [data-state='open']) {
   background: var(--action);
@@ -103,7 +103,8 @@
   inset: 0 auto auto 0;
   pointer-events: none;
   opacity: 0;
-  background: var(--bg-base);
+  background: var(--chrome-hover-fill);
+  backdrop-filter: blur(4px);
   transition:
     transform 150ms ease-out,
     width 150ms ease-out,
@@ -111,7 +112,7 @@
     opacity 100ms ease-out;
 }
 .control-tray[data-variant='actions'] > .tray-hover-surface {
-  background: var(--bg-elevated);
+  background: var(--chrome-hover-fill);
 }
 .sliding-hover-tray > button {
   position: relative;

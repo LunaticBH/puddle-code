@@ -6,6 +6,7 @@ import { Input } from '../../../components/ui/input';
 import { Label } from '../../../components/ui/label';
 import { wsManager } from '../../../lib/transport/ws';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { useDocumentTitle } from '../../shell/title/document-title';
 import { useArchiveSearch } from './ArchiveMessages';
 import { ImportDialog } from './ImportDialog';
 import { ImportProgress } from './ImportProgress';
@@ -26,6 +27,7 @@ const ROW_PX = 56;
 export function ArchivePage() {
   const profileId = useCurrentProfileId();
   const offered = usePastChatsOffered();
+  useDocumentTitle('page', 'Claude app chats');
   if (!profileId) return null;
   if (!offered.archive) {
     return (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useArchiveSession } from '../../../lib/queries/queries';
+import { useArchiveSession, useSessionAction } from '../../../lib/queries/queries';
 import { toastError } from '../../../lib/transport/errors';
 import type { SessionGroup, SidebarSessionSelection } from './sidebar/types';
 import { nextSessionSelection, retainVisibleSessions } from './session-selection';
@@ -14,15 +14,13 @@ export function useSidebarSessionSelection(
   // selected conversations survive switching between the expanded list and
   // collapsed rail. The range follows their shared flattened visual order.
   const visibleSessionIds = useMemo(
-    () =>
-      sessionGroups.flatMap((group) =>
-        (group.collapsed ? [] : group.sessions).map((session) => session.id),
-      ),
+    () => sessionGroups.flatMap((group) => group.sessions.map((session) => session.id)),
     [sessionGroups],
   );
   const [selectedSessionIds, setSelectedSessionIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [selecting, setSelecting] = useState(false);
   const sessionSelectionAnchor = useRef<string | null>(null);
   useEffect(() => {
     setSelectedSessionIds((selection) => retainVisibleSessions(selection, visibleSessionIds));
@@ -34,10 +32,14 @@ export function useSidebarSessionSelection(
     }
   }, [visibleSessionIds]);
   const selectSidebarSession = useCallback(
-    (id: string, modifiers: { shift: boolean; toggle: boolean }) => {
+    (
+      id: string,
+      modifiers: { shift: boolean; toggle: boolean },
+      displayOrder: readonly string[] = visibleSessionIds,
+    ) => {
       setSelectedSessionIds((selection) => {
         const next = nextSessionSelection(
-          visibleSessionIds,
+          displayOrder,
           selection,
           sessionSelectionAnchor.current,
           id,
@@ -57,6 +59,20 @@ export function useSidebarSessionSelection(
   // through a selected row's batch menu: archive every one — no confirmation,
   // nothing is destroyed (SPEC §4) — and drop their tabs.
   const archiveSession = useArchiveSession();
+  const resume = useSessionAction('resume');
+  const kill = useSessionAction('kill');
+  const applyLifecycle = async (action: 'resume' | 'kill', ids: readonly string[]) => {
+    const mutation = action === 'resume' ? resume : kill;
+    const results = await Promise.allSettled(
+      [...new Set(ids)].map((id) => mutation.mutateAsync(id)),
+    );
+    const failures = results.filter((result) => result.status === 'rejected');
+    if (failures.length === 1) toastError(failures[0]!.reason);
+    else if (failures.length > 1)
+      toast.error(
+        `Couldn’t ${action === 'kill' ? 'stop' : 'resume'} ${failures.length} of ${results.length} sessions`,
+      );
+  };
   const archiveSidebarSessions = useCallback(
     async (ids: readonly string[]) => {
       const uniqueIds = [...new Set(ids)];
@@ -89,9 +105,24 @@ export function useSidebarSessionSelection(
     [archiveSession, onArchived],
   );
   const sidebarSessionSelection: SidebarSessionSelection = {
+    selecting,
     ids: selectedSessionIds,
+    onStartSelection: (id) => {
+      selectOnlySidebarSession(id);
+      setSelecting(true);
+    },
+    onEndSelection: () => {
+      sessionSelectionAnchor.current = null;
+      setSelectedSessionIds(new Set());
+      setSelecting(false);
+    },
     onSelect: selectSidebarSession,
     onSelectOnly: selectOnlySidebarSession,
+    onSetSelection: (ids) => {
+      sessionSelectionAnchor.current = ids[0] ?? null;
+      setSelectedSessionIds(new Set(ids));
+    },
+    onLifecycle: (action, ids) => void applyLifecycle(action, ids),
     onArchive: (ids) => void archiveSidebarSessions(ids),
   };
 

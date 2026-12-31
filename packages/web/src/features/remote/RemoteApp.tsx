@@ -222,7 +222,7 @@ export function RemoteApp() {
         ) : !login.user || login.mfaRequired ? (
           <AccountAccess providers={providers} mfa={login.mfaRequired} refresh={refresh} />
         ) : (
-          <div className="remote-ui">
+          <div className="remote-ui" data-workspace-chrome>
             <ReleaseNotesHost remote />
             {client ? (
               <ConnectedHost
@@ -238,11 +238,7 @@ export function RemoteApp() {
               <main className="remote-dashboard" aria-label="Hosts and projects">
                 <header className="remote-dashboard-header">
                   <RemoteBrand />
-                  <ControlTray
-                    label="Remote controls"
-                    variant="selection"
-                    className="remote-controls"
-                  >
+                  <ControlTray label="Remote controls" className="remote-controls">
                     <Button
                       variant="ghost"
                       size="icon"

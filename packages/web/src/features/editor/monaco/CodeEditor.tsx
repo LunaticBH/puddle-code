@@ -1,5 +1,5 @@
+import { appearanceFont } from '../../../lib/appearance/fonts';
 import { languageForPath } from './languages';
-import { useReducedMotion } from '../../../lib/appearance/motion';
 import { useEffect, useMemo, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Download } from 'lucide-react';
@@ -32,7 +32,7 @@ function Fallback({
   download?: boolean;
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 bg-ground text-sm text-fg-muted">
+    <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-fg-muted">
       <span>{message}</span>
       {download && (
         <button
@@ -82,17 +82,10 @@ export function CodeEditor({
   scrollChannel?: string;
 }) {
   const settings = useFileEditorSettings();
-  const reduceMotion = useReducedMotion();
   const restoreView = useCodeViewState([session, root, path]);
   const buffer = useEditorBuffer(session, path, reveal, root, { focused });
   const compilationDiagnostics = useCompilationDiagnostics(session, path, root);
   const mountDirtyDiff = useDirtyDiff(session, path, root, buffer.model);
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
   const [mountedEditor, setMountedEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(
     null,
   );
@@ -206,7 +199,7 @@ export function CodeEditor({
         : null;
 
   return (
-    <div className="flex h-full flex-col bg-ground">
+    <div className="flex h-full flex-col">
       {buffer.restoredNotice && (
         <div className="flex items-center gap-3 bg-elevated px-3 py-1.5 text-xs text-fg-secondary">
           <span>Restored unsaved changes</span>
@@ -237,11 +230,11 @@ export function CodeEditor({
             }}
             loading={<div className="p-3 text-xs text-fg-muted">…</div>}
             options={{
-              cursorBlinking: reduceMotion ? 'solid' : 'blink',
+              cursorBlinking: 'solid',
               cursorSmoothCaretAnimation: 'off',
               smoothScrolling: false,
               automaticLayout: true,
-              fontFamily: fontMono,
+              fontFamily: appearanceFont(settings.editorFont, true),
               fontSize: settings.editorFontSize,
               ...editorIndentationOptions(settings.editorTabSize),
               wordWrap: settings.editorWordWrap ? 'on' : 'off',

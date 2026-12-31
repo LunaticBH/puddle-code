@@ -1,5 +1,8 @@
 import { HostIdentity, HostHeader, HostAppearanceTheme } from '../host/host-appearance';
-import { useEffect, useState } from 'react';
+import { LandscapeWallpaper } from '../host/background/LandscapeWallpaper';
+import { useBackgroundUrl, useHostBackground } from '../host/background/preferences';
+import { useWallpaperInk } from '../host/background/chrome-contrast';
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { House, Monitor, Settings2, ShieldCheck } from 'lucide-react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ControlTray } from '../../components/ui/control-tray';
@@ -19,7 +22,39 @@ import { PhoneWorkspace } from '../mobile/PhoneWorkspace';
 import { watchPushNotifications } from './push-notifications';
 import type { RemoteClient } from './client';
 import { RemoteHostUpdates } from '../host-updates/RemoteHostUpdates';
+import { useHostInfo } from '../../lib/queries/queries';
+import { useDocumentTitle } from '../shell/title/document-title';
 import { HostReleaseNotes } from '../release-notes/HostReleaseNotes';
+
+function ConnectedHostTitle({ projectName }: { projectName: string }) {
+  const host = useHostInfo();
+  useDocumentTitle('hostname', host.data?.hostname);
+  useDocumentTitle('page', projectName);
+  return null;
+}
+
+function PhoneHostSurface({ children, admitted }: { children: ReactNode; admitted: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const { background } = useHostBackground(admitted);
+  const image = useBackgroundUrl(
+    background.pattern === 'image' ? background.image?.cropped : undefined,
+  );
+  useWallpaperInk(root, background.pattern, image);
+  return (
+    <div
+      ref={root}
+      className="remote-connected"
+      data-workspace-chrome
+      data-host-background={background.pattern}
+      style={
+        image ? ({ '--host-background-image': `url("${image}")` } as CSSProperties) : undefined
+      }
+    >
+      <LandscapeWallpaper pattern={background.pattern} />
+      {children}
+    </div>
+  );
+}
 
 export function ConnectedHost({
   client,
@@ -85,14 +120,22 @@ export function ConnectedHost({
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary scope="remote host">
         <HostAppearanceTheme enabled={admitted} />
+        {admitted && <ConnectedHostTitle projectName={projectName} />}
         <HostReleaseNotes hostKey={client.scope} enabled={state === 'ready' && admitted} />
-        <div className="remote-connected">
+        <PhoneHostSurface admitted={admitted}>
           <HostHeader enabled={admitted}>
-            <Button variant="ghost" size="icon" aria-label="All projects" onClick={leave}>
+            <Button
+              variant="ghost"
+              size="icon"
+              data-wallpaper-ink=""
+              aria-label="All projects"
+              onClick={leave}
+            >
               <House />
             </Button>
             <button
               className="min-w-0 flex-1 truncate rounded-[var(--ui-radius)] px-2 text-left font-sans text-xs text-fg-muted hover:bg-elevated hover:text-fg"
+              data-wallpaper-ink=""
               aria-label="Back to all projects"
               title={projectName ? `${hostName}/${projectName}` : hostName}
               onClick={leave}
@@ -103,7 +146,7 @@ export function ConnectedHost({
             <span role="status" className={state === 'ready' ? 'sr-only' : 'text-xs text-fg-muted'}>
               {status}
             </span>
-            <ControlTray label="Host controls" variant="selection" className="remote-controls">
+            <ControlTray label="Host controls" wallpaperInk className="remote-controls">
               <Button
                 variant="ghost"
                 size="icon"
@@ -165,7 +208,7 @@ export function ConnectedHost({
               {devices && <DeviceAccess client={client} leave={leave} />}
             </DialogContent>
           </Dialog>
-        </div>
+        </PhoneHostSurface>
       </ErrorBoundary>
     </QueryClientProvider>
   );

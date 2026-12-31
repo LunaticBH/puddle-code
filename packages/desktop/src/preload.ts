@@ -106,6 +106,8 @@ contextBridge.exposeInMainWorld('puddleDesktop', {
    * full-screen, so it needs to know (ShellLayout).
    */
   isFullScreen: (): Promise<boolean> => ipcRenderer.invoke('puddle:is-fullscreen'),
+  setWorkspaceHeaderHeight: (height: number): Promise<void> =>
+    ipcRenderer.invoke('puddle:workspace-header-height', height),
   /** Fires on enter/leave full-screen with the new state; returns the unsubscribe. */
   onFullScreenChange: (callback: (full: boolean) => void): (() => void) => {
     const handler = (_event: unknown, full: boolean) => callback(full);

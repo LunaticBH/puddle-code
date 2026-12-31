@@ -15,7 +15,6 @@ export function Toaster() {
           border: 'none',
           boxShadow: 'var(--ui-overlay-shadow)',
           borderRadius: 'var(--ui-surface-radius)',
-          outline: '1px solid var(--border)',
           color: 'var(--text-primary)',
         },
         classNames: {

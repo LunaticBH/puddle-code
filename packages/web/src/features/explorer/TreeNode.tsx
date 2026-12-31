@@ -113,7 +113,7 @@ function EditRow({
           }
         }}
         onBlur={commit}
-        className="min-w-0 flex-1 bg-surface text-sm text-fg outline-none"
+        className="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none"
       />
     </div>
   );

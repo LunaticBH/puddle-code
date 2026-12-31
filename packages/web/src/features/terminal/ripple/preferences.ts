@@ -1,14 +1,9 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { localValue } from '../../../lib/persistence/local-store';
-import { useClientSettings } from '../../../lib/settings/client-settings';
 
 // Placement ids stay on this host/browser and never enter portable settings sync.
 const boundaries = localValue('puddle.ripple.boundaries');
 const MAX_OVERRIDES = 256;
-
-export function resetRippleBoundaries() {
-  boundaries.set('{}');
-}
 
 export type RippleBoundaryPreference = 'cli' | number | { rows: number; inputOffset: number };
 
@@ -62,10 +57,6 @@ export function setRippleBoundary(
 }
 
 export function useRippleBoundary(session: string) {
-  const { rippleEnabled } = useClientSettings();
   const raw = useSyncExternalStore(boundaries.subscribe, boundaries.get);
-  return useMemo(
-    () => rippleBoundaries(raw)[session] ?? (rippleEnabled ? 0 : 'cli'),
-    [raw, session, rippleEnabled],
-  );
+  return useMemo(() => rippleBoundaries(raw)[session] ?? 'cli', [raw, session]);
 }

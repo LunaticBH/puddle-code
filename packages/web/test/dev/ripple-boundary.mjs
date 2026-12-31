@@ -133,20 +133,8 @@ try {
   await page.waitForFunction(
     () => document.querySelector('.ripple-boundary')?.getAttribute('aria-valuenow') === '0',
   );
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  const order = await page
-    .locator('[id="ripple-enabled"], [id="reduce-motion"]')
-    .evaluateAll((els) => els.map((el) => el.id));
-  assert.deepEqual(order, ['ripple-enabled', 'reduce-motion']);
-  await page.locator('#ripple-enabled').click();
+  await boundary.press('Home');
   await page.locator('.ripple-scroll').waitFor({ state: 'detached' });
-  await page.locator('#ripple-enabled').click();
-  await page.locator('.ripple-scroll').waitFor();
-  assert.equal(
-    Number(await boundary.getAttribute('aria-valuenow')),
-    0,
-    'enabling restores the bottom endpoint',
-  );
   assert.deepEqual(errors, []);
   console.log(
     'Ripple working animation stays stable; nearby boundaries follow growing/shrinking drafts across reload and resize.',

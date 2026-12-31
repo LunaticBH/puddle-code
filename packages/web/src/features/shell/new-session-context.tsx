@@ -8,7 +8,11 @@ import type { AgentTerminalKind } from '@puddle/shared';
  * profile panel uses it to start a session on a chosen account in one click.
  * `kind` opens the modal in terminal mode instead of the default agent mode.
  */
-type OpenOpts = { accountId?: number; kind?: AgentTerminalKind };
+type OpenOpts = {
+  accountId?: number;
+  kind?: AgentTerminalKind | 'huddle';
+  target?: { projectId: string; repoId: number };
+};
 
 interface NewSessionContextValue {
   /** Opens the modal if a workspace is mounted; no-op otherwise. */

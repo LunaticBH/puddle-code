@@ -60,7 +60,7 @@ export function HoverMarquee({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text]);
+  }, [text, className]);
 
   return (
     // A span (blockified), not a div: these labels sit inside anchors and other

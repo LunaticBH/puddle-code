@@ -73,7 +73,7 @@ export function useWorkspaceFileNavigation({
       if (isNarrow) showNavigator();
       uiState.update({
         sidebar_mode: 'files',
-        ...(isNarrow ? {} : { sidebar_collapsed: false }),
+        ...(isNarrow ? {} : { sidebar_collapsed: false, sessions_collapsed: true }),
       });
 
       if (target.browseRoot !== undefined) {
@@ -99,7 +99,7 @@ export function useWorkspaceFileNavigation({
         if (isNarrow) showNavigator();
         uiState.update({
           sidebar_mode: 'files',
-          ...(isNarrow ? {} : { sidebar_collapsed: false }),
+          ...(isNarrow ? {} : { sidebar_collapsed: false, sessions_collapsed: true }),
         });
         setBrowseRequest({ session, root: target.path, nonce: Date.now() });
         return;
@@ -137,7 +137,7 @@ export function useWorkspaceFileNavigation({
         if (isNarrow) showNavigator();
         uiState.update({
           sidebar_mode: 'files',
-          ...(isNarrow ? {} : { sidebar_collapsed: false }),
+          ...(isNarrow ? {} : { sidebar_collapsed: false, sessions_collapsed: true }),
         });
         requestReveal({
           path: rootedTarget.relativePath,

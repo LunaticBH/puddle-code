@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { appearanceFont } from '../../lib/appearance/fonts';
+import { useEffect, useId, useRef } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { languageForPath } from '../editor/monaco/languages';
 import { useFileEditorSettings } from '../editor/settings/file-editor-settings';
@@ -48,12 +49,6 @@ export function ReadOnlyDiff({
     modifiedPath,
   ]);
   const editorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
-  const fontMono = useMemo(
-    () =>
-      getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
-      undefined,
-    [],
-  );
 
   useEffect(
     () => () => {
@@ -102,7 +97,7 @@ export function ReadOnlyDiff({
         originalEditable: false,
         renderSideBySide: true,
         automaticLayout: true,
-        fontFamily: fontMono,
+        fontFamily: appearanceFont(settings.editorFont, true),
         fontSize: settings.editorFontSize,
         ...editorIndentationOptions(settings.editorTabSize),
         wordWrap: settings.editorWordWrap ? 'on' : 'off',

@@ -12,6 +12,7 @@ import { contrastRatio } from './contrast.mjs';
 const TOKENS_FILE = fileURLToPath(new URL('../src/styles/tokens.css', import.meta.url));
 
 const REQUIRED_SEMANTIC_TOKENS = [
+  '--bg-workspace',
   '--bg-base',
   '--bg-tray',
   '--bg-surface',
@@ -64,7 +65,14 @@ const REQUIRED_SEMANTIC_TOKENS = [
   '--ansi-bright-white',
 ];
 
-const BACKGROUNDS = ['--bg-base', '--bg-surface', '--bg-pane', '--bg-elevated', '--bg-tray'];
+const BACKGROUNDS = [
+  '--bg-workspace',
+  '--bg-base',
+  '--bg-surface',
+  '--bg-pane',
+  '--bg-elevated',
+  '--bg-tray',
+];
 // token → minimum ratio against every background (WCAG AA).
 const CONTRAST_FLOORS = {
   '--text-primary': 4.5,

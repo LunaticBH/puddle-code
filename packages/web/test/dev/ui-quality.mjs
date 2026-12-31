@@ -83,6 +83,7 @@ try {
       return colour;
     }),
   );
+  await page.getByRole('button', { name: 'Show files', exact: true }).click();
   await page.locator('[data-path="README.md"]').dblclick();
   const close = page.getByRole('button', {
     name: 'Close README.md',
@@ -110,7 +111,7 @@ try {
   assert.equal((await tab.boundingBox()).width, before.width);
 
   // Internal stacked-island resize feedback keeps the gutter transparent.
-  await page.getByRole('button', { name: 'Changes', exact: true }).click();
+  await page.getByRole('button', { name: 'Show changes', exact: true }).click();
   const stageRows = page.locator('.sidebar-row button[aria-label^="Stage "]');
   await stageRows.first().waitFor({ state: 'attached' });
   const actionEdges = await stageRows.evaluateAll((buttons) =>
@@ -122,16 +123,10 @@ try {
   );
   const resize = page.getByRole('separator', { name: /uncommitted changes/i });
   await resize.hover();
-  await page.waitForFunction(() => document.querySelectorAll('.island-resize-edge').length >= 2);
+  assert.equal(await resize.evaluate((el) => getComputedStyle(el, '::after').height), '2px');
   assert.equal(
     await resize.evaluate((el) => getComputedStyle(el).backgroundColor),
     'rgba(0, 0, 0, 0)',
-  );
-  assert.deepEqual(
-    await page
-      .locator('.island-resize-edge')
-      .evaluateAll((els) => els.map((el) => getComputedStyle(el).borderTopWidth)),
-    ['3px', '3px'],
   );
   await resize.focus();
   const oldHeight = +(await resize.getAttribute('aria-valuenow'));
@@ -139,11 +134,12 @@ try {
   assert.ok(+(await resize.getAttribute('aria-valuenow')) > oldHeight);
   await resize.evaluate((el) => el.blur());
   await page.mouse.move(1400, 950);
-  await page.waitForFunction(() => document.querySelectorAll('.island-resize-edge').length === 0);
+  assert.equal(await resize.evaluate((el) => getComputedStyle(el, '::after').content), 'none');
 
   // A content-sized collapsed island grows only to the space between controls
   // and archive, then scrolls as one surface even with many project groups.
-  await page.getByRole('button', { name: 'Hide sessions', exact: true }).click();
+  await page.setViewportSize({ width: 740, height: 1000 });
+  await page.locator('.collapsed-session-list').waitFor();
   await page.waitForFunction(
     () => !document.documentElement.classList.contains('sidebar-transition'),
   );
@@ -182,7 +178,7 @@ try {
   });
   assert.ok(await sessionList.evaluate((list) => list.scrollTop > 0));
   await page.screenshot({ path: '/tmp/puddle-ui-quality-collapsed.png' });
-  await page.getByRole('button', { name: 'Show sessions', exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.waitForFunction(
     () => !document.documentElement.classList.contains('sidebar-transition'),
   );

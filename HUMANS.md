@@ -12,15 +12,14 @@ Overall, emphasise the following elements in your frontend design:
 - Emphases components as floating islands.
 - Obsessive minimalism.
 - Aligned texts and large spacing.
-- Use borders only to delineate islands.
+- Keep islands borderless except for sidebar panels and editor/session panes, which share the tab strip divider’s thin edge.
 - Always be responsive: cursors should change upon hover over componenets.
 - Responsiveness should never employ borders: e.g. make buttons or entry boxes dim or change colour upon hover and clicking, but their borders should not change. In fact, ideal if no borders shown at all.
 
 In more detail:
 
 **Islands and space.** Organise the interface into calm, rounded floating islands.
-Leave real, empty space between them. Use outlines to distinguish islands, not to
-box every control. Give overlapping controls and overlays enough backing to remain
+Leave real, empty space between them. Use surface fills and spacing to distinguish islands. Give overlapping controls and overlays enough backing to remain
 legible; reserve pronounced shadows for floating overlays. Align text, icons, and
 insets, with room to breathe at each supported density.
 
@@ -32,14 +31,12 @@ Avoid duplicate state indicators when the action tray already communicates them.
 
 **Responsive interaction.** Interactive elements respond immediately through
 appropriate cursors and restrained fill changes. Provide equally clear keyboard
-focus and touch access; essential actions must not depend on hover. Keep ordinary
-borders stable. For resizing, emphasise the facing island edges in their existing
-border colour, following their rounded corners; leave the gutter empty.
+focus and touch access; essential actions must not depend on hover. For resizing, show a small grip in the gutter on hover, keyboard focus or drag.
 
 **Selection and colour.** Persistent navigation selection follows the chosen host
 accent, distinct from hover and temporary pressed states; use gold when no accent
-is chosen. A chosen host accent carries through the whole interface's text,
-controls, surfaces and borders, not just selected items. Keep semantic status,
+is chosen. A chosen host accent tints backgrounds and accent highlights. Regular text,
+borders and primary actions follow the default light or dark palette. Keep semantic status,
 syntax/ANSI, document/artwork and explicit project/profile colours independent.
 Hover stays beneath selection and content.
 Primary text and controls use the same visual language as the editor; reserve muted

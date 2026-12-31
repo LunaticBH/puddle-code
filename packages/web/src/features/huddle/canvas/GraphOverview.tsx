@@ -153,7 +153,7 @@ export function GraphOverview({
         setZoom={(value) => cameraBinding.current?.zoom(value)}
       />
       {(selectedEdge || wire.message || wire.pending) && (
-        <div className="island-outline absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-[var(--ui-surface-radius)] bg-tray px-3 py-2 text-xs text-fg-muted">
+        <div className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-[var(--ui-surface-radius)] bg-tray px-3 py-2 text-xs text-fg-muted">
           {document.definition.edges.some((edge) => edge.id === selectedEdge) && (
             <button
               type="button"

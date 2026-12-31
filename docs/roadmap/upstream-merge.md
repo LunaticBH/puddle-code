@@ -1137,6 +1137,7 @@ conversation catalogue.
 - A last prompt time for the fork's extra account kind that has none.
 - The artifacts index on worktree change hints.
 - A session at its usage limit across a real Windows restart, including Fast Startup.
+- A browser check of a bulk archive where the host refuses one session (step 2).
 
 ### Known before the merges
 
@@ -1252,6 +1253,42 @@ conversation catalogue.
   diagram shrank the content, as the reader scrolling, and dropped a reveal's line. The fix is in
   the fork's `chat/reading-place.ts` (`adac37d0`). No upstream file changed.
 
+2026-12-30, step 2 (v0.6.2, 9f9d74e7):
+
+- Session marks: upstream's `sessionAlerts(session, context?)` gains one optional argument and two
+  entries from the fork's `workspace/sessions/fork-alerts.tsx`: the peer link first and the usage
+  limit after the skipped permissions mark. The row passes `canMigrate` and the peer text. The
+  session menus and the phone list pass nothing, so they show the limit with its short text and no
+  peer mark. The icons keep `role="img"` and the `data-session-limit` and `data-session-peer`
+  attributes the browser checks read.
+- Peer caller text: upstream's `filterSessionGroups` gains an optional fifth argument,
+  `extraText(session)`, added to the text it matches. The sidebar passes the caller's title. The
+  phone list passes nothing.
+- `shownStatus` is applied in upstream's new `session-presentation.ts` (the Attention group),
+  `SessionSelectionToggle.tsx`, `PhoneSessions.tsx` (the archive glyph) and the collapsed rail's
+  status dot, which the status bar draws.
+- Artifacts on the tool rail: `ToolCanvas` takes `artifactsOffered`, and the fork's
+  `artifacts/canvas-tool.ts` appends the Artifacts tool last. The tool type is the fork's
+  `NavigatorMode`, and selecting goes through `navigatorPatch`, so `sidebar_mode` never holds
+  `artifacts`.
+- Home: "New chat project" and "Claude app chats" are buttons in upstream's `ShellControls home`
+  group after Open project, not tiles. Upstream moved its own Open project tile there.
+- The waiting count in the window title is gone, as upstream removed it. The fork's
+  `followWaiting` still decides the notification.
+- The create dialogue keeps upstream's meaning of an open with no target: the current project. The
+  fork's `CreateSessionHost` takes the kind, the target and the account.
+- `ProjectMenuBody` takes the fork's `kind` and `accounts` from upstream's two new callers too:
+  `ProjectSwitcher` reads the accounts query only inside a project, and `SessionStatusBar` builds
+  the list from its account labels only when it shows a project label.
+- `LocalPhonePane.tsx` keeps the fork's `phoneShowsReconnecting` with upstream's surface classes.
+  `PhoneTerminalBar.tsx` is upstream's file. The fork's only change there was `shownStatus` in the
+  session list, which upstream moved into `PhoneSessions.tsx`, where it now sits.
+- The fork's past-chat routes title the window through `useDocumentTitle('page', …)`: "Claude app
+  chats", an archived chat's title, and "Conversation".
+- The appearance section keeps upstream's rows and adds the fork's "Claude Code sessions open in"
+  after them. `client-settings.ts` runs upstream's appearance normalisation, then the fork's
+  `agentSessionView` check.
+
 ## Deviations
 
 2026-12-30, preparatory commit P1:
@@ -1279,3 +1316,17 @@ conversation catalogue.
 - Section 4.1 named a test of a remote Codex 0.154 resume with `--add-dir /x` stored. No real Codex
   runs in this batch. The tests cover the filter on the stored flags, the viewer's replay prefix and
   the refusal on save.
+
+2026-12-30, step 2 (v0.6.2, 9f9d74e7):
+
+- The merge had 24 conflicted files: the 23 section 4.2 names and `CLAUDE.md`.
+- Section 5 drew the limit mark by hand on `SessionRow` and `CollapsedSessionDot`. The lead's step 2
+  note overrides that: the mark is an entry of `sessionAlerts`. `CollapsedSessionDot` draws no
+  alerts in upstream's code, so the collapsed rail and the status bar show no limit mark. They
+  show the shown status only.
+- Section 4.2 asked for a test that a bulk archive of a session with `account_switching` set is
+  refused for that session only. The daemon has no such refusal: archive stops the session through
+  the lifecycle mutex the switch holds, so it waits. Upstream's bulk archive sends one request per
+  session and settles each alone (`Promise.allSettled`). The web tests have no React renderer to
+  drive the hook. A browser check of a bulk archive with one refused session is a named follow-up.
+- `HUMANS.md` is upstream's file byte for byte. The fork never changed it.

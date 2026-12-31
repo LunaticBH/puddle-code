@@ -46,12 +46,17 @@ const WEEK = 7 * DAY;
  * under test; a future `iso` (clock skew) clamps to "just now" rather than
  * going negative.
  */
-export function relativeTime(iso: string, now: Date = new Date()): string {
+export function relativeTime(
+  iso: string,
+  now: Date = new Date(),
+  { alwaysRelative = false }: { alwaysRelative?: boolean } = {},
+): string {
   const then = new Date(iso).getTime();
   const diffSec = Math.max(0, Math.floor((now.getTime() - then) / 1000));
   if (diffSec < MINUTE) return 'just now';
   if (diffSec < HOUR) return `${Math.floor(diffSec / MINUTE)} m ago`;
   if (diffSec < DAY) return `${Math.floor(diffSec / HOUR)} h ago`;
+  if (alwaysRelative) return `${Math.floor(diffSec / DAY)}d ago`;
   if (diffSec < WEEK) return `${Math.floor(diffSec / DAY)} d ago`;
   return formatDate(then);
 }

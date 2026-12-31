@@ -1,7 +1,6 @@
-import { IslandSeparator } from './IslandSeparator';
 import { huddleSourcePaths } from '@puddle/shared';
 import { Fragment, useMemo } from 'react';
-import { Group, Panel, type Layout } from 'react-resizable-panels';
+import { Group, Panel, Separator, type Layout } from 'react-resizable-panels';
 import type {
   CompilationMode,
   CompilationProvider,
@@ -168,7 +167,7 @@ function TileNode({ node, ...handlers }: { node: LayoutNode } & TileHandlers) {
       {node.children.map((child, i) => (
         <Fragment key={child.id}>
           {i > 0 && (
-            <IslandSeparator
+            <Separator
               className={
                 orientation === 'horizontal'
                   ? 'workspace-divider-vertical'

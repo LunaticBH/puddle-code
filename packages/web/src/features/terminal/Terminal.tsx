@@ -1,3 +1,4 @@
+import { appearanceFont } from '../../lib/appearance/fonts';
 import { useReducedMotion } from '../../lib/appearance/motion';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -94,7 +95,6 @@ const Ripple = lazy(() => import('./ripple/Ripple').then((module) => ({ default:
  * terminal after a cold reload and nothing after; the attach replay repaints
  * the buffer, so nothing is lost by waiting.
  */
-const TERMINAL_FONT = "'Ubuntu Sans Mono', ui-monospace, monospace";
 const FONT_PROBE = "12px 'Ubuntu Sans Mono'"; // loads the FACE — size is irrelevant
 let terminalFontReady =
   typeof document === 'undefined' || !('fonts' in document) || document.fonts.check(FONT_PROBE);
@@ -146,6 +146,7 @@ export interface TerminalProps {
   stream: string;
   term?: string;
   className?: string;
+  autoFocus?: boolean;
   onExit?: (code: number) => void;
   /** Cmd/Ctrl+click on a validated path opens it — a file in the editor, a directory in the file tree (SPEC §7). */
   onOpenFile?: (target: FileLinkTarget) => void;
@@ -209,6 +210,7 @@ function TerminalView({
   stream,
   term = 'agent',
   className,
+  autoFocus = false,
   onExit,
   onOpenFile,
   onOpenPastChatLink,
@@ -445,7 +447,7 @@ function TerminalView({
       // can be the opposite luminance, so the renderer must keep its text
       // readable without rewriting the agent's terminal stream.
       ...xtermVisualOptionsFromCss(),
-      fontFamily: TERMINAL_FONT,
+      fontFamily: appearanceFont(settings.terminalFont, true),
       fontSize: settings.terminalFontSize,
       scrollback: settings.terminalScrollback,
       ...(savedView.current ? { cols: savedView.current.cols, rows: savedView.current.rows } : {}),
@@ -488,6 +490,7 @@ function TerminalView({
     // later need no new xterm (memory and history M10e).
     const pastChatLinks = registerPastChatLinks(xterm, () => onOpenPastChatLinkRef.current ?? null);
     xterm.open(container);
+    if (autoFocus && document.activeElement === container.closest('[role="dialog"]')) xterm.focus();
     setRichTerminal(xterm);
     if (!savedView.current) fit.fit();
     fitRef.current = fit;
@@ -761,7 +764,7 @@ function TerminalView({
     // on the same two, so listing it adds no churn.) `daemonAnswersColours`
     // settles before terminals normally mount and at worst recreates once,
     // early, against a pre-14.1 daemon.
-  }, [stream, term, refit, fontReady, daemonAnswersColours, openUri]);
+  }, [stream, term, refit, fontReady, daemonAnswersColours, openUri, autoFocus]);
 
   // The PTY attachment, gated on `attached`: paused/hidden terminals detach
   // (the daemon stops sending, nothing is parsed) and re-attach on return,
@@ -960,10 +963,17 @@ function TerminalView({
     const xterm = xtermRef.current;
     if (!xterm) return;
     xterm.options.cursorBlink = !reduceMotion;
+    xterm.options.fontFamily = appearanceFont(settings.terminalFont, true);
     xterm.options.fontSize = settings.terminalFontSize;
     xterm.options.scrollback = settings.terminalScrollback;
     refit();
-  }, [settings.terminalFontSize, settings.terminalScrollback, refit, reduceMotion]);
+  }, [
+    settings.terminalFont,
+    settings.terminalFontSize,
+    settings.terminalScrollback,
+    refit,
+    reduceMotion,
+  ]);
 
   // WsManager reattaches a resumed session to its new terminal generation.
   // Repaint and reassert any changed geometry; the manager defers that resize

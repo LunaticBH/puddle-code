@@ -531,10 +531,10 @@ function createWindow(
     // On macOS the native title bar goes away entirely: the web app's own
     // top bar (host, ⌘K field, settings/scratchpad/profile) doubles as the
     // drag region, with the traffic lights inlaid — ShellLayout detects the
-    // shell and insets 84px for them.
+    // shell and leaves space for them.
     //
-    // Centre the native 14px buttons in the 36px header: (36 - 14) / 2 = 11.
-    // Keep this aligned with ShellLayout's header height.
+    // Centre the 14px buttons in the default Compact header. On macOS its
+    // 30px control row includes the 6px gap above the workspace: (36 - 14) / 2.
     ...(process.platform === 'darwin' && identity.kind === 'host'
       ? {
           titleBarStyle: 'hidden' as const,
@@ -681,7 +681,7 @@ function createWindow(
   });
 
   // Full-screen state is a WINDOW fact only the main process knows, and the top
-  // bar needs it: with the native title bar hidden the bar insets 84px for the
+  // bar needs it: with the native title bar hidden the bar leaves space for the
   // inlaid traffic lights, which macOS HIDES in full-screen — leaving the host
   // name indented against nothing. Tell the renderer whenever it changes (it
   // also asks once on mount, below, for a window already full-screen).
@@ -1121,6 +1121,23 @@ ipcMain.handle(
   'puddle:is-fullscreen',
   (event) => BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false,
 );
+
+ipcMain.handle('puddle:workspace-header-height', (event, height: unknown) => {
+  if (
+    process.platform !== 'darwin' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(height) ||
+    height <= 0 ||
+    height > 160
+  )
+    return;
+  if (windowContext(event).identity.kind !== 'host') return;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isFullScreen()) return;
+  const y = Math.max(0, Math.round((height * event.sender.getZoomFactor() - 14) / 2));
+  if (y + 14 <= win.getContentBounds().height && win.getWindowButtonPosition()?.y !== y)
+    win.setWindowButtonPosition({ x: 12, y });
+});
 
 // ---------------------------------------------------------------------------
 // Self-update (SPEC §10): the CLI-style pipeline from lib/desktop-update —

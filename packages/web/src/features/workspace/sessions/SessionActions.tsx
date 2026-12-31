@@ -71,6 +71,7 @@ import { RuntimeDialog } from './runtime/RuntimeDialog';
 import { MigrateDialog } from './migration/MigrateDialog';
 import { canMigrateSession, migrationMenuAccounts } from './migration/targets';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { sessionAlerts } from './session-alerts';
 import { sessionLifecycle } from './lifecycle';
 import { useOpenTabWindow } from '../../windows/transfers/use-window-transfer';
 import { PeerMenuItems } from './PeerMenuItems';
@@ -123,6 +124,9 @@ export interface SessionMenu {
 export interface SessionBatchMenu {
   sessionIds: readonly string[];
   archiveAll: (ids: readonly string[]) => void;
+  resumeIds?: readonly string[];
+  stopIds?: readonly string[];
+  lifecycle?: (action: 'resume' | 'kill', ids: readonly string[]) => void;
 }
 
 /** Menu primitives shared by the dropdown and context-menu renderers. */
@@ -431,6 +435,27 @@ export function useSessionMenu(
 }
 
 /** The action items, rendered with either the dropdown or context-menu kit. */
+function SessionAlertDetails({ session }: { session: Session }) {
+  const alerts = sessionAlerts(session);
+  if (alerts.length === 0) return null;
+  return (
+    <>
+      <div
+        aria-label="Session alerts"
+        className="grid max-w-64 gap-2 px-3 py-2 text-2xs text-fg-muted"
+      >
+        {alerts.map(({ icon: Icon, label, tone }) => (
+          <div className="flex items-start gap-2" key={label}>
+            <Icon aria-hidden className={`mt-0.5 size-3.5 shrink-0 ${tone}`} />
+            {label}
+          </div>
+        ))}
+      </div>
+      <ContextMenuSeparator />
+    </>
+  );
+}
+
 function SessionMenuItems({ kit, menu }: { kit: MenuKit; menu: SessionMenu }) {
   const { Item, Separator, Sub, SubTrigger, SubContent } = kit;
   const { session } = menu;
@@ -575,10 +600,24 @@ function SessionMenuItems({ kit, menu }: { kit: MenuKit; menu: SessionMenu }) {
 /** Batch actions replace the single-session menu when its trigger is selected. */
 function SessionBatchMenuItems({ batch }: { batch: SessionBatchMenu }) {
   return (
-    <ContextMenuItem onSelect={() => batch.archiveAll(batch.sessionIds)}>
-      <Archive /> Archive all
-      <span className="ml-auto pl-3 tabular-nums text-fg-muted">{batch.sessionIds.length}</span>
-    </ContextMenuItem>
+    <>
+      {!!batch.resumeIds?.length && (
+        <ContextMenuItem onSelect={() => batch.lifecycle?.('resume', batch.resumeIds!)}>
+          <Play /> Resume stopped sessions
+          <span className="ml-auto pl-3 tabular-nums text-fg-muted">{batch.resumeIds.length}</span>
+        </ContextMenuItem>
+      )}
+      {!!batch.stopIds?.length && (
+        <ContextMenuItem onSelect={() => batch.lifecycle?.('kill', batch.stopIds!)}>
+          <Square /> Stop running sessions
+          <span className="ml-auto pl-3 tabular-nums text-fg-muted">{batch.stopIds.length}</span>
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem onSelect={() => batch.archiveAll(batch.sessionIds)}>
+        <Archive /> Archive all
+        <span className="ml-auto pl-3 tabular-nums text-fg-muted">{batch.sessionIds.length}</span>
+      </ContextMenuItem>
+    </>
   );
 }
 
@@ -590,7 +629,7 @@ export function SessionActionsEllipsis({ menu }: { menu: SessionMenu }) {
         <Button
           variant="ghost"
           size="icon"
-          className="island-outline size-7 rounded-full bg-elevated shadow-sm hover:bg-surface"
+          className="size-7 rounded-full bg-[var(--chrome-hover-fill)] shadow-sm backdrop-blur-[3px] hover:bg-[var(--chrome-hover-fill)]"
           onClick={(e) => e.preventDefault()}
         >
           <MoreHorizontal />
@@ -637,6 +676,7 @@ export function SessionContextMenu({
           {typeof children === 'function' ? children(menu) : children}
         </ContextMenuTrigger>
         <ContextMenuContent>
+          <SessionAlertDetails session={session} />
           {batch ? (
             <SessionBatchMenuItems batch={batch} />
           ) : (
@@ -660,6 +700,7 @@ export function SessionContextMenuBody({
 }) {
   return (
     <ContextMenuContent>
+      <SessionAlertDetails session={menu.session} />
       {batch ? (
         <SessionBatchMenuItems batch={batch} />
       ) : (

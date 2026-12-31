@@ -341,6 +341,10 @@ async function openPage(record) {
     ({ mode, effectsCheck, huddles, chatRevealScenario, chatRevealFlag, continuedScenario }) => {
       if (chatRevealScenario) window.sessionStorage.setItem('puddle-preview-chat-reveal', '1');
       if (continuedScenario) window.sessionStorage.setItem('puddle-preview-continued-chat', 'on');
+      window.localStorage.setItem(
+        'puddle.client-settings',
+        JSON.stringify({ showAllProjectSessions: true, sessionStatusBar: false }),
+      );
       window.notificationDeliveries = [];
       window.notificationSounds = 0;
       const Audio = window.AudioContext;

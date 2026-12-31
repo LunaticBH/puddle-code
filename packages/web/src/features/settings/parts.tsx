@@ -11,6 +11,7 @@ import { cn } from '../../lib/utils';
  */
 export function NumberField({
   id,
+  ariaLabel,
   value,
   min,
   max,
@@ -19,6 +20,7 @@ export function NumberField({
   onCommit,
 }: {
   id?: string;
+  ariaLabel?: string;
   value: number;
   min?: number;
   max?: number;
@@ -42,6 +44,7 @@ export function NumberField({
   return (
     <Input
       id={id}
+      aria-label={ariaLabel}
       type="number"
       min={min}
       max={max}

@@ -440,19 +440,36 @@
   border-radius: var(--ui-radius);
 }
 
-@utility island-outline {
-  outline: 1px solid var(--border);
-  outline-offset: -1px;
-}
-
 @utility workspace-surface {
   border-radius: var(--ui-surface-radius);
   overflow: hidden;
 }
 
-/* Resize gaps stay empty; facing island edges carry the interaction feedback. */
+@utility workspace-panel {
+  border: 1px solid var(--workspace-divider-colour);
+  background-color: var(--workspace-panel-fill, var(--panel-base, var(--bg-pane)));
+
+  [data-translucent-panels='true'] & {
+    position: relative;
+    isolation: isolate;
+
+    /* A separate backdrop keeps fixed editor widgets positioned to the viewport. */
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      border-radius: inherit;
+      backdrop-filter: var(--workspace-panel-blur);
+    }
+  }
+}
+
+/* Keep the gutter quiet until its resize handle is in use. */
 .workspace-divider-vertical,
 .workspace-divider-horizontal {
+  position: relative;
   flex-shrink: 0;
   background: transparent;
 }
@@ -461,6 +478,29 @@
 }
 .workspace-divider-horizontal {
   height: var(--ui-surface-gap);
+}
+
+:is(.workspace-divider-vertical, .workspace-divider-horizontal):is(
+    :hover,
+    :focus-visible,
+    [data-separator='active']
+  )::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  border-radius: 999px;
+  background: var(--text-muted);
+  pointer-events: none;
+}
+.workspace-divider-vertical::after {
+  width: 2px;
+  height: min(2rem, 60%);
+}
+.workspace-divider-horizontal::after {
+  width: min(2rem, 60%);
+  height: 2px;
 }
 
 /* The pane clips the live terminal while its divider moves. Releasing it
@@ -488,6 +528,41 @@ html[data-reduce-motion='true'] *::after {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Keep renderer colour queries on the solid theme palette. Only their default
+   backing layers reveal the pane; xterm sets its scroll background inline. */
+[data-translucent-panels='true'] .workspace-pane :is(.xterm-viewport, .xterm-scrollable-element) {
+  background-color: transparent !important;
+}
+
+[data-translucent-panels='true']
+  .workspace-pane
+  :is(.monaco-editor, .monaco-editor-background, .monaco-editor .margin) {
+  background-color: transparent;
+}
+
+/* Monaco generates separate rules for the active text line and its optional gutter. */
+[data-translucent-panels='true']
+  .workspace-pane
+  .monaco-editor
+  :is(.view-overlays .current-line, .margin-view-overlays .current-line-margin) {
+  background-color: var(--workspace-line-highlight);
+}
+
+/* Let Monaco paint the editing caret. Its native input can otherwise show
+   a second caret and outline over the editor text. */
+@media (forced-colors: none) {
+  .workspace-pane .monaco-editor .native-edit-context:focus {
+    outline: none;
+    caret-color: transparent;
+  }
+
+  .workspace-pane
+    .monaco-editor
+    :is(.view-overlays .current-line-exact, .margin-view-overlays .current-line-exact-margin) {
+    border: none;
   }
 }
 

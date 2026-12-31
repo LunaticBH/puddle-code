@@ -1,0 +1,44 @@
+.desk-folder {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  isolation: isolate;
+  width: 7rem;
+  height: 5.4rem;
+  margin: 0.3rem 0 0.6rem;
+}
+.desk-folder::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 12%;
+  z-index: -1;
+  background: color-mix(in srgb, currentColor 70%, var(--bg-base));
+  clip-path: polygon(0 5%, 4% 0, 40% 0, 49% 16%, 96% 16%, 100% 21%, 100% 100%, 0 100%);
+  border-radius: 0.38rem;
+}
+.desk-folder > span {
+  position: absolute;
+  inset: 26% 0 0;
+  display: grid;
+  place-items: center;
+  border-radius: 0.45rem 0.45rem 0.65rem 0.65rem;
+  background: linear-gradient(
+    168deg,
+    color-mix(in srgb, currentColor 35%, var(--bg-base)),
+    color-mix(in srgb, currentColor 15%, var(--bg-surface))
+  );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 70%, transparent);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.86rem;
+  letter-spacing: 0.09em;
+}
+
+.phone-project-card .desk-folder {
+  width: 4rem;
+  height: 3.15rem;
+  margin-block: 0 0.25rem;
+}
+.phone-project-card .desk-folder > span {
+  font-size: 0.66rem;
+}

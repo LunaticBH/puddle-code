@@ -1,6 +1,6 @@
+import { useDocumentTitle } from '../shell/title/document-title';
 import { pushEnabled, setPushEnabled, testPushNotifications } from './push-notifications';
 import { Switch } from '../../components/ui/switch';
-import { RippleSetting } from '../settings/sections/ripple-setting';
 import { useState } from 'react';
 import { LogOut, Laptop, Trash2, Unplug, ScanLine } from 'lucide-react';
 import type { RemoteHost } from '@puddle/shared';
@@ -23,6 +23,8 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 import { applyTheme, storedPreference, type ThemePreference } from '../../lib/appearance/theme';
+import { UI_FONTS, type UiFont } from '../../lib/appearance/fonts';
+import { updateClientSettings, useClientSettings } from '../../lib/settings/client-settings';
 import { AccountSecurity } from './AccountAccess';
 import { authClient, authResult, serviceOrigin, serviceRequest } from './service';
 import { forgetBrowserHost, loadBrowserHost } from './identity-store';
@@ -53,6 +55,8 @@ export function RemoteSettings({
   pair(): void;
 }) {
   const [notifications, setNotifications] = useState(() => pushEnabled(account));
+  useDocumentTitle('settings', open ? 'Settings' : undefined);
+  const preferences = useClientSettings();
   const [theme, setTheme] = useState(storedPreference);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -98,7 +102,43 @@ export function RemoteSettings({
             </SelectContent>
           </Select>
         </div>
-        <RippleSetting />
+        <section aria-label="Workspace appearance" className="grid gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="remote-ui-font">Interface font</Label>
+            <Select
+              value={preferences.uiFont}
+              onValueChange={(uiFont) => updateClientSettings({ uiFont: uiFont as UiFont })}
+            >
+              <SelectTrigger id="remote-ui-font" className="max-w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {UI_FONTS.map((font) => (
+                  <SelectItem key={font} value={font}>
+                    {font}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {(
+            [
+              ['translucentPanels', 'Translucent panels'],
+              ['sessionActivityGroups', 'Session activity groups'],
+              ['showAllProjectSessions', 'All projects in the session list'],
+              ['reduceMotion', 'Reduced animation and motion'],
+            ] as const
+          ).map(([key, label]) => (
+            <div key={key} className="flex items-center justify-between gap-3">
+              <Label htmlFor={`remote-${key}`}>{label}</Label>
+              <Switch
+                id={`remote-${key}`}
+                checked={preferences[key]}
+                onCheckedChange={(value) => updateClientSettings({ [key]: value })}
+              />
+            </div>
+          ))}
+        </section>
         <section className="grid grid-cols-1 gap-3" aria-label="Notifications">
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor="remote-notifications">Background notifications on this device</Label>

@@ -45,6 +45,7 @@ export function HostIdentity({ name, enabled = true }: { name: string; enabled?:
   return (
     <span
       data-host-colour={colour ?? undefined}
+      data-wallpaper-ink=""
       className="host-identity inline-flex min-w-0 items-center gap-2"
     >
       <HostGlyph icon={icon} />

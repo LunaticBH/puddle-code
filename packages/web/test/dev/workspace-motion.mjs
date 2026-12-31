@@ -8,6 +8,10 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
+    window.localStorage.setItem(
+      'puddle.client-settings',
+      JSON.stringify({ showAllProjectSessions: true, sessionStatusBar: false }),
+    );
     window.motionRecords = [];
     window.tabEntries = [];
     const animate = Element.prototype.animate;
@@ -25,6 +29,8 @@ try {
   });
   await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
   await closeReleaseNotes(page);
+  const filesTool = page.getByRole('button', { name: 'Show files', exact: true });
+  if ((await filesTool.getAttribute('aria-pressed')) === 'false') await filesTool.click();
   await page.locator('[data-path="package.json"]').dblclick();
   await page.locator('[data-path="README.md"]').click();
   await page.waitForTimeout(250);
@@ -67,12 +73,10 @@ try {
     .first()
     .evaluate((element) => ({
       clip: getComputedStyle(element).overflow,
-      edge: getComputedStyle(element, '::after').boxShadow,
-      pointer: getComputedStyle(element, '::after').pointerEvents,
+      radius: parseFloat(getComputedStyle(element).borderTopLeftRadius),
     }));
   assert.equal(paneEdge.clip, 'clip');
-  assert.notEqual(paneEdge.edge, 'none');
-  assert.equal(paneEdge.pointer, 'none');
+  assert.ok(paneEdge.radius > 0);
 
   await page.evaluate(() => {
     window.motionRecords = [];
@@ -184,6 +188,7 @@ try {
     const { updateClientSettings } = await import('/src/lib/settings/client-settings.ts');
     updateClientSettings({ reduceMotion: false });
   });
+  await page.getByRole('button', { name: 'Show sessions', exact: true }).click();
   const projectHeader = page.locator('[data-sidebar-motion="sessions-project-0000000002"]');
   await projectHeader.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Change project colour', exact: true }).click();
@@ -209,27 +214,19 @@ try {
         document.querySelector('[data-sidebar-motion="sessions-project-0000000002"]'),
       ).color === 'rgb(18, 166, 188)',
   );
-  await page.getByTitle('All projects', { exact: true }).click();
+  await page.getByRole('link', { name: /all projects/i }).click();
   await page.getByRole('button', { name: /^Open terminal/ }).waitFor();
   await page.waitForTimeout(220);
   await page.evaluate(() => {
     window.motionRecords = [];
   });
-  await page.getByRole('button', { name: /^Open terminal/ }).click();
-  await page.getByRole('button', { name: /^Close terminal/ }).waitFor();
-  assert.ok(
-    await page.evaluate(() => window.motionRecords.some((record) => record.expansion)),
-    'dashboard terminal enters',
-  );
-  await page.waitForTimeout(220);
-  await page.evaluate(() => {
-    window.motionRecords = [];
-  });
-  await page.getByRole('button', { name: /^Close terminal/ }).click();
-  assert.ok(
-    await page.evaluate(() => window.motionRecords.some((record) => record.snapshot)),
-    'dashboard terminal fades out',
-  );
+  const openTerminal = page.getByRole('button', { name: 'Open terminal', exact: true });
+  await openTerminal.click();
+  const terminal = page.getByRole('dialog', { name: 'Terminal', exact: true });
+  await terminal.waitFor();
+  await terminal.getByRole('button', { name: 'Close', exact: true }).click();
+  await terminal.waitFor({ state: 'detached' });
+  assert.equal(await openTerminal.evaluate((button) => document.activeElement === button), true);
   await page.waitForTimeout(220);
   await page.evaluate(async () => {
     window.motionRecords = [];
@@ -237,6 +234,7 @@ try {
     profileStore.set(null);
   });
   await page.getByText('Who is working?', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.title === 'Choose Profile — UI preview · sample data');
   assert.ok(
     await page.evaluate(() => window.motionRecords.some((record) => record.snapshot)),
     'profile picker cross-fades in',

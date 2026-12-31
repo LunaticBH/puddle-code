@@ -1,20 +1,17 @@
 import type { IBuffer } from '@xterm/xterm';
 import { matchMathAt } from '../../editor/previews/markdown/math-delimiters';
 import { readRow, type CellPosition } from '../links/link-buffer';
+import { matchUnicodeMathAt, UNICODE_MATH } from './unicode-math';
+import { stackedFraction, type MathRow } from './stacked-fraction';
 
 export interface TerminalRichBlock {
   kind: 'mermaid' | 'math';
   source: string;
-  /** Original inline maths, including delimiters and whitespace, for source mode. */
+  /** Original maths, including delimiters, spaces and any drawn fraction rows. */
   rawSource?: string;
   display: boolean;
   start: CellPosition;
   end: CellPosition;
-}
-
-interface Line {
-  text: string;
-  cells: CellPosition[];
 }
 
 // Scans are viewport-local, never proportional to retained scrollback. The
@@ -59,7 +56,7 @@ export function terminalRichBlocks(
   );
   const first = Math.max(0, viewportY - contextRows);
   const last = Math.min(buffer.length, viewportY + visibleRows + contextRows);
-  const lines: Line[] = [];
+  const lines: MathRow[] = [];
   let characters = 0;
   for (let row = first; row < last; row++) {
     const mapped = readRow(buffer, row, cols, columns);
@@ -90,6 +87,7 @@ export function terminalRichBlocks(
     const final = cells.at(-1);
     if (!start || !final || !source.trim() || blocks.length >= MAX_BLOCKS) return;
     if (final.row < viewportY || start.row >= viewportY + visibleRows) return;
+    if (cells.some(({ row, col }) => buffer.getLine(row)?.getCell(col)?.isInvisible?.())) return;
     const width = buffer.getLine(final.row)?.getCell(final.col)?.getWidth() ?? 1;
     blocks.push({
       kind,
@@ -181,7 +179,26 @@ export function terminalRichBlocks(
       if (trimmed === '$$' || trimmed === '\\[') continue;
     }
 
-    for (let offset = 0; offset < line.text.length; offset++) {
+    const middle = lines[index + 1];
+    const bottom = lines[index + 2];
+    if (middle && bottom) {
+      const tex = stackedFraction(line, middle, bottom);
+      if (tex) {
+        const rows = [line, middle, bottom];
+        add(
+          'math',
+          tex,
+          true,
+          rows.flatMap((row) => row.cells),
+          rows.map((row) => row.text).join('\n'),
+        );
+        index += 2;
+        continue;
+      }
+    }
+
+    const unicodeMath = UNICODE_MATH.test(line.text);
+    for (let offset = 0; offset < line.text.length && blocks.length < MAX_BLOCKS; offset++) {
       // Escaped dollars and Markdown code spans are literal terminal text.
       if (line.text[offset] === '`') {
         const delimiter = /^`+/.exec(line.text.slice(offset))![0];
@@ -190,8 +207,20 @@ export function terminalRichBlocks(
         offset = end + delimiter.length - 1;
         continue;
       }
-      const match = matchMathAt(line.text, offset);
+      const match =
+        matchMathAt(line.text, offset) || (unicodeMath && matchUnicodeMathAt(line.text, offset));
       if (match) {
+        // In a shell path such as "$HOME/bin:$PATH", the second dollar starts
+        // another variable. Leave the path cells available to the terminal.
+        if (
+          line.text[offset] === '$' &&
+          !match.display &&
+          /^(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})\/[^$]*:$/.test(match.tex) &&
+          /[A-Za-z_{]/.test(line.text[offset + match.length] ?? '')
+        ) {
+          offset += match.length - 1;
+          continue;
+        }
         const cells = line.cells.slice(offset, offset + match.length);
         // A multiline rectangle must own its whole logical line; otherwise
         // it would hide unrelated prose on the first/last wrapped row.

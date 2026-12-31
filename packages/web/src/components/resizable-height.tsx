@@ -6,7 +6,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { IslandResizeEdges } from './ui/island-resize-edges';
 import { cn } from '../lib/utils';
 
 /**
@@ -152,27 +151,24 @@ export function HeightHandle({
     return () => observer.disconnect();
   }, [handle.min]);
   return (
-    <>
-      <div
-        ref={ref}
-        data-separator={handle.dragging ? 'active' : 'inactive'}
-        role="separator"
-        tabIndex={0}
-        aria-valuenow={Math.min(maximum, handle.height)}
-        aria-valuemax={maximum}
-        aria-valuemin={handle.min}
-        onKeyDown={handle.onKeyDown}
-        aria-orientation="horizontal"
-        aria-label={label}
-        onPointerDown={handle.onPointerDown}
-        className={cn(
-          'relative h-[var(--ui-surface-gap)] shrink-0 cursor-row-resize touch-none bg-transparent',
-          className,
-        )}
-      >
-        <div className="absolute inset-x-0 top-1/2 h-[9px] -translate-y-1/2" />
-      </div>
-      <IslandResizeEdges separatorRef={ref} vertical={false} />
-    </>
+    <div
+      ref={ref}
+      data-separator={handle.dragging ? 'active' : 'inactive'}
+      role="separator"
+      tabIndex={0}
+      aria-valuenow={Math.min(maximum, handle.height)}
+      aria-valuemax={maximum}
+      aria-valuemin={handle.min}
+      onKeyDown={handle.onKeyDown}
+      aria-orientation="horizontal"
+      aria-label={label}
+      onPointerDown={handle.onPointerDown}
+      className={cn(
+        'workspace-divider-horizontal relative cursor-row-resize touch-none',
+        className,
+      )}
+    >
+      <div className="absolute inset-x-0 top-1/2 h-[9px] -translate-y-1/2" />
+    </div>
   );
 }

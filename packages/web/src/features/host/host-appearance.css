@@ -1,3 +1,4 @@
 .host-identity {
-  color: var(--text-primary);
+  color: var(--wallpaper-ink, var(--text-primary));
+  font-family: var(--font-sans);
 }

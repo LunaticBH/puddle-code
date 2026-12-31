@@ -95,6 +95,41 @@ test('renders diagrams and equations directly in their source rows, with theme c
   expect(errors).toEqual([]);
 });
 
+test('translucent maths masks just its source cells over the wallpaper', async ({ page }) => {
+  await page.evaluate(() => {
+    document.documentElement.dataset.translucentPanels = 'true';
+    document.body.style.backgroundImage = 'linear-gradient(90deg, #486578, #b5be94)';
+    return window.richTerminal.write('Before $x^2$ after');
+  });
+  const block = page.locator('[data-terminal-rich-block="math"]');
+  await expect(block).toHaveAttribute('data-rendered', 'true');
+  await expect(block).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const rows = page.locator('.xterm-rows');
+  const box = (await block.boundingBox())!;
+  // Compare the paper behind the typeset glyphs with the bare pane at the
+  // same pixels. Neighbouring prose must keep its normal native rendering.
+  const style = '[data-terminal-rich-block] { opacity: 0 !important }';
+  const paper = await page.screenshot({ clip: box, style });
+  expect(
+    paper.equals(
+      await page.screenshot({ clip: box, style: style + '.xterm-rows { visibility: hidden }' }),
+    ),
+  ).toBe(true);
+  const prefix = { ...box, x: box.x - box.width, width: box.width };
+  const prose = await page.screenshot({ clip: prefix });
+  expect(
+    prose.equals(
+      await page.screenshot({ clip: prefix, style: '.xterm-rows { mask-image: none !important }' }),
+    ),
+  ).toBe(true);
+  await block.click();
+  await expect(block).toHaveAttribute('data-rendered', 'false');
+  await expect(block).toHaveText(/\$x\^2\$/);
+  await page.evaluate(() => window.richTerminal.select(7, 0, 5));
+  await expect(rows).toHaveCSS('mask-image', 'none');
+  expect(await page.evaluate(() => window.richTerminal.selection())).toBe('$x^2$');
+});
+
 test('source toggles and local selection expose the original terminal text', async ({ page }) => {
   await page.evaluate((text) => window.richTerminal.write(text), equation);
   const block = page.locator('[data-terminal-rich-block="math"]');

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Code, Eye } from 'lucide-react';
 import type { ThemeName } from '../../../lib/appearance/theme';
 import { cn } from '../../../lib/utils';
@@ -16,11 +17,13 @@ export interface RichBlockBox {
 /** A fitted DOM layer; source cells, PTY geometry and input remain xterm-owned. */
 export function TerminalRichBlock({
   block,
+  mask,
   box,
   theme,
   fontSize,
 }: {
   block: RichBlock;
+  mask: SVGMaskElement | null;
   box: RichBlockBox;
   theme: ThemeName;
   fontSize: number;
@@ -85,6 +88,7 @@ export function TerminalRichBlock({
   }, [display, ready]);
 
   const rendered = ready && !sourceVisible;
+  const coversSource = rendered || (inline && sourceVisible);
   const label = rendered
     ? 'Show terminal source'
     : `Render ${kind === 'math' ? 'LaTeX' : 'Mermaid'}`;
@@ -93,7 +97,7 @@ export function TerminalRichBlock({
       ref={frameRef}
       className={cn(
         'absolute overflow-hidden',
-        (rendered || (inline && sourceVisible)) && 'bg-ground',
+        coversSource && !mask && 'bg-ground',
         inline && ready && 'inline-math-toggle pointer-events-auto',
       )}
       style={{ ...box, fontSize }}
@@ -101,6 +105,12 @@ export function TerminalRichBlock({
       data-rendered={rendered}
       {...(inline && ready ? inlineToggle.props : {})}
     >
+      {coversSource &&
+        mask &&
+        createPortal(
+          <rect x={box.left} y={box.top} width={box.width} height={box.height} fill="black" />,
+          mask,
+        )}
       <div
         ref={bodyRef}
         className={cn('absolute w-max origin-top-left text-fg', !rendered && 'invisible')}
@@ -126,7 +136,7 @@ export function TerminalRichBlock({
             event.stopPropagation();
             setSourceVisible((value) => !value);
           }}
-          className="pointer-events-auto absolute right-0 top-0 rounded-sm bg-ground p-0.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus:opacity-100 group-hover/terminal:opacity-100 pointer-coarse:opacity-100"
+          className="pointer-events-auto absolute right-0 top-0 rounded-sm bg-[var(--workspace-action-fill,var(--bg-base))] p-0.5 text-fg-muted opacity-0 transition-opacity hover:text-fg focus:opacity-100 group-hover/terminal:opacity-100 pointer-coarse:opacity-100"
         >
           {rendered ? <Code className="size-3" /> : <Eye className="size-3" />}
         </button>

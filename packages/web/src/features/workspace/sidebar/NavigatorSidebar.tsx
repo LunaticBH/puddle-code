@@ -85,7 +85,13 @@ export function CollapsedSidebarRail({
 }) {
   return (
     <div className="workspace-surface relative flex w-9 shrink-0 self-start flex-col items-center gap-1">
-      <ControlTray motionId="workspace-navigators" label="Navigators" variant="island" vertical>
+      <ControlTray
+        motionId="workspace-navigators"
+        label="Navigators"
+        variant="island"
+        className="sidebar-control-island"
+        vertical
+      >
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -139,6 +145,7 @@ export function CollapsedSidebarRail({
  * centre-editor tabs, keeping the editor the single content surface.
  */
 export function NavigatorSidebar({
+  externalControls = false,
   mode,
   artifacts = null,
   onModeChange,
@@ -161,6 +168,7 @@ export function NavigatorSidebar({
   onOpenCommitFile,
   onOpenSearchFile,
 }: {
+  externalControls?: boolean;
   mode: NavigatorMode;
   /**
    * The Artifacts mode when this project offers it (artifacts and schedules
@@ -302,7 +310,7 @@ export function NavigatorSidebar({
   // resets the graph's expansion and the search box.
   const navigatorScope = `${session?.worktree_path ?? ''}:${requestRoot ?? ''}`;
 
-  const controls = (
+  const controls = !externalControls && (
     <div className="flex items-center gap-1 px-2 py-1.5">
       <ControlTray motionId="workspace-navigators" label="Navigators" variant="selection">
         {modesOf(artifacts !== null).map(({ key, label, icon: Icon }) => (
@@ -371,7 +379,7 @@ export function NavigatorSidebar({
     );
   }
   return (
-    <div className="workspace-surface island-outline flex h-full flex-col bg-surface">
+    <div className="workspace-surface flex h-full flex-col workspace-panel">
       {controls}
 
       {/* The bound-worktree header applies to the worktree-scoped navigators;

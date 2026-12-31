@@ -1,13 +1,23 @@
 import { useEffect } from 'react';
 
-type TitleScope = 'shell' | 'workspace';
-const titles = new Map<TitleScope, { text: string }>();
+type TitleScope = 'hostname' | 'page' | 'settings';
+const titles = new Map<TitleScope, { name: string }>();
 
-/** A workspace owns its title until it unmounts; host-wide status stays a fallback. */
-export function registerDocumentTitle(scope: TitleScope, text: string): () => void {
-  const owner = { text };
+export function editorDocumentTitle(
+  page = 'Home',
+  hostname = globalThis.location?.hostname || 'localhost',
+): string {
+  return `${page} — ${hostname}`;
+}
+
+/** Settings can cover any page while both the underlying page and host continue to change. */
+export function registerDocumentTitle(scope: TitleScope, name: string): () => void {
+  const owner = { name };
   const publish = () => {
-    document.title = titles.get('workspace')?.text ?? titles.get('shell')?.text ?? 'Puddle';
+    document.title = editorDocumentTitle(
+      titles.get('settings')?.name ?? titles.get('page')?.name,
+      titles.get('hostname')?.name,
+    );
   };
   titles.set(scope, owner);
   publish();
@@ -18,6 +28,6 @@ export function registerDocumentTitle(scope: TitleScope, text: string): () => vo
   };
 }
 
-export function useDocumentTitle(scope: TitleScope, text: string): void {
-  useEffect(() => registerDocumentTitle(scope, text), [scope, text]);
+export function useDocumentTitle(scope: TitleScope, name: string | undefined): void {
+  useEffect(() => (name ? registerDocumentTitle(scope, name) : undefined), [scope, name]);
 }

@@ -18,7 +18,12 @@ import { useCatalogueLayouts } from '../windows/arrangements/use-catalogue-layou
 import { desktopWindowContext } from '../windows/window-context';
 import type { LayoutCapture } from './layouts-store';
 import { Input } from '../../components/ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from '../../components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
 import { registerHotkey } from '../../lib/navigation/hotkeys';
 import {
@@ -62,7 +67,7 @@ const EMPTY_SIGNATURE = layoutSignature(null);
  * which suppresses the union/shard transition so the loaded layout survives it.
  * Native hosts use an explicit scope selector and coordinated window capture/apply.
  */
-export function LayoutsPopover() {
+export function LayoutsPopover({ showTrigger = true }: { showTrigger?: boolean } = {}) {
   const open = useLayoutsOpen();
   const navigate = useNavigate();
   const profileId = useCurrentProfileId();
@@ -283,18 +288,25 @@ export function LayoutsPopover() {
 
   return (
     <Popover open={open} onOpenChange={setLayoutsOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            {/* compact: narrower box, so the top-bar cluster closes up (§12). */}
-            <Button variant="ghost" size="icon" className="compact:h-7 compact:w-7">
-              <LayoutTemplate />
-              <span className="sr-only">Layouts</span>
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent>Layouts</TooltipContent>
-      </Tooltip>
+      {showTrigger ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              {/* compact: narrower box, so the top-bar cluster closes up (§12). */}
+              <Button variant="ghost" size="icon" className="compact:h-7 compact:w-7">
+                <LayoutTemplate />
+                <span className="sr-only">Layouts</span>
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent>Layouts</TooltipContent>
+        </Tooltip>
+      ) : (
+        <PopoverAnchor
+          aria-hidden
+          className="pointer-events-none absolute right-0 bottom-0 size-px"
+        />
+      )}
       <PopoverContent className="w-[26rem] max-w-[calc(100vw-1rem)] p-0">
         <div className="flex items-center gap-2 px-5 pb-2 pt-4">
           <span className="text-2xs font-medium uppercase tracking-wide text-fg-gold">Layouts</span>

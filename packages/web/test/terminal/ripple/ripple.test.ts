@@ -7,7 +7,6 @@ import {
   RIPPLE_MAX_ROWS,
 } from '../../../src/features/terminal/ripple/buffer';
 import { rippleHtml } from '../../../src/features/terminal/ripple/markdown';
-import { DEFAULT_CLIENT_SETTINGS } from '../../../src/lib/settings/client-settings';
 
 describe('Ripple terminal projection', () => {
   it('uses the same clipped conversation columns for prose, Mermaid and LaTeX', () => {
@@ -234,8 +233,4 @@ describe('Ripple formatting', () => {
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain('&lt;img');
   });
-});
-
-it('defaults to the full CLI with the divider at the top', () => {
-  expect(DEFAULT_CLIENT_SETTINGS.rippleEnabled).toBe(false);
 });

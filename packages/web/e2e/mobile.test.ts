@@ -241,13 +241,13 @@ test('pairs a real browser, sends Unicode exactly once, preserves drafts and rev
     await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Unsent draft');
     const terminal = await page.locator('.phone-terminal:not([hidden]) .xterm').elementHandle();
     await page.getByRole('button', { name: 'Switch session', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Switch to Second project', exact: true }).click();
+    await page.getByRole('button', { name: 'Switch to Second project', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Switch session', exact: true })).toContainText(
       'Other project terminal',
     );
     expect(await terminal!.evaluate((element) => element.isConnected)).toBe(true);
     await page.getByRole('button', { name: 'Switch session', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Switch to fixture', exact: true }).click();
+    await page.getByRole('button', { name: 'Switch to fixture', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
       'Unsent draft',
     );
@@ -325,7 +325,7 @@ test('pairs a real browser, sends Unicode exactly once, preserves drafts and rev
     await expect(page.getByRole('button', { name: 'Archive session', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Switch session', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'New terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'New terminal', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'New terminal', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Open terminal', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -338,8 +338,12 @@ test('pairs a real browser, sends Unicode exactly once, preserves drafts and rev
       'Active agent',
     );
     await page.getByRole('button', { name: 'Switch session', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Archived sessions', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Archived sessions' })).toBeVisible();
+    await page.getByRole('button', { name: /^Archived / }).click();
+    await expect(
+      page
+        .getByRole('dialog', { name: 'Sessions', exact: true })
+        .getByRole('button', { name: /^Archived / }),
+    ).toHaveAttribute('aria-expanded', 'true');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.screenshot({ path: testInfo.outputPath('phone-session-menu.png') });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();

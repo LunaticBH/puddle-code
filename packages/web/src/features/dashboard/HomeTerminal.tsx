@@ -1,80 +1,84 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '../../components/ui/button';
 import { HOME_STREAM } from '@puddle/shared';
-import { LazyTerminal } from '../terminal/LazyTerminal';
+import { SquareTerminal } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../../components/ui/dialog';
 import { wsManager } from '../../lib/transport/ws';
+import { LazyTerminal } from '../terminal/LazyTerminal';
 
-// The pane survives in-app navigation (module state, not storage): come back
-// to the homescreen and it is still there. A reload starts closed — but the
-// shell itself lives on the daemon, so the next open reattaches to it (with
-// scrollback replay) rather than spawning a second one.
-let restoreOpen = false;
-
-/**
- * The homescreen terminal: one plain shell in the daemon host's home
- * directory, for cloning repositories before they become projects (SPEC §11).
- * `open` drives both the pane and the tile's Open/Close label; the daemon
- * reuses the live shell across opens, so toggling never stacks shells.
- */
-export function useHomeTerminal(): {
-  open: boolean;
-  term: string | null;
-  toggle: () => void;
-  onExit: () => void;
-} {
-  const [open, setOpen] = useState(restoreOpen);
+export function HomeTerminal() {
+  const [open, setOpen] = useState(false);
   const [term, setTerm] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    // Ask rather than assume: the reply is the live shell's term when one
-    // exists (a reopen, another window) and a fresh one otherwise.
-    void wsManager.spawnShell(HOME_STREAM).then((t) => {
-      if (!cancelled) setTerm(t);
-    });
+    let visible = true;
+    void wsManager.spawnShell(HOME_STREAM).then(
+      (id) => {
+        if (visible) setTerm(id);
+      },
+      (cause: unknown) => {
+        if (visible) setError(cause instanceof Error ? cause.message : 'Could not open terminal.');
+      },
+    );
     return () => {
-      cancelled = true;
+      visible = false;
     };
   }, [open]);
 
-  const close = () => {
-    restoreOpen = false;
-    setOpen(false);
+  function changeOpen(next: boolean) {
     setTerm(null);
-  };
+    setError(null);
+    setOpen(next);
+  }
 
-  return {
-    open,
-    term,
-    toggle: () => {
-      if (open) {
-        if (term) wsManager.killShell(HOME_STREAM, term);
-        close();
-      } else {
-        restoreOpen = true;
-        setOpen(true);
-      }
-    },
-    // The shell ended on its own (`exit`, or killed from another window) —
-    // just drop the pane; there is nothing left to kill.
-    onExit: close,
-  };
-}
-
-/** The bottom terminal island, aligned with the project tiles above. */
-export function HomeTerminalPane({ term, onExit }: { term: string | null; onExit: () => void }) {
   return (
-    // The same column geometry as the projects grid above (`mx-auto max-w-4xl
-    // p-6`): padding INSIDE the max-width, so the terminal's edges line up
-    // with the tiles' — not with the column's outer edge.
-    <div className="h-72 shrink-0 pb-6">
-      <div className="mx-auto size-full max-w-4xl px-6">
-        <div className="workspace-surface island-outline size-full bg-surface p-1">
-          <div className="size-full overflow-hidden rounded-[var(--ui-radius)] bg-ground p-1">
-            {term !== null && <LazyTerminal stream={HOME_STREAM} term={term} onExit={onExit} />}
-          </div>
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="sm">
+          <SquareTerminal /> Open terminal
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        ref={dialog}
+        tabIndex={-1}
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          dialog.current?.focus();
+        }}
+        className="flex h-[min(34rem,calc(var(--phone-height,100dvh)-2rem))] max-w-4xl flex-col gap-0 overflow-hidden p-1"
+      >
+        <header className="flex min-h-10 shrink-0 items-center gap-2 px-3 pr-11">
+          <SquareTerminal aria-hidden className="size-4 text-fg-muted" />
+          <DialogTitle className="text-sm font-medium">Terminal</DialogTitle>
+          {term && (
+            <button
+              type="button"
+              className="ml-auto cursor-pointer rounded-md px-2 py-1 text-xs text-fg-secondary hover:bg-elevated hover:text-fg"
+              onClick={() => wsManager.killShell(HOME_STREAM, term)}
+            >
+              End shell
+            </button>
+          )}
+        </header>
+        <div className="min-h-0 flex-1 overflow-hidden rounded-[var(--ui-radius)] bg-ground p-1">
+          {term ? (
+            <LazyTerminal
+              stream={HOME_STREAM}
+              term={term}
+              autoFocus
+              onExit={() => changeOpen(false)}
+            />
+          ) : (
+            <p role="status" className="p-2 text-sm text-fg-muted">
+              {error ?? 'Opening terminal…'}
+            </p>
+          )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

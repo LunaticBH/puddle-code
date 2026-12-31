@@ -58,7 +58,7 @@ export function NodeIsland({
     <div
       data-huddle-node={node.id}
       className={cn(
-        'island-outline absolute w-60 touch-none select-none rounded-xl p-3',
+        'absolute w-60 touch-none select-none rounded-xl p-3',
         !locked && (drag.preview?.id === node.id ? 'cursor-grabbing' : 'cursor-grab'),
         selected ? 'bg-elevated text-accent' : 'bg-surface text-fg',
         appearanceColourClass(appearance?.colour),
@@ -70,7 +70,6 @@ export function NodeIsland({
         ...(coloured
           ? {
               backgroundColor: `color-mix(in srgb, currentColor ${selected ? 14 : 7}%, var(--bg-surface))`,
-              outlineColor: 'color-mix(in srgb, currentColor 35%, var(--border))',
             }
           : {}),
       }}

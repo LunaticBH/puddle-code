@@ -3,7 +3,10 @@ import { bootstrapToken } from './lib/transport/auth';
 import { initClientSettings } from './lib/settings/client-settings';
 import { captureHostParam } from './lib/navigation/editor-links';
 import { initTheme } from './lib/appearance/theme';
+import { editorDocumentTitle } from './features/shell/title/document-title';
 import './styles/app.css';
+
+document.title = editorDocumentTitle();
 
 initTheme();
 initClientSettings();

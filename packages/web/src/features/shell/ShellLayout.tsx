@@ -1,3 +1,10 @@
+import { useWallpaperInk } from '../host/background/chrome-contrast';
+import { LandscapeWallpaper } from '../host/background/LandscapeWallpaper';
+import { useBackgroundUrl, useHostBackground } from '../host/background/preferences';
+import '../host/background/background.css';
+import { Search } from 'lucide-react';
+import { ProjectSwitcher } from './ProjectSwitcher';
+import { ShellControls } from './ShellControls';
 import { ContentMotion } from '../../components/ui/content-motion';
 import { IdentityMenuContent } from '../../components/identity-menu-content';
 import { ContextMenu, ContextMenuTrigger } from '../../components/ui/context-menu';
@@ -13,13 +20,9 @@ import {
 import './shell-header.css';
 import { StorageBanner } from './StorageBanner';
 import { useEffect } from 'react';
-import { Link, Outlet, useLocation, useParams } from 'react-router';
-import { Settings } from 'lucide-react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { ErrorBoundary } from '../../components/error-boundary';
-import { InlineLabelEdit, editOnDoubleClick } from '../../components/inline-label-edit';
-import { ControlTray } from '../../components/ui/control-tray';
-import { Button } from '../../components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
+import { InlineLabelEdit } from '../../components/inline-label-edit';
 import { openCommandPalette } from '../../lib/navigation/command-palette';
 import { toastError } from '../../lib/transport/errors';
 import { openSettings } from '../../lib/navigation/hash-route';
@@ -29,12 +32,11 @@ import {
   useDaemonVersion,
   useHostInfo,
   usePatchConfig,
-  useProjectDetail,
 } from '../../lib/queries/queries';
 import { daemonAnswersColourQueries } from '../../lib/transport/protocol-support';
 import { cssTokenReader, onThemeChange } from '../../lib/appearance/theme';
 import { wsManager } from '../../lib/transport/ws';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useRef, useState } from 'react';
 import { NewProjectDialog } from '../dashboard/NewProjectDialog';
 import { CommandPalette } from '../palette/CommandPalette';
 import { HotkeysHost } from './HotkeysHost';
@@ -42,7 +44,6 @@ import { ConnectionBanner } from './ConnectionBanner';
 import { ShutdownHost } from '../host-shutdown/ShutdownHost';
 import { openShutdown } from '../host-shutdown/dialog-store';
 import { useShutdownOffered } from '../host-shutdown/queries';
-import { ProfilePanel } from '../profile/ProfilePanel';
 import { useCurrentProfileId } from '../profile/profile-store';
 import { NewSessionProvider, useNewSession } from './new-session-context';
 import { UpdateToast } from './UpdateToast';
@@ -51,21 +52,14 @@ import { HostReleaseNotes } from '../release-notes/HostReleaseNotes';
 import { ReleaseNotesHost } from '../release-notes/ReleaseNotesHost';
 import { ShellSync } from './ShellSync';
 import { useWaitingNotifications } from './use-waiting-notifications';
-import { ScratchpadPopover } from '../scratchpad/ScratchpadPopover';
-import { LayoutsPopover } from '../layouts/LayoutsPopover';
 import { desktopWindowContext } from '../windows/window-context';
 import { useProjectWindowDrop } from '../windows/drag/project-drag';
 import { desktopBridge, useDesktopFullScreen } from '../../lib/desktop';
 import { cn } from '../../lib/utils';
-import {
-  appearanceColourClass,
-  appearanceColourStyle,
-} from '../../lib/appearance/appearance-colours';
 
 // Under the macOS desktop shell the native title bar is hidden and the top
 // bar IS the title bar: draggable, inset on the left for the inlaid traffic
-// lights (positioned by the shell at x:12 and ending at x:72; the divider
-// at x:84 leaves the same 12px of space on either side).
+// lights (positioned by the shell at x:12 and ending at x:72).
 const shellTitleBar = desktopBridge() !== undefined && /Mac/.test(navigator.platform);
 
 // Settings (all eight sections) load only when the dialog first opens.
@@ -82,10 +76,13 @@ const SettingsDialog = lazy(() =>
  * `displayName` (§11 Host), the same field Settings offers — and clearing it (or
  * typing the real hostname back) unsets it, so the label falls back to the
  * hostname rather than storing it twice. As with a project header, the
- * double-click's own first click still navigates; the label is in the persistent
- * top bar, so it stays under the cursor.
+ * name waits briefly on a pointer click so a double-click can start editing
+ * before the projects route removes the host bar.
  */
 function HomeButton() {
+  const navigate = useNavigate();
+  const homeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(homeTimer.current), []);
   const profileId = useCurrentProfileId();
   const patchAppearance = usePatchProfileSettings(profileId ?? '');
   const protocol = useDaemonVersion().data?.protocol;
@@ -108,14 +105,14 @@ function HomeButton() {
 
   const mark = <HostGlyph icon={appearance.icon} />;
   const box = cn(
-    'host-identity flex h-full shrink-0 items-center gap-2 px-4',
+    'host-identity flex min-w-0 items-center gap-2 rounded-[var(--ui-radius)] px-2 py-1',
     shellTitleBar && '[-webkit-app-region:no-drag]',
   );
   const type = 'truncate font-sans text-xs font-normal';
 
   if (editing && label !== undefined) {
     return (
-      <div className={box}>
+      <div className={box} data-wallpaper-ink="">
         {mark}
         <InlineLabelEdit
           initial={host.data?.displayName ?? label}
@@ -132,12 +129,30 @@ function HomeButton() {
       <ContextMenuTrigger asChild>
         <Link
           to="/"
-          className={cn(box, 'hover:bg-elevated focus-visible:bg-elevated')}
-          title="All projects"
+          className={box}
+          data-wallpaper-ink=""
+          aria-label={label ? label + ', all projects' : 'All projects'}
         >
           {mark}
           {label !== undefined && (
-            <span className={type} {...editOnDoubleClick(() => setEditing(true))}>
+            <span
+              className={type}
+              onClick={(event) => {
+                if (
+                  !event.detail ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                clearTimeout(homeTimer.current);
+                if (event.detail === 1)
+                  homeTimer.current = setTimeout(() => void navigate('/'), 400);
+              }}
+              onDoubleClick={() => setEditing(true)}
+            >
               {label}
             </span>
           )}
@@ -159,62 +174,48 @@ function HomeButton() {
   );
 }
 
-/**
- * The centre command area (SPEC §12): a full-height, unfilled button
- * that opens the command palette on click. Its centred hint names the active project
- * so the bar always says where you are — no border, a fill-shift on hover
- * (HUMANS.md).
- */
 function CommandField() {
-  const params = useParams();
   const paletteKey = useHotkeyLabel('palette.toggle');
-  const detail = useProjectDetail(params['id']);
-  // The query keeps the previous project's detail while the next is in flight
-  // (so the workspace under it never unmounts) — name the project in the URL or
-  // nothing, never the one we just left.
-  const project = detail.data?.project;
-  const projectName =
-    project !== undefined && project.id === params['id'] ? project.name : undefined;
   return (
     <button
       type="button"
+      aria-label="Open command palette"
+      title="Open command palette"
       onClick={openCommandPalette}
-      className={cn(
-        'flex h-full min-w-0 w-full cursor-pointer items-center justify-center gap-2 bg-transparent px-2 font-normal text-fg-muted transition-colors hover:bg-elevated focus-visible:bg-elevated',
-        shellTitleBar && '[-webkit-app-region:no-drag]',
-      )}
+      data-wallpaper-ink=""
+      className="shell-command [-webkit-app-region:no-drag]"
     >
-      <span
-        className={cn(
-          'pointer-events-none absolute left-1/2 top-1/2 flex max-w-[40%] -translate-x-1/2 -translate-y-1/2 items-center gap-2',
-          projectName && appearanceColourClass(project?.colour),
-        )}
-        style={projectName ? appearanceColourStyle(project?.colour) : undefined}
-      >
-        <span className="truncate text-xs">{projectName ?? 'Puddle'}</span>
-        <span className="shrink-0 text-2xs">{paletteKey}</span>
-      </span>
+      <Search aria-hidden="true" />
+      <span>Commands</span>
+      {paletteKey && <kbd>{paletteKey}</kbd>}
     </button>
   );
 }
 
 function TopBar() {
   const appearance = useHostAppearance();
-  // macOS hides the inlaid traffic lights in full-screen, so the inset kept for
-  // them would indent the host name against nothing. Full-screen therefore drops
-  // the inset — the name slides to the left edge — but NOT the height: the bar is
-  // 36px in every shell and every window state, so entering full-screen moves
-  // the name without resizing the chrome under it. The drag region goes too —
-  // there is no window to move.
-  //
-  // 36px is also what keeps the traffic lights centred on the host name: the
-  // shell insets them at y = (36 - 14) / 2 = 11 (`main.ts`), and the name is
-  // centred in the same box, so the two agree by construction. Changing this
-  // height means changing `trafficLightPosition` in the same commit.
+  // macOS hides the traffic lights in full-screen. Keep the header height
+  // stable and animate only the inset. The native button offset in main.ts
+  // centres the traffic lights in the header.
   const { fullScreen, animate } = useDesktopFullScreen();
   const inlaidLights = shellTitleBar && !fullScreen;
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = header.current;
+    const bridge = desktopBridge();
+    if (!inlaidLights || !element || !bridge?.setWorkspaceHeaderHeight) return;
+    const report = () => {
+      const height = element.getBoundingClientRect().height;
+      if (height > 0) void bridge.setWorkspaceHeaderHeight?.(height).catch(() => {});
+    };
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    report();
+    return () => observer.disconnect();
+  }, [inlaidLights]);
   return (
     <header
+      ref={header}
       data-host-colour={appearance.colour ?? undefined}
       onClick={(event) => {
         const target = event.target as HTMLElement;
@@ -228,10 +229,9 @@ function TopBar() {
         openCommandPalette();
       }}
       className={cn(
-        'host-header island-outline relative grid shrink-0 cursor-pointer grid-cols-[auto_1px_minmax(0,1fr)_1px_auto] items-center overflow-hidden rounded-[var(--ui-surface-radius)] bg-surface',
-        'h-9',
-        !shellTitleBar && 'mx-1.5 mt-1.5',
-        inlaidLights && 'pl-[84px] [-webkit-app-region:drag]',
+        'host-header workspace-header relative grid shrink-0 cursor-pointer items-center bg-transparent',
+        shellTitleBar ? 'mac-workspace-header' : 'browser-workspace-header mx-1.5 mt-0.5',
+        inlaidLights && 'pl-[92px] [-webkit-app-region:drag]',
         // Only a real enter/leave animates: the padding IS the name's position,
         // so easing it slides the name between the two edges instead of
         // teleporting it. A window restored already full-screen lands with no
@@ -239,63 +239,32 @@ function TopBar() {
         animate && 'transition-[padding] duration-200 ease-out',
       )}
     >
-      {inlaidLights && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute left-[84px] top-1/2 h-5 w-px -translate-y-1/2 bg-border"
-        />
-      )}
       <div
         data-header-section
         className="flex h-full min-w-0 cursor-default items-center overflow-hidden"
       >
         <HomeButton />
+        <ProjectSwitcher />
       </div>
-      <div aria-hidden="true" className="h-5 w-px bg-border" />
       <CommandField />
-      <div aria-hidden="true" className="h-5 w-px bg-border" />
-      <ControlTray
-        label="Workspace controls"
-        className={cn(
-          'shell-header-actions h-full justify-self-end rounded-none!',
-          // Empty tray space is native title-bar chrome; only the controls
-          // (including the profile's inline rename field) opt out of dragging.
-          inlaidLights && 'cursor-default [-webkit-app-region:drag]',
-          shellTitleBar &&
-            '[&>button]:[-webkit-app-region:no-drag] [&>.profile-trigger]:[-webkit-app-region:no-drag]',
-        )}
-      >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="compact:h-7 compact:w-7"
-              onClick={() => openSettings()}
-            >
-              <Settings />
-              <span className="sr-only">Settings</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Settings</TooltipContent>
-        </Tooltip>
-        {/* Layouts, scratchpad and profile all anchor under their triggers —
-            top-right, never centre stage (SPEC §11). */}
-        <LayoutsPopover />
-        <ScratchpadPopover />
-        <ProfilePanel />
-      </ControlTray>
+      <ShellControls draggable={inlaidLights} />
     </header>
   );
 }
 
 function ShellBody() {
+  const { background } = useHostBackground();
+  const image = useBackgroundUrl(
+    background.pattern === 'image' ? background.image?.cropped : undefined,
+  );
   const projectDrop = useProjectWindowDrop();
+  useWallpaperInk(projectDrop.ref, background.pattern, image);
   useWaitingNotifications();
   const { handler } = useNewSession();
   const profileId = useCurrentProfileId();
   const { pathname } = useLocation();
   const [creatingProject, setCreatingProject] = useState(false);
+  const workspaceChrome = pathname === '/' || pathname.startsWith('/project/');
   // Report the resolved terminal colours to the daemon (protocol 14.1), which
   // answers agents' OSC 10/11 colour queries from them — the queries fire at
   // agent SPAWN, before any viewer attaches, so only the daemon reliably sees
@@ -320,9 +289,17 @@ function ShellBody() {
     // a nested surface at its limit from rubber-banding the whole window.
     <div
       ref={projectDrop.ref}
+      data-workspace-chrome={workspaceChrome || undefined}
+      data-host-background={background.pattern}
+      style={
+        image
+          ? ({ '--host-background-image': `url("${image}")` } as React.CSSProperties)
+          : undefined
+      }
       data-project-window-drop-target={projectDrop.enabled || undefined}
       className="relative flex h-screen flex-col overflow-hidden overscroll-y-none bg-ground"
     >
+      {workspaceChrome && <LandscapeWallpaper pattern={background.pattern} />}
       {projectDrop.active && (
         <div className="pointer-events-none absolute inset-1.5 z-50 flex items-center justify-center rounded-[var(--ui-surface-radius)] bg-accent/20">
           <span
@@ -337,7 +314,14 @@ function ShellBody() {
       <HostAppearanceTheme />
       <DesktopHostIdentity />
       <HostPeekOverlay />
-      {(!desktopWindowContext() || desktopWindowContext()?.identity.kind === 'host') && <TopBar />}
+      {(!desktopWindowContext() || desktopWindowContext()?.identity.kind === 'host') &&
+        (pathname !== '/' ? (
+          <TopBar />
+        ) : (
+          shellTitleBar && (
+            <div aria-hidden className="h-[1.875rem] shrink-0 [-webkit-app-region:drag]" />
+          )
+        ))}
       <main className="min-h-0 flex-1">
         {/* The routed view gets its OWN boundary so a crash in it leaves the top
             bar alive — the shell still navigates, and walking away from the

@@ -14,6 +14,7 @@ import {
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { SessionGlyph } from '../status/SessionGlyph';
+import { sessionAlerts } from '../workspace/sessions/session-alerts';
 import { sessionLifecycle } from '../workspace/sessions/lifecycle';
 import { shownStatus } from '../workspace/sessions/shown-status';
 import { phoneSessionDescription } from './session-labels';
@@ -70,6 +71,16 @@ export function SessionActions({
           <p>{session.branch}</p>
           <p className="break-all">{session.worktree_path}</p>
         </div>
+        {sessionAlerts(session).length > 0 && (
+          <ul aria-label="Session alerts" className="grid gap-2 text-xs text-fg-muted">
+            {sessionAlerts(session).map(({ icon: Icon, label, tone }) => (
+              <li className="flex items-start gap-2" key={label}>
+                <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} aria-hidden />
+                {label}
+              </li>
+            ))}
+          </ul>
+        )}
         <form
           className="grid gap-2"
           onSubmit={(event) => {

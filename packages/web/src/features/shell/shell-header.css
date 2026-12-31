@@ -4,12 +4,12 @@
 }
 
 .shell-header-actions.control-tray > button {
-  color: var(--text-primary);
+  color: var(--wallpaper-ink, var(--text-primary));
   font-weight: 400;
 }
 
 .shell-header-actions.control-tray > button:is(:hover, :focus-visible) {
-  color: var(--text-primary);
+  color: var(--wallpaper-ink, var(--text-primary));
 }
 
 .shell-header-actions.control-tray > button svg.text-fg-muted {
@@ -18,4 +18,153 @@
 
 .shell-header-actions.control-tray > button:is([aria-pressed='true'], [data-state='open']) {
   color: var(--action-ink);
+}
+
+.workspace-header {
+  height: var(--ui-workspace-header-height);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 0.5rem;
+}
+/* Include the gap above the panes in the macOS drag region so its controls
+   sit halfway between the window edge and the workspace. */
+.mac-workspace-header {
+  height: calc(var(--ui-workspace-header-height) + var(--ui-surface-gap));
+  padding-inline-end: var(--ui-surface-gap);
+}
+.mac-workspace-header + main .workspace-layout {
+  padding-block-start: 0;
+}
+.browser-workspace-header + main .workspace-layout {
+  padding-top: 0.125rem;
+}
+.workspace-header > .shell-header-actions {
+  padding-block: 0;
+}
+.workspace-header [data-header-section] {
+  gap: 1.5rem;
+}
+.workspace-header .host-identity svg,
+.shell-command svg,
+.shell-project-mark svg {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+.shell-project {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: var(--ui-radius);
+  cursor: pointer;
+  color: var(--wallpaper-ink, var(--text-primary));
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.shell-project-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.shell-command {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.55rem;
+  height: 1.7rem;
+  border-radius: var(--ui-radius);
+  min-width: 12rem;
+  justify-content: center;
+  background: transparent;
+  color: var(--wallpaper-ink, var(--text-primary));
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+.shell-command:is(:hover, :focus-visible) {
+  background: var(--chrome-hover-fill);
+  backdrop-filter: blur(4px);
+  color: var(--wallpaper-ink, var(--text-primary));
+}
+.shell-command kbd {
+  font: inherit;
+  color: inherit;
+}
+@media (max-width: 900px) {
+  .shell-command {
+    min-width: 0;
+  }
+  .workspace-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+@media (max-width: 640px) {
+  .workspace-header [data-header-section] {
+    gap: 0.5rem;
+  }
+  .workspace-header .host-identity:has(+ .shell-project) {
+    flex: none;
+  }
+  .workspace-header .host-identity:has(+ .shell-project) > span,
+  .shell-command span,
+  .shell-command kbd {
+    display: none;
+  }
+}
+
+.host-identity,
+.shell-project,
+.shell-header-actions .profile-trigger {
+  font-family: var(--font-sans);
+}
+.shell-header-actions .profile-trigger {
+  color: var(--wallpaper-ink, var(--text-primary));
+}
+[data-wallpaper-backing] .profile-trigger,
+[data-theme='light'] [data-wallpaper-ink='light'] .profile-trigger,
+[data-theme='dark'] [data-wallpaper-ink='dark'] .profile-trigger {
+  background-color: color-mix(in srgb, var(--bg-pane) 72%, transparent);
+  backdrop-filter: blur(4px);
+  border-radius: var(--ui-radius);
+}
+[data-wallpaper-ink='light'] .shell-project-mark,
+[data-wallpaper-ink='dark'] .shell-project-mark {
+  background: color-mix(in srgb, var(--bg-pane) 72%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+[data-appearance-preset='puddle-4'] .workspace-header {
+  border-radius: var(--ui-surface-radius);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  background: var(--appearance-island-fill);
+  backdrop-filter: var(--workspace-panel-blur, none);
+}
+[data-appearance-preset='puddle-4'] .browser-workspace-header {
+  margin-block-start: var(--ui-surface-gap);
+}
+[data-appearance-preset='puddle-4'] .mac-workspace-header {
+  height: var(--ui-workspace-header-height);
+}
+[data-appearance-preset='puddle-4'] .workspace-header + main .workspace-layout {
+  padding-block-start: var(--ui-surface-gap);
+}
+[data-appearance-preset='puddle-4'] .workspace-header [data-header-section] {
+  gap: 0.5rem;
+}
+[data-appearance-preset='puddle-4']
+  .workspace-header
+  :is(.host-identity, .shell-command, .shell-project, .shell-header-actions) {
+  --wallpaper-ink: var(--text-primary);
+}
+[data-appearance-preset='puddle-4'] .shell-command {
+  height: 100%;
+  border-inline: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text-muted);
 }

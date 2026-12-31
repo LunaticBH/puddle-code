@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../shell/title/document-title';
 import { useState } from 'react';
 import { DEFAULT_BRANCH_PREFIX } from '@puddle/shared';
 import { Button } from '../../components/ui/button';
@@ -14,6 +15,7 @@ import { selectProfile } from './profile-store';
  */
 export function ProfilePicker() {
   const profiles = useProfiles();
+  useDocumentTitle('page', 'Choose Profile');
   const create = useCreateProfile();
   const [name, setName] = useState('');
   // Prefilled with the default it would otherwise silently become: the field

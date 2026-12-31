@@ -20,7 +20,12 @@ const entry = (over: Partial<SyncSources['scratchpad'][number]> = {}) => ({
 
 function sources(over: Partial<SyncSources> = {}): SyncSources {
   return {
-    client: { cursorPackage: 'rangefinder', uiFontSize: 16, editorTabSize: 2 },
+    client: {
+      appearancePreset: 'puddle-4',
+      cursorPackage: 'rangefinder',
+      uiFontSize: 16,
+      editorTabSize: 2,
+    },
     theme: 'dark',
     profileSettings: {
       captureSessionEnv: false,
@@ -50,9 +55,14 @@ function sinks(): SyncSinks & {
 }
 
 describe('collectExport', () => {
-  it('carries the cursor package with the other appearance preferences', () => {
+  it('carries the preset and cursor package with the colour and font preferences', () => {
     const doc = collectExport(['appearance'], sources());
-    expect(doc.appearance).toMatchObject({ cursorPackage: 'rangefinder', uiFontSize: 16 });
+    expect(doc.appearance).toMatchObject({
+      appearancePreset: 'puddle-4',
+      theme: 'dark',
+      cursorPackage: 'rangefinder',
+      uiFontSize: 16,
+    });
   });
 
   it('carries the default agent session view with the appearance preferences', () => {

@@ -1,3 +1,4 @@
+import { useDocumentTitle } from '../shell/title/document-title';
 import './settings-navigation.css';
 import { ControlTray } from '../../components/ui/control-tray';
 import {
@@ -76,6 +77,7 @@ const LEGACY_SECTIONS: Record<string, string> = {
 /** Route-addressable settings dialog: `#settings/<section>` (SPEC §11). */
 export function SettingsDialog() {
   const sectionId = useSettingsSection();
+  useDocumentTitle('settings', sectionId !== null ? 'Settings' : undefined);
   const resolvedId = sectionId !== null ? (LEGACY_SECTIONS[sectionId] ?? sectionId) : null;
   const section = SECTIONS.find((s) => s.id === resolvedId) ?? SECTIONS[0]!;
 
@@ -118,7 +120,7 @@ export function SettingsDialog() {
             ))}
           </ControlTray>
         </nav>
-        <div className="island-outline h-full min-h-0 overflow-y-auto rounded-[var(--ui-surface-radius)] bg-surface p-5 shadow-2xl">
+        <div className="h-full min-h-0 overflow-y-auto rounded-[var(--ui-surface-radius)] bg-surface p-5 shadow-2xl">
           {section.render()}
         </div>
       </DialogContent>

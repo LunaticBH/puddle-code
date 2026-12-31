@@ -16,6 +16,7 @@ import type { ChatSubagentScope } from '../../chat/SubagentGroup';
 import { EMPTY_CHAT_SNAPSHOT, type ChatStore } from '../../chat/state/chat-store';
 import { buildTurns } from '../../chat/state/turns';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { useDocumentTitle } from '../../shell/title/document-title';
 import { navigateProjectRoute } from '../../windows/navigation/project-actions';
 import { desktopWindowContext } from '../../windows/window-context';
 import { usePastChatsOffered } from '../archive/use-availability';
@@ -72,6 +73,7 @@ export function ConversationView() {
   const offered = usePastChatsOffered();
   const version = useDaemonVersion();
   const agents = useAgents({ cached: true });
+  useDocumentTitle('page', 'Conversation');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<ChatReaderHandle | null>(null);
 

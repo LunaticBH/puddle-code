@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { IBuffer, Terminal } from '@xterm/xterm';
 import { currentTheme, onThemeChange } from '../../../lib/appearance/theme';
@@ -22,6 +22,8 @@ function sourceSignature(buffer: IBuffer, blocks: RichBlock[]): string {
 export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
   const [projection, setProjection] = useState<Projection | null>(null);
   const [obscured, setObscured] = useState(false);
+  const maskId = useId();
+  const [mask, setMask] = useState<SVGMaskElement | null>(null);
   const theme = useSyncExternalStore(onThemeChange, currentTheme, currentTheme);
   const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen');
 
@@ -31,19 +33,11 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
     let frame = 0;
     let pending = true;
     let previous:
-      | { blocks: RichBlock[]; signature: string; buffer: IBuffer; viewportY: number; cols: number }
-      | undefined;
+      { projection: Projection; signature: string; buffer: IBuffer; cols: number } | undefined;
     const refresh = () => {
       frame = 0;
       const buffer = terminal.buffer.active;
       const blocks = terminalRichBlocks(buffer, terminal.cols, buffer.viewportY, terminal.rows);
-      previous = {
-        blocks,
-        signature: sourceSignature(buffer, blocks),
-        buffer,
-        viewportY: buffer.viewportY,
-        cols: terminal.cols,
-      };
       const next = {
         blocks,
         viewportY: buffer.viewportY,
@@ -53,15 +47,21 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
         cellHeight: screen.clientHeight / terminal.rows,
         fontSize: terminal.options.fontSize ?? 14,
       };
-      setProjection((current) => (sameProjection(current, next) ? current : next));
+      if (!sameProjection(previous?.projection ?? null, next)) setProjection(next);
+      previous = {
+        projection: next,
+        signature: sourceSignature(buffer, blocks),
+        buffer,
+        cols: terminal.cols,
+      };
+      if (pending) setObscured(terminal.hasSelection());
       pending = false;
-      setObscured(terminal.hasSelection());
     };
     const schedule = (delay: number, retain = false) => {
       // Do not leave an old diagram covering a rewritten prompt while waiting
       // for a streamed response or a synchronised TUI redraw to settle.
       if (!retain) {
-        setObscured(true);
+        if (previous?.projection.blocks.length) setObscured(true);
         pending = true;
       }
       // Continuous TUI spinners must neither starve newly completed blocks nor
@@ -81,8 +81,8 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
           !!previous &&
           previous.buffer === buffer &&
           previous.cols === terminal.cols &&
-          previous.viewportY === buffer.viewportY &&
-          previous.signature === sourceSignature(buffer, previous.blocks);
+          previous.projection.viewportY === buffer.viewportY &&
+          previous.signature === sourceSignature(buffer, previous.projection.blocks);
         schedule(120, retain);
       }),
       terminal.onScroll(() => schedule(0)),
@@ -90,7 +90,14 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
       terminal.buffer.onBufferChange(() => schedule(0)),
       terminal.onSelectionChange(() => setObscured(pending || terminal.hasSelection())),
     ];
-    const observer = new ResizeObserver(() => schedule(0));
+    const observer = new ResizeObserver(() => {
+      const last = previous?.projection;
+      if (
+        last?.width !== screen.clientWidth ||
+        last.cellHeight !== screen.clientHeight / terminal.rows
+      )
+        schedule(0);
+    });
     observer.observe(screen);
     schedule(0);
     return () => {
@@ -101,6 +108,17 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
     };
   }, [terminal, screen]);
 
+  // Mask only the DOM renderer's cell layer. The viewport supplies the terminal
+  // background, and selection and input keep their original cells and geometry.
+  const rows = screen?.querySelector<HTMLElement>(':scope > .xterm-rows');
+  useLayoutEffect(() => {
+    if (!rows || !mask || obscured) return;
+    rows.style.maskImage = `url("#${maskId}")`;
+    return () => {
+      rows.style.removeProperty('mask-image');
+    };
+  }, [rows, mask, maskId, obscured]);
+
   if (!screen || !projection) return null;
   const { cellWidth, cellHeight, viewportY, width } = projection;
   return createPortal(
@@ -108,6 +126,23 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
       className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
       style={{ visibility: obscured ? 'hidden' : undefined }}
     >
+      {rows && projection.blocks.length > 0 && (
+        <svg aria-hidden="true" width="0" height="0" className="absolute">
+          <defs>
+            <mask
+              ref={setMask}
+              id={maskId}
+              maskUnits="userSpaceOnUse"
+              x="0"
+              y="0"
+              width={width}
+              height={cellHeight * terminal.rows}
+            >
+              <rect width={width} height={cellHeight * terminal.rows} fill="white" />
+            </mask>
+          </defs>
+        </svg>
+      )}
       {projection.blocks.map((block) => {
         const multipleRows = block.start.row !== block.end.row;
         const left = multipleRows ? 0 : block.start.col * cellWidth;
@@ -115,6 +150,7 @@ export function TerminalRichOutput({ terminal }: { terminal: Terminal }) {
           <TerminalRichBlock
             key={`${projection.buffer}:${block.start.row}:${block.start.col}:${block.source}`}
             block={block}
+            mask={mask}
             theme={theme}
             fontSize={projection.fontSize}
             box={{
