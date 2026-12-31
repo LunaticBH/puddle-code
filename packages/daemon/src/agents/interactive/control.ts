@@ -102,15 +102,20 @@ export class InteractiveControl implements AgentControl {
   lifecycle(ref: string | undefined, ended: boolean): void {
     if (ended && ref !== undefined && ref !== this.ref) return;
     if (ended || ref !== this.ref) {
+      // Upstream binds a resume only at its session start hook. Keys the owner
+      // typed before that first bind may sit in the composer, so the draft
+      // guard stays (X50). A switch or an end still clears it.
+      const keep = !ended && this.ref === null && this.dirty;
       this.interruptObservation(TURN_ERRORS.conversationChanged);
       this.pending?.finish(new Error(TURN_ERRORS.conversationChanged));
       this.active = null;
       this.busy = ended || this.awaitingInitialTurn;
-      this.dirty = false;
+      this.dirty = keep;
       this.gate?.dropDraft();
       this.ref = ended ? null : (ref ?? null);
       // A new or changed conversation draws its composer again (X42).
       if (this.gate && this.ref !== null && !this.awaitingInitialTurn) this.gate.arm();
+      if (keep) this.gate?.watchDraft();
     }
   }
   /**
