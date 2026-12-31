@@ -3044,6 +3044,75 @@ Not verified:
 - `cli test/installation/source/file.test.ts` on Linux: WSL has no `zip` command, and nothing was downloaded.
 - The popup timings on a real GPU.
 
+### Step 5: popups, wallpaper ink and the shutdown check
+
+No merge. Four parts left open by steps 2 to 4, on `integration` after `333573ec`. The newest official commit, `ef870991`, changes terminal maths only and repairs none of them, so it was not merged.
+
+Commits:
+
+- `cf56edba`, `fix(web)`: Settings draws its controls on the first frame and each wallpaper scene after it, one per frame. A closed select builds only its chosen option until after the first frame or until it opens. The patterns block skips style and layout until it nears view.
+- `678c9b0a`, `fix(web)`: terminal, chat and editor mutations no longer start the wallpaper ink scan.
+- `aeac3405`, `fix(web)`: the chat's "Latest" button and reveal line lose their own `backdrop-blur-sm`.
+- `f36b98f0`, `test(web)`: `perf-popups.mjs` holds the lead's decision on translucent panels.
+
+Part 1, Settings. The cause was confirmed at the tip with a probe, five opens per section. Appearance mounted in a median of 215 ms, and 1,624 of the dialogue's 1,993 elements were wallpaper scenes (`BackgroundSettings.tsx`, the `LandscapeWallpaper` in each tile). Other sections mounted in 25 to 48 ms. In a React development build each element costs about a millisecond, so the mount follows the element count. With the scenes deferred alone Appearance mounted in 131 ms. Removing the font option lists took it to 105. A CPU profile after the change shows 73 ms of render, 10 ms of dialog focus and 5 ms of overlay style reads.
+
+| Run | Settings mount and settle (ms) | New agent | Layouts | Host menu | Result |
+| --- | --- | --- | --- | --- | --- |
+| Before, old check, 4 runs | 186 to 199, 141 to 149 | 28 to 29, 96 to 130 | 13 to 15, 97 to 117 | 22 to 25, 101 to 105 | 4 failed |
+| Before, new check, 3 runs | 198 to 203, 114 to 117 | 28 to 30, 94 to 95 | 13 to 14, 98 to 100 | 19 to 22, 100 to 102 | 3 failed on Settings |
+| After without `content-visibility`, 4 runs | 95, 99, 101, 104 | 25 to 30, 93 to 103 | 13 to 19, 95 to 98 | 19 to 25, 93 to 99 | 2 failed, Settings mount 101 and 104 |
+| After, 3 runs | 91 and 104, 89 and 109, 92 and 106 | 26 to 30, 94 to 101 | 13 to 18, 96 to 104 | 21 to 24, 96 to 101 | 3 passed |
+
+All runs after the change have 17 or 18 frames in 300 ms and a worst frame of 17 ms. Two more runs while `content-visibility` was tried gave Settings 94 and 91. `settings-previews.mjs` is new. It failed before the change (11 scenes on the first frame) and passes after it: 0 scenes and the section's controls on the first frame, every tile box unchanged, all 11 scenes in by 930 to 1,032 ms after the click, no scene for `#settings/profile` and none after leaving Appearance before the first frame. The screenshots show the section and the scenes as before. The patterns block is 606.4 px high at 800, 1024, 1440 and 1920 px wide, so its 37.9rem fallback keeps the scroll height.
+
+Part 2, `perf-popups.mjs`. Headless Chromium in WSL reports SwiftShader. The check asserts its bounds with translucent panels off and prints the default appearance. The default in the three final runs: Settings 89 to 95 ms mount and 138 to 141 settle, 5 or 6 frames, worst frame 50 ms. New agent 28 to 30 and 93 to 133, Layouts 13 to 15 and 108 to 114, the host menu 20 to 23 and 98 to 104, with 9 to 14 frames. The last line printed names the mode. The default appearance is unchanged and there is no fork switch for the blur. The overlay audit found the chat's two blurs and no other fork overlay with a backdrop filter. Every other blur in the web package matches official's.
+
+Part 3, `useWallpaperInk`, three runs per case with a wrapped observer in the preview. Terminal output was 40 rows of `.xterm-rows` replaced each frame for 10 s, and the chat stream a word every 50 ms for 10 s, both as DOM mutations.
+
+| Case | Before (ms per second) | After (ms per second) |
+| --- | --- | --- |
+| Idle, 30 s | 0, no callbacks | 0, no callbacks |
+| Terminal burst, DOM renderer | 0.94, 1.06, 1.02 (about 33 callbacks per second) | 0.70, 0.56, 0.61 |
+| Streaming chat reply | 1.01, 0.84, 1.38 (20 callbacks per second) | 0.41, 0.47, 0.47 |
+| Terminal burst, 10,000 extra elements | 1.10, 0.98 | 0.70, 0.66 |
+| Chat reply, 10,000 extra elements | 0.83, 1.18 | 0.28, 0.31 |
+
+The resize observer and the frame sampler made no callbacks in any case.
+
+Part 4, `shutdown.mjs`, whole check with screenshots on.
+
+| Tree | Total | 50 screenshots | Exit |
+| --- | --- | --- | --- |
+| Tip, 2 runs | 302.1 s, 304.5 s | 6.0 s | 0 |
+| `854100fa`, 2 runs | 292.0 s, 291.0 s | 2.8 s | 0 |
+| Tip, translucent panels off | 295.7 s | 3.6 s | 0 |
+| Final, 2 runs | 304 s, 303 s | not timed | 0 |
+
+Each case is 0.2 to 0.6 s slower at the tip, for example section 1 at 31.9 and 31.4 s against 31.0 and 30.4. The dialog timings did not move: Settings 13 and 94 against 15 and 92, the palette 37 to 38 and 95 to 107 against 39 and 100, the host menu 21 and 98 against 20 and 95. The preview reaches New agent in 1,914 to 1,916 ms against 1,964 to 1,971. So nothing a person waits for got slower. The 13 s come from screenshot drawing (3.2 s), frame-paced waits under translucent panels in software rendering (about 9 s) and other upstream chrome. The product is unchanged and no bound was raised. The first run at `854100fa` failed on vite's first dependency optimisation and was run again.
+
+Runs:
+
+| Where | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | `pnpm typecheck`, `pnpm lint`, `pnpm build` | 2 each | Exit 0, before and after the last change |
+| Windows | Web vitest: settings, chat, host, components and the frame queue, 69 files | 2 | 684 passed |
+| Linux in WSL | The same 69 files | 2 | 684 passed |
+| Linux in WSL | Fork browser checks, 55 under the runner, headless Chromium | 1 | All pass |
+| Linux in WSL | `shutdown.mjs` with a 900 s cap | 1, then 1 at the final code | Pass in 304 and 303 s |
+| Linux in WSL | `perf-popups.mjs`, last | 1, then 3 at the final code | Failed once at 104 ms before the last change, then 3 passed |
+| Linux in WSL | Settings checks again at the final code: `settings-previews`, `overlay-first-frame`, `peers`, `profile-delete`, `perf-dialogs`, `chat-settings` | 1 | All pass |
+
+- The fork list ran before the `content-visibility` change. The checks that open Settings were run again after it.
+- Upstream's `host-appearance.mjs` and `ui-quality.mjs` fail at this tip with and without these commits: the pane fill reads `color(srgb 1 1 1 / 0.81)` where the check expects transparent, and `.collapsed-session-list` never shows. They are not fork checks and were not changed.
+- The Linux load before the browser runs was 0.4 to 2.2 on 32 cores, with I/O pressure under 0.3 over 300 seconds. Another session's collector loop was sleeping in WSL and was not touched.
+
+Not verified:
+
+- Popup timings and the ink cost on a real GPU, in a release build or in the desktop shell.
+- Real terminal data or a real chat stream for the ink cost. Both were simulated as DOM mutations.
+- The frame cost of the two removed chat blurs.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eleven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) and at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `fab844e6` is covered.
@@ -3060,4 +3129,5 @@ Not verified:
 - A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
 - Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
 - The desktop shell, a release build, macOS and the remote app were not run.
+- Upstream's `host-appearance.mjs` and `ui-quality.mjs` browser checks fail at the tip of step 5, with or without its commits (see "Step 5: popups, wallpaper ink and the shutdown check").
 - Upstream's 0.6 chrome was seen only in headless Chromium in WSL. Its popup timings on a real GPU, the CLI e2e list against a current development archive and `pnpm test:mobile` were not run (see "Step 2: v0.6.2").

@@ -1138,22 +1138,19 @@ conversation catalogue.
 - The artifacts index on worktree change hints.
 - A session at its usage limit across a real Windows restart, including Fast Startup.
 - A browser check of a bulk archive where the host refuses one session (step 2).
-- Settings opens in about 145 ms, over the 100 ms bound of `perf-popups.mjs` (step 2). Upstream's
-  Appearance section, the first section, draws every wallpaper preview as a live SVG scene: 1,231
-  of the dialogue's 1,467 elements. Upstream at `9f9d74e7` measures the same. Drawing the previews
-  after the first frame, or as images, is a change to upstream's picker for the lead to choose.
-- Translucent panels, upstream's default, drop popup frames to 7 to 14 in 300 ms with 50 ms
+- Settings opened in about 145 ms at step 2 and 197 to 215 ms at the tip, over the 100 ms bound
+  of `perf-popups.mjs`. Settled at step 5: the wallpaper scenes draw after the first frame, one
+  per frame, and a closed select builds only its chosen option. See the step 5 note below.
+- Translucent panels, upstream's default, drop popup frames to 5 to 14 in 300 ms with 50 ms
   frames in headless software rendering (step 2). Opaque panels give 17 frames of 17 ms. Not
-  measured on a real GPU.
-- `perf-popups.mjs` cannot pass its bounds until the two items above are settled (step 2).
+  measured on a real GPU. Settled at step 5 by the lead: the default stays, and
+  `perf-popups.mjs` asserts its bounds with translucent panels off under software rendering.
 - The chat project home orders its list by `last_activity_at` (`chat/projects/chat-projects.ts`).
   The sidebar and the phone list order by upstream's `sessionPromptTime` since step 3. The chat
   home should follow them (step 3).
-- `shutdown.mjs` fails its 115 ms settle bound for Settings and the host menu under translucent
-  panels (132 and 135 ms) and passes with opaque panels (step 3). This is the same cause as the
-  translucent panels item above.
-- Settings mounts in about 197 ms under `perf-popups.mjs` at step 3, up from 144. Upstream 0.6.4
-  alone measures 218 under the same script, so the growth is upstream's (step 3).
+- `shutdown.mjs` failed its 115 ms settle bound under translucent panels at step 3. At the tip it
+  passes its dialog bounds in either appearance. It takes 302 to 305 s, over the browser runner's
+  300 s cap, from screenshots and frame-paced waits, not from the product (step 5).
 
 ### Known before the merges
 
@@ -1397,6 +1394,44 @@ conversation catalogue.
 - Documents follow section 7. Each fork addition to an official topic file was moved to a fork
   file when it was a whole added line or paragraph. A fork change inside an official line stays in
   that line, as the smallest seam. Added code blocks in official files stay where they are.
+
+2026-12-31, step 5 (popup timing, wallpaper ink and the shutdown check):
+
+- Settings mounted in 186 to 215 ms on Appearance. Upstream's wallpaper picker drew every scene as
+  a live SVG on the first frame: 1,624 of the dialogue's 1,993 elements. Each scene now draws
+  after the first frame, one per animation frame, in a tile that already holds its room. The
+  queue lives in `lib/hooks/fork-after-first-frame.ts`. `BackgroundSettings.tsx` changes by one
+  wrapper, an import and two utility classes. Medians of three runs of `perf-popups.mjs`: Settings
+  91 and 104, 89 and 109, 92 and 106 ms for mount and settle, with 17 or 18 frames and a worst
+  frame of 17 ms. The last scene is in 930 to 1,032 ms after the click.
+- A closed select builds only its chosen option until after the first frame or until it opens
+  (`components/ui/fork-select-first-frame.tsx`). `select.tsx` changes by an import, the root and
+  one line in `SelectContent`. Without it Settings mounted in about 131 ms with the scenes
+  deferred.
+- The patterns block lies below the dialogue's fold, so it uses `content-visibility: auto` with
+  its own height, 37.9rem (606.4 px), as the fallback. The height is the same at 800, 1024, 1440
+  and 1920 px wide, so the scroll height does not change when it draws. Without it the mount
+  medians were 95, 99, 101 and 104 ms, two of four runs over 100 ms. With it they were 89 to 94
+  in five runs.
+- The lead's decision on translucent panels: the default stays, and no fork switch turns the blur
+  off. Under software rendering `perf-popups.mjs` asserts its bounds with `translucentPanels` off
+  and prints the default appearance without asserting it. Under hardware rendering it asserts the
+  default. The default appearance in software rendering: Settings 89 to 95 ms mount, 138 to 141
+  settle, 5 or 6 frames, worst frame 50 ms.
+- Fork overlays draw no backdrop filter of their own. The audit found two, the chat's "Latest"
+  button and reveal line (`ChatReader.tsx`), now on their 85 per cent fill. Every other blur in
+  the web package is official's. The effect on frame times was not measured.
+- `useWallpaperInk` costs nothing at idle: 0 callbacks in 30 s. A terminal burst under the DOM
+  renderer cost 0.94 to 1.06 ms per second and a streaming chat reply 0.84 to 1.38, about 33 and
+  20 observer callbacks per second. Mutations inside a terminal, a chat or an editor now start no
+  scan (`host/background/fork-ink-mutations.ts`, one line in `chrome-contrast.ts`). The same burst
+  costs 0.56 to 0.70 ms per second and the chat 0.41 to 0.47. With 10,000 extra elements on the
+  page: 0.66 to 0.70 and 0.28 to 0.31.
+- `shutdown.mjs` took 302 to 305 s at the tip and 291 to 292 s at `854100fa`. Each case is 0.2 to
+  0.6 s slower, the dialog timings are unchanged and the preview loads 50 ms sooner. Its 50
+  screenshots take 6.0 s against 2.8 s, and frame-paced waits under translucent panels add about
+  9 s (295.7 s with them off). Nothing a person waits for got slower, so the product is unchanged.
+  The check passes in 303 to 304 s without the runner's 300 s cap. No bound was raised.
 
 ## Deviations
 
