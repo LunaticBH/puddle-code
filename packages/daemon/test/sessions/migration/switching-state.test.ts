@@ -103,8 +103,10 @@ describe('an account switch in progress', () => {
     });
     expect(switches.at(-1)).not.toHaveProperty('account_switching');
     expect(switches.at(-1)!.status).toBe(f.service.get(session.id).status);
-    // F22: the switch ends with sessions-changed, after the state cleared.
-    expect(order).toEqual(['set', 'cleared', 'sessions-changed']);
+    // F22: the switch ends with sessions-changed, after the state cleared. The
+    // target launch's prompt sets the prompt time first (upstream 054), which
+    // lists the project as changed once more while the switch is under way.
+    expect(order).toEqual(['set', 'sessions-changed', 'cleared', 'sessions-changed']);
     // Never stored: only the service's computed row carries it.
     expect(f.stores.sessions.get(session.id)).not.toHaveProperty('account_switching');
   });

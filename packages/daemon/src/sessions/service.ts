@@ -1753,6 +1753,10 @@ export class SessionService extends EventEmitter {
       opts.origin,
     );
     this.legacy.bindRuntimeConversation(session.id);
+    // A continue message or a switch's prompt is a turn the chat receives, so it
+    // orders the sidebar like a typed one (`last_prompt_at`). The restart note is not.
+    const sent = opts.pendingContinue ?? (restartNote === undefined ? opts.prompt : undefined);
+    if (sent?.trim()) this.recordPrompt(session.id);
     if (!this.deps.runtimes?.usesExternalTerminals(session.id))
       this.transition(session.id, 'running');
     if (downgraded) {

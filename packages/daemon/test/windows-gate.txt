@@ -388,6 +388,7 @@ packages/daemon/test/pty/device-replies.test.ts
 packages/daemon/test/pty/entry-job.test.ts
 packages/daemon/test/pty/env-osc-host-paths.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
+packages/daemon/test/pty/fork-composer-submission.test.ts
 packages/daemon/test/pty/history-pages.test.ts
 packages/daemon/test/pty/own-console.test.ts
 packages/daemon/test/pty/pacing.test.ts
@@ -560,6 +561,7 @@ packages/daemon/test/sessions/conversation-share.test.ts
 packages/daemon/test/sessions/creation/caller.test.ts
 packages/daemon/test/sessions/dynamic-base-branch.test.ts
 packages/daemon/test/sessions/exit-notices.test.ts
+packages/daemon/test/sessions/fork-resume-prompt-time.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-options-effort.test.ts
