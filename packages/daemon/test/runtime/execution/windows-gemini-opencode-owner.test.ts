@@ -176,6 +176,8 @@ if (!v2) {
     client: {
       session: {
         get: async () => info,
+        // Official's bridge (a2413fbd) requires every method it may call.
+        create: async () => info,
         message: {
           get: async ({ messageID }) => ({ id: messageID, type: 'assistant', finish: 'stop',
             time: { completed: Date.now() }, content: [{ type: 'text', text: reply }] }),
