@@ -57,7 +57,7 @@ export function windowsKernelIdentity(
 const STOP_WAIT_MS = 5_000;
 
 /**
- * A bridge's Windows stops (docs/windows.md, decision 8); the real ones by
+ * A bridge's Windows stops (docs/engineering/host/windows-native.md, decision 8); the real ones by
  * default, stand-ins in tests. None rejects.
  */
 export interface KernelBridgeWindows {

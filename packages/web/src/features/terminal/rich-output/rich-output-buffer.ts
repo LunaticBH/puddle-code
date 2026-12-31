@@ -1,8 +1,13 @@
 import type { IBuffer } from '@xterm/xterm';
 import { matchMathAt } from '../../editor/previews/markdown/math-delimiters';
 import { readRow, type CellPosition } from '../links/link-buffer';
-import { matchUnicodeMathAt, UNICODE_MATH } from './unicode-math';
-import { stackedFraction, stackedOperatorLimits, type MathRow } from './stacked-math';
+import { matchUnicodeMathAt, hasUnicodeMath } from './unicode-math';
+import {
+  boxedEquation,
+  stackedFraction,
+  stackedOperatorLimits,
+  type MathRow,
+} from './stacked-math';
 
 export interface TerminalRichBlock {
   kind: 'mermaid' | 'math';
@@ -160,9 +165,11 @@ export function terminalRichBlocks(
       let end = index;
       let match = matchMathAt(source);
       while (!match && end + 1 < lines.length) {
-        source += `\n${lines[++end]!.text.trim()}`;
+        const next = lines[end + 1]!.text.trim();
+        if (!next) break;
+        source += `\n${next}`;
+        end++;
         match = matchMathAt(source);
-        if (/\n\s*\n/.test(source)) break;
       }
       // Cover complete display lines only. A trailing sentence still belongs
       // to xterm and can use the single-row expression path below.
@@ -176,7 +183,32 @@ export function terminalRichBlocks(
         index = end;
         continue;
       }
-      if (trimmed === '$$' || trimmed === '\\[') continue;
+      if (trimmed === '$$' || trimmed === '\\[') {
+        // An unfinished display owns its body until the next blank row.
+        // Avoid turning the first readable sub-expression into inline maths.
+        if (!match) index = end;
+        continue;
+      }
+    }
+
+    if (/^ *┌─+┐$/.test(line.text)) {
+      let rows = lines.slice(index, index + 3);
+      let tex = boxedEquation(rows);
+      if (!tex) {
+        rows = lines.slice(index, index + 5);
+        tex = boxedEquation(rows);
+      }
+      if (tex) {
+        add(
+          'math',
+          tex,
+          true,
+          rows.flatMap((row) => row.cells),
+          rows.map((row) => row.text).join('\n'),
+        );
+        index += rows.length - 1;
+        continue;
+      }
     }
 
     const middle = lines[index + 1];
@@ -200,7 +232,7 @@ export function terminalRichBlocks(
       }
     }
 
-    const unicodeMath = UNICODE_MATH.test(line.text);
+    const unicodeMath = hasUnicodeMath(line.text);
     for (let offset = 0; offset < line.text.length && blocks.length < MAX_BLOCKS; offset++) {
       // Escaped dollars and Markdown code spans are literal terminal text.
       if (line.text[offset] === '`') {

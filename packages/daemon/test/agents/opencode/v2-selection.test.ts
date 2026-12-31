@@ -50,9 +50,8 @@ async function fixture(
     render();
   });
   const context = {
-    app: { version: '2.2.5' },
     location: { directory: '/fixture' },
-    client: { session: { get, create } },
+    client: { session: { get, create, message: { get: vi.fn() } } },
     ui: { router: { current: () => ({ ...route }), navigate } },
     data: {
       listen: (fn: typeof listen) => {

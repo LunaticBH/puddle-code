@@ -10,7 +10,7 @@ import {
 import { onTeardown } from '../../../shared/test/helpers/process-guard/teardowns.js';
 
 /**
- * Keeps the daemon test suite from leaving processes behind (docs/windows.md,
+ * Keeps the daemon test suite from leaving processes behind (docs/engineering/host/windows-native.md,
  * decision 8): Windows ends nothing with its parent, so an agent, shell or
  * daemon a test forgets to stop would run on after the suite.
  *

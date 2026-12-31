@@ -1,3 +1,4 @@
+import { displayBuildVersion } from '@puddle/shared/node';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { jsonLines } from '@puddle/shared/node';
@@ -23,7 +24,7 @@ const home = process.env.PUDDLE_HOME ?? join(homedir(), '.puddle');
 if (process.argv.includes('--version')) {
   // Older installed clients require the legacy capability marker before remote administration.
   process.stdout.write(
-    `puddle-connector remote protocol ${REMOTE_PROTOCOL_VERSION}; daemon protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor}; frontend controls 2; legacy cockpit controls 2; delete registration 1; maintenance grants 1\n`,
+    `puddle-connector remote protocol ${REMOTE_PROTOCOL_VERSION}; daemon protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor}; frontend controls 2; legacy cockpit controls 2; delete registration 1; maintenance grants 1; build ${displayBuildVersion('unknown', new URL('./BUILD_VERSION', import.meta.url))}\n`,
   );
 } else if (process.argv.includes('--disable-all')) {
   await disableAllProfiles(home);

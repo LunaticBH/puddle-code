@@ -12,6 +12,7 @@ import { useSessionAction, useSessionActionPending } from '../../../lib/queries/
 import { liveConversationTarget } from '../../../lib/transport/errors';
 import { chatSendGate, messageProblem, pasteAfterDraft, CHAT_SEND_TEXT } from './send-gate';
 import { useComposerDraft } from './use-composer-draft';
+import { useLaunchDraftInComposer } from './launch-draft';
 import { useDraftGuard } from './use-draft-guard';
 import { usePendingMessages } from './use-pending';
 import { useChatAttachments } from '../attachments/use-attachments';
@@ -81,6 +82,8 @@ export function useChatComposer({
   const client = useQueryClient();
   const ready = useTerminalInputReady(session.id, TERM);
   const draft = useComposerDraft(session.id, TERM);
+  // A new pane's launch draft becomes the chat's draft, never sent by itself.
+  useLaunchDraftInComposer(session.id, draft.draftRef, draft.save);
   // Attaching only edits the draft, so it needs no ready terminal.
   const attach = useChatAttachments({
     session: session.id,

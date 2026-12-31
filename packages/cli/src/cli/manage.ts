@@ -11,6 +11,7 @@ import { installedVersion } from '../lib/installation/bootstrap.js';
 import {
   componentProtocolForVersion,
   recordDesktopInstallation,
+  readDesktopInstallation,
 } from '../lib/installation/component-versions.js';
 import { DaemonClient, readDaemonPort } from '../lib/connection/daemon-client.js';
 import {
@@ -113,14 +114,14 @@ export async function runInstall(
     const installed = await installedVersion(transport, cmd.what);
     // install = ensure present: an installed daemon with no version named is
     // exactly what was asked for.
-    if (installed !== null && cmd.version === undefined) {
+    if (installed !== null && cmd.version === undefined && cmd.tarball === undefined) {
       logger.info(
         `${cmd.what === 'runtime' ? 'puddler' : 'puddled'} v${installed} is ${restored ? 'ready' : 'already installed'} on ${transport.label} — ` +
           `\`puddle upgrade ${cmd.what}\` moves it to the newest release`,
       );
       return 0;
     }
-    if (installed !== null && installed === cmd.version) {
+    if (installed !== null && installed === cmd.version && cmd.tarball === undefined) {
       logger.info(
         `${cmd.what === 'runtime' ? 'puddler' : 'puddled'} v${installed} is ${restored ? 'ready' : 'already installed'} on ${transport.label}`,
       );
@@ -388,15 +389,20 @@ async function setDesktop(
     );
     return 0;
   }
-  if (installed !== null && installed.version === opts.version) {
+  if (opts.verb === 'install' && installed !== null && installed.version === opts.version) {
     logger.info(`Puddle ${installed.version} is already installed at ${installed.appPath}`);
     return 0;
   }
 
+  const recorded = readDesktopInstallation();
+  const sourceBuild =
+    recorded?.path === installed?.appPath &&
+    recorded?.displayVersion !== undefined &&
+    recorded.displayVersion !== recorded.version;
   const update =
     opts.version !== undefined
       ? await desktopUpdateAt(opts.version)
-      : await checkForDesktopUpdate(installed?.version ?? '0.0.0');
+      : await checkForDesktopUpdate(sourceBuild ? '0.0.0' : (installed?.version ?? '0.0.0'));
   if (update === null) {
     if (opts.version !== undefined) {
       throw new CliError(

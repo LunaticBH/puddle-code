@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Prints the structure of a Claude app data export, for facts H1 to H3 of
-// docs/roadmap/memory-and-history.md section 12 (docs/acceptance/memory-and-history.md).
+// docs/roadmap/memory-and-history.md section 12 (docs/acceptance/workspace/memory-and-history.md).
 //
 //   node packages/daemon/scripts/claude-export-shapes.mjs <zip> [<zip>...] [--json] [--reveal-names]
 //     --json           one JSON document instead of text

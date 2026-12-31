@@ -12,6 +12,7 @@ import {
   runtimeLaunchSchema,
   runtimeStateSchema,
   type RuntimeCommand,
+  type RuntimeIdentity,
   type RuntimeLaunch,
   type RuntimeProviderLaunch,
   type RuntimeSupervisor,
@@ -49,7 +50,7 @@ import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import { selectRuntimeSupervisor } from './lifetime.js';
 import { runtimeReadyWaitMs, type WindowsSupervisorClient } from './windows.js';
-import { reserveRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
+import { admitRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
 import { acquireHuddleRecoverySource } from '../huddle/recovery/source.js';
 import { resolveHuddleRuntimeRelease } from '../huddle/control/release.js';
 import { launchHuddleOwner, type HuddleLaunchOptions } from '../huddle/lifecycle/launch.js';
@@ -59,7 +60,8 @@ interface LaunchOptions {
   codeRunDirectory?: string;
   programme?: ProgrammeOperation;
   creation?: SessionLaunchCaller;
-  beforeLaunch?: (release: RuntimeSelectedRelease) => void;
+  /** Rechecked after admission with the exact prepared intent, before dispatch. */
+  beforeLaunch?: (release: RuntimeSelectedRelease, prepared?: RuntimeIdentity) => void;
   /**
    * Runs once after every check here that can refuse the launch and just
    * before its durable intent (`launch.json` and the prepared binding). What it
@@ -616,7 +618,7 @@ export class RuntimeLauncher {
         // A launcher that closes during a contended wait refuses at once rather
         // than holding shutdown for the rest of the bound. A maintenance pause
         // does not: it drains admitted launches, and this one is admitted.
-        await reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes, {
+        await admitRuntimeLaunchMemory(this.deps.home, identity, launchBytes, {
           cancelled: () => this.closed,
         });
       } catch {
@@ -630,6 +632,16 @@ export class RuntimeLauncher {
       // Admission may have waited for another owner's ledger write: a launcher
       // closed meanwhile dispatches nothing, and the finally retires the intent.
       if (this.closed) throw new ApiError(503, 'host_maintenance', 'Runtime launcher is closing');
+      if (creation) {
+        // A caller's preparation guard can require an unbound intent. Once
+        // prepare has bound it, use its exact bound-intent authority check.
+        creation.checkDispatch(identity);
+        if (beforeLaunch && JSON.stringify(this.selectedRelease()) !== JSON.stringify(selected))
+          throw ApiError.conflict(
+            'runtime_review_changed',
+            'Runtime selection changed before dispatch',
+          );
+      } else beforeLaunch?.(this.selectedRelease(), identity);
       // After this point an uncertain response must preserve intent and never try
       // another backend. The same launch claim also prevents premature retirement.
       try {
@@ -681,7 +693,9 @@ export class RuntimeLauncher {
         }
         if (Date.now() >= deadline) break;
         await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 1000);
+        // A healthy owner usually becomes ready in the first two seconds.
+        // Avoid sleeping through readiness, then back off on slow launches.
+        delay = Math.min(delay * 2, Date.now() < deadline - 13_000 ? 100 : 1000);
       }
       throw ApiError.conflict(
         'runtime_launch_unconfirmed',

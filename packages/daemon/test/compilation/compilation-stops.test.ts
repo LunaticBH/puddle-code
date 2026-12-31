@@ -13,7 +13,7 @@ import {
 } from '../../src/compilation/process.js';
 
 /**
- * A compile command's Windows stops (docs/windows.md, decision 8), with the
+ * A compile command's Windows stops (docs/engineering/host/windows-native.md, decision 8), with the
  * stop itself a stand-in, so this runs on any OS: each stop reads its own
  * process table, so two never run at once, and the daemon's dispose waits
  * for every one still under way, its command closed or not.

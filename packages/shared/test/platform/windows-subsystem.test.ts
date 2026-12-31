@@ -12,7 +12,7 @@ import {
 } from '../../src/node/platform.js';
 
 /**
- * PE subsystems (docs/windows.md, decision 8): what tells the GUI programmes
+ * PE subsystems (docs/engineering/host/windows-native.md, decision 8): what tells the GUI programmes
  * a Windows process-tree stop spares. Synthetic images run on any OS; the
  * last block reads Windows' own.
  */

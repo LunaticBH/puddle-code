@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { displayBuildVersion } from '@puddle/shared/node';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { RUNTIME_PROTOCOL_VERSION, runtimeReleaseCapabilities } from '@puddle/shared';
@@ -26,7 +27,7 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
   console.log(JSON.stringify(ownRuntimeAgentCapabilities(version)));
 } else if (process.argv.includes('--version')) {
   console.log(
-    `puddler ${version} (runtime protocol ${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor})`,
+    `puddler ${displayBuildVersion(version, new URL('../BUILD_VERSION', import.meta.url))} (runtime protocol ${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor})`,
   );
 } else {
   const args = process.argv.slice(2);

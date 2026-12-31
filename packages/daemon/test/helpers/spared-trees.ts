@@ -7,7 +7,7 @@ import type { WindowsProcess } from '@puddle/shared/node/platform';
 import { attachedGuiProgram, guiProgram, marked, role, waitUntil } from './process-trees.js';
 
 /**
- * Process trees for the Windows stops outside a PTY (docs/windows.md,
+ * Process trees for the Windows stops outside a PTY (docs/engineering/host/windows-native.md,
  * decision 8): the Codex app-server, compile commands and notebook kernels.
  * Each test stops the survivors it makes (stopMarked).
  *

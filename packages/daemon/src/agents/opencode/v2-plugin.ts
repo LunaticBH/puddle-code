@@ -3,11 +3,14 @@ export const OPENCODE_V2_PLUGIN_SOURCE = `import { createTurns } from './puddle-
 export function PuddleSyncV2(context, { createRoot, createEffect }) {
   const url = process.env.PUDDLE_AGENT_SIGNAL_URL;
   const nonce = process.env.PUDDLE_AGENT_SIGNAL_NONCE;
-  const version = /^(\\d+)\\.(\\d+)\\.(\\d+)(?:$|[-+])/.exec(context.app?.version || '');
-  if (!version || Number(version[1]) !== 2 || Number(version[2]) < 2 ||
-      (Number(version[2]) === 2 && Number(version[3]) < 5)) return;
-  if (!url || !nonce || !context.ui?.router || !context.client?.session ||
-      typeof context.data?.listen !== 'function') return;
+  // The TUI plugin API and server plugin API have different authority.
+  // Require the actual route, session and event methods before doing any work.
+  if (!url || !nonce || typeof createRoot !== 'function' || typeof createEffect !== 'function' ||
+      typeof context.ui?.router?.current !== 'function' || typeof context.ui.router.navigate !== 'function' ||
+      typeof context.client?.session?.get !== 'function' || typeof context.client.session.create !== 'function' ||
+      typeof context.client.session.message?.get !== 'function' ||
+      typeof context.data?.session?.get !== 'function' || typeof context.data.listen !== 'function' ||
+      (!context.location && typeof context.data.location?.default !== 'function')) return;
   let closed = false, active = null, epoch = 0, selected = null, lastMetadata = null;
   let pendingHome = false;
   const created = new Set();
@@ -29,7 +32,7 @@ export function PuddleSyncV2(context, { createRoot, createEffect }) {
   const select = async (ref, generation, info) => {
     try {
       info ??= await context.client.session.get({ sessionID: ref }, { signal: AbortSignal.timeout(1500) });
-      if (closed || generation !== epoch || selected !== ref || !info || info.parentID) return;
+      if (closed || generation !== epoch || selected !== ref || info?.id !== ref || info.parentID) return;
       // Activity timestamps change on every execution event. Catalogue watches
       // already maintain them; only identity/title changes need a TUI signal.
       const metadata = JSON.stringify([ref, info.title]);
@@ -50,7 +53,7 @@ export function PuddleSyncV2(context, { createRoot, createEffect }) {
     } catch { /* Keep the previous binding until selection can be inspected exactly. */ }
   };
   const stop = context.data.listen(({ details: event }) => {
-    if (closed) return;
+    if (closed || typeof event?.type !== 'string' || !event.data) return;
     const data = event.data;
     if (event.type === 'session.created' && !data.parentID && data.sessionID !== active) {
       created.add(data.sessionID);
@@ -87,7 +90,8 @@ export function PuddleSyncV2(context, { createRoot, createEffect }) {
         turns.reset();
         void context.client.session.create({ location: context.location ?? context.data.location.default() },
           { signal: AbortSignal.timeout(5000) }).then((info) => {
-          if (closed || generation !== epoch || context.ui.router.current().type !== 'home') return;
+          if (closed || generation !== epoch || context.ui.router.current().type !== 'home' ||
+              typeof info?.id !== 'string' || !info.id || info.parentID) return;
           created.add(info.id);
           context.ui.router.navigate({ type: 'session', sessionID: info.id });
         }).catch(() => {});
@@ -95,6 +99,6 @@ export function PuddleSyncV2(context, { createRoot, createEffect }) {
     });
     return dispose;
   });
-  return () => { closed = true; epoch++; turns.reset(); stop(); dispose(); };
+  return () => { closed = true; epoch++; turns.reset(); if (typeof stop === 'function') stop(); dispose(); };
 }
 `;

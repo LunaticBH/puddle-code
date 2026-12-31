@@ -7,7 +7,7 @@ import {
 } from '../../../src/features/terminal/input/input';
 
 vi.mock('../../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: () => true, isReady: () => true, write: () => true },
+  wsManager: { isConnected: () => true, inputReady: () => true, write: () => true },
 }));
 
 /**

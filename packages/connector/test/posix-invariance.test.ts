@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 /**
  * The connector's systemd unit and launchd plist, and the systemctl and
- * launchctl argv that enable them, pinned byte for byte (docs/windows.md,
+ * launchctl argv that enable them, pinned byte for byte (docs/engineering/host/windows-native.md,
  * decision 1): Windows support must never change what a POSIX service
  * manager receives. Nothing is registered: `execFileSync` is recorded and the
  * account's home is a temporary directory. Linux is the reference.

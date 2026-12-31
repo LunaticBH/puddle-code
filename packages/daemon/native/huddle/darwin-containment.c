@@ -1,7 +1,7 @@
 /* Read-only Darwin resource-coalition observation. No task ports or signals.
  * The optional private interfaces are looked up at runtime; unsupported hosts fail closed.
  * ABI and lifetime evidence: apple-oss-distributions/xnu, proc_info_private.h,
- * sys_coalition.c and coalition.c. See docs/huddle/recovery.md for the limits.
+ * sys_coalition.c and coalition.c. See docs/guides/huddle/recovery.md for the limits.
  */
 #include <dlfcn.h>
 #include <errno.h>

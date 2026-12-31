@@ -1,9 +1,11 @@
 import { CliError } from '../lib/types.js';
 import { hostUpdateOperationSchema } from '@puddle/shared';
 import { parseRemoteArgs, type RemoteCommand } from './remote.js';
+import { looksLikeSource, sourceCommand, type SourceCommand } from './management/source-args.js';
 
 export type Command =
   | RemoteCommand
+  | SourceCommand
   | {
       cmd: 'launch';
       /** 'local' or user@host — the parser normalises "no argument" to 'local'. */
@@ -118,7 +120,12 @@ usage:
   puddle updates [user@host] [--operation <id>] [--cancel | --recover | --continue]
   puddle attach  [user@host] <session> [--term <id>]
   puddle logs    [user@host] [session] [--term <id>] [-f|--follow]
+  puddle install                          # build and install all components from .
+  puddle build                            # build all components from .
   puddle install <daemon|runtime|desktop>[@version] [user@host] [--tarball <path>]
+  puddle install <cli|daemon|runtime|desktop> <path|git-url> [user@host] [--ref <ref>]
+  puddle install <cli|daemon|runtime|desktop>[@version] <package-file|archive-url> [user@host]
+  puddle build   <cli|daemon|runtime|desktop> [path|git-url] [--ref <ref>] [--out-dir <path>]
   puddle upgrade [cli|daemon|runtime|desktop][@version] [user@host] [--tarball <path>]
   puddle remove  <cli|daemon|desktop> [user@host] [--yes] [--purge] [--stop-runtimes]
   puddle remote enable --profile <profile-id> [user@host] --service <https-origin> --app-origin <https-origin>
@@ -149,6 +156,22 @@ install puts a component in place: 'daemon' under ~/.puddle on this machine
 or a user@host, 'desktop' as the macOS app bundle — or, on Linux, an
 AppImage placed where you say (default ~/puddle), then opened in the file
 manager. Already installed and no @version → nothing changes.
+With a source path or Git URL, install builds and replaces even the same version.
+Packaged files skip building, with a caller-supplied-package warning. Versions are
+read passively; a renamed AppImage needs desktop@version. CLI archives must match
+the existing npm/standalone channel. A supplied .sha256 is verified; without one,
+the recorded checksum protects delivery only and does not establish publisher trust.
+build only creates archives (source defaults to the current directory).
+Without a component, build/install use all four components from the current checkout.
+Use --source <path|git-url> to select another checkout, or an explicit component to limit work.
+All packaging finishes before installation starts; installation stops on the first failure.
+Completed installations are retained, with the CLI replaced last.
+cli includes the browser UI; desktop is the Electron app.
+Use --source <path> for an ambiguous relative path; --ref builds a committed Git
+revision in a temporary checkout. Without --ref, local edits are included.
+Builds need Git, pnpm and native build tools; they run the source's build scripts.
+Host archives target the build machine's OS/architecture. Existing frontends keep
+their assets until you run puddle refresh; existing runtimes keep their pinned build.
 runtime changes the default puddler build for future launches; running runtimes
 keep their pinned build. It requires a running host at application protocol 25.7+
 and an available user service manager. A local runtime --tarball needs @version.
@@ -203,6 +226,9 @@ export function parseArgs(argv: string[]): Command {
         '--tarball',
         '--term',
         '--operation',
+        '--ref',
+        '--out-dir',
+        '--source',
       ]);
       if (valued.has(arg)) {
         const value = rest[i + 1];
@@ -400,7 +426,37 @@ export function parseArgs(argv: string[]): Command {
         ? { cmd: 'logs', host: first, follow, ...(term !== undefined ? { term } : {}) }
         : { cmd: 'logs', session: first, follow, ...(term !== undefined ? { term } : {}) };
     }
+    case 'build': {
+      expect('--ref', '--out-dir', '--source');
+      if (positionals.length > 2 || (strFlag('--source') && positionals[1]))
+        throw new CliError('bad_arguments', 'build takes a component and one source');
+      return sourceCommand('build', positionals[0], strFlag('--source') ?? positionals[1], {
+        ...(strFlag('--ref') ? { ref: strFlag('--ref') } : {}),
+        ...(strFlag('--out-dir') ? { outDir: strFlag('--out-dir') } : {}),
+      });
+    }
     case 'install': {
+      const source = strFlag('--source');
+      if (
+        positionals.length === 0 ||
+        positionals[0] === 'all' ||
+        source !== undefined ||
+        (positionals[1] !== undefined &&
+          (looksLikeSource(positionals[1]) || positionals[0] === 'cli'))
+      ) {
+        expect('--source', '--ref', '--out-dir');
+        if (positionals.length > (source === undefined ? 3 : 2))
+          throw new CliError(
+            'bad_arguments',
+            'source install takes a component, source and optional host',
+          );
+        const host = positionals[source === undefined ? 2 : 1];
+        return sourceCommand('install', positionals[0], source ?? positionals[1], {
+          ...(host && host !== 'local' ? { host } : {}),
+          ...(strFlag('--ref') ? { ref: strFlag('--ref') } : {}),
+          ...(strFlag('--out-dir') ? { outDir: strFlag('--out-dir') } : {}),
+        });
+      }
       const [specRaw, host, extra] = positionals;
       if (extra !== undefined)
         throw new CliError('bad_arguments', 'install takes at most a component + host');

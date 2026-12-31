@@ -7,7 +7,7 @@ import { role, stillRunning, stopMarked, survivors } from '../helpers/process-tr
 import { sparedTreeMembers, writeSparedTree } from '../helpers/spared-trees.js';
 
 /**
- * Ending a daemon child that has a console of its own (docs/windows.md,
+ * Ending a daemon child that has a console of its own (docs/engineering/host/windows-native.md,
  * decision 8): the child by its handle and what the ConPTY helper finds
  * attached to the console's host, never a GUI programme or what one started,
  * nor what left the console. Stand-in tables and helper, on any OS.

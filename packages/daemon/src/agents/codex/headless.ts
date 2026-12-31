@@ -1,5 +1,4 @@
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
 import { codexLaunchOptionArgs } from './launch-options.js';
@@ -45,7 +44,5 @@ export function codexDriver(context: LifecycleLaunchContext): HeadlessDriver {
 }
 
 export async function prepareCodexHeadless(context: LifecycleLaunchContext) {
-  if (!(await lifecycleVersionAtLeast('codex', ['--version'], [0, 159, 0], context.env)))
-    throw new Error('Codex 0.159.0+ is required for headless mode');
   return prepareHeadless(context, codexDriver(context));
 }

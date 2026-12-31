@@ -35,7 +35,7 @@ vi.mock('node:fs/promises', async (original) => {
 const realFs = await vi.importActual<typeof import('node:fs')>('node:fs');
 
 /**
- * The Windows branches of the explorer's file operations (docs/windows.md,
+ * The Windows branches of the explorer's file operations (docs/engineering/host/windows-native.md,
  * decision 11), driven through their injected `platform` so they run on every
  * host. The POSIX branches are checked to be what they always were.
  */

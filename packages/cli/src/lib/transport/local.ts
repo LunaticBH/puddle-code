@@ -31,7 +31,7 @@ export class LocalTransport implements Transport {
       // Host commands are POSIX shell scripts. Windows has no sh of its own, and
       // whichever one is on Path (Git Bash, WSL) would run them with the wrong
       // paths and the wrong home: refuse before anything starts. Windows host
-      // operations have their own implementations (docs/windows.md, decision 4).
+      // operations have their own implementations (docs/engineering/host/windows-native.md, decision 4).
       return Promise.reject(
         new CliError(
           'unsupported_platform',

@@ -15,7 +15,7 @@ import { WINDOWS_ACL_COMMAND_MS } from '../../src/node/windows-acl.js';
 import type { SupervisorAnswer } from '../../src/node/windows-supervision.js';
 
 /**
- * Bounds on starting a programme on Windows (docs/windows.md, decision 8).
+ * Bounds on starting a programme on Windows (docs/engineering/host/windows-native.md, decision 8).
  * Starting any programme was seen to stall for up to 16.2 s (the ConPTY
  * helper up to 9.0 s) on a Windows 11 machine, so every bound on a start
  * must cover that, and whatever waits for a process must wait longer than

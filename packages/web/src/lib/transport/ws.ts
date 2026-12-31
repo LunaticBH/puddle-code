@@ -309,7 +309,7 @@ export class WsManager {
    * and its canonical screen has arrived. False through every re-attach (a
    * resume, restart, migration or reconnect) until its replay.
    */
-  isReady(session: string, term: string): boolean {
+  inputReady(session: string, term: string): boolean {
     return this.open && this.terminals.get(key(session, term))?.ready === true;
   }
 
@@ -323,7 +323,7 @@ export class WsManager {
    * Sends input only to a ready terminal and says whether it did. Keystrokes
    * are never queued across a process replacement or sent to an attachment
    * whose canonical screen has not arrived yet. Callers that must not lose
-   * input check `isReady` first and refuse with a reason. Over a slow link a
+   * input check `inputReady` first and refuse with a reason. Over a slow link a
    * burst of wheel reports is batched, never typed input.
    */
   write(session: string, term: string, data: string): boolean {

@@ -14,7 +14,7 @@ import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js'
  * The processes that `netstat -ano -p TCP` output shows listening on TCP
  * port `port` of IPv4 loopback (or of every address), by PID. A listening
  * row is told by its foreign address, `0.0.0.0:0`, and its PID is the last
- * column: the State column is localised (docs/windows.md, decision 8).
+ * column: the State column is localised (docs/engineering/host/windows-native.md, decision 8).
  */
 export function netstatListeners(stdout: string, port: number): number[] {
   const pids: number[] = [];

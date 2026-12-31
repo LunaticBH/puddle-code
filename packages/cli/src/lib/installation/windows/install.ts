@@ -164,7 +164,7 @@ export const VALID_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$/;
 
 /**
  * How long the start helper (`host-update.mjs --start-daemon`) may run: its
- * own start, which may stall (docs/windows.md, decision 8), one Task
+ * own start, which may stall (docs/engineering/host/windows-native.md, decision 8), one Task
  * Scheduler or WMI call (its PowerShell has 60 s), then the wait for the
  * supervisor's pipe, and margin. It returns as soon as the supervisor
  * answers. It was 120 s.

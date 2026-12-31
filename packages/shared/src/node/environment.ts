@@ -2,7 +2,7 @@ import { win32 } from 'node:path';
 
 /**
  * Environment access that respects Windows' case-insensitive keys
- * (docs/windows.md, decision 10). A copied environment (`{ ...process.env }`)
+ * (docs/engineering/host/windows-native.md, decision 10). A copied environment (`{ ...process.env }`)
  * is a plain object, so `env.PATH` may miss a `Path` key and assigning it
  * would create a duplicate that child processes resolve arbitrarily. On
  * POSIX every helper is plain, case-sensitive key access.

@@ -30,7 +30,7 @@ const clientSpawns = new WeakMap<ChildProcess, ClientSpawn>();
  * first, so a batch file earlier on PATH never takes the place of an
  * executable (the plan: never through cmd.exe when an `.exe` exists). Only
  * when PATH has none does a batch file count: an npm-style `.cmd` shim is
- * unwrapped to `node <script>` (docs/windows.md, decision 9), so arguments
+ * unwrapped to `node <script>` (docs/engineering/host/windows-native.md, decision 9), so arguments
  * never pass through cmd.exe, and any other batch file runs through cmd.exe
  * with strict quoting, refusing with a `CliError` an argument cmd.exe cannot
  * carry (the CVE-2024-27980 class) rather than escaping it. Lookup uses

@@ -14,7 +14,7 @@ import { SUPERVISOR_ANSWER_MS } from '../../../src/supervision/windows/superviso
 
 /**
  * What the daemon waits for around an owner's start on Windows, against the
- * owner's and the supervisor's own bounds (docs/windows.md, decision 8).
+ * owner's and the supervisor's own bounds (docs/engineering/host/windows-native.md, decision 8).
  * Starting a programme there was seen to stall for up to 16.2 s. Numbers
  * only: this runs on every OS.
  */

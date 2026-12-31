@@ -7,7 +7,7 @@ import { consoleTargets } from '../../pty/conpty-teardown.js';
  *
  * Stopping an owner ends exactly the processes attached to each terminal's
  * console, never a GUI programme nor what one started (conpty-teardown.ts,
- * docs/windows.md decision 8). Windows never re-parents an orphan, so a
+ * docs/engineering/host/windows-native.md decision 8). Windows never re-parents an orphan, so a
  * console programme whose launcher exited is below no terminal root, and the
  * process table cannot say which console it is on. The daemon's own ConPTY
  * helper can: it holds the root (no later than the owner was asked, so its

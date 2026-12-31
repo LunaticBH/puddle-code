@@ -31,6 +31,9 @@ const out = resolve(root, flag('--out-dir') ?? 'dist-release');
 const name = `puddle-cli-v${version}`;
 const stage = join(out, 'stage', name);
 const dist = join(root, 'packages/cli/dist');
+const displayVersion = existsSync(join(dist, 'BUILD_VERSION'))
+  ? readFileSync(join(dist, 'BUILD_VERSION'), 'utf8').trim()
+  : version;
 for (const file of [
   'index.js',
   'pudl.js',
@@ -71,7 +74,7 @@ try {
     encoding: 'utf8',
     windowsHide: true,
   });
-  if (!output.includes(version)) throw new Error(`CLI version smoke test failed: ${output}`);
+  if (!output.includes(displayVersion)) throw new Error(`CLI version smoke test failed: ${output}`);
   execFileSync(join(stage, 'puddle'), ['--help'], { env, stdio: 'pipe', windowsHide: true });
   execFileSync(join(stage, 'pudl'), ['--help'], { env, stdio: 'pipe', windowsHide: true });
 } finally {

@@ -3,7 +3,7 @@
  * against (roadmap chat-mode fact R1). Null until R1 runs on a real CLI
  * session: the projection is built against the structure-only survey of files
  * the desktop app wrote at 2.1.284 to 2.1.330
- * (`docs/reports/2026-12-06-claude-transcript-format.md`), and no record from
+ * (`docs/history/reports/2026-12-06-claude-transcript-format.md`), and no record from
  * the 2.1.303 CLI has been seen. Set it only with the version actually
  * checked, and record the date beside it.
  */

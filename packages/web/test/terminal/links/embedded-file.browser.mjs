@@ -64,6 +64,33 @@ try {
     .getByRole('link', { name: 'report.pdf', exact: true })
     .click({ modifiers: ['ControlOrMeta'] });
   await page.waitForFunction(() => window.rippleFixture.openedFiles.at(-1)?.path === 'report.pdf');
+
+  const recording = '實驗紀錄!/Cafe\u0301 結果/第 108 次 📹.mp4';
+  await page.evaluate((path) => {
+    window.rippleFixture.enable(false);
+    window.rippleFixture.output('\x1b[2J\x1b[HWatch (@ ' + path + ')');
+  }, recording);
+  await reader.waitFor({ state: 'hidden' });
+  const recordingPoint = await screen.evaluate((element, size) => {
+    const rect = element.getBoundingClientRect();
+    return { x: (rect.width / size.cols) * 12, y: rect.height / size.rows / 2 };
+  }, size);
+  await screen.hover({ position: recordingPoint });
+  await page.locator('.xterm-cursor-pointer').waitFor();
+  await screen.click({ position: recordingPoint, modifiers: ['Meta'] });
+  await page.waitForFunction(
+    (path) => window.rippleFixture.openedFiles.at(-1)?.path === path,
+    recording,
+  );
+
+  const previousOpens = await page.evaluate(() => window.rippleFixture.openedFiles.length);
+  await page.evaluate(() => window.rippleFixture.enable(true));
+  await reader.getByRole('link', { name: /^實驗紀錄!\// }).click({ modifiers: ['ControlOrMeta'] });
+  await page.waitForFunction(
+    (count) => window.rippleFixture.openedFiles.length === count + 1,
+    previousOpens,
+  );
+  assert.equal(await page.evaluate(() => window.rippleFixture.openedFiles.at(-1)?.path), recording);
 } finally {
   await browser.close();
 }

@@ -466,6 +466,41 @@ it('binds only a runtime of the recorded placement and profile', () => {
   expect(creation.identity).toMatch(/^[a-f0-9]{64}$/);
 });
 
+it('dispatches only the exact runtime it bound, after the authority recheck', () => {
+  const f = fixture();
+  const caller = f.chat();
+  let allowed = true;
+  const creation = peerCreationCaller(
+    f.links,
+    f.intent({ kind: 'child', callerSessionId: caller }),
+    {
+      check: () => {
+        if (!allowed) throw new Error('revoked');
+      },
+    },
+  );
+  const id = f.sessions.create(f.row(), undefined, creation).id;
+  const identity = {
+    runtime_id: randomUUID(),
+    incarnation: randomUUID(),
+    launch_id: randomUUID(),
+    profile_id: f.main.profile.id,
+    project_id: f.main.project.id,
+    session_id: id,
+    canonical_worktree_path: f.home,
+  };
+  // Nothing bound yet: no dispatch.
+  expect(() => creation.checkDispatch(identity)).toThrow(/changed before dispatch/);
+  creation.bind(identity);
+  expect(() => creation.checkDispatch(identity)).not.toThrow();
+  expect(() => creation.checkDispatch({ ...identity, launch_id: randomUUID() })).toThrow();
+  expect(() => creation.checkDispatch({ ...identity, incarnation: randomUUID() })).toThrow();
+  expect(() => creation.checkDispatch({ ...identity, runtime_id: randomUUID() })).toThrow();
+  expect(() => creation.checkDispatch({ ...identity, session_id: caller })).toThrow();
+  allowed = false;
+  expect(() => creation.checkDispatch(identity)).toThrow('revoked');
+});
+
 it('migrates a schema-60 database to an empty table', () => {
   const f = fixture();
   const file = join(f.home, 'old.sqlite');

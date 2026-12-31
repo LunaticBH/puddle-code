@@ -60,7 +60,7 @@ export function writeManagedHelper(file: string, source: string): void {
  * owner's immutable helper and Node. Shell quoting preserves literal host paths.
  *
  * On Windows the account files name {@link NODE_DISPATCHER} instead, with the
- * same argv and the same selection rule (docs/windows.md): there is no
+ * same argv and the same selection rule (docs/engineering/host/windows-native.md): there is no
  * `/bin/sh`, and no single shell every agent CLI runs hooks through.
  */
 export function installHookDispatcher(

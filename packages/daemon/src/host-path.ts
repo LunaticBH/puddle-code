@@ -9,7 +9,7 @@ import {
 
 /**
  * The one spelling of an absolute host path that the daemon stores, compares
- * and emits (docs/windows.md decision 11). Windows resolves the native
+ * and emits (docs/engineering/host/windows-native.md decision 11). Windows resolves the native
  * real path and upper-cases the drive letter, so `c:/Users/a` and
  * `C:\users\a` become one identity; a path that does not exist yet keeps the
  * canonical spelling of its deepest existing ancestor and is otherwise only

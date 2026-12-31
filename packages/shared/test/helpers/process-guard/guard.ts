@@ -6,7 +6,7 @@ import {
 } from '../../../src/node/platform.js';
 
 /**
- * Keeps a test suite from leaving processes behind (docs/windows.md,
+ * Keeps a test suite from leaving processes behind (docs/engineering/host/windows-native.md,
  * decision 8): Windows ends nothing with its parent, so an agent, shell,
  * daemon or fake ssh a test forgets to stop would run on after the suite.
  * Shared by the daemon, CLI and connector projects.

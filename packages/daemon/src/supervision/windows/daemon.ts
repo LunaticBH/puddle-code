@@ -36,7 +36,7 @@ import { ServiceRefusal, type SupervisedChild } from './service.js';
  * follow (service.ts).
  *
  * The daemon is not detached, so libuv puts it in its own kill-on-close job
- * (docs/windows.md, decision 20) and it ends when its supervisor's process
+ * (docs/engineering/host/windows-native.md, decision 20) and it ends when its supervisor's process
  * does, however that ends: this is what ends a unit's main process with its
  * unit. (The owners are detached and leave that job; the supervisor itself
  * must never run in a kill-on-close job of its own.) A daemon can still

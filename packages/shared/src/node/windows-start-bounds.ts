@@ -1,6 +1,6 @@
 /**
  * Bounds on starting a programme on Windows, shared by the processes whose
- * start-up depends on one (docs/windows.md, decision 8).
+ * start-up depends on one (docs/engineering/host/windows-native.md, decision 8).
  *
  * Measured on 2026-12-10 and 2026-12-11 on a Windows 11 build 26300 machine
  * (32 logical cores, a resident antivirus, Node 24.14.1). On a quiet machine

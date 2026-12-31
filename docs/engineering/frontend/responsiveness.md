@@ -1,0 +1,6 @@
+# Responsiveness
+
+Fork conventions for reads on window return and preview checks.
+
+- A return to the window reads only what asks for it by name (roadmap responsiveness D5). The query client defaults to `refetchOnWindowFocus: false`. Lists that only Puddle's own actions change are invalidated through `lib/queries/window-invalidation.ts`, which tells the other windows on the origin, never with a plain `invalidateQueries`. Opt a query in only when no WebSocket event keeps it current, and add it to "Focus opt-ins" in `docs/acceptance/workspace/responsiveness.md`: `focus-opt-ins.test.ts` keeps the two in step. Polled queries catch up through `lib/queries/poll-focus.ts`. `test/dev/perf-focus.mjs` fails on any other read after a focus, or a shell render.
+- A `test:preview` script or headless window case that loads the shell calls `closeReleaseNotes(page)` from `web/test/dev/release-notes.mjs` after its context's first load. It decides from the build's own sources whether a frontend note opens: a release whose changelog has no `### Frontend` section opens none. Fixture pages never mount the notes. The native window checks under `desktop/test/windows/native/` still click the notes' Close directly and hang on a release with no frontend note. Kept screenshots are named through `screenshotPath(name)` in `web/test/dev/screenshot-path.mjs`.

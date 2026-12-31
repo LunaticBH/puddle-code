@@ -166,3 +166,60 @@ it('verifies SSH-delivered relative archive and checksum paths through the same 
     join(f.puddleHome, 'bin', 'versions', receipt.record.generation),
   );
 });
+
+it.each(['daemon', 'runtime'] as const)(
+  'stages and selects %s display labels without changing release identity or protocol',
+  async (component) => {
+    for (const label of ['1.2.3', '1.2.3+1234567', '1.2.2+1234567.dirty']) {
+      const f = fixture();
+      writeFileSync(join(f.staged, 'BUILD_VERSION'), `${label}\n`);
+      writeFileSync(f.stagedBinary, `#!/bin/sh\nprintf 'puddled ${label} (protocol 25.6)\\n'\n`);
+      writeFileSync(
+        join(f.staged, 'puddler'),
+        `#!/bin/sh\nprintf 'puddler ${label} (runtime protocol 1.0)\\n'\n`,
+      );
+      f.pack();
+      rmSync(`${f.tarball}.sha256`);
+      const receipt = await stageHostComponent(f.transport, component, f.options);
+      expect(receipt.record.version).toBe('1.2.3');
+      expect(receipt.record.protocol).toEqual(
+        component === 'daemon' ? { major: 25, minor: 6 } : { major: 1, minor: 0 },
+      );
+      await activateHostStage(f.transport, receipt, { selectOnly: true });
+      expect(readFileSync(join(f.selected(component), 'VERSION'), 'utf8').trim()).toBe('1.2.3');
+    }
+  },
+);
+
+it.each(['label', 'protocol', 'invalid', 'symlink', 'oversized'] as const)(
+  'rejects mismatched or invalid %s metadata before selection',
+  async (fault) => {
+    const f = fixture();
+    const label = '1.2.3+1234567.dirty';
+    writeFileSync(f.stagedBinary, `#!/bin/sh\nprintf 'puddled ${label} (protocol 25.6)\\n'\n`);
+    const file = join(f.staged, 'BUILD_VERSION');
+    if (fault === 'symlink') symlinkSync('VERSION', file);
+    else
+      writeFileSync(
+        file,
+        fault === 'invalid'
+          ? 'bad label'
+          : fault === 'oversized'
+            ? '1'.repeat(130)
+            : fault === 'label'
+              ? '1.2.3+7654321'
+              : label,
+      );
+    if (fault === 'protocol') writeFileSync(join(f.staged, 'PROTOCOL'), '25.7\n');
+    f.pack();
+    rmSync(`${f.tarball}.sha256`);
+    await expect(stageHostComponent(f.transport, 'daemon', f.options)).rejects.toThrow(
+      'installer failed',
+    );
+    expect(existsSync(join(f.puddleHome, 'bin/current'))).toBe(false);
+    const log = readFileSync(join(f.puddleHome, 'logs/install-smoke.log'), 'utf8');
+    expect(log).toContain(
+      ['label', 'protocol'].includes(fault) ? 'expected' : 'Invalid build display metadata',
+    );
+  },
+);

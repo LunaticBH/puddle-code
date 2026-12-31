@@ -1,5 +1,5 @@
 /**
- * Windows session-shell hooks (SPEC §4, docs/windows.md decision 7). A
+ * Windows session-shell hooks (SPEC §4, docs/engineering/host/windows-native.md decision 7). A
  * Windows host writes this hook instead of the zsh and bash ones: the daemon
  * under `<home>\shell-hooks\powershell`, and each runtime owner's pinned copy
  * under `<runtime>\shell-hooks\powershell` (runtime/execution/shell-hooks.ts).

@@ -3,7 +3,7 @@
  * whose style may differ from the OS this code runs on (a browser or a
  * macOS cockpit talking to a Windows daemon, or the reverse). The style is
  * inferred from the path itself, never from the local OS, so POSIX paths keep
- * exactly the results `path.posix` gives (docs/windows.md, decision 11).
+ * exactly the results `path.posix` gives (docs/engineering/host/windows-native.md, decision 11).
  *
  * Pure and browser-safe: no Node imports. Root-relative paths on the wire
  * always use `/`; absolute Windows paths use `\`.

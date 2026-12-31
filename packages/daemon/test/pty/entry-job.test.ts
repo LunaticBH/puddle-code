@@ -30,7 +30,7 @@ vi.mock('../../src/pty/conpty-jobs.js', async (original) => {
 
 /**
  * The job a Windows process was started in, read once at its entry and
- * reused (docs/windows.md, decision 8). A process that has started an
+ * reused (docs/engineering/host/windows-native.md, decision 8). A process that has started an
  * ordinary child can read as in a job afterwards, so no reader may ask
  * later. Stand-in readers: this runs on every OS.
  */

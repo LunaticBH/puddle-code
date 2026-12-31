@@ -18,7 +18,7 @@ const dirs = temporaryDirs();
 afterAll(() => dirs.removeAll());
 
 /**
- * Foreground-agent recognition on Windows (docs/windows.md, decision 8): no
+ * Foreground-agent recognition on Windows (docs/engineering/host/windows-native.md, decision 8): no
  * terminals or job control, so a terminal's processes are its PTY root and
  * every creation-consistent descendant, read from the Win32_Process table
  * rather than `ps`. Injected tables run on any OS; the last block reads the

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node ../../scripts/write-build-version.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {

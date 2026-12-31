@@ -7,7 +7,14 @@ import tseslint from 'typescript-eslint';
 
 export default defineConfig(
   {
-    ignores: ['**/dist/**', '**/dist-release/**', '**/tsc-out/**', '**/node_modules/**', 'docs/**'],
+    ignores: [
+      '**/dist/**',
+      '**/dist-release/**',
+      '**/tsc-out/**',
+      '**/node_modules/**',
+      '**/.puddle/**',
+      'docs/**',
+    ],
   },
   {
     files: ['**/*.{js,mjs}'],
@@ -28,6 +35,7 @@ export default defineConfig(
   {
     files: ['**/*.{js,mjs,ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended, prettier],
+    languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       // ignoreRestSiblings permits the `const { secret, ...rest } = row` omit idiom.

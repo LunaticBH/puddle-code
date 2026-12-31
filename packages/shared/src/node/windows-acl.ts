@@ -7,13 +7,13 @@ import { WINDOWS_START_STALL_MS } from './windows-start-bounds.js';
  * Bound on icacls and whoami, which the private home check, the install and
  * the supervisor's task registration run and fail without. Each answers in
  * well under a second once started, but starting a programme on Windows was
- * seen to stall for up to 16.2 s (docs/windows.md, decision 8), so the bound
+ * seen to stall for up to 16.2 s (docs/engineering/host/windows-native.md, decision 8), so the bound
  * allows a stalled start. It was 10 s.
  */
 export const WINDOWS_ACL_COMMAND_MS = WINDOWS_START_STALL_MS;
 
 /**
- * Windows ACLs of the Puddle home (docs/windows.md, decision 2). Mode bits
+ * Windows ACLs of the Puddle home (docs/engineering/host/windows-native.md, decision 2). Mode bits
  * have no meaning there, so the owner and DACL are read as SDDL, which names
  * principals by SID or a fixed alias in every display language.
  */

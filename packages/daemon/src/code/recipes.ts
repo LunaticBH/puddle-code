@@ -76,7 +76,7 @@ export const CODE_RECIPES: readonly CodeRecipe[] = [
   { id: 'ruby', name: 'Ruby', extensions: ['rb'], executables: ['ruby'], args: ['{{source}}'] },
   { id: 'perl', name: 'Perl', extensions: ['pl'], executables: ['perl'], args: ['{{source}}'] },
   { id: 'r', name: 'R', extensions: ['r'], executables: ['Rscript'], args: ['{{source}}'] },
-  // Windows has no POSIX shell Puddle runs (docs/windows.md, decision 14):
+  // Windows has no POSIX shell Puddle runs (docs/engineering/host/windows-native.md, decision 14):
   // there scripts are PowerShell.
   {
     id: 'shell',

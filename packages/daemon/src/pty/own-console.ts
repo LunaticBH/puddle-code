@@ -14,7 +14,7 @@ import { sharedConptyJobs, type ClassifiedProcess, type ConsoleInspector } from 
 
 /**
  * Ending a child of the daemon that has a console of its own, and what is
- * attached to that console (docs/windows.md, decision 8): the Codex
+ * attached to that console (docs/engineering/host/windows-native.md, decision 8): the Codex
  * app-server, compile commands and notebook bridges. The daemon starts each
  * hidden with no inherited stdio, so libuv gives it CREATE_NO_WINDOW: a new,
  * windowless console, whose host is the conhost.exe the child creates as it

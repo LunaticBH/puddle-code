@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
  * Synthetic Claude Code transcripts for chat-mode tests. Never copied from a
  * real conversation: every text is made up here or by the calling test. The
  * record and block shapes follow the structure-only survey
- * (`docs/reports/2026-12-06-claude-transcript-format.md`), not a real file.
+ * (`docs/history/reports/2026-12-06-claude-transcript-format.md`), not a real file.
  *
  * Conversation records (`user`, `assistant`, `system`, `attachment`) are
  * chained automatically: each one's `parentUuid` is the previous conversation

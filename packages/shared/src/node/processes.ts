@@ -69,7 +69,7 @@ export interface KillProcessTreeOptions {
  * then to `pid` itself, which only reaches descendants that stayed in that
  * group; existing POSIX callers keep their own signal sequences.
  *
- * Windows (docs/windows.md, decision 8) stops the tree the process table
+ * Windows (docs/engineering/host/windows-native.md, decision 8) stops the tree the process table
  * shows, through creation-time-consistent links only
  * (stopWindowsProcessTree): never a GUI programme below the root, nor
  * anything below one, nor a process whose image cannot be read. It never

@@ -468,6 +468,9 @@
   color: var(--text-muted);
   white-space: nowrap;
 }
+.phone-sessions-actions > button {
+  min-height: max(44px, 2.75rem);
+}
 .phone-sessions-actions {
   display: flex;
   flex-wrap: wrap;

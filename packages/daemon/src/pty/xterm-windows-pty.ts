@@ -3,7 +3,7 @@ import type { ITerminalOptions } from '@xterm/headless';
 /**
  * xterm's `windowsPty` option for the screen mirror of a Windows daemon's
  * PTYs: the value the browser's terminals pass (web `windowsPtyOptions`,
- * docs/windows.md decision 17), since attach replays this mirror into them.
+ * docs/engineering/host/windows-native.md decision 17), since attach replays this mirror into them.
  *
  * ConPTY repaints its own view after a resize. Attach resizes the mirror to
  * the viewer before the PTY, so a mirror that pulled lines back out of

@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 
 /**
  * The one start of the selected daemon service, pinned byte for byte
- * (docs/windows.md, decision 1): Windows support must never change the
+ * (docs/engineering/host/windows-native.md, decision 1): Windows support must never change the
  * systemctl or launchctl command `startSelectedDaemon` dispatches on a POSIX
  * host. Every check before the dispatch (claims, the install lock, the
  * ledger, the supervisor inspection) is replaced by one that passes, so only

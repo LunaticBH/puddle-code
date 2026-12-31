@@ -98,7 +98,7 @@ const sameCreation = (a: number | null, b: number) => a !== null && Math.abs(a -
 
 /**
  * Ends what a dead owner left attached to its consoles, by the rule its
- * PTYs' teardown follows (docs/windows.md, decision 8): what is attached to
+ * PTYs' teardown follows (docs/engineering/host/windows-native.md, decision 8): what is attached to
  * one of its consoles, and never a GUI programme, what one started, or a
  * process that left the console (detached, or in a console of its own).
  *

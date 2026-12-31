@@ -5,6 +5,7 @@ import {
   type Account,
   type AgentModel,
   type MigrationPreflight,
+  type RuntimeIdentity,
   type RuntimeState,
   type Session,
 } from '@puddle/shared';
@@ -21,6 +22,7 @@ import {
   type SwitchLaunchGuard,
 } from './service.js';
 import { resumeOnSource, type ResumeWording } from './stay.js';
+import { matchesLaunchOwner } from '../runtime/launch-guard.js';
 
 /**
  * The second decision's continue on the same account (SPEC §5,
@@ -175,7 +177,7 @@ export async function continueOnSourceAccount(
   const owner = deps.runtimes?.ownerOf(id);
   const selected = deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
   if (owner && (owner.active_session_id !== id || owner.account_id !== account.id)) throw changed();
-  const check = (stopped = false) => {
+  const check = (stopped = false, prepared?: RuntimeIdentity) => {
     authority();
     const current = deps.sessions.get(id);
     // Only before the stop, as for a switch: after it, refusing leaves the session stopped.
@@ -189,13 +191,17 @@ export async function continueOnSourceAccount(
       deps.projects.get(session.project_id).profile_id !== project.profile_id ||
       placementIdentity(current) !== placementIdentity(session) ||
       accountIdentity(deps.accounts.get(account.id)) !== accountIdentity(account) ||
-      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected
+      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== (prepared?.runtime_id ?? selected)
     )
       throw changed();
     if (stopped) {
       // The positive evidence that the old process ended (K2): no live owner
-      // and its binding `exited`.
-      if (deps.runtimes?.ownerOf(id) || !['exited', 'interrupted'].includes(current.status))
+      // and its binding `exited`. At dispatch the launcher passes the exact
+      // prepared intent, the one owner allowed (upstream's `matchesLaunchOwner`).
+      if (
+        !matchesLaunchOwner(deps.runtimes, id, prepared) ||
+        !['exited', 'interrupted'].includes(current.status)
+      )
         throw changed();
       if (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited') throw changed();
     }
@@ -276,8 +282,8 @@ export async function continueOnSourceAccount(
   };
   try {
     check(true);
-    const guard: SwitchLaunchGuard = (release) => {
-      check(true);
+    const guard: SwitchLaunchGuard = (release, prepared) => {
+      check(true, prepared);
       if (release === undefined) legacySpawn = true;
     };
     const { skip } = await operations.resume(

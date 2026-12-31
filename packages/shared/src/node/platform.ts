@@ -1,6 +1,6 @@
 /**
  * `@puddle/shared/node/platform`: the operating-system seams of the Windows
- * port (docs/windows.md). Each helper takes an injectable `platform`, so both
+ * port (docs/engineering/host/windows-native.md). Each helper takes an injectable `platform`, so both
  * branches are testable on any OS, and leaves POSIX behaviour unchanged.
  */
 export {

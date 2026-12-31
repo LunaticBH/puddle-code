@@ -7,7 +7,7 @@ import { prepareClientHome } from '../../src/lib/paths.js';
 import { writeFrontendRecord } from '../../src/lib/registry.js';
 
 /**
- * The first write into a new client home (docs/windows.md, decision 2; from
+ * The first write into a new client home (docs/engineering/host/windows-native.md, decision 2; from
  * the fork's client-home.test.ts, stage 4 plan S4-10): on Windows the home
  * must be private before anything is created in it, or a home outside the
  * profile inherits its drive root's ACL meanwhile. icacls only reads and

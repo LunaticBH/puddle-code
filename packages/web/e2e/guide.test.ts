@@ -46,7 +46,7 @@ test('Guide loads directly without authentication or relay access on mobile and 
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(`${origin}/guide${width === 390 ? '/' : ''}`);
-    await expect(page).toHaveTitle('Guide · Puddle');
+    await expect(page).toHaveTitle('Guide — 127.0.0.1');
     await expect(page.getByRole('heading', { name: 'Puddle Guide', exact: true })).toBeVisible();
     await expect(page.locator('pre').filter({ hasText: 'curl -fsSL' }).first()).toHaveText(
       `curl -fsSL ${origin}/install.sh | sh\n`,

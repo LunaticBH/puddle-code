@@ -168,6 +168,9 @@ define(['@jupyter-widgets/base'], function(base) {
     ).toBeEnabled();
     await page.getByRole('button', { name: 'Run All', exact: true }).click();
     const frame = page.frameLocator('iframe[title="Jupyter widget"]');
+    // Cold kernel startup and the widget bundle load precede iframe creation.
+    // Apply the widget readiness budget before attempting to scroll the frame.
+    await expect(page.locator('iframe[title="Jupyter widget"]')).toBeAttached({ timeout: 45000 });
     await page.locator('iframe[title="Jupyter widget"]').scrollIntoViewIfNeeded();
     await expect(frame.getByRole('button', { name: 'Increment', exact: true })).toBeVisible({
       timeout: 45000,

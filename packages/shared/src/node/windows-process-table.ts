@@ -6,7 +6,7 @@ import { system32Path } from './environment.js';
 import { WINDOWS_START_STALL_MS } from './windows-start-bounds.js';
 
 /**
- * The Windows replacement for `ps` (docs/windows.md, decision 8): one
+ * The Windows replacement for `ps` (docs/engineering/host/windows-native.md, decision 8): one
  * persistent, hidden Windows PowerShell worker answering `Win32_Process`
  * queries over stdin/stdout, so callers pay PowerShell's start-up once rather
  * than on every scan.

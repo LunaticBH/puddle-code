@@ -6,8 +6,8 @@ import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from
 import { mergeAgentEnv } from '../agent-process.js';
 import { managedOptionIssue, withoutValueOptions } from '../command-options.js';
 import { AgentLaunchError } from '../launch-error.js';
-import { versionAtLeast } from '../lifecycle-version.js';
-import type { CliVersion } from '../version-cache.js';
+import { versionAtLeast } from '../cli-version.js';
+import type { CliVersion } from '../cli-version-cache.js';
 import { antigravityAccountEnv, ensureAntigravityHome } from './account-env.js';
 import { ANTIGRAVITY_HOOKS_ENV, ANTIGRAVITY_STATE_FILE, ensureAntigravityHooks } from './hooks.js';
 import { antigravityVersion, antigravityVersionRefusal } from './login.js';

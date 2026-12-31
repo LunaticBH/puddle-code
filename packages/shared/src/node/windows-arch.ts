@@ -4,7 +4,7 @@ import { getEnv, system32Path, type Environment } from './environment.js';
 import { runWindowsPowerShell, type PowerShellRunner } from './windows-tasks.js';
 
 /**
- * Windows architectures (docs/windows.md, decision 15, "Packaging"). A
+ * Windows architectures (docs/engineering/host/windows-native.md, decision 15, "Packaging"). A
  * release asset's architecture is the OPERATING SYSTEM's, never the
  * process's: Windows 11 on Arm runs an x64 Node or Electron under emulation,
  * and that process must still choose the native arm64 build.

@@ -2,7 +2,7 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/host/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 

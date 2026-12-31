@@ -175,7 +175,7 @@ describe('the Windows supervisor core', () => {
 
   it('settles its job before it listens, asks its creation time or adopts', async () => {
     // A process that has started an ordinary child can itself read as in a
-    // job afterwards (docs/windows.md, decision 8), so the job it inherited
+    // job afterwards (docs/engineering/host/windows-native.md, decision 8), so the job it inherited
     // is read before anything here may start one: the pipe (ipcPath may run
     // PowerShell), the helper behind `created` and re-adoption.
     const home = freshHome();

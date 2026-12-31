@@ -1,6 +1,6 @@
 import type { Account } from '@puddle/shared';
-import type { CliVersion } from '../version-cache.js';
-import { cliVersion, versionAtLeast } from '../lifecycle-version.js';
+import type { CliVersion } from '../cli-version-cache.js';
+import { cliVersion, versionAtLeast } from '../cli-version.js';
 import type { JsonRpcMessage } from './lifecycle/observations.js';
 
 /**

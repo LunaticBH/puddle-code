@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { CONPTY_HELPER_IMAGE, conptyHelperPath } from './conpty-helper-path.js';
 
 /**
- * The ConPTY helper (docs/windows.md, decision 8): what tells the daemon
+ * The ConPTY helper (docs/engineering/host/windows-native.md, decision 8): what tells the daemon
  * which processes are attached to each PTY's console, so that a PTY's end
  * ends exactly those, as a hang-up ends a POSIX terminal's session.
  *
@@ -292,7 +292,7 @@ export type InheritedJobUnknown = 'not-started' | 'not-answered' | 'not-shown';
  *
  * With `startMs`, the helper has that long to start and greet and then
  * `answerMs` to answer, since starting a programme on Windows can stall for
- * seconds while the answer itself never slowed (docs/windows.md, decision 8).
+ * seconds while the answer itself never slowed (docs/engineering/host/windows-native.md, decision 8).
  * Without it, `answerMs` bounds both together. Whenever the answer is null,
  * `unknown` is told why: the helper did not start (it could not be started,
  * exited or greeted as another version first, or did not greet within its

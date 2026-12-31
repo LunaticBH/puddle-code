@@ -2,7 +2,7 @@
 /**
  * Prints the release notes for a version to stdout, for the release workflow's
  * `gh release create --notes-file`. The source is the durable per-version
- * archive `docs/changelogs/CHANGELOG-v<version>.md` (the rolling root
+ * archive `docs/changelogs/vX.Y/<range>/CHANGELOG-vX.Y.Z.md` (the rolling root
  * CHANGELOG.md is reset to an empty template on publish, so it carries nothing
  * at the tagged commit — CLAUDE.md §"Changelog discipline").
  *
@@ -11,7 +11,8 @@
  * and the `## [x.y.z] — date` heading, leaving the component headings and their nested Added/Changed/Fixed sections.
  */
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { changelogPath } from './lib/releases/notes.mjs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const version = process.argv[2];
@@ -21,7 +22,7 @@ if (!version) {
 }
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const path = join(repoRoot, 'docs/changelogs', `CHANGELOG-v${version}.md`);
+const path = changelogPath(repoRoot, version);
 
 let raw;
 try {

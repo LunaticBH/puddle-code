@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 
 /**
  * What a POSIX service manager and the POSIX install lock receive from the
- * daemon, pinned byte for byte (docs/windows.md, decision 1): Windows support
+ * daemon, pinned byte for byte (docs/engineering/host/windows-native.md, decision 1): Windows support
  * must never change a systemd unit, a launchd plist, a systemctl or launchctl
  * command, or the flock and perl argv of the installation lock. Nothing is
  * registered or locked: the commands are recorded through the injected runner

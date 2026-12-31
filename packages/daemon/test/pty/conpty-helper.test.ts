@@ -32,7 +32,7 @@ import {
 } from '../helpers/process-trees.js';
 
 /**
- * The ConPTY helper (docs/windows.md, decision 8): its protocol against a
+ * The ConPTY helper (docs/engineering/host/windows-native.md, decision 8): its protocol against a
  * stand-in on any OS, then the real one on Windows, which names what is
  * attached to a PTY's console, holds it open and ends only that.
  */

@@ -60,7 +60,7 @@ const BRACKETED_PASTE_START = '\x1b[200~';
 export function useTerminalInputReady(session: string, term: string): boolean {
   return useSyncExternalStore(
     subscribeReady,
-    () => encoders.has(key(session, term)) && wsManager.isReady(session, term),
+    () => encoders.has(key(session, term)) && wsManager.inputReady(session, term),
   );
 }
 
@@ -98,7 +98,7 @@ export async function readTerminalDraft(
   if (!reader) return { state: 'unknown' };
   return settleTuiDraft(
     {
-      ready: () => drafts.get(id) === reader && wsManager.isReady(session, term),
+      ready: () => drafts.get(id) === reader && wsManager.inputReady(session, term),
       read: () => reader.read(agentType),
       changedAt: () => reader.changedAt(),
     },
@@ -192,7 +192,7 @@ async function deliver(
   const id = key(session, term);
   const encode = encoders.get(id);
   if (!encode) throw new Error(TERMINAL_NOT_ATTACHED);
-  if (!wsManager.isReady(session, term)) throw new Error(TERMINAL_NOT_READY);
+  if (!wsManager.inputReady(session, term)) throw new Error(TERMINAL_NOT_READY);
   const encoded = paste ? encode(text) : '';
   if (whole && /[\r\n]/.test(text) && !encoded.startsWith(BRACKETED_PASTE_START))
     throw new Error(PASTE_NOT_BRACKETED);
@@ -254,7 +254,7 @@ export async function pasteTerminalClipboard(
  * dropping the write, over the local socket and the remote transport alike.
  */
 async function writeTerminalInput(session: string, term: string, data: string): Promise<void> {
-  if (!wsManager.isReady(session, term)) throw new Error(TERMINAL_NOT_READY);
+  if (!wsManager.inputReady(session, term)) throw new Error(TERMINAL_NOT_READY);
   const remote = browserTransport();
   if (remote) await remote.input(session, term, data);
   else if (!wsManager.write(session, term, data)) throw new Error(TERMINAL_NOT_READY);

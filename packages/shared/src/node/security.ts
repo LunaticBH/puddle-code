@@ -1,3 +1,4 @@
+export { displayBuildVersion, readBuildVersion, isBuildVersion } from './build-version.js';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   chmodSync,
@@ -96,7 +97,7 @@ export function initialisePrivateHome(home: string): void {
 
 /**
  * Windows has no mode bits. A home this call creates receives a protected
- * DACL for the owner, SYSTEM and Administrators (docs/windows.md, decision
+ * DACL for the owner, SYSTEM and Administrators (docs/engineering/host/windows-native.md, decision
  * 2; best effort, warned on failure). Inside the user's profile, whose
  * inherited ACL is owner-only, no other account can have created or opened
  * an existing home. Anywhere else (a `PUDDLE_HOME` such as `D:\puddle`) the

@@ -7,7 +7,7 @@ import {
 import type { Transport } from '../../src/lib/transport/transport.js';
 
 /**
- * How long the CLI waits for a Windows daemon it started (docs/windows.md,
+ * How long the CLI waits for a Windows daemon it started (docs/engineering/host/windows-native.md,
  * decision 8): starting a programme there was seen to stall for up to
  * 16.2 s, and a supervisor listens only after its entry job reading, so the
  * waits must cover the supervisor's and the daemon's own bounds. POSIX hosts

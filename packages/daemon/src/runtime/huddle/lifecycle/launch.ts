@@ -26,7 +26,7 @@ import type { RuntimeConnections } from '../../transport/connections.js';
 import type { RuntimeReconciler } from '../../controller/reconcile.js';
 import { runtimeDirectory } from '../../ownership/storage.js';
 import { startRuntimeService } from '../../lifecycle/supervisor.js';
-import { reserveRuntimeLaunchMemory } from '../../resources/host/bootstrap.js';
+import { admitRuntimeLaunchMemory } from '../../resources/host/bootstrap.js';
 import { HuddleRevisionStore } from '../state/revisions.js';
 import { prepareHuddleActivation } from '../control/revisions.js';
 import { requireHuddleRuntimeSelection, type HuddleRuntimeRelease } from '../control/release.js';
@@ -198,7 +198,7 @@ export async function launchHuddleOwner(
     });
     recorded = true;
     try {
-      await reserveRuntimeLaunchMemory(deps.home, identity, bytes, { cancelled: closed });
+      await admitRuntimeLaunchMemory(deps.home, identity, bytes, { cancelled: closed });
     } catch {
       requireAuthority();
       throw new ApiError(

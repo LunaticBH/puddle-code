@@ -42,6 +42,7 @@ import { tildify } from '../../../lib/tildify';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { chatSessionRequest, isChatProject } from '../../chat/projects/chat-projects';
 import { orderAccountPickerItems } from './account-picker-order';
+import { useAgentLaunch } from './AgentLaunch';
 import { resolveSessionSeed } from './session-seed';
 import { useWorktreeList } from './worktree-list';
 
@@ -93,6 +94,8 @@ export function NewSessionDialog({
   const repos = useRepos();
   const host = useHostInfo();
   const create = useCreateSession();
+  const launch = useAgentLaunch();
+  const openingPane = useRef(false);
 
   const [project, setProject] = useState('');
   const [accountId, setAccountId] = useState<string>('');
@@ -215,47 +218,53 @@ export function NewSessionDialog({
 
   const submit = () => {
     setError(null);
-    const onDone = {
-      onSuccess: (session: Session) => {
+    // A chat project's folder is fixed, so its request names no branch or directory.
+    const request = chatProject
+      ? chatSessionRequest({
+          projectId: effectiveProjectId,
+          kind: isTerminal ? 'terminal' : 'agent',
+          ...(isTerminal ? {} : { accountId: Number(effectiveAccountId) }),
+          skip: showSkipToggle && skip,
+        })
+      : {
+          project_id: effectiveProjectId,
+          ...(isTerminal
+            ? { kind: 'terminal' as const }
+            : { account_id: Number(effectiveAccountId) }),
+          ...(baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
+          separate_branch: separateBranch,
+          ...(separateBranch && branch.trim() ? { branch: branch.trim() } : {}),
+          // Only meaningful without a separate branch; a new branch always gets its own dir.
+          ...(!separateBranch ? { separate_worktree: separateWorktree } : {}),
+          // A preview of the clone's branch must not pin the automatic choice:
+          // the daemon resolves it again on creation. Explicit directory choices win.
+          ...(sharingDirectory && effectiveJoin && (!followsClone || joinWorktree)
+            ? { join_worktree: effectiveJoin }
+            : {}),
+          ...(showSkipToggle && skip ? { skip_permissions: true } : {}),
+        };
+    if (!isTerminal && launch) {
+      openingPane.current = true;
+      const account = orderedAccounts.find((a) => a.id === Number(effectiveAccountId));
+      launch({
+        request,
+        label: account ? account.agent_type + '/' + account.label : 'agent',
+        open: onCreated,
+      });
+      onOpenChange(false);
+      setBranch('');
+      setSkip(false);
+      return;
+    }
+    create.mutate(request, {
+      onSuccess: (session) => {
         onOpenChange(false);
         setBranch('');
         setSkip(false);
         onCreated(session);
       },
-      onError: (e: Error) => setError(e.message),
-    };
-    if (chatProject) {
-      create.mutate(
-        chatSessionRequest({
-          projectId: effectiveProjectId,
-          kind: isTerminal ? 'terminal' : 'agent',
-          ...(isTerminal ? {} : { accountId: Number(effectiveAccountId) }),
-          skip: showSkipToggle && skip,
-        }),
-        onDone,
-      );
-      return;
-    }
-    create.mutate(
-      {
-        project_id: effectiveProjectId,
-        ...(isTerminal
-          ? { kind: 'terminal' as const }
-          : { account_id: Number(effectiveAccountId) }),
-        ...(baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
-        separate_branch: separateBranch,
-        ...(separateBranch && branch.trim() ? { branch: branch.trim() } : {}),
-        // Only meaningful without a separate branch; a new branch always gets its own dir.
-        ...(!separateBranch ? { separate_worktree: separateWorktree } : {}),
-        // A preview of the clone's branch must not pin the automatic choice:
-        // the daemon resolves it again on creation. Explicit directory choices win.
-        ...(sharingDirectory && effectiveJoin && (!followsClone || joinWorktree)
-          ? { join_worktree: effectiveJoin }
-          : {}),
-        ...(showSkipToggle && skip ? { skip_permissions: true } : {}),
-      },
-      onDone,
-    );
+      onError: (e) => setError(e.message),
+    });
   };
 
   const noun = isTerminal ? 'a shell' : 'an agent';
@@ -269,7 +278,12 @@ export function NewSessionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (openingPane.current) event.preventDefault();
+          openingPane.current = false;
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {isTerminal ? 'New terminal' : chatProject ? 'New chat' : 'New agent'}

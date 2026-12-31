@@ -4,7 +4,7 @@ import type { SupervisorDeps } from '../../../src/supervision/windows/supervisor
 
 /**
  * The supervisor's composition (main.ts) takes the job it was started in
- * before anything it composes may start a child (docs/windows.md, decision 8,
+ * before anything it composes may start a child (docs/engineering/host/windows-native.md, decision 8,
  * pty/entry-job.ts). A process that has started an ordinary child can read
  * as in a job of its own afterwards, so a later reading would refuse every
  * session on a healthy host. Every collaborator is a stand-in that records

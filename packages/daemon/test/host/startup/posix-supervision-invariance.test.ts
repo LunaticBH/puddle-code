@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 
 /**
  * Every command `startSelectedDaemon` sends a POSIX service manager, pinned
- * byte for byte (docs/windows.md, decision 1), with the real supervision
+ * byte for byte (docs/engineering/host/windows-native.md, decision 1), with the real supervision
  * helpers: the manager probe, the definition digest, the stop proof, the
  * selected-executable check, the idle launchd unload and the systemd
  * start-limit reset. posix-invariance.test.ts beside it pins the dispatch

@@ -87,6 +87,18 @@ function setup(ask?: AgentControl['ask']) {
 }
 
 describe('puddlang host execution', () => {
+  it('uses the available module APIs even when the reported Node patch differs', async () => {
+    const s = setup();
+    const original = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
+    let run;
+    try {
+      Object.defineProperty(process.versions, 'node', { ...original, value: '22.20.0' });
+      run = s.start('const n: number = 3; export default n');
+    } finally {
+      Object.defineProperty(process.versions, 'node', original);
+    }
+    expect(await s.done(run.id)).toMatchObject({ result: 3 });
+  });
   it('validates HTTP submissions and paginates run events through shared response shapes', async () => {
     const s = setup();
     const app = new Hono();

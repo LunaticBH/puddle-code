@@ -104,6 +104,20 @@ it.skipIf(windows)('never retries an uncertain exact-job stop', async () => {
 });
 // Windows skip, Claude Windows supervisor transport unverified: the supervisor control
 // socket is a Unix socket here, and live jobs are refused on Windows hosts (S3-4).
+it.skipIf(windows).each([undefined, 2])(
+  'refuses supervisor protocol %s even on a familiar Claude build',
+  async (proto) => {
+    const native = await control((peer) =>
+      peer.end(JSON.stringify({ ok: true, op: 'ping', version: '2.1.318', proto }) + '\n'),
+    );
+    try {
+      await expect(claudeJobRequest(native, { op: 'ping' })).rejects.toThrow(/exact request/);
+    } finally {
+      await native.close();
+    }
+  },
+);
+// Windows skip, as above: the supervisor control socket is a Unix socket.
 it.skipIf(windows)('validates bounded correlated native replies across chunks', async () => {
   const native = await control((peer) => {
     peer.write('{"ok":true,');

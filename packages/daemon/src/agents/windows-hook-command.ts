@@ -10,7 +10,7 @@ import { powershellLiteral } from './shell-quote.js';
  * hooks use the exec form instead and need no shell at all.
  *
  * Two forms, both run on Windows 11 with Windows PowerShell 5.1.26100 and Git
- * for Windows (2026-12-06, docs/windows.md):
+ * for Windows (2026-12-06, docs/engineering/host/windows-native.md):
  * - plain: every token bare, paths with `/` separators, when each token holds
  *   only characters none of those shells interprets;
  * - encoded: otherwise, System32 Windows PowerShell runs

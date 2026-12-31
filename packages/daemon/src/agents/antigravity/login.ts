@@ -1,8 +1,8 @@
 import { deleteEnvNames } from '@puddle/shared/node/platform';
 import { agentEnv, execAgent } from '../agent-process.js';
 import { AgentLaunchError } from '../launch-error.js';
-import { cliVersion, versionAtLeast } from '../lifecycle-version.js';
-import type { CliVersion } from '../version-cache.js';
+import { cliVersion, versionAtLeast } from '../cli-version.js';
+import type { CliVersion } from '../cli-version-cache.js';
 import { ANTIGRAVITY_UNSET_ENV, antigravityAccountEnv } from './account-env.js';
 
 /**

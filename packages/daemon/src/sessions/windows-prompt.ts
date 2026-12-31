@@ -4,7 +4,7 @@ import { quoteWindowsArgument } from '../pty/pty-spawn.js';
 /**
  * Windows only: an interactive agent receives its first prompt as one
  * command-line argument, and CreateProcess caps the whole line at 32,767
- * characters after quoting (docs/windows.md, decision 9). A quoted prompt
+ * characters after quoting (docs/engineering/host/windows-native.md, decision 9). A quoted prompt
  * within this budget, launch text included, leaves room for the executable,
  * its script and the flags; the hand-off prompt is composed to fit it.
  */

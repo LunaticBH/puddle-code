@@ -18,7 +18,7 @@ import {
  */
 
 vi.mock('../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: vi.fn(() => true), isReady: vi.fn(() => false), write: vi.fn() },
+  wsManager: { isConnected: vi.fn(() => true), inputReady: vi.fn(() => false), write: vi.fn() },
 }));
 
 function storageStub(): Storage {
@@ -81,7 +81,7 @@ describe('phone composer drafts', () => {
   });
 
   it('clears the draft only after a delivered write', async () => {
-    vi.mocked(wsManager.isReady).mockReturnValue(true);
+    vi.mocked(wsManager.inputReady).mockReturnValue(true);
     vi.mocked(wsManager.write).mockReturnValue(true);
     disposers.push(registerTerminalInput('session-1', 'agent', (text) => text));
     const clear = vi.fn();

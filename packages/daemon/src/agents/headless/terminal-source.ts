@@ -100,7 +100,7 @@ export const WINDOWS_HEADLESS_TOKEN = 'PUDDLE_HEADLESS_TOKEN';
  * hidden in a console of its own, never the PTY's (libuv gives a child that
  * has `windowsHide` and no inherited stdio CREATE_NO_WINDOW), so that, like a
  * POSIX CLI in a session of its own, it never reads or writes the terminal;
- * that console stands for its process group (docs/windows.md, decision 8).
+ * that console stands for its process group (docs/engineering/host/windows-native.md, decision 8).
  *
  * The connection is a named pipe that anyone may open for reading, so the
  * first line carries the per-launch token from this process's environment,

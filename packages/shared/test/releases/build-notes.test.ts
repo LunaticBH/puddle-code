@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { releaseNotes } from '../../../../scripts/lib/releases/notes.mjs';
+import { changelogPath, releaseNotes } from '../../../../scripts/lib/releases/notes.mjs';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -11,7 +11,7 @@ afterEach(() => {
 function fixture() {
   const repo = mkdtempSync(join(tmpdir(), 'puddle-build-notes-'));
   homes.push(repo);
-  mkdirSync(join(repo, 'docs/changelogs'), { recursive: true });
+  mkdirSync(join(repo, 'docs/changelogs/v0.4/00-09'), { recursive: true });
   mkdirSync(join(repo, 'packages/daemon'), { recursive: true });
   writeFileSync(join(repo, 'packages/daemon/package.json'), JSON.stringify({ version: '0.4.0' }));
   writeFileSync(
@@ -20,10 +20,19 @@ function fixture() {
   );
   return repo;
 }
+it.each([
+  ['0.0.9', 'v0.0/00-09'],
+  ['0.0.10', 'v0.0/10-19'],
+  ['1.12.100-rc.1', 'v1.12/100-109'],
+])('locates the archive for %s', (version, batch) => {
+  expect(changelogPath('repo', version)).toBe(
+    join('repo', 'docs/changelogs', batch, `CHANGELOG-v${version}.md`),
+  );
+});
 it('uses an exact archived release before the current development section', () => {
   const repo = fixture();
   writeFileSync(
-    join(repo, 'docs/changelogs/CHANGELOG-v0.4.0.md'),
+    join(repo, 'docs/changelogs/v0.4/00-09/CHANGELOG-v0.4.0.md'),
     '# Changelog\n\n## [0.4.0] — date\n\n- Archived\n',
   );
   expect(releaseNotes(repo, '0.4.0')).toBe('## [0.4.0] — date\n\n- Archived\n');

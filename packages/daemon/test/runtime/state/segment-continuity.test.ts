@@ -166,7 +166,7 @@ describe('native lifecycle history continuity', () => {
     // (DECSET 1002/1006) instead of passing them to the PTY's output (node-pty
     // 1.1's ConPTY on Windows 11, checked 2026-12-06), so there is no mode
     // for the frozen screen to keep. No stage 3 package owns this: it is an
-    // open limitation in docs/acceptance/windows-native.md (Windows owners
+    // open limitation in docs/acceptance/host/windows-native.md (Windows owners
     // cannot give agents mouse tracking). The win32 branch asserts the modes
     // are absent, so a console host that passes them through fails here and
     // the ordinary assertions must then be restored on Windows.

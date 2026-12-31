@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 import type { LifecycleLaunchResource } from '../../../src/agents/adapter.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
-/** Opt-in installed Codex 0.166+ conformance: synthetic history, no inference turns. */
+/** Opt-in installed Codex conformance: synthetic history, no inference turns. */
 it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new'] as const)(
   'keeps both conversations loaded in separate owners after native %s',
   async (operation) => {

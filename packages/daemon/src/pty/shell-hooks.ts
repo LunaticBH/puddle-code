@@ -54,7 +54,7 @@ export const ENV_CAPTURE_DENYLIST: ReadonlySet<string> = new Set([
 
 /**
  * The Windows counterpart, kept separate so the POSIX templates never change
- * (docs/windows.md, decision 1). Names are upper case and compared case
+ * (docs/engineering/host/windows-native.md, decision 1). Names are upper case and compared case
  * insensitively, as Windows compares them: the POSIX names, the Windows
  * identity and per-logon variables, the terminal host's and PowerShell's own.
  */

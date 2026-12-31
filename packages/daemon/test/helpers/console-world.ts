@@ -2,7 +2,7 @@ import type { WindowsProcess } from '@puddle/shared/node/platform';
 import type { ClassifiedProcess, ConptyConsole } from '../../src/pty/conpty-jobs.js';
 
 /**
- * Stand-ins for the Windows stops that go by a console (docs/windows.md,
+ * Stand-ins for the Windows stops that go by a console (docs/engineering/host/windows-native.md,
  * decision 8): a process table and a ConPTY helper over it, so that those
  * stops run on any OS.
  */

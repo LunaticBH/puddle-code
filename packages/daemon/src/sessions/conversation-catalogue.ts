@@ -540,7 +540,7 @@ export class ConversationCatalogue extends EventEmitter {
   /**
    * Git prints `C:/…` on Windows, and an agent may record any spelling of a
    * directory there, so Windows compares the canonical host spelling
-   * (docs/windows.md decision 11). POSIX keeps the realpath.
+   * (docs/engineering/host/windows-native.md decision 11). POSIX keeps the realpath.
    */
   private realOf(path: string): string {
     if (this.platform === 'win32') return canonicalHostPath(path, this.platform);

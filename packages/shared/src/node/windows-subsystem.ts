@@ -1,7 +1,7 @@
 import { open, stat } from 'node:fs/promises';
 
 /**
- * The PE subsystem of a Windows image (docs/windows.md, decision 8): what
+ * The PE subsystem of a Windows image (docs/engineering/host/windows-native.md, decision 8): what
  * tells a GUI programme, which Puddle never ends when it stops a process
  * tree, from a console one. Import through `@puddle/shared/node/platform`.
  */

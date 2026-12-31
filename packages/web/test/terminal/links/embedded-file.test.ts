@@ -11,6 +11,12 @@ describe('OSC 8 file targets', () => {
     },
   );
 
+  it('preserves encoded characters that have special meaning in a terminal or URL', () => {
+    expect(embeddedFileTarget('file:///tmp/%20!%09%0A%5C%3F%23%3A12')).toEqual({
+      path: '/tmp/ !\t\n\\?#:12',
+    });
+  });
+
   it.each([
     'file://other.example/tmp/doc',
     'file://user@build.example/tmp/doc',

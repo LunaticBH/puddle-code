@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readBuildVersion } from '@puddle/shared/node';
 
 /**
  * install.sh's `smoke` for a Windows generation (stage 4 plan, S4-9). There
@@ -8,7 +9,9 @@ import { join } from 'node:path';
  * bundle directly, hidden: `daemon\puddled.mjs --version` must print
  * `puddled <version> (protocol <PROTOCOL>)`, and `daemon\puddler.mjs
  * --version` must print `puddler <version> (runtime protocol
- * <RUNTIME_PROTOCOL>)`. Defender scans a freshly unpacked node.exe on its
+ * <RUNTIME_PROTOCOL>)`. `<version>` is the tree's `BUILD_VERSION` label when it
+ * has a valid one (official `readBuildVersion`, as install.sh reads it), else
+ * the release version. Defender scans a freshly unpacked node.exe on its
  * first run, so the bound is 60 seconds rather than install.sh's five.
  */
 
@@ -53,7 +56,9 @@ export function expectedSmokeLine(
     !protocol.split('.').every((part) => Number.isSafeInteger(Number(part)))
   )
     throw new Error('Invalid protocol metadata');
-  return `${executable} ${version} (${executable === 'puddler' ? 'runtime protocol' : 'protocol'} ${protocol})`;
+  // Presentation only: the label never selects or compares a release.
+  const display = readBuildVersion(join(root, 'BUILD_VERSION')) ?? version;
+  return `${executable} ${display} (${executable === 'puddler' ? 'runtime protocol' : 'protocol'} ${protocol})`;
 }
 
 export async function smokeWindowsTree(

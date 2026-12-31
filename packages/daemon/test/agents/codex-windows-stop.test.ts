@@ -12,7 +12,7 @@ import { role, stillRunning, stopMarked, survivors } from '../helpers/process-tr
 import { consoleProgram, sparedTreeMembers, writeSparedTree } from '../helpers/spared-trees.js';
 
 /**
- * Ending a Codex app-server on Windows (docs/windows.md, decision 8): the
+ * Ending a Codex app-server on Windows (docs/engineering/host/windows-native.md, decision 8): the
  * launcher the daemon started, by its handle, and what is attached to its
  * console, by the ConPTY helper's holds; never a GUI programme or what one
  * started, a detached process or one in a console of its own, nor a process

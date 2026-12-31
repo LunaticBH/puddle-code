@@ -1,5 +1,6 @@
 import { sessionTabRef } from '@puddle/shared';
 import { type ReactNode, useState } from 'react';
+import { useAgentLaunch } from './AgentLaunch';
 import { useNavigate } from 'react-router';
 import {
   Archive,
@@ -168,6 +169,7 @@ export function useSessionMenu(
   const handoff = useHandoffSession();
   const clearEnv = useClearSessionEnv();
   const createSession = useCreateSession();
+  const launch = useAgentLaunch();
   const navigate = useNavigate();
   const profileId = useCurrentProfileId();
   const openWindow = useOpenTabWindow(sessionTabRef(session), {
@@ -263,20 +265,24 @@ export function useSessionMenu(
     // An agent joining THIS session's worktree (shared directory, no new
     // branch) on the chosen account — a second agent beside the first, or a
     // fresh agent on a worktree whose original session has exited.
-    spawnAgent: (accountId: number) =>
-      createSession.mutate(
-        {
-          project_id: session.project_id,
-          account_id: accountId,
-          separate_branch: false,
-          separate_worktree: false,
-          join_worktree: session.worktree_path,
-        },
-        {
-          onSuccess: (s) => void navigate(`/project/${s.project_id}/session/${s.id}`),
-          onError: (e) => toastError(e),
-        },
-      ),
+    spawnAgent: (accountId: number) => {
+      const request = {
+        project_id: session.project_id,
+        account_id: accountId,
+        separate_branch: false,
+        separate_worktree: false,
+        join_worktree: session.worktree_path,
+      };
+      const open = (s: Session) => void navigate(`/project/${s.project_id}/session/${s.id}`);
+      const account = spawnAccounts.find((a) => a.id === accountId);
+      if (launch)
+        launch({
+          request,
+          label: account ? account.agent_type + '/' + account.label : 'agent',
+          open,
+        });
+      else createSession.mutate(request, { onSuccess: open, onError: toastError });
+    },
     openRename: () => {
       setNewTitle(session.title ?? ''); // seed from the current override, not the default
       setRenaming(true);

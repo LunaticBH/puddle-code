@@ -5,15 +5,15 @@ Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119
 Status: design, 2026-12-05. This is the plan for rebuilding the native Windows port on the branch
 `windows-native`, on top of upstream `main` at v0.5.10 (`5b4f5dd9`). It is not a claim that any of
 the behaviour below exists. What has actually been delivered and verified is recorded in
-[`docs/acceptance/windows-native.md`](../acceptance/windows-native.md), and nothing here is a
+[`docs/acceptance/windows-native.md`](../acceptance/host/windows-native.md), and nothing here is a
 support claim until a row there says verified.
 
-This concerns the Windows operating system. [windows.md](windows.md) is about multiple desktop app
+This concerns the Windows operating system. [windows.md](../history/windows.md) is about multiple desktop app
 windows and is unrelated. Upstream's own Windows plan, a Windows app connecting to a Linux host
 inside WSL2, is [windows-frontend.md](windows-frontend.md). Section 4 compares the two.
 
 **Instruction to the implementing agent:** record each stage in
-[`docs/acceptance/windows-native.md`](../acceptance/windows-native.md) as it lands, with the tests
+[`docs/acceptance/windows-native.md`](../acceptance/host/windows-native.md) as it lands, with the tests
 that were run, the platform they ran on and anything not run. Do not copy this proposal there and
 describe it as delivered. Update SPEC.md, CHANGELOG.md and `packages/shared/PROTOCOL.md` when
 behaviour ships. This roadmap stays the design intent.

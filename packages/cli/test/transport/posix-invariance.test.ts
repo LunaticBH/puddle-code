@@ -10,7 +10,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
 /**
  * Every byte a POSIX host or a POSIX client's ssh receives from the CLI,
- * pinned (docs/windows.md, decision 1): Windows support may add commands for
+ * pinned (docs/engineering/host/windows-native.md, decision 1): Windows support may add commands for
  * Windows hosts, never change one a POSIX host already gets. The call sites
  * are driven for real against a recording transport (helpers/recording-
  * transport.ts) answering as a healthy POSIX host would, once as a Linux and

@@ -47,7 +47,7 @@ import { claudeSettingProblem } from './settings-rules.js';
  * or digit replaced by `-`. Claude 2.1.209 named the store of `/private/tmp/x`
  * `-private-tmp-x`. For a linked worktree 2.1.303 keeps auto memory under the
  * main root's name and the worktree's transcripts under the worktree's own
- * (check 7 in docs/acceptance/account-switching.md, a run with no login), so
+ * (check 7 in docs/acceptance/host/account-switching.md, a run with no login), so
  * this key names the memory folder, not always the folder that holds a
  * session's conversation. A name longer than 200 characters keeps its first
  * 200 and gains `-` and six more characters, a hash in the docs, seen on

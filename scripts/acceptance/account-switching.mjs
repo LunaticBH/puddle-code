@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Helpers for the manual two-account run in docs/acceptance/account-switching.md.
+// Helpers for the manual two-account run in docs/acceptance/host/account-switching.md.
 //
 //   node scripts/acceptance/account-switching.mjs check
 //       Refuses to bless a terminal that could touch the owner's real daemon,

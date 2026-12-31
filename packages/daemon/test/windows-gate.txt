@@ -57,6 +57,7 @@ packages/daemon/test/agents/claude-launch-settings.test.ts
 packages/daemon/test/agents/claude-limit.test.ts
 packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
+packages/daemon/test/agents/cli-version.test.ts
 packages/daemon/test/agents/codex-control.test.ts
 packages/daemon/test/agents/codex-notifications.test.ts
 packages/daemon/test/agents/codex-windows-stop.test.ts
@@ -95,7 +96,6 @@ packages/daemon/test/agents/interactive-agents.test.ts
 packages/daemon/test/agents/interactive/draft-guard.test.ts
 packages/daemon/test/agents/interactive/input-gate.test.ts
 packages/daemon/test/agents/interactive/native-turns.test.ts
-packages/daemon/test/agents/lifecycle-version.test.ts
 packages/daemon/test/agents/login-checks.test.ts
 packages/daemon/test/agents/managed-helpers-posix-invariance.test.ts
 packages/daemon/test/agents/memory-places.test.ts

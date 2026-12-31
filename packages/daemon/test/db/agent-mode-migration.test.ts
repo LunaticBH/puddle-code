@@ -47,18 +47,13 @@ it('migrates saved scripted sessions to headless while preserving their state an
   });
   let migratedId = '';
   for (const mode of ['interactive', 'scripted']) {
-    // Historical columns only: today's store writes migration 055's column, absent at 25.
-    const conversation = {
-      id: Number(
-        db
-          .prepare(
-            `INSERT INTO agent_conversations (profile_id, agent_type, agent_session_ref, native_cwd,
-             native_title, preferred_account_id, last_seen_at, missing_scan_count, missing)
-             VALUES (?, 'codex', ?, ?, ?, ?, ?, 0, 0)`,
-          )
-          .run(profile.id, randomUUID(), repo.path, mode, account.id, now).lastInsertRowid,
-      ),
-    };
+    const conversation = db
+      .prepare(
+        `INSERT INTO agent_conversations (profile_id, agent_type, agent_session_ref,
+        native_cwd, native_title, preferred_account_id, last_seen_at)
+        VALUES (?, 'codex', ?, ?, ?, ?, ?)`,
+      )
+      .run(profile.id, randomUUID(), repo.path, mode, account.id, now);
     // Historical fixtures use the historical columns, independently of today's store writer.
     const session = { id: randomUUID() };
     db.prepare(
@@ -66,7 +61,17 @@ it('migrates saved scripted sessions to headless while preserving their state an
       worktree_path, canonical_worktree_path, base_branch, branch, kind, agent_type,
       title, status, native_sync, skip_permissions, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 'main', 'main', 'agent', 'codex', ?, 'interrupted', 'full', 0, ?, ?)`,
-    ).run(session.id, projectId, account.id, conversation.id, repo.path, repo.path, mode, now, now);
+    ).run(
+      session.id,
+      projectId,
+      account.id,
+      conversation.lastInsertRowid,
+      repo.path,
+      repo.path,
+      mode,
+      now,
+      now,
+    );
     // Write the historical value directly: the current API only accepts headless.
     db.prepare('UPDATE sessions SET agent_mode = ?, session_env = ? WHERE id = ?').run(
       mode,

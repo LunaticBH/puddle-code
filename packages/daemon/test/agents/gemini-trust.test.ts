@@ -14,7 +14,7 @@ import {
   normalisePath,
   stripComments,
 } from '../../src/agents/gemini-cli/trust.js';
-import type { lifecycleVersionAtLeast } from '../../src/agents/lifecycle-version.js';
+import type { lifecycleVersionAtLeast } from '../../src/agents/cli-version.js';
 
 /**
  * K22 review: Gemini CLI 0.73.0 loads no hooks from settings in a folder it

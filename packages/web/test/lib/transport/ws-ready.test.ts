@@ -85,7 +85,7 @@ async function setup() {
 describe('terminal delivery readiness', () => {
   it('is not ready before the replay and refuses a send without a stdin frame', async () => {
     const { wsManager, input, stdin } = await setup();
-    expect(wsManager.isReady('session-1', 'agent')).toBe(false);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(false);
     await expect(input.sendTerminalInput('session-1', 'agent', 'hello', true)).rejects.toThrow(
       'The terminal is reconnecting. Nothing was sent.',
     );
@@ -96,7 +96,7 @@ describe('terminal delivery readiness', () => {
     const { wsManager, input, status, replay, stdin } = await setup();
     status('running');
     replay();
-    expect(wsManager.isReady('session-1', 'agent')).toBe(true);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(true);
     await input.sendTerminalInput('session-1', 'agent', 'first', true);
     expect(stdin()).toEqual([
       { t: 'stdin', session: 'session-1', term: 'agent', data: '<first>\r' },
@@ -106,7 +106,7 @@ describe('terminal delivery readiness', () => {
     const release = wsManager.onReadyChange(changes);
     status('interrupted');
     status('starting');
-    expect(wsManager.isReady('session-1', 'agent')).toBe(false);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(false);
     expect(changes).toHaveBeenCalled();
     await expect(input.sendTerminalInput('session-1', 'agent', 'second', true)).rejects.toThrow(
       /nothing was sent/i,
@@ -115,7 +115,7 @@ describe('terminal delivery readiness', () => {
 
     changes.mockClear();
     replay();
-    expect(wsManager.isReady('session-1', 'agent')).toBe(true);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(true);
     expect(changes).toHaveBeenCalled();
     await input.sendTerminalInput('session-1', 'agent', 'third', true);
     expect(stdin().at(-1)).toMatchObject({ data: '<third>\r' });
@@ -126,14 +126,14 @@ describe('terminal delivery readiness', () => {
     const { wsManager, input, send, socket, replay, stdin } = await setup();
     replay();
     send({ t: 'exit', session: 'session-1', term: 'agent', code: 0 });
-    expect(wsManager.isReady('session-1', 'agent')).toBe(false);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(false);
     replay();
-    expect(wsManager.isReady('session-1', 'agent')).toBe(true);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(true);
     const changes = vi.fn();
     wsManager.onReadyChange(changes);
     socket.emit('close', { code: 1012 });
     expect(changes).toHaveBeenCalled();
-    expect(wsManager.isReady('session-1', 'agent')).toBe(false);
+    expect(wsManager.inputReady('session-1', 'agent')).toBe(false);
     await expect(input.sendTerminalInput('session-1', 'agent', 'lost', true)).rejects.toThrow(
       /nothing was sent/i,
     );

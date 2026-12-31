@@ -166,7 +166,7 @@ export interface StartSupervisorOptions extends WindowsTaskOptions {
  * supervisor listens only once it has its entry job reading, which may take
  * WINDOWS_ENTRY_JOB_MS before it gives up, and its own process start and its
  * private home check (whoami, icacls, PowerShell) may each stall as well
- * (docs/windows.md, decision 8): those two starts at the full stall bound
+ * (docs/engineering/host/windows-native.md, decision 8): those two starts at the full stall bound
  * and the whole entry reading. Spent only while no supervisor answers: one
  * that comes up sooner ends the wait at once.
  */

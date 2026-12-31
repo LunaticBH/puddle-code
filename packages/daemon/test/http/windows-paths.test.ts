@@ -24,7 +24,7 @@ import { expandTilde } from '../../src/http/tilde.js';
 
 /**
  * The Windows branches of the HTTP path handling, driven through their
- * injected `platform` so they run on every host (docs/windows.md, decision 11).
+ * injected `platform` so they run on every host (docs/engineering/host/windows-native.md, decision 11).
  * The git blob path guard and the safe.directory refusal are covered with
  * S3-10's git tests (`worktree-git-routes`, `repositories`).
  */

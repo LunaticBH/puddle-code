@@ -18,7 +18,6 @@ import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { sameNativeCwd } from '../native-cwd.js';
 import { installGeminiLifecycleHooks } from './hooks.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 
 /** gemini-cli hardcodes this directory name under its (overridable) home. */
 const GEMINI_DIR = '.gemini';
@@ -97,7 +96,7 @@ const GEMINI_DIR = '.gemini';
  *   strings on a real screen, `--resume <uuid>` restoring a prompted chat, the
  *   never-prompted restart, the login screen verdicts after an API key, Code
  *   Assist or Vertex AI sign-in, the lifecycle hooks and headless turns, and
- *   the trust check against a real trust choice (docs/acceptance/phase-7-agents.md).
+ *   the trust check against a real trust choice (docs/acceptance/phases/phase-7-agents.md).
  *
  * No `conversationShare` and `migratableSessions: false`: chats are per-project
  * files, not per-conversation directories.
@@ -230,7 +229,6 @@ export const geminiCli: AgentAdapter = {
     discover: (account) => discoverGeminiConversations(account.config_dir),
   },
   lifecycleSignals: true,
-  checkLifecycleSupport: () => lifecycleVersionAtLeast('gemini', ['--version'], [0, 53, 1]),
 
   /**
    * The newest chat in the worktree's project that Gemini could resume, by the

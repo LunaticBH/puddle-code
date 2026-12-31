@@ -5,7 +5,7 @@ import { system32Path } from './environment.js';
 /**
  * Per-user Task Scheduler tasks and process creation through Windows
  * PowerShell, the only automation layer Puddle uses on Windows
- * (docs/windows.md). Every script is a fixed string and every value travels
+ * (docs/engineering/host/windows-native.md). Every script is a fixed string and every value travels
  * in an environment variable, so PowerShell never parses a path or an XML
  * document as code (the windows-acl.ts pattern). The runner is the seam
  * tests replace: no test registers a real task.

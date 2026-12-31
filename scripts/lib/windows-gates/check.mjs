@@ -1,5 +1,5 @@
 /**
- * The rule for a Windows gate list (docs/acceptance/windows-native.md): the
+ * The rule for a Windows gate list (docs/acceptance/host/windows-native.md): the
  * test files of one project known to pass on Windows, one repository-relative
  * path per line, sorted by code unit, each listed once, each an existing test
  * file under the list's own directory. An empty list is allowed. Lists only

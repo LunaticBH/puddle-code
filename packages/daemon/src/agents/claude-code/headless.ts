@@ -1,13 +1,12 @@
 import { inspectClaudeJob } from './jobs/store.js';
 import { AgentLaunchError } from '../launch-error.js';
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, type HeadlessDriver } from '../headless/codec.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeLaunchOptionArgs } from './launch-options.js';
 import { CLAUDE_TURN_ERRORS } from './turn-errors.js';
-import { claudeAccountEnv, withAgentViewOff } from './agent-view.js';
+import { claudeAccountEnv } from './agent-view.js';
 
 /** Flags checked against Claude Code 2.1.300; result events follow its print protocol. */
 export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
@@ -77,14 +76,5 @@ export async function prepareClaudeHeadless(context: LifecycleLaunchContext) {
     throw new AgentLaunchError(
       'A Claude-owned background job requires its interactive attachment; refusing duplicate headless execution',
     );
-  if (
-    !(await lifecycleVersionAtLeast(
-      'claude',
-      ['--version'],
-      [2, 1, 300],
-      withAgentViewOff({ ...context.env }),
-    ))
-  )
-    throw new Error('Claude Code 2.1.300+ is required for headless mode');
   return prepareHeadless(context, claudeDriver(context));
 }

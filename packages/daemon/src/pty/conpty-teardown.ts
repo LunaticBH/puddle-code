@@ -1,7 +1,7 @@
 import type { ConptyConsole, ConsoleMember, ConsoleScan } from './conpty-jobs.js';
 
 /**
- * What a ConPTY's end ends (docs/windows.md, decision 8): exactly the
+ * What a ConPTY's end ends (docs/engineering/host/windows-native.md, decision 8): exactly the
  * processes attached to its console, then its headless console host, as a
  * hang-up ends the processes of a POSIX terminal's session and nothing else.
  *

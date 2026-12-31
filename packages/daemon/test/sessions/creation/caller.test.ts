@@ -19,6 +19,7 @@ function setup(independent = true) {
   const caller: SessionCreationCaller = {
     identity: 'a'.repeat(64),
     check: vi.fn(),
+    checkDispatch: vi.fn(),
     record: vi.fn(),
     bind: vi.fn(),
   };

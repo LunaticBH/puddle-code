@@ -105,6 +105,21 @@ export class HuddleAgentLifecycle {
     const caller: SessionLaunchCaller = {
       identity: digest(intent),
       check,
+      checkDispatch: (identity) => {
+        authority(true);
+        placement();
+        const row = mapping();
+        const owner = this.deps.runtimes.get(identity.runtime_id);
+        if (
+          row?.runtime_id !== identity.runtime_id ||
+          row.outcome ||
+          owner?.state !== 'prepared' ||
+          owner.incarnation !== identity.incarnation ||
+          owner.launch_id !== identity.launch_id ||
+          owner.active_session_id !== target.sessionId
+        )
+          throw new Error('Bound lifecycle replacement changed before dispatch');
+      },
       bind: (identity: RuntimeIdentity) => {
         authority(true);
         placement();

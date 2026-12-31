@@ -49,7 +49,7 @@ export function recordUsage(value: unknown): AgentUsage {
  * it has none Puddle can read. Bounded like every value the scan keeps. The
  * structure survey found an ISO 8601 UTC `timestamp` on every conversation
  * record of desktop-app files 2.1.284 to 2.1.330
- * (`docs/reports/2026-12-06-claude-transcript-format.md`). Whether the CLI
+ * (`docs/history/reports/2026-12-06-claude-transcript-format.md`). Whether the CLI
  * writes the same is fact R1, unconfirmed, so a record without one is shared.
  */
 export function recordTime(value: unknown): number | null {

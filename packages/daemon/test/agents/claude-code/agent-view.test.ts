@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
@@ -19,8 +22,8 @@ const recorded = vi.hoisted(() => ({
   runs: [] as Array<{ args: string[]; env: Record<string, string | undefined> }>,
 }));
 
-vi.mock('../../../src/agents/lifecycle-version.js', async (original) => {
-  const real = await original<typeof import('../../../src/agents/lifecycle-version.js')>();
+vi.mock('../../../src/agents/cli-version.js', async (original) => {
+  const real = await original<typeof import('../../../src/agents/cli-version.js')>();
   return {
     ...real,
     lifecycleVersionAtLeast: (
@@ -125,22 +128,32 @@ describe('headless turns', () => {
 });
 
 describe('probes that start the CLI', () => {
-  it('the interactive launch version check passes the variable over a captured value', async () => {
-    await expect(prepareClaudeInteractive(context(), null)).rejects.toThrow();
-    expect(recorded.versions.length).toBeGreaterThan(0);
-    for (const env of recorded.versions) expect(env?.[NAME]).toBe('1');
-  });
+  // Windows skip: prompt hooks are never wanted on win32 (claudePromptHooksWanted),
+  // so the launch runs no version probe there to record.
+  it.skipIf(process.platform === 'win32')(
+    'the prompt hook version check passes the variable over a captured value',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'puddle-agent-view-'));
+      try {
+        const resource = await prepareClaudeInteractive(
+          { ...context(), account: { config_dir: dir } },
+          [2, 1, 300],
+        );
+        await resource.dispose();
+        expect(recorded.versions).toHaveLength(1);
+        expect(recorded.versions[0]?.[NAME]).toBe('1');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
-  it('the headless version check passes it', async () => {
-    await expect(prepareClaudeHeadless(context())).rejects.toThrow();
-    expect(recorded.versions).toHaveLength(1);
-    expect(recorded.versions[0]?.[NAME]).toBe('1');
-  });
-
-  it('the lifecycle support check passes it', async () => {
-    await claudeCode.checkLifecycleSupport!(account);
-    expect(recorded.versions).toHaveLength(1);
-    expect(recorded.versions[0]?.[NAME]).toBe('1');
+  it('no headless or lifecycle support version check remains', () => {
+    // Upstream (a2413fbd) replaced both release floors with native capabilities:
+    // a launch awaits its session start hook instead.
+    expect(claudeCode.checkLifecycleSupport).toBeUndefined();
+    expect(prepareClaudeHeadless).toBeTypeOf('function');
+    expect(recorded.versions).toHaveLength(0);
   });
 
   it('both sign-in checks pass it', async () => {

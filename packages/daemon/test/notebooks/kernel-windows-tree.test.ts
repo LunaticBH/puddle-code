@@ -20,7 +20,7 @@ import {
 import { consoleProgram, sparedTreeMembers, writeSparedTree } from '../helpers/spared-trees.js';
 
 /**
- * A notebook kernel's stop on Windows (docs/windows.md, decision 8). The
+ * A notebook kernel's stop on Windows (docs/engineering/host/windows-native.md, decision 8). The
  * kernel runs on its bridge's console, a console of the bridge's own, which
  * stands for the kernel's POSIX process group: what is attached to it ends,
  * a process left there by a parent that exited included, and what left it

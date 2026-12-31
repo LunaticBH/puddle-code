@@ -27,7 +27,7 @@ export type WindowsRegistryQuery = (key: string, value: string) => Promise<strin
 /**
  * Bound on one `reg.exe query` of the boot identity. A Windows runtime
  * owner's launch and its start fail without the identity, and starting a
- * programme on Windows was seen to stall for up to 16.2 s (docs/windows.md,
+ * programme on Windows was seen to stall for up to 16.2 s (docs/engineering/host/windows-native.md,
  * decision 8), so the bound allows a stalled start. It was 3 s. The macOS
  * read keeps its own 3 s.
  */

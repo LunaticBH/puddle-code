@@ -31,7 +31,7 @@ const ask: WindowsSupervisorClient = (home, verb, options) =>
  * reaches this owner, and each launch before it queries the process table
  * (8 s per query, and up to 30 s more when the table's worker has to start,
  * since starting a programme on Windows was seen to stall for up to 16.2 s:
- * docs/windows.md, decision 8), so a restored window or an auto-resume can
+ * docs/engineering/host/windows-native.md, decision 8), so a restored window or an auto-resume can
  * queue several. The 5 s client default would turn an accepted, queued start
  * into `unavailable`. It stays below the supervisor's 120 s answering bound.
  * It was 60 s.

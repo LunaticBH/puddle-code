@@ -5,6 +5,8 @@ export interface SessionLaunchCaller {
   /** Stable digest of the caller's exact retained intent; never a callback serialisation. */
   readonly identity: string;
   check(): void;
+  /** Recheck authority and the already-bound intent after asynchronous admission. */
+  checkDispatch(identity: RuntimeIdentity): void;
   bind(identity: RuntimeIdentity): void;
 }
 

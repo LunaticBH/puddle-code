@@ -379,6 +379,27 @@ it('refuses a model or effort the pinned release does not honour for the agent b
   }
 });
 
+it('rechecks launch authority after asynchronous memory admission before dispatch', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run);
+  const guard = vi
+    .fn()
+    .mockImplementationOnce(() => {})
+    .mockImplementation(() => {
+      throw new Error('Authority expired during admission');
+    });
+  try {
+    await expect(
+      f.launcher.launch(f.session.id, () => f.launch.main, { beforeLaunch: guard }),
+    ).rejects.toThrow('Authority expired during admission');
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 it('refuses native background attachment on an older pinned runtime before recording intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run, true);
@@ -406,12 +427,14 @@ it('refuses native background attachment on an older pinned runtime before recor
     await expect(
       f.launcher.launch(f.session.id, () => f.launch.main, { beforeLaunch: guard }),
     ).rejects.toMatchObject({ code: 'runtime_provider_unsupported' });
-    expect(authorised).toHaveBeenCalledWith(f.launcher.selectedRelease());
+    expect(authorised).toHaveBeenCalledWith(f.launcher.selectedRelease(), undefined);
     expect(run).not.toHaveBeenCalled();
     expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
     expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
     const supporting = { ...f.launcher.selectedRelease(), protocol: { major: 1, minor: 1 } };
     expect(() => guard!(supporting)).not.toThrow();
+    guard!(supporting, f.launch.identity);
+    expect(authorised).toHaveBeenLastCalledWith(supporting, f.launch.identity);
     const ordinary = await providerResumeGuard(runtimeTestAdapter, account, 'ordinary', authorised);
     expect(ordinary).toBe(authorised);
   } finally {

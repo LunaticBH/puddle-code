@@ -335,6 +335,7 @@ export class SessionService extends EventEmitter {
         this.deps.projects.get(this.get(sessionId).project_id).profile_id === profile,
     );
   }
+  private readonly loginChecks = new Map<number, Promise<boolean>>();
   private readonly lifecycleMutex = new KeyedMutex();
   private readonly lifecycleAdmission = new HostAdmission();
   private readonly launchBackend:
@@ -513,7 +514,8 @@ export class SessionService extends EventEmitter {
             preserveNativeSource(
               this.deps,
               event,
-              (id, guard, ref) => this.resumeCore(id, guard, guard, undefined, ref),
+              (id, guard, ref) =>
+                this.resumeCore(id, (_release, prepared) => guard(prepared), guard, undefined, ref),
               () => !this.shuttingDown,
             ),
           ),
@@ -1411,7 +1413,14 @@ export class SessionService extends EventEmitter {
           this.deps,
           accountId,
           conversationId,
-          (id, guard) => this.resumeCore(id, guard, guard, undefined, exact?.childRef),
+          (id, guard) =>
+            this.resumeCore(
+              id,
+              (_release, prepared) => guard(prepared),
+              guard,
+              undefined,
+              exact?.childRef,
+            ),
           () => !this.shuttingDown,
           exact,
         );
@@ -2583,6 +2592,25 @@ export class SessionService extends EventEmitter {
    * Without one the check runs, and its refusal still comes before anything
    * is stopped, created or written.
    */
+  /**
+   * Upstream's sharing of one live check per account. `LoginAnswers` (the
+   * daemon's own) shares in-flight checks the same way and keeps a positive
+   * answer for a minute on top, so this runs only where none is wired.
+   */
+  private sharedLoginCheck(
+    account: Account,
+    check: (account: Account) => Promise<boolean>,
+  ): Promise<boolean> {
+    // Share only live checks on this host. A subsequent launch must still
+    // detect an external logout, credential change or keychain failure.
+    let shared = this.loginChecks.get(account.id);
+    if (!shared) {
+      shared = check(account).finally(() => this.loginChecks.delete(account.id));
+      this.loginChecks.set(account.id, shared);
+    }
+    return shared;
+  }
+
   private async assertLoggedIn(
     account: Account,
     adapter: AgentAdapter,
@@ -2596,7 +2624,7 @@ export class SessionService extends EventEmitter {
       loggedIn = answers
         ? answers.fresh(account, ['launch', 'subscription']) ||
           (await answers.check(account, 'launch', () => check(account)))
-        : await check(account);
+        : await this.sharedLoginCheck(account, check);
     } catch (error) {
       // An agent too old to be asked, or whose version cannot be read, says
       // which through a launch error, shown as it is (K23 review).
@@ -3007,13 +3035,28 @@ export class SessionService extends EventEmitter {
             },
           },
         );
-        if (this.deps.sessions.get(sessionId).native_sync === 'fallback')
-          this.emit('notice', {
-            level: 'warning',
-            title: 'Conversation switching is not synchronised',
-            detail: `${adapter.displayName} will keep running, but in-agent conversation switches will stay in this terminal tab.`,
-            session: sessionId,
-          } satisfies NoticeEvent);
+        if (this.deps.sessions.get(sessionId).native_sync === 'fallback') {
+          const warn = () =>
+            this.emit('notice', {
+              level: 'warning',
+              title: 'Conversation switching is not synchronised',
+              detail: `${adapter.displayName} will keep running, but in-agent conversation switches will stay in this terminal tab.`,
+              session: sessionId,
+            } satisfies NoticeEvent);
+          // Hook-based CLIs first bind after the PTY starts. This grace period
+          // only delays the notice and never grants control or changes sync.
+          const owner = this.deps.runtimes?.ownerOf(sessionId);
+          if (adapter.lifecycleSignals && owner && mode === 'interactive') {
+            setTimeout(() => {
+              if (
+                this.shuttingDown ||
+                this.deps.runtimes?.ownerOf(sessionId)?.runtime_id !== owner.runtime_id
+              )
+                return;
+              if (this.deps.sessions.get(sessionId).native_sync === 'fallback') warn();
+            }, 10_000).unref();
+          } else warn();
+        }
       } catch (error) {
         if (
           !this.deps.runtimes?.ownerOf(sessionId) &&

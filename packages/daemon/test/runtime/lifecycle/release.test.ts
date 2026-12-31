@@ -264,7 +264,9 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
         timeout: 5000,
         windowsHide: true,
       }).trim(),
-    ).toBe(`puddler ${version} (runtime protocol ${protocol})`);
+    ).toBe(
+      `puddler ${existsSync(join(stage, 'BUILD_VERSION')) ? readFileSync(join(stage, 'BUILD_VERSION'), 'utf8').trim() : version} (runtime protocol ${protocol})`,
+    );
     expect(readdirSync(f.home).sort()).toEqual(before);
 
     if (archive) {

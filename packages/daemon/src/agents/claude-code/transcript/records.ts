@@ -3,7 +3,7 @@ import { Cut } from '../../../sessions/transcript/bounded-json.js';
 /**
  * Reading Claude Code transcript records (roadmap chat-mode 3.2). The record
  * types and keys come from the structure-only survey of desktop-app files
- * (`docs/reports/2026-12-06-claude-transcript-format.md` sections 1 to 4).
+ * (`docs/history/reports/2026-12-06-claude-transcript-format.md` sections 1 to 4).
  * Whether the 2.1.303 CLI writes the same shapes is fact R1, unconfirmed.
  *
  * Records reach this module from the bounded line reader, so a value may be a

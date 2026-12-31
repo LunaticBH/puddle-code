@@ -101,6 +101,7 @@ import {
   type CreateSessionOpener,
   type CreateTarget,
 } from './sessions/CreateSessionHost';
+import { AgentLaunchPane, AgentLaunchProvider } from './sessions/AgentLaunch';
 import {
   SessionStatusBar,
   type SessionStatusBarProps,
@@ -1131,14 +1132,17 @@ function WorkspaceInner() {
   // the WHOLE workspace (not just this area) so a strip drag can land on the
   // sidebar's archive targets.
   const mainArea = isNarrow ? (
-    <LocalPhonePane
-      sessions={sessions}
-      selected={phoneSession}
-      select={selectPhoneSession}
-      terminalViews={terminalViews}
-      view={phoneView}
-      onSetView={setPhoneView}
-    />
+    <div className="relative size-full">
+      <LocalPhonePane
+        sessions={sessions}
+        selected={phoneSession}
+        select={selectPhoneSession}
+        terminalViews={terminalViews}
+        view={phoneView}
+        onSetView={setPhoneView}
+      />
+      <AgentLaunchPane />
+    </div>
   ) : (
     <div className="flex h-full flex-col">
       {compilation.watchers}
@@ -1356,9 +1360,11 @@ function WorkspaceInner() {
   return (
     <FileCloseScope state={baseUiState}>
       <NativeWindowRecovery profileId={profileId} snapshot={baseUiState.snapshot}>
-        <ChatProjectHomeContext.Provider value={chatHome}>
-          {workspace}
-        </ChatProjectHomeContext.Provider>
+        <AgentLaunchProvider location={JSON.stringify([profileId, projectId, activeSessionId])}>
+          <ChatProjectHomeContext.Provider value={chatHome}>
+            {workspace}
+          </ChatProjectHomeContext.Provider>
+        </AgentLaunchProvider>
       </NativeWindowRecovery>
     </FileCloseScope>
   );

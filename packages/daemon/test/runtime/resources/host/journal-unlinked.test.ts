@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acquireRuntimeControllerWhenAvailable } from '../../../../src/runtime/ownership/storage.js';
 import {
   initialiseRuntimeMemory,
-  reserveRuntimeLaunchMemory,
+  admitRuntimeLaunchMemory,
 } from '../../../../src/runtime/resources/host/bootstrap.js';
 import { hostMemoryBusy } from '../../../../src/runtime/resources/host/contention.js';
 import {
@@ -102,7 +102,7 @@ function sidecarFailure(made: string): unknown {
   return undefined;
 }
 
-type Timing = Parameters<typeof reserveRuntimeLaunchMemory>[3];
+type Timing = Parameters<typeof admitRuntimeLaunchMemory>[3];
 /** Each start resolves to what it took, so a test can see that it went ahead. */
 const starts = {
   'a controller start': async (made: string, timing: Timing) => {
@@ -111,7 +111,7 @@ const starts = {
     return controller.record;
   },
   'a launch admission': async (made: string, timing: Timing) => {
-    await reserveRuntimeLaunchMemory(
+    await admitRuntimeLaunchMemory(
       made,
       { runtime_id: randomUUID(), incarnation: randomUUID(), launch_id: randomUUID() },
       4096,

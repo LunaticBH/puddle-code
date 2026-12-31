@@ -1,6 +1,6 @@
 /**
  * Every query that reads again when the window regains focus is listed, with the reason no event
- * keeps it current, under "Focus opt-ins" in docs/acceptance/responsiveness.md (roadmap D5). This
+ * keeps it current, under "Focus opt-ins" in docs/acceptance/workspace/responsiveness.md (roadmap D5). This
  * keeps the list and the code in step: it reads both, so a new opt-in, or one removed, fails here
  * until the code and the record agree. Each bullet under "Opted in:" names one opt-in and the
  * file under packages/web/src that holds it.
@@ -12,7 +12,7 @@ import { expect, it } from 'vitest';
 
 const src = fileURLToPath(new URL('../../../src', import.meta.url));
 const record = fileURLToPath(
-  new URL('../../../../../docs/acceptance/responsiveness.md', import.meta.url),
+  new URL('../../../../../docs/acceptance/workspace/responsiveness.md', import.meta.url),
 );
 
 /** Files under src with the number of focus settings in each that are not `false`. */

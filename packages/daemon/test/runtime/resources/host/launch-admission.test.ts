@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
-import { reserveRuntimeLaunchMemory } from '../../../../src/runtime/resources/host/bootstrap.js';
+import { admitRuntimeLaunchMemory } from '../../../../src/runtime/resources/host/bootstrap.js';
 import { HostMemoryLedger } from '../../../../src/runtime/resources/host/ledger.js';
 import { runtimeEssentialMemoryBytes } from '../../../../src/runtime/resources/host/policy.js';
 import { memoryPaths } from '../../../../src/runtime/resources/host/storage.js';
@@ -55,7 +55,7 @@ it('waits for another writer to leave the ledger instead of refusing the launch'
   f.hold();
   // The injected wait is the only lateness: it ends the other writer's hold.
   const wait = vi.fn(async () => f.release());
-  await reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait });
+  await admitRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait });
   expect(wait).toHaveBeenCalledOnce();
   expect(f.read(owner)).toEqual({
     revision: 1,
@@ -72,7 +72,7 @@ it('refuses once its bounded wait ends while the ledger stays held, writing noth
     clock += ms;
   });
   await expect(
-    reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, now: () => clock }),
+    admitRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, now: () => clock }),
   ).rejects.toMatchObject({ code: 'SQLITE_BUSY' });
   expect(wait).toHaveBeenCalled();
   expect(clock).toBeGreaterThanOrEqual(5000);
@@ -90,7 +90,7 @@ it('stops waiting at once when its launcher closes, writing nothing', async () =
     closed = true;
   });
   await expect(
-    reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, cancelled: () => closed }),
+    admitRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, cancelled: () => closed }),
   ).rejects.toThrow('Runtime launch admission was cancelled');
   expect(wait).toHaveBeenCalledOnce();
   f.release();
@@ -102,7 +102,7 @@ it('does not wait at all when its launcher is already closed at the first conten
   f.hold();
   const wait = vi.fn(async () => {});
   await expect(
-    reserveRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait, cancelled: () => true }),
+    admitRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait, cancelled: () => true }),
   ).rejects.toThrow('Runtime launch admission was cancelled');
   expect(wait).not.toHaveBeenCalled();
   f.release();
@@ -119,12 +119,15 @@ it('refuses definitive exhaustion at once, without waiting', async () => {
   }
   const wait = vi.fn(async () => {});
   await expect(
-    reserveRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait }),
+    admitRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait }),
   ).rejects.toThrow('Host runtime memory capacity is exhausted');
   expect(wait).not.toHaveBeenCalled();
 });
 
-it('observes, never repeats, a grant that exists for this launch after a contended attempt', async () => {
+// Upstream's rule since a2413fbd: a grant found after a contended attempt may
+// be that attempt's own commit, but it is refused, never taken as permission
+// to dispatch. It is never written again either.
+it('refuses, never repeats, a grant that exists for this launch after a contended attempt', async () => {
   const f = fixture();
   const owner = identity();
   const essential = runtimeEssentialMemoryBytes(LAUNCH_BYTES);
@@ -139,7 +142,9 @@ it('observes, never repeats, a grant that exists for this launch after a contend
       ledger.close();
     }
   });
-  await reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait });
+  await expect(admitRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait })).rejects.toThrow(
+    'Runtime memory admission already exists',
+  );
   expect(f.read(owner)).toEqual({ revision: 1, bytes: essential });
 });
 
@@ -152,7 +157,7 @@ it('still refuses a grant that already existed before its first attempt', async 
   } finally {
     ledger.close();
   }
-  await expect(reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES)).rejects.toThrow(
+  await expect(admitRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES)).rejects.toThrow(
     'Runtime memory admission already exists',
   );
 });

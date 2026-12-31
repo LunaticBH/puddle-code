@@ -39,7 +39,7 @@ export function canonicalWindowsHome(
  * `Puddle <16 hex>`: one root-folder task per home, whichever spelling names
  * it. Root-folder task names are shared by every account and any of them
  * may create one there, so the name is keyed as the home's pipe names are
- * (docs/windows.md, decision 3): an HMAC under the home's private `ipc-key`
+ * (docs/engineering/host/windows-native.md, decision 3): an HMAC under the home's private `ipc-key`
  * of the lower-cased canonical home. No server ever answers for the
  * `scheduled-task` scope, and a home path is no challenge one would accept.
  */

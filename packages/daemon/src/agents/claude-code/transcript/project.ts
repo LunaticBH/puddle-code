@@ -36,7 +36,7 @@ import { claudeTaskNoticeText, isClaudeTaskNotice } from './task-notice.js';
  * everything it hides so the page can count it. Pure and synchronous.
  *
  * Built against the structure-only survey of files the desktop app wrote at
- * 2.1.284 to 2.1.330 (`docs/reports/2026-12-06-claude-transcript-format.md`).
+ * 2.1.284 to 2.1.330 (`docs/history/reports/2026-12-06-claude-transcript-format.md`).
  * Not checked against the 2.1.303 CLI (fact R1). Shapes still unconfirmed:
  * the CLI's record types and whether `thinking` holds text (R1), which result
  * key carries a subagent's id (R6, `toolUseResult.agentId` assumed), the

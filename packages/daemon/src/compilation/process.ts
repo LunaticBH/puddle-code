@@ -344,7 +344,7 @@ const consoleStopped = new WeakSet<ReturnType<typeof spawn>>();
  * (killProcessTree); unlike the group, that tree includes console processes
  * the command started detached or in a console of their own, and misses
  * those whose parent has exited. Neither ever ends a GUI programme the
- * command started, nor what that started (docs/windows.md, decision 8).
+ * command started, nor what that started (docs/engineering/host/windows-native.md, decision 8).
  * Resolves once the stop has been carried out; never rejects.
  */
 export async function terminateWindows(

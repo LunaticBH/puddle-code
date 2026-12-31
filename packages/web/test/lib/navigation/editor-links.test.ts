@@ -5,7 +5,7 @@
  * testable without a DOM: `editorDeepLink` (fully pure), `resolveEditorHost`
  * (the precedence rule, pure), and `parseHostParam` (the `?host=` extraction,
  * pure) — the stateful wrappers around them are thin and exercised manually
- * (see `docs/acceptance/phase-4.md`).
+ * (see `docs/acceptance/phases/phase-4.md`).
  */
 import { describe, expect, it } from 'vitest';
 import {

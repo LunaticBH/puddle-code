@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * The resident Windows supervisor's private control pipe, `ipcPath(home,
- * 'supervisor')` (stage 2 plan, S2-8; PROTOCOL.md "Private Windows
+ * 'supervisor')` (stage 2 plan, S2-8; protocol/fork.md "Private Windows
  * supervisor pipe"). One supervisor per home parents Windows runtime owners
  * (supervision kind `windows`): it starts each as a detached hidden child,
  * never restarts one, relays an authenticated graceful stop and ends what a

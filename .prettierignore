@@ -10,3 +10,4 @@ __snapshots__/
 # Generated from the shared peer guide by scripts/build-peer-skill.mjs and
 # pinned byte for byte by its digest.
 packages/daemon/src/agents/claude-code/skills/puddle-peers/SKILL.md
+.puddle/

@@ -1,4 +1,4 @@
-// Windowless launcher for the Puddle supervisor (docs/windows.md, decision 6;
+// Windowless launcher for the Puddle supervisor (docs/engineering/host/windows-native.md, decision 6;
 // stage 4 plan, S4-6).
 //
 // The home's scheduled task, and the WMI fallback, start

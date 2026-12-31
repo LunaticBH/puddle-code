@@ -5,9 +5,9 @@ composition defaults to installed independent runtimes without a user-facing
 enable/disable option. Native platform, provider, reboot and resource acceptance
 remain release gates; the legacy backend is an internal fixture override.
 The full delivery scope is tracked in
-[the persistent runtimes roadmap](../../docs/roadmap/persistent-runtimes.md).
+[persistent runtime acceptance](../../docs/acceptance/persistent-runtimes/README.md).
 
-`RUNTIME_PROTOCOL_VERSION` is **1.4** (each minor is described in `PROTOCOL.md`), independently of application
+`RUNTIME_PROTOCOL_VERSION` is **1.4** (this fork's minors are described in [protocol/fork.md](protocol/fork.md)), independently of application
 `PROTOCOL_VERSION`, `REMOTE_PROTOCOL_VERSION` and component release versions.
 Executable schemas are in `src/runtime/protocol.ts`; local record formats are in
 `src/runtime/storage.ts`. Do not reuse REST session/account schemas here.
@@ -72,7 +72,7 @@ reads bounded retained requirements without migrations and checks the same passi
 daemon metadata before service mutation/start; compatible startup remains available
 for interrupted owners' inspection. It never replays or rearms work. Public admission
 must precede product enablement; executable presence or the ordinary runtime protocol alone is not huddle admission evidence.
-See [huddle acceptance](../../docs/acceptance/huddle.md) for the tested scope.
+See [huddle acceptance](../../docs/acceptance/huddle/README.md) for the tested scope.
 
 Runtime 1.1 adds exact attachment to Claude-owned background jobs. Before writing
 launch intent, the daemon checks the provider's requirement against the pinned
@@ -387,7 +387,7 @@ These additions remain within the initial unshipped runtime 1.0 contract.
 The private launch may select a provider, its config directory, execution mode,
 permission choice and exact resume ref. It does not embed the application's
 mutable `Account` object. The runtime uses the shared built-in adapter registry;
-flags, version checks, native parsers and lifecycle resources remain provider-owned.
+flags, capability checks, native parsers and lifecycle resources remain provider-owned.
 Failed interactive integration launches with `native_sync: fallback`; failed or
 absent headless control refuses the launch and retains a failed final record.
 

@@ -15,7 +15,7 @@ import {
 
 /**
  * The zsh and bash hooks a POSIX host writes, and the arguments it spawns them
- * with, are pinned byte for byte (docs/windows.md, decision 1). The digests
+ * with, are pinned byte for byte (docs/engineering/host/windows-native.md, decision 1). The digests
  * were taken from the hooks before the Windows port's PowerShell branch was
  * added, after replacing the temporary hook directory with a placeholder.
  * A deliberate change to a POSIX hook updates these digests in the same commit.

@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { HostMemoryLedger } from '../../../../src/runtime/resources/host/ledger.js';
-import { reserveRuntimeLaunchMemory } from '../../../../src/runtime/resources/host/bootstrap.js';
+import {
+  admitRuntimeLaunchMemory,
+  reserveRuntimeLaunchMemory,
+} from '../../../../src/runtime/resources/host/bootstrap.js';
 import {
   initialHostMemoryCapacity,
   runtimeEssentialMemoryBytes,
@@ -13,6 +16,8 @@ import {
 const MIB = 1024 * 1024;
 const homes: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 function fixture(capacity: number) {
@@ -55,10 +60,10 @@ it('preserves the sealed host capacity and identity when bootstrap policy change
   }
 });
 
-it('durably admits essential launch capacity without overwriting an earlier dispatch', async () => {
+it('durably admits essential launch capacity without overwriting an earlier dispatch', () => {
   const { home, identity } = fixture(128 * MIB);
-  await reserveRuntimeLaunchMemory(home, identity, 1024);
-  await expect(reserveRuntimeLaunchMemory(home, identity, 2048)).rejects.toThrow('already exists');
+  reserveRuntimeLaunchMemory(home, identity, 1024);
+  expect(() => reserveRuntimeLaunchMemory(home, identity, 2048)).toThrow('already exists');
   const ledger = HostMemoryLedger.openExisting(home)!;
   try {
     expect(ledger.readGrant(identity)).toEqual({
@@ -70,13 +75,93 @@ it('durably admits essential launch capacity without overwriting an earlier disp
   }
 });
 
-it('refuses new launch capacity without inserting a partial grant', async () => {
+it('refuses new launch capacity without inserting a partial grant', () => {
   const { home, identity } = fixture(40 * MIB);
-  await expect(reserveRuntimeLaunchMemory(home, identity, 1024)).rejects.toThrow('exhausted');
+  expect(() => reserveRuntimeLaunchMemory(home, identity, 1024)).toThrow('exhausted');
   const ledger = HostMemoryLedger.openExisting(home)!;
   try {
     ledger.requireEmpty();
   } finally {
     ledger.close();
   }
+});
+
+const busy = () => Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+
+it('yields for a busy sealed open before admitting one launch grant', async () => {
+  const { home, identity } = fixture(128 * MIB);
+  const open = vi.spyOn(HostMemoryLedger, 'openExisting').mockImplementationOnce(() => {
+    throw busy();
+  });
+  await admitRuntimeLaunchMemory(home, identity, 1024);
+  expect(open).toHaveBeenCalledTimes(2);
+  const ledger = HostMemoryLedger.openExisting(home)!;
+  try {
+    expect(ledger.readGrant(identity)).toEqual({
+      revision: 1,
+      bytes: runtimeEssentialMemoryBytes(1024),
+    });
+  } finally {
+    ledger.close();
+  }
+});
+
+it('retries a busy grant only after observing that it did not commit', async () => {
+  const { home, identity } = fixture(128 * MIB);
+  const compare = vi
+    .spyOn(HostMemoryLedger.prototype, 'compareGrant')
+    .mockImplementationOnce(() => {
+      throw busy();
+    });
+  await admitRuntimeLaunchMemory(home, identity, 1024);
+  expect(compare).toHaveBeenCalledTimes(2);
+  expect(compare.mock.calls.every(([, revision]) => revision === 0)).toBe(true);
+});
+
+it('never reuses a committed grant after an uncertain admission reply', async () => {
+  const { home, identity } = fixture(128 * MIB);
+  const original = HostMemoryLedger.prototype.compareGrant;
+  const compare = vi
+    .spyOn(HostMemoryLedger.prototype, 'compareGrant')
+    .mockImplementationOnce(function (identity, revision, bytes) {
+      original.call(this, identity, revision, bytes);
+      throw busy();
+    });
+  await expect(admitRuntimeLaunchMemory(home, identity, 1024)).rejects.toThrow('already exists');
+  expect(compare).toHaveBeenCalledTimes(1);
+  const ledger = HostMemoryLedger.openExisting(home)!;
+  try {
+    expect(ledger.readGrant(identity)).toEqual({
+      revision: 1,
+      bytes: runtimeEssentialMemoryBytes(1024),
+    });
+  } finally {
+    ledger.close();
+  }
+});
+
+it('does not wait on definitive exhaustion or non-contention errors', async () => {
+  const { home, identity } = fixture(40 * MIB);
+  vi.useFakeTimers();
+  await expect(admitRuntimeLaunchMemory(home, identity, 1024)).rejects.toThrow('exhausted');
+  expect(vi.getTimerCount()).toBe(0);
+  vi.spyOn(HostMemoryLedger, 'openExisting').mockImplementationOnce(() => {
+    throw new Error('Host memory ledger seal changed');
+  });
+  await expect(admitRuntimeLaunchMemory(home, identity, 1024)).rejects.toThrow('seal changed');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('bounds launch admission contention to five seconds', async () => {
+  const { home, identity } = fixture(128 * MIB);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const open = vi.spyOn(HostMemoryLedger, 'openExisting').mockImplementation(() => {
+    throw busy();
+  });
+  const failed = expect(admitRuntimeLaunchMemory(home, identity, 1024)).rejects.toMatchObject({
+    code: 'SQLITE_BUSY',
+  });
+  await vi.advanceTimersByTimeAsync(5000);
+  await failed;
+  expect(open).toHaveBeenCalledTimes(201);
 });

@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acquireRuntimeControllerWhenAvailable } from '../../../../src/runtime/ownership/storage.js';
 import {
   initialiseRuntimeMemory,
-  reserveRuntimeLaunchMemory,
+  admitRuntimeLaunchMemory,
 } from '../../../../src/runtime/resources/host/bootstrap.js';
 import {
   hostMemoryBusy,
@@ -279,15 +279,10 @@ describe.skipIf(process.platform !== 'win32')('a delete pending rollback journal
 
 describe.skipIf(process.platform !== 'win32')('a journal denied by its ACL', () => {
   const starts = {
-    'a controller start': (
-      made: string,
-      timing: Parameters<typeof reserveRuntimeLaunchMemory>[3],
-    ) => acquireRuntimeControllerWhenAvailable(made, timing),
-    'a launch admission': (
-      made: string,
-      timing: Parameters<typeof reserveRuntimeLaunchMemory>[3],
-    ) =>
-      reserveRuntimeLaunchMemory(
+    'a controller start': (made: string, timing: Parameters<typeof admitRuntimeLaunchMemory>[3]) =>
+      acquireRuntimeControllerWhenAvailable(made, timing),
+    'a launch admission': (made: string, timing: Parameters<typeof admitRuntimeLaunchMemory>[3]) =>
+      admitRuntimeLaunchMemory(
         made,
         { runtime_id: randomUUID(), incarnation: randomUUID(), launch_id: randomUUID() },
         4096,

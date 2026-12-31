@@ -914,7 +914,7 @@ describe('the switch watch', () => {
   });
 
   // A known limit, pinned as it is today. SPEC §5 "A switch that does not
-  // start" and docs/acceptance/account-switching.md describe it. The
+  // start" and docs/acceptance/host/account-switching.md describe it. The
   // reconciler pauses after the sessions, is released after them and commits
   // nothing while paused. So an agent that exits during the reconciler's pause
   // is committed only after the watch's release. When that release comes

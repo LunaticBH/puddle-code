@@ -4,7 +4,7 @@ import { getEnv, system32Path, type Environment } from './environment.js';
 import { findExecutable, windowsExtensions } from './executables.js';
 
 /**
- * Spawning on Windows (docs/windows.md, decision 9). CreateProcess runs only
+ * Spawning on Windows (docs/engineering/host/windows-native.md, decision 9). CreateProcess runs only
  * real executables, and since CVE-2024-27980 Node refuses to start a `.cmd` or
  * `.bat` without a shell. npm-style shims are therefore unwrapped into
  * `node.exe <script>`, so arguments never pass through cmd.exe; any other

@@ -70,7 +70,17 @@ export async function checkTerminalSelection(
       const screen = terminal.locator('.xterm-screen');
       await page.evaluate(() => navigator.clipboard.writeText('Unchanged clipboard'));
       const first = { x: 1, y: row.height / 2 };
-      const second = { x: 150, y: row.height * 1.5 };
+      // Start reversed drags on text, and include the complete echoed line at
+      // the current terminal font size rather than assuming a fixed cell width.
+      const end = await rows
+        .locator(':scope > div')
+        .nth(1)
+        .evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect().right;
+        });
+      const second = { x: end - (await screen.boundingBox())!.x - 1, y: row.height * 1.5 };
       await holdAndDrag(
         page,
         screen,

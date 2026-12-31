@@ -8,7 +8,7 @@
  * the daemon's log. This makes the listing on one PTY empty, so that its
  * `kill()` only closes the pseudoconsole; PtyManager ends what the close
  * leaves through the ConPTY helper, which holds what it ends
- * (conpty-teardown.ts; docs/windows.md, decision 8). node-pty 1.1's
+ * (conpty-teardown.ts; docs/engineering/host/windows-native.md, decision 8). node-pty 1.1's
  * internals, guarded: on another version that lacks them this changes
  * nothing.
  */

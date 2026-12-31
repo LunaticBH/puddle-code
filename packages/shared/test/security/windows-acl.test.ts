@@ -16,7 +16,7 @@ import {
   type WindowsAclTools,
 } from '../../src/node/windows-acl.js';
 
-/** Security descriptors as Get-Acl prints them (docs/windows.md, decision 2); any OS. */
+/** Security descriptors as Get-Acl prints them (docs/engineering/host/windows-native.md, decision 2); any OS. */
 const USER = 'S-1-5-21-2084319783-4192790293-3383329085-1001';
 const OTHER = 'S-1-5-21-2084319783-4192790293-3383329085-1002';
 

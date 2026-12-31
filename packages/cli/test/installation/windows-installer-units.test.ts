@@ -151,6 +151,31 @@ describe('smoke test', () => {
     expect(wrong.detail).toContain('expected: puddled 1.2.3 (protocol 28.72)');
   });
 
+  it('wants the tree’s build label when it has a valid one, as install.sh does', async () => {
+    const root = tree();
+    writeFileSync(join(root, 'BUILD_VERSION'), '1.2.3+abc1234.dirty\n');
+    const labelled = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
+      error: null,
+      stdout: 'puddled 1.2.3+abc1234.dirty (protocol 28.72)\n',
+      stderr: '',
+    }));
+    expect(labelled).toEqual({ ok: true, detail: '' });
+    const bare = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
+      error: null,
+      stdout: 'puddled 1.2.3 (protocol 28.72)\n',
+      stderr: '',
+    }));
+    expect(bare.ok).toBe(false);
+    // A label that is not a build version is ignored, as the daemon ignores it.
+    writeFileSync(join(root, 'BUILD_VERSION'), 'not a version\n');
+    const ignored = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
+      error: null,
+      stdout: 'puddled 1.2.3 (protocol 28.72)\n',
+      stderr: '',
+    }));
+    expect(ignored).toEqual({ ok: true, detail: '' });
+  });
+
   it('refuses invalid protocol metadata without running anything', async () => {
     const root = tree();
     writeFileSync(join(root, 'PROTOCOL'), 'x'.repeat(40));

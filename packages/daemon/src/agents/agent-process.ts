@@ -19,7 +19,7 @@ const execFileAsync = promisify(execFile);
 
 /**
  * Starting an agent CLI outside a PTY: auth and version probes, `claude -p
- * /usage`, `opencode export` and the Codex app-server (docs/windows.md,
+ * /usage`, `opencode export` and the Codex app-server (docs/engineering/host/windows-native.md,
  * decision 9). PTY launches resolve their executable in the PTY manager.
  *
  * POSIX passes the bare name and the options through untouched. Windows

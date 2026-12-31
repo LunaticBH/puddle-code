@@ -1,5 +1,5 @@
 import type { LifecycleLaunchContext } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { lifecycleVersionAtLeast } from '../cli-version.js';
 import { AgentLaunchError } from '../launch-error.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
@@ -56,17 +56,6 @@ export async function prepareGeminiHeadless(
   context: LifecycleLaunchContext,
   atLeast: typeof lifecycleVersionAtLeast = lifecycleVersionAtLeast,
 ) {
-  if (
-    !(await atLeast(
-      'gemini',
-      ['--version'],
-      [0, 53, 1],
-      context.env,
-      false,
-      context.account.config_dir,
-    ))
-  )
-    throw new Error('Gemini CLI 0.53.1+ is required for headless mode');
   // 0.73.0 exits on every headless run in a folder it does not trust
   // (folderTrustCheck), so refuse before the first turn, never trust for the user.
   if (!(await geminiHooksTrusted(context, atLeast)))

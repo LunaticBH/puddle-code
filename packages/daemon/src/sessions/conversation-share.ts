@@ -58,7 +58,7 @@ export interface ConversationShareDeps {
  * All public methods are idempotent and re-runnable.
  *
  * Windows links with directory junctions, which need no privilege, where a
- * directory symlink needs Developer Mode or elevation (docs/windows.md,
+ * directory symlink needs Developer Mode or elevation (docs/engineering/host/windows-native.md,
  * decision 12). An entry that cannot be linked keeps its own directory and
  * is never shared by copying; a store dir a live agent holds a file open in
  * is left in place and retried on a later pass.

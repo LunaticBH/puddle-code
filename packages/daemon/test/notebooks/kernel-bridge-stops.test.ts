@@ -7,7 +7,7 @@ import { waitUntil } from '../helpers/process-trees.js';
 import { consoleProgram } from '../helpers/spared-trees.js';
 
 /**
- * A notebook bridge's Windows stops (docs/windows.md, decision 8), with the
+ * A notebook bridge's Windows stops (docs/engineering/host/windows-native.md, decision 8), with the
  * stops themselves stand-ins so that this runs on any OS. Each reads its
  * own process table, so they run one after another, never side by side:
  * one beside another could end a pid the other had already ended, by then

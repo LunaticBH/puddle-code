@@ -7,7 +7,7 @@ import {
 /**
  * The Windows path decisions of `GET /resolve` and `PUT /file`, driven through
  * their injected `platform` (and a fake real-path lookup) so they run on every
- * host (docs/windows.md, decision 11).
+ * host (docs/engineering/host/windows-native.md, decision 11).
  */
 
 describe('network paths in /resolve', () => {

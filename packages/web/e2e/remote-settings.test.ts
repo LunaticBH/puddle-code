@@ -264,6 +264,9 @@ test('desktop registration, re-enablement, recovery and confirmed deletion', asy
     await expect(confirmation).toContainText('Agents keep running');
     await page.screenshot({ path: testInfo.outputPath('desktop-delete-registration.png') });
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    // The closing dialog retains its identically named confirmation button
+    // during the exit animation. Wait before locating the opener again.
+    await expect(confirmation).toHaveCount(0);
     expect(requests.some((request) => request.t === 'delete_registration')).toBe(false);
     await page.getByRole('button', { name: 'Delete registration', exact: true }).click();
     failDeletion = true;

@@ -48,7 +48,9 @@ it.each([true, false])(
     const placement = historical
       .prepare('SELECT * FROM sessions WHERE id = ?')
       .get(f.session) as Record<string, unknown>;
-    const conversation = historical.prepare('SELECT * FROM agent_conversations WHERE id = 1').get();
+    const conversation = historical
+      .prepare('SELECT * FROM agent_conversations WHERE id = 1')
+      .get() as Record<string, unknown>;
     historical.close();
     const env = await continuitySupervisor(home);
     const services = join(home, 'test-services');
@@ -191,9 +193,11 @@ it.each([true, false])(
         'session_env',
       ])
         expect(retainedPlacement[key], key).toEqual(placement[key]);
-      expect(db.prepare('SELECT * FROM agent_conversations WHERE id = 1').get()).toEqual(
-        conversation,
-      );
+      expect(db.prepare('SELECT * FROM agent_conversations WHERE id = 1').get()).toEqual({
+        ...conversation,
+        history_registered: 1,
+        native_last_prompt_at: null,
+      });
       expect(db.prepare('SELECT active_session FROM layouts').get()).toEqual({
         active_session: f.session,
       });

@@ -57,7 +57,7 @@ process.stdin.on('data', () => process.exit(0));
 `;
 
 /**
- * Windows has no hang-up (docs/windows.md, decision 8): whichever way a
+ * Windows has no hang-up (docs/engineering/host/windows-native.md, decision 8): whichever way a
  * ConPTY ends, what is attached to its console ends with it, its console
  * host too, before PtyManager reports the exit; what left the console (a
  * GUI programme, a detached process, one in a console of its own) runs on,

@@ -15,6 +15,12 @@ import type { HuddleDefinitionSnapshot } from '../../../huddle/definitions/captu
 import { restoreHuddleDefinition } from '../../../huddle/definitions/restore.js';
 import type { RuntimeByteAllowance } from '../../resources/budget.js';
 
+class HuddleSourceAdmissionUnavailable extends Error {
+  constructor() {
+    super('Host memory admission is unavailable for huddle source');
+  }
+}
+
 /** Immutable content publication precedes the ledger's separate activation transaction. */
 export class HuddleRevisionStore {
   private readonly directory: string;
@@ -90,6 +96,23 @@ export class HuddleRevisionStore {
     );
   }
 
+  /** Startup may observe an unresolved grant without replaying activation or execution. */
+  async readWhenAdmitted(revision: string): Promise<HuddleDefinitionSnapshot> {
+    const deadline = performance.now() + 5000;
+    for (;;) {
+      try {
+        return this.read(revision);
+      } catch (error) {
+        if (
+          !(error instanceof HuddleSourceAdmissionUnavailable) ||
+          performance.now() >= deadline ||
+          !(await this.allowance?.waitForAdmission?.())
+        )
+          throw error;
+      }
+    }
+  }
+
   private path(revision: string) {
     return join(this.directory, `${huddleRevisionSchema.parse(revision)}.json`);
   }
@@ -112,8 +135,7 @@ export function readRetainedHuddleRevision(
   if (size > Math.min(recordBytes, HUDDLE_REVISION_LIMITS.recordBytes))
     throw new Error('Huddle revision record capacity exceeded');
   const release = allowance?.reserve(8 * size + 64 * 1024);
-  if (allowance && !release)
-    throw new Error('Host memory admission is unavailable for huddle source');
+  if (allowance && !release) throw new HuddleSourceAdmissionUnavailable();
   try {
     // A replacement/growing file cannot exceed the admitted read workspace.
     const snapshot = restoreHuddleDefinition(readPrivateJson(path, size), huddleId);

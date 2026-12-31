@@ -1353,6 +1353,48 @@ conversation catalogue.
 - The build version `git` call named in section "Step 3 (v0.6.4)" is not in this range. It arrives
   with step 4.
 
+2026-12-31, step 4 (the head, a2413fbd):
+
+- Launch memory admission is official's `admitRuntimeLaunchMemory`. The fork's wait
+  (`contention.ts`) runs inside it with official's bound and step. It also waits out a rollback
+  journal another writer is removing, and it refuses at once when the launcher closes. A launch
+  whose own grant is already recorded is refused, never overwritten.
+- `SessionService.create` keeps the fork's order: the fork's launch preflight runs first, then
+  official's shared sign-in check. The fork's kept sign-in answers (`LoginAnswers`) stay the
+  production path, and official's one shared check per account is the fallback when no kept
+  answer exists. Counted on the switch, continue and peer start flows of this tree, the kept
+  answer makes one probe where the shared check alone made three.
+- Official removed the Claude Code and Gemini CLI version cutoffs and `checkLifecycleSupport`. They
+  stay removed. The fork keeps Claude Code's prompt hook gate (2.1.300) and Gemini CLI's 0.73.0
+  folder trust check, since each guards a behaviour change the fork verified, not a test release.
+- Official deleted `lifecycle-version.ts` and `version-cache.ts`. The fork's version reads that
+  still need a number (the agent view variable, the Gemini trust floor and the account kinds) live
+  in `agents/cli-version.ts` and `cli-version-cache.ts`, built on official's `foregroundProbe`.
+- `foregroundProbe` runs through the fork's `execAgent`, so a Windows npm shim starts hidden. Its
+  bound is 10 seconds on Windows and official's 3 seconds elsewhere.
+- Codex chooses `--no-daemon` from its help text, as official does. The fork's K25 permission rules
+  stay on top of that choice.
+- A new agent pane's draft has one owner. In chat view the chat composer takes it
+  (`chat/composer/launch-draft.ts`), and the terminal's insert bar does not offer it. The composer
+  keeps its pending record and idle-screen check.
+- The web transport's readiness check is official's `inputReady`. The fork's `isReady` callers use
+  it, so one check decides both the insert bar and the chat's sends.
+- `fetchRepo` takes official's open throttle and fetch coalescing. A fetch the user starts runs
+  with prompts on and never joins an unattended fetch, so Git Credential Manager can still ask
+  for a sign-in. An unattended fetch joins any running fetch.
+- The huddle testing kit's portable file limit is 512 KiB, up from official's 256 KiB. The fork's
+  shared package makes its testing chunk 280,741 bytes, and the limit only guards against a
+  runaway bundle.
+- The peer creation caller implements official's `checkDispatch`: it reruns the authority check
+  and requires the exact runtime it bound (runtime id, incarnation and launch id) for the chat it
+  recorded, with the peer link unchanged.
+- The Windows smoke check reads the tree's `BUILD_VERSION` through official `readBuildVersion`,
+  as `install.sh` does, and falls back to the release version. The build label's `git` calls pass
+  `windowsHide`.
+- Documents follow section 7. Each fork addition to an official topic file was moved to a fork
+  file when it was a whole added line or paragraph. A fork change inside an official line stays in
+  that line, as the smallest seam. Added code blocks in official files stay where they are.
+
 ## Deviations
 
 2026-12-30, preparatory commit P1:

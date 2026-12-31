@@ -32,7 +32,7 @@ const built = existsSync(
 );
 
 /**
- * A compile command's stop on Windows (docs/windows.md, decision 8). The
+ * A compile command's stop on Windows (docs/engineering/host/windows-native.md, decision 8). The
  * command has a console of its own, which stands for its POSIX process
  * group: the command and what is attached to that console end, a process
  * its descendants left there as they exited (an orphan through `cmd /c

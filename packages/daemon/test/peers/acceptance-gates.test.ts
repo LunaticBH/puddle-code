@@ -32,7 +32,7 @@ import { describe, expect, it } from 'vitest';
 const repo = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = (path: string) => readFileSync(join(repo, path), 'utf8');
 
-const ACCEPTANCE = 'docs/acceptance/peer-agents.md';
+const ACCEPTANCE = 'docs/acceptance/workspace/peer-agents.md';
 const OUTSIDE_HEADING = '### Outside the Windows gate';
 const TEST_NAME = /[A-Za-z0-9_./@-]*\.test\.(?:ts|tsx|mts|mjs|js)/g;
 const GATED = ['daemon', 'cli', 'connector'] as const;

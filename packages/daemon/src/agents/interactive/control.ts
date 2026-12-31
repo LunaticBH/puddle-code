@@ -347,6 +347,7 @@ export function interactiveResource(
     },
   );
   return {
+    awaitSessionStart: true,
     args: context.args,
     control,
     dispose: async () => {

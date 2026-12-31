@@ -122,6 +122,19 @@ export class HuddleSpawnStore {
     const caller: SessionCreationCaller = {
       identity: digest(intent),
       check: () => check('dispatch'),
+      checkDispatch: (identity) => {
+        check('dispatch');
+        const row = requireMapping();
+        if (
+          row.runtime_id !== identity.runtime_id ||
+          row.session_id !== identity.session_id ||
+          row.stop_requested ||
+          row.stop_attempted ||
+          row.outcome ||
+          !sessionMatches(row.session_id)
+        )
+          throw new Error('Bound huddle spawn changed before dispatch');
+      },
       record: (sessionId) => {
         check('dispatch');
         if (mapping()) throw new Error('Huddle spawn already created a placement; observe it');

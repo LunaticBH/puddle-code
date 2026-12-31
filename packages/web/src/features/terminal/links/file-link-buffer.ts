@@ -10,7 +10,7 @@ import { findBufferLinkCandidates, type MappedRow } from './link-buffer';
 function hardContinuation(previous: MappedRow, next: MappedRow, cols: number): boolean {
   const left = previous.text.trimEnd();
   const right = next.text.trimStart();
-  if (!/[\w.+@~/:-]$/.test(left) || !/^[\w.+@~/:-]/.test(right)) return false;
+  if (!/[^\s\p{Cc}"'()[\]<>]$/u.test(left) || !/^[^\s\p{Cc}"'()[\]<>]/u.test(right)) return false;
   // Explicit relative/home prefixes start new paths. A leading slash may be a
   // continuation; keep the standalone absolute path as a resolve fallback.
   if (/^(?:~\/|\.{1,2}\/)/.test(right)) return false;

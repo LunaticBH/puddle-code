@@ -11,7 +11,7 @@ import {
 import { stopOwnConsole, type OwnConsoleDeps } from '../../../pty/own-console.js';
 
 /**
- * Ending the Codex app-server the runtime started (docs/windows.md,
+ * Ending the Codex app-server the runtime started (docs/engineering/host/windows-native.md,
  * decision 8). The runtime must not release conversation ownership while
  * the server still executes tools, so every stop awaits the launcher's
  * exit; signalling alone does not establish it.

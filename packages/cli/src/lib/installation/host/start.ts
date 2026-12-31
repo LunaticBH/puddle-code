@@ -51,7 +51,7 @@ async function startSelectedDaemon<T>(
   const windows = windowsOps(transport);
   // A Windows daemon comes up only after its supervisor's ready step and its
   // own start, each of which may wait out a stalled programme start
-  // (docs/windows.md, decision 8), so its default wait is
+  // (docs/engineering/host/windows-native.md, decision 8), so its default wait is
   // WINDOWS_DAEMON_READY_MS. An explicit wait is a caller's (or a test's) own.
   const waitMs = timeoutMs ?? defaultStartWaitMs(transport);
   try {

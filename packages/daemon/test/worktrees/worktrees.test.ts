@@ -91,6 +91,25 @@ describe('slugify', () => {
 });
 
 describe('WorktreeManager.create', () => {
+  it('reuses the current checkout without fetching and collapses project reads without suppressing manual fetch', async () => {
+    const origin = initRepo();
+    const clone = cloneRepo(origin);
+    const { manager, repo, repos } = setup(clone);
+    const old = sh(clone, 'rev-parse', 'origin/main');
+    const tip = commitFile(origin, 'next.txt', 'new');
+    expect((await manager.attachShared({ repo })).worktreePath).toBe(clone);
+    expect(repos.get(repo.id).last_fetched_at).toBeNull();
+    expect(sh(clone, 'rev-parse', 'origin/main')).toBe(old);
+    const first = manager.fetchRepo(repo, 'open');
+    expect(manager.fetchRepo(repo, 'open')).toBe(first);
+    await first;
+    const newer = commitFile(origin, 'another.txt', 'newer');
+    await manager.fetchRepo(repo, 'open');
+    expect(sh(clone, 'rev-parse', 'origin/main')).toBe(tip);
+    await manager.fetchRepo(repo);
+    expect(sh(clone, 'rev-parse', 'origin/main')).toBe(newer);
+  });
+
   it('branches from origin/<base> so a stale local base is never used', async () => {
     const origin = initRepo();
     const clone = cloneRepo(origin);

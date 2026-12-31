@@ -288,7 +288,7 @@ export class HuddleOwner {
       }
       syncPrivateDirectory(memory.directory);
       const { initial } = memory.launch;
-      const snapshot = owner.store.read(initial.revision);
+      const snapshot = await owner.store.readWhenAdmitted(initial.revision);
       requireHuddleFeatures(snapshot, memory.launch.capabilities);
       if (!memory.launch.recovery) owner.revisions.apply(snapshot, initial, 0);
       owner.persist();

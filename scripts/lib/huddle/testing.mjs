@@ -40,7 +40,10 @@ export async function huddleTestingFiles(root) {
   });
   const files = Object.fromEntries(
     result.outputFiles.map((file) => {
-      if (file.contents.length > 256 * 1024)
+      // 512 KiB, not upstream's 256 KiB: the fork's shared package (peer agents,
+      // history, chat) puts its shared chunk past 256 KiB (upstream merge plan,
+      // decision of 2026-12-31). The bound still refuses an unbounded asset.
+      if (file.contents.length > 512 * 1024)
         throw new Error('Testing asset exceeds the portable file limit');
       return ['testing/' + relative(outdir, file.path), file.text];
     }),

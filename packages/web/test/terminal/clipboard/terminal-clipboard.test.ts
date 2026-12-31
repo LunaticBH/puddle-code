@@ -13,7 +13,7 @@ import {
 vi.mock('../../../src/lib/transport/ws', () => ({
   wsManager: {
     isConnected: vi.fn(() => true),
-    isReady: vi.fn(() => true),
+    inputReady: vi.fn(() => true),
     write: vi.fn(() => true),
   },
 }));

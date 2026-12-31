@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Prints the structure of a Claude Code transcript, line by line, for the chat-mode
-// facts R1 to R7 (docs/roadmap/chat-mode.md section 12, docs/acceptance/chat-mode.md).
+// facts R1 to R7 (docs/roadmap/chat-mode.md section 12, docs/acceptance/workspace/chat-mode.md).
 //
 //   node packages/daemon/scripts/transcript-shapes.mjs <file.jsonl> [options]
 //     --from-start   print the lines already in the file first (default: start at the end)

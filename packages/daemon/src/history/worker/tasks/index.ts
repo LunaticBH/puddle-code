@@ -7,7 +7,7 @@
  * module must not import a task, a contract or anything they need: the bundler
  * keeps them in the same file and only defers evaluating them. Evaluating
  * every task and contract at start cost about 25 ms of each cold start's first
- * reply on Windows and about 10 ms on Linux (docs/acceptance/memory-and-history.md).
+ * reply on Windows and about 10 ms on Linux (docs/acceptance/workspace/memory-and-history.md).
  */
 import { dropListCache } from '../../archive/list-cache.js';
 import type { HistoryTask, LazyHistoryTask } from '../contract.js';

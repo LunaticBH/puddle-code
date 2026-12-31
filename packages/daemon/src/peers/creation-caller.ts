@@ -51,9 +51,29 @@ export function peerCreationCaller(
   const check = options.check ?? (() => {});
   const now = options.now ?? (() => new Date());
   let recorded: string | null = null;
+  let bound: RuntimeIdentity | null = null;
+  const linked = (sessionId: string) => {
+    const link = links.get(sessionId);
+    return link?.profile_id === intent.profileId && link.intent_digest === intent.intentDigest;
+  };
   return {
     identity: intent.intentDigest,
     check,
+    // After asynchronous memory admission: the same authority and the same
+    // bound runtime of the recorded chat, or nothing is dispatched.
+    checkDispatch(input: RuntimeIdentity) {
+      check();
+      const identity = runtimeIdentitySchema.parse(input);
+      if (
+        bound === null ||
+        identity.runtime_id !== bound.runtime_id ||
+        identity.incarnation !== bound.incarnation ||
+        identity.launch_id !== bound.launch_id ||
+        identity.session_id !== recorded ||
+        !linked(identity.session_id)
+      )
+        throw new Error('Bound peer runtime changed before dispatch');
+    },
     record(sessionId) {
       check();
       if (recorded !== null) throw new Error('Peer creation caller already recorded a chat');
@@ -81,14 +101,13 @@ export function peerCreationCaller(
     bind(input: RuntimeIdentity) {
       check();
       const identity = runtimeIdentitySchema.parse(input);
-      const link = links.get(identity.session_id);
       if (
         identity.session_id !== recorded ||
         identity.profile_id !== intent.profileId ||
-        link?.profile_id !== intent.profileId ||
-        link.intent_digest !== intent.intentDigest
+        !linked(identity.session_id)
       )
         throw new Error('Peer runtime differs from its recorded placement');
+      bound = identity;
     },
   };
 }

@@ -46,7 +46,7 @@ import type { HostPipeState } from './pipes.js';
  *
  * There is no automatic rollback: the previous generation is retained under
  * `bin\versions`, and the way back is an upgrade to the earlier version, which
- * stages it afresh (docs/windows.md); junctions are never moved by hand.
+ * stages it afresh (docs/engineering/host/windows-native.md); junctions are never moved by hand.
  * A refusal after the stop and before any selection starts the unchanged
  * selected daemon once again, which only puts back what the upgrade stopped.
  * A selection that fails part way leaves the daemon stopped and keeps every
@@ -144,7 +144,7 @@ export interface WindowsUpgradeResult {
 /**
  * How long a started daemon may take to answer: WINDOWS_DAEMON_READY_MS,
  * which allows its supervisor's ready step and its own start to stall
- * (docs/windows.md, decision 8). It was 60 s.
+ * (docs/engineering/host/windows-native.md, decision 8). It was 60 s.
  */
 const READY_MS = WINDOWS_DAEMON_READY_MS;
 const STOP_MS = 30_000;
@@ -259,7 +259,7 @@ export async function quiescentWindowsUpgrade(
     throw new CliError(
       'daemon_start_timeout',
       `puddled ${request.version} is selected but did not come up`,
-      `inspect puddle logs; the start is not retried, and ${previous} (docs/windows.md)`,
+      `inspect puddle logs; the start is not retried, and ${previous} (docs/engineering/host/windows-native.md)`,
     );
   const after = await steps.inspect();
   if (after === null || after.version.version !== request.version)
@@ -267,7 +267,7 @@ export async function quiescentWindowsUpgrade(
       'upgrade_failed',
       `puddled ${request.version} is selected, but the host answers ` +
         `${after === null ? 'no inspection' : `puddled ${after.version.version}`}`,
-      `inspect puddle logs; ${previous} (docs/windows.md)`,
+      `inspect puddle logs; ${previous} (docs/engineering/host/windows-native.md)`,
     );
   logger.info(`puddled ${installed.version} → ${request.version}; ${previous}`);
   return {

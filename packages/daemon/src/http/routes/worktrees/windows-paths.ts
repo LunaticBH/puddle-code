@@ -3,7 +3,7 @@ import { win32 } from 'node:path';
 import { isInsideHostPath } from '@puddle/shared';
 
 /**
- * Windows-only path decisions for the worktree routes (docs/windows.md,
+ * Windows-only path decisions for the worktree routes (docs/engineering/host/windows-native.md,
  * decision 11). Each takes an injectable `platform`, so both branches are
  * tested on every host; POSIX answers are exactly what the routes gave before.
  */

@@ -56,7 +56,7 @@ export function projectRoutes(deps: ProjectRouteDeps): Hono {
       // Fetch-on-project-open (SPEC §4): fire-and-forget, never blocks the UI.
       const repo = deps.repos.get(project.repo_id);
       void deps.worktrees
-        .fetchRepo(repo)
+        .fetchRepo(repo, 'open')
         .catch((e) => console.warn(`open-fetch failed for ${repo.path}: ${(e as Error).message}`));
       const sessions = deps.service.list({ project_id: project.id });
       const mode = c.req.query('overview');

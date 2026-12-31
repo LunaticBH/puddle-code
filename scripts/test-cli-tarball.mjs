@@ -91,6 +91,7 @@ const installRoot = join(home, '.local/share/puddle/cli');
 const launcher = join(home, '.local/bin/puddle');
 const run = (file, args, extra = {}) =>
   execFileSync(file, args, { env, encoding: 'utf8', stdio: 'pipe', ...extra, windowsHide: true });
+const cliDisplayVersion = (file) => run(file, ['--version']).match(/^cli\s+(\S+)/m)?.[1];
 try {
   assert.equal(existsSync(join(bin, 'node')), false);
   assert.equal(existsSync(join(bin, 'npm')), false);
@@ -105,22 +106,31 @@ try {
   run(join(bin, 'sh'), ['-s', '--', '--tarball', archive, '--sums', `${archive}.sha256`], {
     input: script,
   });
-  assert.match(run(launcher, ['--version']), new RegExp(version.replaceAll('.', '\\.')));
+  const displayVersion = readFileSync(
+    join(installRoot, 'current/cli/BUILD_VERSION'),
+    'utf8',
+  ).trim();
+  assert.equal(readFileSync(join(installRoot, 'current/VERSION'), 'utf8').trim(), version);
+  assert.equal(cliDisplayVersion(launcher), displayVersion);
   assert.match(run(launcher, ['--help']), /puddle launch/);
   const before = readlinkSync(join(installRoot, 'current'));
+  run(launcher, ['install', 'cli', archive, '--out-dir', join(temp, 'supplied package')]);
+  const supplied = readlinkSync(join(installRoot, 'current'));
+  assert.notEqual(supplied, before, 'a direct file replaces the same version');
+  assert.equal(cliDisplayVersion(launcher), displayVersion);
   run(launcher, ['upgrade', `cli@${version}`]);
   const after = readlinkSync(join(installRoot, 'current'));
-  assert.notEqual(after, before);
+  assert.notEqual(after, supplied);
   assert.ok(
     existsSync(join(installRoot, before, 'cli/public/index.html')),
     'keep assets for running frontends',
   );
-  assert.ok(run(join(installRoot, before, 'puddle'), ['--version']).includes(version));
+  assert.equal(cliDisplayVersion(join(installRoot, before, 'puddle')), displayVersion);
   run(launcher, ['upgrade', 'cli']); // latest-version resolution
   const current = readlinkSync(join(installRoot, 'current'));
   assert.throws(() => run(launcher, ['upgrade', 'cli@999.999.999']));
   assert.equal(readlinkSync(join(installRoot, 'current')), current);
-  assert.ok(run(launcher, ['--version']).includes(version));
+  assert.equal(cliDisplayVersion(launcher), displayVersion);
   mkdirSync(env.PUDDLE_HOME, { recursive: true });
   const data = join(env.PUDDLE_HOME, 'retained-test-data');
   writeFileSync(data, 'retain daemon data');
@@ -129,7 +139,7 @@ try {
   assert.equal(existsSync(installRoot), false);
   assert.equal(readFileSync(data, 'utf8'), 'retain daemon data');
   console.log(
-    'Standalone CLI: install, run, pinned/latest upgrade, failed upgrade and removal pass without system Node/npm.',
+    'Standalone CLI: install, direct-file replacement, run, pinned/latest upgrade, failed upgrade and removal pass without system Node/npm.',
   );
 } finally {
   rmSync(temp, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import { inheritedJob, type InheritedJob, type InheritedJobUnknown } from './con
 
 /**
  * The job a Windows process was started in, read once at its entry and
- * reused (docs/windows.md, decision 8).
+ * reused (docs/engineering/host/windows-native.md, decision 8).
  *
  * The helper reads the caller's job when it is asked, not when it starts,
  * and a process that has started an ordinary (not detached) libuv child can

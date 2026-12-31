@@ -28,8 +28,8 @@ import { prepareClaudeInteractive } from '../../src/agents/claude-code/control.j
  * (peer agents X43). Every other caller in this file keeps the real probe.
  */
 const versionProbe = vi.hoisted(() => ({ answer: null as boolean | null }));
-vi.mock('../../src/agents/lifecycle-version.js', async (original) => {
-  const real = await original<typeof import('../../src/agents/lifecycle-version.js')>();
+vi.mock('../../src/agents/cli-version.js', async (original) => {
+  const real = await original<typeof import('../../src/agents/cli-version.js')>();
   return {
     ...real,
     lifecycleVersionAtLeast: (...args: Parameters<typeof real.lifecycleVersionAtLeast>) =>

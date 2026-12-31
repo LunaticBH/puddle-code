@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { updateJsonFile } from '../accounts/json-file.js';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { lifecycleVersionAtLeast } from '../cli-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { runsManagedHelper, writeManagedHelper } from '../managed-helpers.js';
@@ -20,7 +20,6 @@ import {
   claudePromptHooksWanted,
   installClaudePromptHelper,
   mergeClaudePromptHooks,
-  removeClaudePromptHooks,
   type ClaudeVersion,
 } from './prompt-hooks.js';
 
@@ -143,6 +142,9 @@ export async function prepareClaudeInteractive(
 ): Promise<LifecycleLaunchResource> {
   const job = await prepareClaudeJob(context);
   if (job) return job;
+  // Upstream (a2413fbd) removed the release cutoffs: the turn hooks are always
+  // installed and their binding is awaited at session start. The fork's prompt
+  // hooks keep their own checked floor, probed with agent view off.
   const supports = (minimum: readonly [number, number, number]) =>
     lifecycleVersionAtLeast(
       'claude',
@@ -152,16 +154,8 @@ export async function prepareClaudeInteractive(
       false,
       context.account.config_dir,
     );
-  if (!(await supports([2, 1, 300]))) {
-    if (await supports([2, 1, 238])) {
-      removeClaudePromptHooks(context.account.config_dir);
-      return { args: context.args, dispose() {} };
-    }
-    throw new Error('Claude Code lifecycle hooks are unavailable');
-  }
   // Every check that can refuse runs before anything is written.
   const prompts = await claudePromptHooksWanted(promptGate, process.platform, supports);
-  // StopFailure is version-gated; older normal TUIs keep their existing hooks.
   installClaudeTurnHooks(context.account.config_dir, { prompts });
   // Peer agents X43 (D32): the paste and the Enter of an exact ask are checked
   // against the screen. In real run 2 (Claude Code 2.1.303 on Windows) a child

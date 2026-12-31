@@ -2,7 +2,7 @@ import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter
 import { prepareHeadless } from '../headless/control.js';
 import { record, type HeadlessDriver, type JsonRecord, type TurnEvent } from '../headless/codec.js';
 import { AgentLaunchError } from '../launch-error.js';
-import { versionAtLeast } from '../lifecycle-version.js';
+import { versionAtLeast } from '../cli-version.js';
 import { antigravityAccountEnv } from './account-env.js';
 import { isAntigravityConversationId } from './conversations.js';
 import { antigravityChoiceArgs, supportedAntigravity } from './launch.js';

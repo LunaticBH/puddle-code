@@ -50,7 +50,12 @@ export function claudeJobRequest(
           string,
           unknown
         >;
-        if (result?.['ok'] !== true || result['op'] !== request.op)
+        // Verify the supervisor protocol independently of the worker's CLI build.
+        if (
+          result?.['ok'] !== true ||
+          result['op'] !== request.op ||
+          ((request.op === 'ping' || result['proto'] !== undefined) && result['proto'] !== 1)
+        )
           throw new Error('Native request refused');
         finish(undefined, result);
       } catch {
@@ -93,11 +98,7 @@ export async function inspectClaudeDaemon(
     } finally {
       closeSync(fd);
     }
-    const reply = await claudeJobRequest({ socket }, { op: 'ping' });
-    // This private transport is verified against this native release only.
-    // A changed supervisor must not be treated as permission for a CLI fallback.
-    if (reply['proto'] !== 1 || reply['version'] !== '2.1.318')
-      throw new Error('Unverified native supervisor protocol');
+    await claudeJobRequest({ socket }, { op: 'ping' });
     return { socket, auth };
   } catch {
     throw new AgentLaunchError(

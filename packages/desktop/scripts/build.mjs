@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { buildVersion } from '../../../scripts/lib/build-version.mjs';
 import { readReleasePlan } from '../../../scripts/lib/releases/plan.mjs';
 import { renderPrompt } from './prompt-assets.mjs';
 import { buildNative } from './build-native.mjs';
@@ -21,6 +22,7 @@ const repoRoot = resolve(pkgRoot, '..', '..');
 const cliVersion = JSON.parse(
   readFileSync(join(repoRoot, 'packages/cli/package.json'), 'utf8'),
 ).version;
+const displayVersion = buildVersion(repoRoot, cliVersion);
 const slug = process.env.PUDDLE_REPO_SLUG;
 
 rmSync(join(pkgRoot, 'dist'), { recursive: true, force: true });
@@ -39,6 +41,7 @@ const shared = {
     '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
   },
   define: {
+    __PUDDLE_BUILD_VERSION__: JSON.stringify(displayVersion),
     __PUDDLE_CLI_VERSION__: JSON.stringify(cliVersion),
     __PUDDLE_COMPONENT_VERSIONS__: JSON.stringify(readReleasePlan(repoRoot, cliVersion).components),
     ...(slug ? { __PUDDLE_REPO_SLUG__: JSON.stringify(slug) } : {}),
@@ -86,10 +89,12 @@ if (!existsSync(join(webDist, 'index.html'))) {
 cpSync(webDist, join(pkgRoot, 'dist/public'), { recursive: true });
 
 console.log(
-  `desktop build: dist/main.js + preloads + shell prompts + install.sh + public/ (cli v${cliVersion})`,
+  `desktop build: dist/main.js + preloads + shell prompts + install.sh + public/ (v${displayVersion})`,
 );
 
 cpSync(
   join(repoRoot, 'packages/cli/dist/host-control.mjs'),
   join(pkgRoot, 'dist/host-control.mjs'),
 );
+
+writeFileSync(join(pkgRoot, 'dist/BUILD_VERSION'), `${displayVersion}\n`);

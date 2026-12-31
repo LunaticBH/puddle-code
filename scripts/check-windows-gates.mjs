@@ -1,6 +1,6 @@
 /**
  * Lint guard for the Windows gate lists: the test files of each project known
- * to pass on Windows (docs/acceptance/windows-native.md). Each list is sorted,
+ * to pass on Windows (docs/acceptance/host/windows-native.md). Each list is sorted,
  * names each file once, and names only existing test files of its own
  * project. See scripts/lib/windows-gates/check.mjs for the rule.
  */

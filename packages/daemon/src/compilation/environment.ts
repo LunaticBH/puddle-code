@@ -5,7 +5,7 @@ import { setEnv } from '@puddle/shared/node/platform';
  * `{ ...base, ...overrides }`. Windows keys are case-insensitive, and the
  * inherited environment usually spells PATH `Path`, so each override replaces
  * every spelling instead of adding a duplicate that a child might resolve
- * first (docs/windows.md decision 10).
+ * first (docs/engineering/host/windows-native.md decision 10).
  */
 export function withEnvironment(
   overrides: Readonly<Record<string, string>>,

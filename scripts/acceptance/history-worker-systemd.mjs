@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A manual check of history worker processes inside a puddled that a real
-// systemd user manager supervises (docs/acceptance/memory-and-history.md,
+// systemd user manager supervises (docs/acceptance/workspace/memory-and-history.md,
 // "History workers under a real systemd"). Outside CI and the gate lists.
 //
 //   pnpm build && pnpm build:tarball

@@ -113,10 +113,9 @@ export async function codexBridgeFixture(
  * app-server appends each frame it receives to `upstream.jsonl` beside it.
  */
 export function writeCodexFixture(directory: string, version = '0.166.0'): void {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid fixture version');
   const ws = createRequire(import.meta.url).resolve('ws');
   const body = `
-    if (process.argv.includes('--version')) { console.log('codex-cli ${version}'); process.exit(0); }
+    if (process.argv.includes('--version')) { console.log('codex-cli ' + ${JSON.stringify(version)}); process.exit(0); }
     const { WebSocketServer, WebSocket } = require(${JSON.stringify(ws)});
     if (process.argv.includes('--remote')) {
       const fs = require('node:fs'), path = require('node:path');

@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runtimeLaunchSchema, type RuntimeLaunch } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
-import { cliVersion } from '../../src/agents/lifecycle-version.js';
+import { cliVersion } from '../../src/agents/cli-version.js';
 import type { CompilationCommandRunner } from '../../src/compilation/process.js';
 import { ProjectStore } from '../../src/db/stores/projects.js';
 import { RuntimeAgent } from '../../src/runtime/execution/agent.js';

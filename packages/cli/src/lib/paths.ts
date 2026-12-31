@@ -17,7 +17,7 @@ export function clientHome(env: Record<string, string | undefined> = process.env
  * plain recursive mkdir would give a home outside the profile its drive
  * root's inherited ACL, open to every local account until the first check,
  * and whatever they put in it meanwhile would outlive that check
- * (docs/windows.md, decision 2): `initialisePrivateHome` creates the home
+ * (docs/engineering/host/windows-native.md, decision 2): `initialisePrivateHome` creates the home
  * restricted instead, or checks an existing one. Elsewhere callers keep
  * their own mkdir, so nothing changes on POSIX.
  */

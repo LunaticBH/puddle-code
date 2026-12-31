@@ -6,9 +6,8 @@ protocol 22.0, remote protocol 3 and `@chainsafe/libp2p-noise` 17.0.0.
 
 This roadmap covers three stages: require hybrid SSH key exchange, introduce
 hybrid browser-to-connector encryption, then migrate host and browser identities
-to post-quantum authentication. Findings and source evidence are in the
-[post-quantum audit](../reports/2026-09-23-post-quantum-audit.md); the existing
-authority model is described in [mobile access](../mobile-access.md) and
+to post-quantum authentication. The existing
+authority model is described in [mobile access](../guides/mobile-access.md) and
 [SPEC](../../SPEC.md).
 
 ## Security goals and delivery order

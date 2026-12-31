@@ -19,7 +19,7 @@ export interface DefaultShellOptions {
 
 /**
  * The interactive shell for session terminals, shell tabs and the home shell
- * (docs/windows.md, decision 7).
+ * (docs/engineering/host/windows-native.md, decision 7).
  *
  * POSIX keeps `$SHELL`, falling back to `bash` on PATH.
  *

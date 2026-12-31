@@ -10,7 +10,7 @@ import {
 } from '@puddle/shared/node/platform';
 
 /**
- * Windows process-tree fixtures for the teardown tests (docs/windows.md,
+ * Windows process-tree fixtures for the teardown tests (docs/engineering/host/windows-native.md,
  * decision 8): an agent whose descendants include every way a process can
  * stay on its console or leave it. A PTY's end must end those attached to
  * its console and leave the others running, as a hang-up does on POSIX.

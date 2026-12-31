@@ -14,7 +14,7 @@ import { claudeTaskFiles } from './carry.js';
  * (`<escaped-cwd>`) is the share unit — its basename is the store-key. The
  * escaped name is the folder the session ran in. On 2.1.303 a linked worktree
  * and a subfolder each get their own name, and only auto memory goes under the
- * main repository root's name (check 7 in docs/acceptance/account-switching.md,
+ * main repository root's name (check 7 in docs/acceptance/host/account-switching.md,
  * a run with no login). 2.1.208 was recorded naming a worktree's dir after the
  * main root (index.ts), so a canonical dir adopted then may hold several
  * worktrees' conversations. Puddle computes the name only for the memory
@@ -40,7 +40,7 @@ import { claudeTaskFiles } from './carry.js';
  * per account (read from the binary's strings, not run: see carry.ts).
  * `sessionFiles` lists the files of that list a carry copies, and the todos.
  *
- * DEFERRED to docs/acceptance/tier1-migration.md (Task 18): the full tier-1
+ * DEFERRED to docs/acceptance/host/tier1-migration.md (Task 18): the full tier-1
  * flow end to end — adopt under account A, then `--resume` under account B via
  * B's mirror symlink with B's real credentials — needs two logged-in accounts
  * this session does not have. The per-mechanism pieces above are verified.

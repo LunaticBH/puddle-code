@@ -186,7 +186,7 @@ it('atomically recovers native switches, environment and private turns without r
     ]);
     const switched = vi.fn();
     f.reconciler.on('session-switched', switched);
-    // A lifecycle observation alone cannot prove installed-version support.
+    // A lifecycle observation alone cannot prove owner integration readiness.
     f.sessions.setNativeSync(f.session.id, 'fallback');
     // The runtime keeps the flags it launched with, so the new placement inherits them.
     f.sessions.setLaunchOptions(f.session.id, { model: 'sonnet', effort: 'high' });

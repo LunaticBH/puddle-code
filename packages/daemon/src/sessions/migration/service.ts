@@ -5,6 +5,7 @@ import {
   type Account,
   type AgentModel,
   type MigrationPreflight,
+  type RuntimeIdentity,
   type RuntimeState,
   type Session,
 } from '@puddle/shared';
@@ -15,6 +16,7 @@ import type { RuntimeSelectedRelease } from '../../runtime/lifecycle/launcher.js
 import { checkAgentSettings } from '../agent-settings.js';
 import type { LaunchChoice } from '../launch-options.js';
 import type { SessionServiceDeps } from '../service.js';
+import { matchesLaunchOwner } from '../runtime/launch-guard.js';
 import { skipPermitted } from '../skip-permissions.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
 import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
@@ -48,7 +50,10 @@ type Dependencies = Pick<
  * with the release it pinned, just before durable launch intent. The legacy
  * backend runs it with none, just before its PTY spawn.
  */
-export type SwitchLaunchGuard = (release?: RuntimeSelectedRelease) => void;
+export type SwitchLaunchGuard = (
+  release?: RuntimeSelectedRelease,
+  prepared?: RuntimeIdentity,
+) => void;
 
 /** What a move's private options (X5) will launch with in place of the stored values. */
 export interface PlannedLaunch {
@@ -358,7 +363,7 @@ export async function migrateSessionAccount(
   const selected = deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
   if (owner && (owner.active_session_id !== id || owner.account_id !== source.id)) throw changed();
   let expectedAccount = source.id;
-  const check = (stopped = false) => {
+  const check = (stopped = false, prepared?: RuntimeIdentity) => {
     authority();
     // Only before the source stops. Once it has, a gate closed since then puts
     // prompts back on every account, the source included, so refusing would
@@ -380,7 +385,7 @@ export async function migrateSessionAccount(
       accountIdentity(account) !== accountIdentity(target) ||
       account.logged_in !== verifiedTarget.logged_in ||
       account.skip_permissions_default !== verifiedTarget.skip_permissions_default ||
-      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected
+      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== (prepared?.runtime_id ?? selected)
     )
       throw changed();
     if (stopped) {
@@ -388,7 +393,10 @@ export async function migrateSessionAccount(
       // target's launch guard before durable intent (K2): its binding `exited`,
       // which the reconciler records only from the owner's final state with every
       // terminal ended. A `failed` or live binding launches nothing anywhere.
-      if (deps.runtimes?.ownerOf(id) || !['exited', 'interrupted'].includes(current.status))
+      if (
+        !matchesLaunchOwner(deps.runtimes, id, prepared) ||
+        !['exited', 'interrupted'].includes(current.status)
+      )
         throw changed();
       if (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited') throw changed();
     }
@@ -525,8 +533,9 @@ export async function migrateSessionAccount(
     }
   };
   // Resuming on the source after a failed switch: the same checks as `check`,
-  // for the source account, and only while no owner is bound or selected.
-  const checkSource = () => {
+  // for the source account, and only while no owner is bound or selected. At
+  // dispatch the launcher passes the exact prepared intent, the one owner allowed.
+  const checkSource = (prepared?: RuntimeIdentity) => {
     authority();
     const current = deps.sessions.get(id);
     if (
@@ -535,8 +544,9 @@ export async function migrateSessionAccount(
       deps.projects.get(session.project_id).profile_id !== project.profile_id ||
       placementIdentity(current) !== placementIdentity(session) ||
       accountIdentity(deps.accounts.get(source.id)) !== accountIdentity(source) ||
-      deps.runtimes?.ownerOf(id) ||
-      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected ||
+      !matchesLaunchOwner(deps.runtimes, id, prepared) ||
+      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !==
+        (prepared?.runtime_id ?? selected) ||
       (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited')
     )
       throw changed();
@@ -568,8 +578,8 @@ export async function migrateSessionAccount(
         await operations.prepareLaunch(source, adapter);
         checkSource();
       }
-      const guard: SwitchLaunchGuard = () => {
-        checkSource();
+      const guard: SwitchLaunchGuard = (_release, prepared) => {
+        checkSource(prepared);
         if (
           deps.sessions.get(id).skip_permissions &&
           (!deps.profiles.getSettings(project.profile_id).allowSkipPermissions ||
@@ -680,8 +690,8 @@ export async function migrateSessionAccount(
     if (targetSkip && !deps.sessions.get(id).skip_permissions)
       deps.sessions.setSkipPermissions(id, true);
     check(true);
-    const guard: SwitchLaunchGuard = (release) => {
-      check(true);
+    const guard: SwitchLaunchGuard = (release, prepared) => {
+      check(true, prepared);
       // resumeSpawn recalculates this flag for the target. Do not let a later
       // profile/account policy change cross the asynchronous launch boundary.
       // A move's skip also follows the profile's neverSkip (peer agents X5).

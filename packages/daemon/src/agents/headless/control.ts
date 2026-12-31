@@ -518,7 +518,7 @@ export async function prepareHeadless(
 
 /**
  * Windows: a named pipe in place of the socket in a private directory
- * (docs/windows.md, decision 3). Node gives a pipe a DACL that lets everyone
+ * (docs/engineering/host/windows-native.md, decision 3). Node gives a pipe a DACL that lets everyone
  * open it for reading (only its owner, SYSTEM and Administrators may write),
  * and its name is listed to every local user. A connection is therefore
  * attached only once its first line, the driver's `ready`, carries the

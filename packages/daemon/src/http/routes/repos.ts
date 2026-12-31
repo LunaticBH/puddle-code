@@ -55,7 +55,7 @@ export function repoRoutes(deps: RepoRouteDeps): Hono {
           ApiError.badRequest('not_a_git_repo', `${typed} is not an existing git repository`)
         );
       }
-      // Windows registers the canonical spelling (docs/windows.md decision 11),
+      // Windows registers the canonical spelling (docs/engineering/host/windows-native.md decision 11),
       // so `c:/x/repo` and `C:\x\repo\` are one repository; POSIX keeps the
       // typed path.
       const path = canonicalHostPath(typed);
@@ -230,8 +230,8 @@ export function repoRoutes(deps: RepoRouteDeps): Hono {
     .post('/:id/fetch', async (c) => {
       const repo = deps.repos.get(idParam(c));
       try {
-        // A user's click: Git Credential Manager may sign them in (docs/windows.md decision 12).
-        await deps.worktrees.fetchRepo(repo, { interactive: true });
+        // A user's click: Git Credential Manager may sign them in (docs/engineering/host/windows-native.md decision 12).
+        await deps.worktrees.fetchRepo(repo, 'explicit', { interactive: true });
       } catch (e) {
         throw new ApiError(502, 'fetch_failed', (e as Error).message);
       }

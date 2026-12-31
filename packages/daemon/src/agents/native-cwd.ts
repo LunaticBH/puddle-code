@@ -6,7 +6,7 @@ import { sameHostPath } from '../host-path.js';
  * spell one directory differently: Claude Code records `C:\Users\…`, Gemini
  * CLI lower-cases its projects.json keys, Git prints `C:/…`, and Rust's
  * `canonicalize` adds a `\\?\` prefix. Windows therefore compares without
- * that prefix, separator- and case-insensitively (docs/windows.md, decision 11).
+ * that prefix, separator- and case-insensitively (docs/engineering/host/windows-native.md, decision 11).
  */
 export function sameNativeCwd(
   recorded: string,

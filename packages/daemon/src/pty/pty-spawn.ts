@@ -11,7 +11,7 @@ import {
  * `{ ...base, ...overrides }` with the file and argv untouched; node-pty's
  * spawn-helper then execvp's the file with the child environment's PATH.
  *
- * Windows needs three corrections (docs/windows.md, decisions 9 and 10):
+ * Windows needs three corrections (docs/engineering/host/windows-native.md, decisions 9 and 10):
  * - node-pty (ConPTY, verified with node-pty 1.1.0) looks only for the exact
  *   file name and never consults PATHEXT, so `claude` (claude.exe) and
  *   npm's `codex.cmd` both fail with "File not found". `resolveSpawn` finds

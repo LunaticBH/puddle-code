@@ -2,7 +2,7 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
-Status: design written on 2026-12-21. What is built, and how it was verified, is in [`docs/acceptance/peer-agents.md`](../acceptance/peer-agents.md) (see "2026-12-30, X24 reading" under "Review notes"). X0 lands this design with an empty `docs/acceptance/peer-agents.md` before any code. Three competing designs were judged for intent, safety and buildability. This document takes the control-and-risk design as its base, grafts in the best of the other two, and fixes what the judges said must be fixed. The Decisions section records each choice where the judges disagreed. A second review on the same day checked the plan for security, feasibility and intent. Its changes are listed under "Review notes".
+Status: design written on 2026-12-21. What is built, and how it was verified, is in [`docs/acceptance/peer-agents.md`](../acceptance/workspace/peer-agents.md) (see "2026-12-30, X24 reading" under "Review notes"). X0 lands this design with an empty `docs/acceptance/peer-agents.md` before any code. Three competing designs were judged for intent, safety and buildability. This document takes the control-and-risk design as its base, grafts in the best of the other two, and fixes what the judges said must be fixed. The Decisions section records each choice where the judges disagreed. A second review on the same day checked the plan for security, feasibility and intent. Its changes are listed under "Review notes".
 
 Branch: `integration`, at `26752916`. The baseline is application protocol 28.100 (`packages/shared/src/protocol.ts:484`, `PROTOCOL_VERSION`), runtime protocol 1.3 (`packages/shared/src/runtime/protocol.ts:18`, `RUNTIME_PROTOCOL_VERSION`) and migration 059 (`packages/daemon/src/db/migrations/059-session-unattended.ts`). The protocol minors, runtime capabilities and migrations this design plans carry no number here. Each takes the next free one when its package lands.
 
@@ -1612,7 +1612,7 @@ X53 and X54 are not built at the time of this note.
 
 ### 2026-12-29, real run 8
 
-X53 and X54 were built and pushed the same day, and real run 8 checked both on Windows with Claude Code 2.1.303. The record is in [`docs/acceptance/peer-agents.md`](../acceptance/peer-agents.md) under "Real run 8, 2026-12-29".
+X53 and X54 were built and pushed the same day, and real run 8 checked both on Windows with Claude Code 2.1.303. The record is in [`docs/acceptance/peer-agents.md`](../acceptance/workspace/peer-agents.md) under "Real run 8, 2026-12-29".
 
 - **XM25** passed on Windows. The footer no longer offers the agents shortcut. Left at idle and during a turn changed nothing, for a first launch and for the resume after a move. No placement and no outside process appeared, and Stop left no Claude Code process of the chat.
 - **XF30** is confirmed on Windows for 2.1.303. Linux, and a Claude Code too old to know the variable, stay open.

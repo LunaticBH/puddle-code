@@ -13,7 +13,7 @@ import {
 } from '../../src/node/platform.js';
 
 /**
- * Windows process trees as the process table shows them (docs/windows.md,
+ * Windows process trees as the process table shows them (docs/engineering/host/windows-native.md,
  * decision 8). Tables are stand-ins, so this runs on any OS; the last block
  * stops real processes on Windows.
  */

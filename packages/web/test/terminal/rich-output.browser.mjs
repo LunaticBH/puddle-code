@@ -40,8 +40,9 @@ const bundle = await build({
           namespace: 'fixture',
         }));
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+          resolveDir: fileURLToPath(new URL('../../', import.meta.url)),
           contents:
-            'export function TerminalRichBlock(props) { window.lastBlock = props; return null; }',
+            "import { createElement } from 'react'; export function TerminalRichBlock(props) { window.lastBlock = props; return createElement('div'); }",
         }));
       },
     },
@@ -51,7 +52,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
   await page.route('http://terminal.test/', (route) =>
     route.fulfill({
       contentType: 'text/html',

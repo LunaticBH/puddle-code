@@ -1,4 +1,5 @@
 import { fork, type ChildProcess, type ForkOptions } from 'node:child_process';
+import * as nodeModule from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { puddlangRunnerMessageSchema, type PuddlangStart } from '@puddle/shared';
 import { PuddlangStore } from './store.js';
@@ -63,11 +64,14 @@ export class PuddlangService {
   start(profile: string, input: PuddlangStart) {
     this.admission.assertOpen();
     if (this.closing) throw new Error('Daemon is shutting down');
-    const [major, minor, patch] = process.versions.node.split('.').map(Number);
-    if (major! < 22 || (major === 22 && (minor! < 21 || (minor === 21 && patch! < 1))))
+    // The child uses this executable for TypeScript stripping and its import policy.
+    if (
+      typeof nodeModule.stripTypeScriptTypes !== 'function' ||
+      typeof nodeModule.registerHooks !== 'function'
+    )
       throw ApiError.conflict(
         'node_version',
-        'Puddlang requires Node 22.21.1 or newer on the host; upgrade the daemon runtime',
+        'Puddlang requires Node with module.stripTypeScriptTypes and module.registerHooks on the host',
       );
     this.deps.profiles.get(profile);
     if (this.active.size >= 16 && !this.store.has(input.id))

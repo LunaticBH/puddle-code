@@ -20,7 +20,7 @@ import { TOUCH_MODIFIERS } from '../../../src/features/terminal/input/touch-modi
 vi.mock('../../../src/lib/transport/ws', () => ({
   wsManager: {
     isConnected: () => true,
-    isReady: vi.fn(() => true),
+    inputReady: vi.fn(() => true),
     write: vi.fn(() => true),
   },
 }));
@@ -101,7 +101,7 @@ describe('terminal modifier lifetime and delivery', () => {
   it('keeps an armed modifier when a terminal that is not ready refuses the key', async () => {
     register();
     toggleTerminalModifier('session', 'agent', TOUCH_MODIFIERS.ctrl);
-    vi.mocked(wsManager.isReady).mockReturnValueOnce(false);
+    vi.mocked(wsManager.inputReady).mockReturnValueOnce(false);
     await expect(sendTerminalInput('session', 'agent', 'c')).rejects.toThrow(TERMINAL_NOT_READY);
     expect(wsManager.write).not.toHaveBeenCalled();
     await sendTerminalInput('session', 'agent', 'c');

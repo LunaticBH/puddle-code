@@ -17,7 +17,7 @@ import {
  * owner has exited and before the account changes.
  *
  * Read from the strings of the Claude Code 2.1.303 binary, not run (fact 10 in
- * docs/acceptance/account-switching.md, which needs a signed-in account):
+ * docs/acceptance/host/account-switching.md, which needs a signed-in account):
  * - A session's task list is `<config>/tasks/<list id>/`. The list id is
  *   `CLAUDE_CODE_TASK_LIST_ID` when set, the agent team's name for a teammate,
  *   and otherwise the session id. A fork copies the parent's list into

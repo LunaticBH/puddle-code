@@ -74,7 +74,7 @@ function localHost(home: string, extra: NodeJS.ProcessEnv): Transport {
  * exists here and no process is signalled by a recorded PID: the frontend and the first daemon
  * are stopped by their handles, and a detached daemon left by a failure by its stop file.
  * No session is created: an independent session needs an installed runtime release, which
- * this home does not have (see docs/acceptance/shutdown.md, Not tested).
+ * this home does not have (see docs/acceptance/host/shutdown.md, Not tested).
  */
 async function installNohup(home: string) {
   const release = join(home, 'bin/versions/0.4.0~ABC123');

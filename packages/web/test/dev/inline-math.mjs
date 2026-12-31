@@ -120,6 +120,97 @@ try {
       await displays.nth(1).locator('[role="math"]').getAttribute('aria-label'),
       /\\sum_\{j≠ t\}/,
     );
+    const equation = 'sᵢ=w^{⊤}ReLU(W[ vᵢ; g; vᵢ⊙ g ]+b)+c';
+    const product = 'g₁₂v_{i,12}';
+    const bias = '+b₂∈ℝ⁶⁴';
+    await page.evaluate(
+      ([equation, product, bias]) => {
+        window.rippleFixture.output(
+          `${equation}.\r\nThe product is ${product}.\r\nUse ${bias} here.\r\n`,
+        );
+      },
+      [equation, product, bias],
+    );
+    for (const [source, label] of [
+      [equation, /operatorname\{ReLU\}/],
+      [product, /^g_\{12\}v/],
+      [bias, /^\+b_\{2\}∈ℝ\^\{64\}$/],
+    ]) {
+      const expression = page.locator(selector).filter({
+        has: page.getByRole('math', { name: label }),
+      });
+      await expression.locator('.katex:visible').waitFor();
+      const element = await expression.elementHandle();
+      await expression.click();
+      assert.equal(await element.innerText(), source);
+    }
+    const indexed = 'Iₜ(x) = C_{θₜ}(x)-C_{θₜ₊₁}(x)';
+    const objective = 'Rₜᵒᵘʳˢ = L(θₜ;Qₜ) - L(θₜ₊₁;Qₜ)';
+    const reward = 'rₜ₊₁ = C(pₜ,h_{≤ t+1}) - C(pₜ₊₁,h_{≤ t+1})';
+    await page.evaluate(
+      ([indexed, objective, reward]) => {
+        const horizontal = '─'.repeat(reward.length + 2);
+        const baseline = '    Iₜ(x)=──B_{θₜ}(x)';
+        const bar = baseline.indexOf('──');
+        const derivativeRow = (text) => `│${text.padEnd(32)}│`;
+        const derivativeBorder = '─'.repeat(32);
+        window.rippleFixture.output(
+          [
+            indexed,
+            objective,
+            '',
+            `┌${horizontal}┐`,
+            `│ ${reward} │`,
+            `└${horizontal}┘`,
+            '',
+            `┌${derivativeBorder}┐`,
+            derivativeRow(' '.repeat(bar) + 'd'),
+            derivativeRow(baseline),
+            derivativeRow(' '.repeat(bar) + 'dt'),
+            `└${derivativeBorder}┘`,
+            '',
+          ].join('\r\n'),
+        );
+      },
+      [indexed, objective, reward],
+    );
+    for (const label of [/^I_\{t\}/, /^R_\{t\}\^\{ours\}/]) {
+      const formula = page
+        .locator(selector)
+        .filter({ has: page.getByRole('math', { name: label }) });
+      await formula.locator('.katex:visible').waitFor();
+    }
+    const rewardBlock = displays.filter({
+      has: page.getByRole('math', { name: /^\\boxed\{r_\{t\+1\}/ }),
+    });
+    await rewardBlock.locator('.katex:visible').waitFor();
+    const derivative = displays.filter({
+      has: page.getByRole('math', { name: /^\\boxed\{I_\{t\}/ }),
+    });
+    await derivative.locator('.mfrac:visible').waitFor();
+    const additional = [
+      ['f′(x) = x²', /^f\^\{\\prime\}/],
+      ['ẋ = v', /^\\dot\{x\}/],
+      ['√(x²+y²)', /^\\sqrt\{x/],
+      ['|x| ≤ 1', /^\\lvert x\\rvert/],
+      ['∀x∈ℝ: x² ≥ 0', /^\\forall x∈ℝ\\colon/],
+      ['A ⊗ B', /^A \\otimes/],
+      ['x²⁄₃', /^\\frac\{x\^\{2\}\}\{3\}$/],
+      ['αβ = γ', /^αβ = γ$/],
+    ];
+    await page.evaluate(
+      (lines) => window.rippleFixture.output(lines.join('\r\n') + '\r\n'),
+      additional.map(([source]) => source),
+    );
+    for (const [source, label] of additional) {
+      const block = page.locator(selector).filter({ has: page.getByRole('math', { name: label }) });
+      await block.locator('.katex:visible').waitFor();
+      if (source === 'ẋ = v') {
+        const element = await block.elementHandle();
+        await block.click();
+        assert.equal(await element.innerText(), source);
+      }
+    }
     assert.equal(await inputs(), before, 'toggle gestures do not become terminal input');
     assert.deepEqual(errors, []);
     await page.close();

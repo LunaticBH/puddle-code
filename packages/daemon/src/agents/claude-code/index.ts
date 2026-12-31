@@ -5,7 +5,7 @@ import { CLAUDE_COMPOSER_RULES } from './composer-screen.js';
 import { CLAUDE_TURN_FAILURE_REASONS } from './turn-errors.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
-import { CLAUDE_AGENT_VIEW_OFF, claudeAccountEnv } from './agent-view.js';
+import { claudeAccountEnv } from './agent-view.js';
 import {
   closeSync,
   existsSync,
@@ -50,7 +50,6 @@ import {
   readSubscriptionUsage,
   scrubbedEnv,
 } from './usage-cli.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput, lastJsonlValue, transcriptTimestamp } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
@@ -126,7 +125,7 @@ import { claudeContentText } from './transcript/records.js';
  *   `<config_dir>/projects/<escaped-realpath-cwd>/<uuid>.jsonl`. 2.1.303
  *   names that dir after the folder the session runs in, a linked worktree
  *   or a subfolder included, and keeps auto memory under the main repository
- *   root's name (check 7 in docs/acceptance/account-switching.md, a run with
+ *   root's name (check 7 in docs/acceptance/host/account-switching.md, a run with
  *   no login). 2.1.208 was recorded naming a worktree's dir after the main
  *   root. Conversation lookup scans every project dir rather than computing
  *   the escaped name, so it holds under either rule.
@@ -429,15 +428,6 @@ export const claudeCode: AgentAdapter = {
   resumeRuntimeProtocol(ref, account) {
     return claudeJobRuntimeProtocol(account.config_dir, ref);
   },
-  checkLifecycleSupport: (account) =>
-    lifecycleVersionAtLeast(
-      'claude',
-      ['--version'],
-      [2, 1, 238],
-      { ...CLAUDE_AGENT_VIEW_OFF },
-      false,
-      account.config_dir,
-    ),
 
   subscriptionUsage(account) {
     return fetchSubscriptionUsage(account);
