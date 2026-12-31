@@ -2766,9 +2766,92 @@ Not verified:
 - Upstream's five failing checks above, and the React warning in the continue message fixture.
 - Linux typecheck, lint and build after these commits, and any daemon test. No daemon code changed.
 
+### Step 2: v0.6.2
+
+Merge commit `dba1624a`, `merge(upstream): v0.6.2`. It joins the official repository up to `9f9d74e7`, 29 commits holding v0.6.0, v0.6.1 and v0.6.2. They bring upstream's new chrome: the tool rail and tool canvas, the top bar's project switcher and workspace controls, the session status bar, session search and bulk selection, appearance presets with Puddle 6 as the default (Verdana 15 and JetBrains Mono 14), wallpapers, translucent panels and window title scopes. The package version is 0.6.2. Two repairs follow: `47aed609`, `fix(web)`, and `7f8c02bc`, `test(web)`.
+
+No migration and no protocol change came in. Upstream left `RELEASE_PROTOCOLS` at 28.37 for 0.6.x while the fork is at 28.119, as in step 1.
+
+Conflict groups, 24 files: the 23 the plan names and `CLAUDE.md`.
+
+- Settings (`client-settings.ts`, `settings-sync-manifest.ts`, `appearance.tsx`). Upstream added presets, wallpapers and translucency and removed `rippleEnabled`. The fork has `agentSessionView`. Upstream's fields and rows kept, the fork's row "Claude Code sessions open in" after them. Load and update run upstream's normalisation, then the fork's check.
+- Shell (`ShellLayout.tsx`, `Dashboard.tsx`). Upstream moved Home actions into `ShellControls` and added wallpaper ink. The fork has `ShutdownHost`, `ShellSync` and two Home tiles. Both kept. "New chat project" and "Claude app chats" are buttons in the Projects header after Open project.
+- Workspace (`Workspace.tsx`, `ToolCanvas.tsx`). Upstream's tool rail replaced the navigator modes. The fork has the window-local Artifacts choice. Artifacts is the rail's last tool through `artifacts/canvas-tool.ts`, and choosing it goes through the fork's `navigatorPatch`, so `sidebar_mode` never holds it. The create dialogue takes the fork's kind, target and account.
+- Session marks (`session-alerts.ts`, `session-presentation.ts`, `SessionList.tsx`, `SessionRow.tsx`, `CollapsedSessionsRail.tsx`, `SessionSelectionToggle.tsx`, `PhoneSessions.tsx`). Upstream gathered marks in `sessionAlerts` and grouped and filtered sessions in one module. The fork has the limit and peer marks, the peer caller text and the kept glyph during a switch. Official is the base: the fork adds two `sessionAlerts` entries from `fork-alerts.tsx`, an optional text argument to the filter and `shownStatus` in the new places.
+- Project menu (`project-controls.tsx`, with upstream's new callers `ProjectSwitcher.tsx` and `SessionStatusBar.tsx`). The fork's `kind` and `accounts` reach every caller.
+- Panes and phone (`PaneLeaf.tsx`, `PaneTabStrip.tsx`, `LocalPhonePane.tsx`, `PhoneTerminalBar.tsx`). Upstream's classes with the fork's attributes and `phoneShowsReconnecting`. `PhoneTerminalBar.tsx` is upstream's file.
+- Window title (`use-waiting-notifications.ts`). Upstream removed the waiting count from the title. Removed here too. The fork's `followWaiting` still decides the notification. The fork's past-chat pages take titles through `useDocumentTitle`.
+- Browser checks. Upstream's lines with the fork's `closeReleaseNotes`.
+- `SPEC.md`, `CHANGELOG.md` and `CLAUDE.md`. Upstream's wording with the fork's paragraphs and lines for the placement.
+
+The repair commits:
+
+- Upstream removed the `island-outline` utility, and its dialogues are known by their `bg-surface` fill. The fork's content fade in `overlay-motion.css` matched only the outline, so Settings and the palette no longer faded in. It now matches the fill too. The unit test that pins the selector was updated: it failed 2 of 9 before and passed 9 of 9 after.
+- The 15 px default made `size-9` 33.75 px, under the 36 px the chat checks ask on a touch screen. Attach, Send and Stop take `size-10` on a coarse pointer.
+- Upstream wrapped a pane tab's title in `.pane-tab-label`, so the fork's rule that keeps the hover tray off the Chat and Terminal toggle no longer applied. It now names that element.
+- On one project the sessions list shows no project header, and the project's menu is the top bar's switcher. Project memory returned focus to a header that is not there. It now falls back to the switcher.
+- The parity island and the chat banners keep their fill and lose the outline. SPEC says so.
+- Checks that looked for moved chrome now find it: the host link, now "<host>, all projects", the palette trigger "Open command palette", Files as the rail button "Show files", the project switcher's menu and the new tab label. The phone check uses 16 characters for its rule and 2.75rem of the root size for its target. `session-limit.mjs` leaves a badge or a row in steps, as a pointer does: upstream's row actions no longer cover the badge, and its title tooltip sits over the next row.
+
+Where official did the same job, step 2:
+
+- Session marks: official as the base with fork extras (limit and peer marks).
+- The kept glyph during a switch (`shownStatus`): official as the base with fork extras.
+- Sidebar search and the peer caller text: official as the base with fork extras.
+- History search and session search: both kept, as different jobs.
+- Bulk selection: adopted official. A browser check of a refused bulk archive is a named follow-up.
+- Home placement of the chat buttons: official as the base with fork extras.
+- Window titles: adopted official. The waiting count in the title: adopted official, removed.
+- The phone session list: adopted official, with `shownStatus`.
+
+Timers and observers upstream's chrome arms, and whether they run while nothing is open:
+
+- The tool rail's ResizeObserver, only with centre alignment and at least two tools.
+- The top bar's ResizeObserver, only in the mac desktop shell with inlaid window lights.
+- The Home button's 400 ms timer, only after a click on its label.
+- The background crop editor's ResizeObserver, only while it is open.
+- The rich terminal output's ResizeObserver, only while rich output shows.
+- Wallpaper ink (`useWallpaperInk`), in the shell and the connected host: always armed, wallpaper or not. It holds a MutationObserver on the shell root (child list and subtree), a ResizeObserver on the root and a theme listener. No timer fires while idle. A sample runs in one animation frame only when a group changes or the root resizes. During DOM churn, such as terminal output under the DOM renderer, each batch of mutations runs a selector scan. This is a finding for the lead. It was not changed, since no fork check fails on it.
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | Typecheck, lint and build at the merge | 1 | Exit 0, after the `ProjectMenuBody` callers took `accounts` |
+| Windows | `@puddle/web`, whole project, at the merge and after the repairs | 2 | Each 307 of 308 files, 2,854 of 2,855 tests. The failure is `forward-link`, known |
+| Windows | `overlay-motion.test.ts` before and after its update | 2 | 7 of 9, then 9 of 9 |
+| Windows | Web typecheck and lint after the repairs | 1 | Exit 0. Gate lists: daemon 677, cli 75, connector 15, cli e2e 5 |
+| Windows | Daemon gate list, 677 files, eight parts | 1 | 677 files passed. 7,701 tests passed, 146 skipped |
+| Windows | CLI gate list, 75 files, and connector gate list, 15 files | 1 | 708 passed, 5 skipped, and 74 passed |
+| Windows | CLI e2e gate list, 5 files | 1 | 4 failed, see below |
+| Linux in WSL | Typecheck, lint and build at the merge | 1 | Exit 0 |
+| Linux in WSL | `@puddle/web`, whole project, at the merge | 1 | 2,854 passed, 1 failed (`forward-link`) |
+| Linux in WSL | Desktop project and `component-versions.test.ts` | 1 | 33 files, 217 tests passed |
+| Linux in WSL | Fork browser checks, headless Chromium | 1 to 3 each | All pass after the repairs, see below |
+| Linux in WSL | Upstream's `test:preview` checks | 1 each | 21 fail, each the same way on a pure `9f9d74e7` tree |
+
+- The CLI e2e list failed 4 of 5 files because no launch started. The development archive in `dist-release` is v0.5.11, built on 2026-12-29, and the CLI is 0.6.2. It was not rebuilt, so this list says nothing about the merge. No process or temporary folder was left.
+- The daemon gate ran in eight parts of 84 or 85 files, one after another, in 35 minutes at `7f8c02bc`. Step 1 had the same counts.
+- Fork browser checks that failed at the merge and pass after the repairs: `artifacts.mjs`, `chat-attach.mjs`, `chat-phone.mjs`, `chat-toggle.mjs`, `overlay-first-frame.mjs`, `palette-search.mjs`, `profile-parity.mjs`, `project-memory.mjs`, `session-limit.mjs` and `tray-open-hover.mjs`.
+- `shutdown.mjs` passes, but only under a runner that allows 600 seconds. The whole script takes longer than the usual runner's 300. It is a runner limit, not a product fault.
+- Upstream's checks that fail the same way on a pure `9f9d74e7` tree, so not caused by the merge: `host-appearance.mjs`, `ui-quality.mjs`, `workspace-transitions.mjs`, `ripple-mobile.mjs`, `huddle/canvas/large-graph.browser.mjs`, `ripple-fit.mjs`, `ripple-seam.mjs`, `ripple-interactions.mjs`, `ripple-input.mjs`, `workspace-actions.mjs`, `ripple-styles.mjs` (with the fork's screenshot path, at the same line), and ten that wait for a file row the preview no longer shows at load: `pane-drag.mjs`, `dirty-peek.mjs`, `close.browser.mjs`, `duplicates.browser.mjs`, `editor-save-conflict.mjs`, `appearance-motion.mjs`, `single-pane.mjs`, `file-editor-settings.mjs`, `rail-focus.mjs` and `host-peek.mjs`. Upstream's Files tool is closed at load.
+- `perf-popups.mjs` medians for mount and settle in milliseconds, against step 1's repair: Settings 144 and 103 (was 54 and 106), New agent 29 and 131 (was 30 and 97), Layouts 14 and 113 (was 18 and 104), the host menu 21 and 91 (was 24 and 97). Frames in 300 ms fell to 7 to 14, with a worst frame of 50 ms. The check fails its bounds.
+- Settings is 90 ms slower to mount. The cause is upstream's Appearance section, the first section: it draws every wallpaper preview as a live SVG scene, 1,231 of the dialogue's 1,467 elements. A CPU profile put the time in creating React elements. Opening other sections took 64 to 91 ms, Appearance 184 to 196. Upstream at `9f9d74e7` measures Settings at 146 and 195 under the same script.
+- New agent settles 34 ms later, and frames drop everywhere, because of upstream's translucent panels, on by default. With the panels opaque the medians are Settings 150 and 107, New agent 29 and 94, Layouts 13 and 97, the host menu 19 and 93, with 17 frames and a worst frame of 17 ms. With backdrop blur off they are the same. Headless Chromium here renders in software at twice the scale, so a real GPU may not show the frame drops.
+- Neither cause was changed. Both are upstream's picker and default. They are named follow-ups in the plan.
+- `perf-dialogs.mjs` passed: Import 99 and 81 ms (light and dark), New agent 38 and 33, Continue on 39 to 50, Sign in 13 to 22, Remote & Sync 17 and 21, every height held and no workspace render. `perf-focus.mjs` passed: 4 requests per focus and 0 shell renders, down from 5 or 6 because the closed Files tool reads no folder or Git status.
+- Screenshots, kept outside the repository under `.reconcile/shots/upstream-merge/`: `workspace-chat-1440-light.png`, `workspace-chat-1440-dark.png`, `workspace-chat-390-light.png`, `workspace-chat-390-dark.png` and `home-chat-buttons-1440.png`. They were looked at. At 390 px upstream's narrow layout keeps both icon rails, so the chat column is about 250 px wide and the composer's placeholder wraps.
+- The Linux load before the browser runs was 0.51, 0.65 and 0.80 on 32 cores with no CPU pressure. Another session's jobs were running in WSL and were not touched.
+
+Not verified:
+
+- `pnpm test:mobile`, `pnpm test:e2e` on Linux, `pnpm test:ssh`, macOS, the desktop shell and packaged builds. Upstream's change to the desktop main process for macOS was not run.
+- The popup timings on a real GPU, and the Settings mount with the wallpaper previews drawn later.
+- A bulk archive that the host refuses for one session. The daemon has no such refusal during a switch: archive waits on the lifecycle mutex.
+- The collapsed rail and the status bar show no limit mark, as upstream draws no marks there.
+- Linux tests after the repair commits. They changed web files only, which passed on Windows.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green seven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), and at `08b5e3d5` (see "P1: the fork's own migration track"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `74545460` is covered.
+- The whole Windows daemon gate list has been green nine times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13") and at `7f8c02bc` (see "Step 2: v0.6.2"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `7f8c02bc` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
@@ -2782,3 +2865,4 @@ Not verified:
 - A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
 - Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
 - The desktop shell, a release build, macOS and the remote app were not run.
+- Upstream's 0.6 chrome was seen only in headless Chromium in WSL. Its popup timings on a real GPU, the CLI e2e list against a current development archive and `pnpm test:mobile` were not run (see "Step 2: v0.6.2").
