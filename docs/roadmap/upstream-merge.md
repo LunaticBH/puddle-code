@@ -1151,6 +1151,9 @@ conversation catalogue.
 - `shutdown.mjs` failed its 115 ms settle bound under translucent panels at step 3. At the tip it
   passes its dialog bounds in either appearance. It takes 302 to 305 s, over the browser runner's
   300 s cap, from screenshots and frame-paced waits, not from the product (step 5).
+- 19 of official's 37 `test:preview` checks fail at the tip, each as on the official head. Each
+  was broken by a named official commit and is official's to repair (step 6). Until then a browser
+  checks only 18 of them in the merged tree.
 
 ### Known before the merges
 
@@ -1501,3 +1504,13 @@ conversation catalogue.
   `sessions/switching-state.test.ts` expects it.
 - `peers/acceptance-gates.test.ts` requires every peer test file to be named in the peer
   acceptance coverage, so `docs/acceptance/peer-agents.md` names the new prompt time test.
+- 2026-12-31, step 6. Steps 2 to 4 counted 19 to 21 of official's browser checks as failing on
+  a pure tree. At the official head the right count is 20 of 37, and each is broken by a named
+  official commit. Official's checks also expect macOS: screenshots under `/private/tmp`, no
+  system fonts named like the bundled ones, and Playwright's own Chrome build. A runner copy,
+  `int-browser-official.sh`, closes those gaps, and with it no failure comes from the runner.
+  `huddle/canvas/large-graph.browser.mjs` is not in official's list. `explorer-actions.mjs`
+  fails on the official head and passes here only because the fork's fixture has a router. Of
+  step 2's ten "Files row" checks, eight still wait for a Files row, which `18fdcd39` stopped
+  showing at load. `appearance-motion.mjs` waits for a Navigators button the same commit removed.
+  Official repaired `file-editor-settings.mjs` in `110737cf`.

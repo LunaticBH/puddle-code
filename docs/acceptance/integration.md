@@ -3113,6 +3113,88 @@ Not verified:
 - Real terminal data or a real chat stream for the ink cost. Both were simulated as DOM mutations.
 - The frame cost of the two removed chat blurs.
 
+### Step 6: official's own browser checks
+
+No merge and no product change. Official's `test:preview` list in `packages/web` has 37 checks. Since step 2, 19 to 21 of them failed here, so nothing checked official's features in the merged tree in a browser. This step found why, check by check, on a pure tree of `a2413fbd` and at the tip, `ac449174`.
+
+How official runs them. `pnpm dev:preview` starts `vite --mode ui-preview` on port 5174. `pnpm test:preview` runs the 37 scripts one after another with `&&`, so it stops at the first failure. Each script reads only `PREVIEW_URL` and launches its own headless Chromium with `chromium.launch()`, so no check leaves state for the next one. Each sets its own viewport. None sets a device scale, so it is 1. The scripts save screenshots under `/private/tmp`, which exists on macOS only, so official runs them on a Mac. Official's CI does not run this list. It runs seven other browser checks on Linux.
+
+Why they failed here. Four things in the WSL runner differ from official's machine. A copy of the lead's runner, `int-browser-official.sh`, sits beside `chat-browser.sh` and closes them:
+
+- Playwright 1.63 launches Chrome for Testing build 1243 (153), which is not installed and was not downloaded. With no preload every check stops at launch. The copy's preload points `chromium.launch` at the installed build 1234 (151) in its headless shell, which is the form official's default launch picks. `chat-browser.sh` uses the full build in new headless mode.
+- The `/private/tmp` screenshot paths fail with ENOENT on Linux. On the pure head `ripple.mjs`, `ripple-styles.mjs` and `ripple-agents.mjs` failed that way on the first run. The preload rewrites that prefix to the shots folder. At the tip the fork's copies of these checks already write through `screenshot-path.mjs`, apart from two screenshots late in `host-appearance.mjs`.
+- The preview reads `@puddle/shared` and `@puddle/remote-transport` from their `dist` folders. Without `remote-transport`, vite cannot scan dependencies at start and reloads pages while the first checks run: `pane-drag.mjs` failed once at `229c2813` with "Failed to fetch dynamically imported module". The copy builds both packages and opens every page the checks open until vite stops reloading, then runs the checks.
+- This machine has system fonts named Ubuntu Sans and Ubuntu Sans Mono, the same names as the app's bundled web fonts. A Mac has neither. With them visible the terminal grid is measured again after the check has read it (157 then 175 columns), and a check that reads the grid once goes stale. `ripple-input.mjs` at `5740593f`, the commit that added it, fails with them and passes without. The copy hides them from Chromium through `FONTCONFIG_FILE`. At the official head this changes no result.
+
+The copy also takes script paths relative to `packages/web`, as official's list names them, because five checks live outside `test/dev`. It runs every script instead of stopping at the first failure. A tree is either the integration clone, mirrored first as `int-browser.sh` does, or a ready pure tree.
+
+To find which commit broke each check, the pure tree was moved through official's history with `git archive` from the object store and an offline install. The lockfile is the same from `229c2813` to the head, and the older trees installed offline from the store. Each "passes at" and "fails at" below is a run with the copy, one run unless counts are given.
+
+| Official check | Pure head | Tip | Cause |
+| --- | --- | --- | --- |
+| `browser.mjs` | pass | pass | |
+| `ripple.mjs` | pass | pass | Needs the screenshot path rewrite. |
+| `ripple-fit.mjs` | fail | fail | Stale since `dd083cec`, where Ripple defaults to full coverage: "first native row is fully exposed". 3 of 3 pass at `783feed8`, 0 of 3 at `dd083cec`. |
+| `ripple-seam.mjs` | fail, 0 of 5 | fail, 0 of 4 | Intermittent from `dd083cec` (5 of 5 pass at `e4c54f87`, 4 of 5 at `dd083cec`, 3 of 5 at `229c2813`), failing every run by `86ea5f0c` (0 of 4). |
+| `ripple-styles.mjs` | fail | fail | Since `889581cb` (Puddle 4 and 6 presets) its style wait times out. Passes at `86ea5f0c`. |
+| `ripple-agents.mjs` | pass | pass | Needs the screenshot path rewrite. |
+| `ripple-interactions.mjs` | fail | fail | Stale since `dd083cec`: "Working has a breathing row" reads a negative gap. 3 of 3 pass at `e4c54f87`, 0 of 3 at `dd083cec`. |
+| `terminal/links/embedded-file.browser.mjs` | pass | pass | |
+| `ripple-input.mjs` | fail | fail | Since `5b34c36d` the live input projection does not appear after the boundary drag. Passes at `6ce2285a`. Needs the system fonts hidden. |
+| `ripple-boundary.mjs` | pass | pass | |
+| `ripple-mobile.mjs` | fail | fail | Since `889581cb` the boundary handle is under the 44 px it asks for. Passes at `86ea5f0c`. |
+| `inline-math.mjs` | pass | pass | |
+| `pane-drag.mjs` | fail | fail | Files row, see below. |
+| `terminal/divider-resize.browser.mjs` | pass | pass | |
+| `dirty-peek.mjs` | fail | fail | Files row. |
+| `workspace/tabs/close/close.browser.mjs` | fail | fail | Files row. |
+| `workspace/tabs/close/duplicates.browser.mjs` | fail | fail | Files row. |
+| `editor-save-conflict.mjs` | fail | fail | Files row. |
+| `appearance-motion.mjs` | fail | fail | Since `18fdcd39` the Navigators group and its Worktrees button are gone. |
+| `ui-quality.mjs` | fail | fail | `18fdcd39` broke it, `7cbe4a4d` repaired it, `819a6b48` broke it again, and since `53b27fc4` `.collapsed-session-list` never shows. |
+| `single-pane.mjs` | fail | fail | Files row. |
+| `file-editor-settings.mjs` | pass | pass | Official opened the Files tool in it in `110737cf`. |
+| `tex-highlighting.mjs` | pass | pass | |
+| `rail-focus.mjs` | fail | fail | Files row. Its earlier selection check under a frozen animation also fails about one run in five (1 of 5 at `229c2813`, 1 of 3 at the head). |
+| `host-appearance.mjs` | fail | fail | Since `cb5a4f2c` the terminal's scroll layer reads `color(srgb 1 1 1 / 0.81)` where the check expects transparent. Passes at `262297d1` and 2 of 2 at `5273bde1`. |
+| `header-menus.mjs` | pass | pass | |
+| `host-picker.mjs` | pass | pass | |
+| `host-peek.mjs` | fail | fail | Files row. Behind it, since `8e21b087` added Ripple, the settings it lists hold `ripple-enabled`, which it does not expect. |
+| `workspace-compilation.mjs` | pass | pass | |
+| `eager-compilation.mjs` | pass | pass | |
+| `workspace-transitions.mjs` | fail | fail | Since `53b27fc4`, which shows the current project's sessions by default, another project's session group never shows. Passes at `0084ee52`. |
+| `workspace-motion.mjs` | pass | pass | |
+| `workspace-actions.mjs` | fail | fail | Since `53b27fc4` the session row is drawn twice, in the status bar and the list, so its click is ambiguous. It failed in other ways from `9b819eb2` on. Passes at `9f04a431`. |
+| `agent-launch.mjs` | pass | pass | |
+| `explorer-actions.mjs` | fail | pass | Official's fixture has no router since `71db07f3`, so the tree never renders. The fork's `0eb962d6` gives it one. |
+| `native-conversations.mjs` | pass | pass | |
+| `changes/restore.browser.mjs` | pass | pass | |
+
+The Files row. The eight checks marked so wait for `[data-path="README.md"]` or `[data-path="package.json"]`, a file row in the Files tool's tree. `18fdcd39` ("Bring Project Dock and the left tool rail to the main workspace") opens the Sessions tool at load and leaves Files closed. All eight pass at its parent `229c2813` and fail at `18fdcd39`. Official changed `browser.mjs` in that commit to press "Show files", and `file-editor-settings.mjs` later, but no other check. They are stale on the official head, so they are official's to repair, and they were not changed here.
+
+So every failure at the head is a stale check or a product change in official's history, and the runner now adds none. Every check that passes at the head passes at the tip. The 19 failures at the tip are the head's 20 less `explorer-actions.mjs`, each with the same failure text. The merges lost none of them.
+
+`huddle/canvas/large-graph.browser.mjs` was on step 2's list but is not in official's `test:preview` list. It fails the same way at the head and the tip, waiting for an input port button, and its cause was not looked for.
+
+Runs, all in WSL with headless Chromium and the copy unless said:
+
+| Tree | What | Runs | Result |
+| --- | --- | --- | --- |
+| Pure `a2413fbd` | The 37, system fonts visible | 1 | 17 pass, 20 fail |
+| Pure `a2413fbd` | The 37, final copy | 1 | 17 pass, 20 fail, the same checks |
+| Tip `ac449174` | The 37, final copy | 1 | 18 pass, 19 fail |
+| Tip `ac449174` | The 18 that pass, again | 1 | 18 pass |
+| Tip and pure head | `ripple-seam.mjs` | 4 and 5 | 0 pass |
+| Older official commits | Bisection and own-commit runs, 25 commits | about 80 checks | As in the table |
+| Tip and pure head | `large-graph.browser.mjs` | 1 each | Fail |
+
+The WSL load before the runs was 0.1 to 1.3 on 32 cores, with no CPU or I/O pressure. Another session's collector loop was sleeping in WSL and was not touched.
+
+Not verified:
+
+- The checks on official's macOS machine, with its fonts and Chrome 153. Every result here is Chrome 151 on Linux.
+- The later steps of each failing check, behind its first failure. `workspace-actions.mjs`, for one, presses Meta with a digit, which the app reads as Control on Linux.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eleven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) and at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `fab844e6` is covered.
@@ -3129,5 +3211,6 @@ Not verified:
 - A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
 - Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
 - The desktop shell, a release build, macOS and the remote app were not run.
-- Upstream's `host-appearance.mjs` and `ui-quality.mjs` browser checks fail at the tip of step 5, with or without its commits (see "Step 5: popups, wallpaper ink and the shutdown check").
+- 19 of official's 37 `test:preview` checks fail at the tip. Each fails the same way on the pure official head, where 20 fail, because a later official commit broke it and the check was not updated (see "Step 6: official's own browser checks"). So a browser checks only 18 of official's preview checks in the merged tree.
+- No official check in that list is kept from running by the WSL runner, once it runs through `int-browser-official.sh`. That runner cannot give Chrome 153, which Playwright 1.63 wants, or official's macOS fonts. It uses the installed Chrome 151 headless shell and hides the system Ubuntu fonts. `chat-browser.sh` reads scripts from `test/dev` only, so it cannot name the five official checks that live elsewhere, and it shows the system fonts.
 - Upstream's 0.6 chrome was seen only in headless Chromium in WSL. Its popup timings on a real GPU, the CLI e2e list against a current development archive and `pnpm test:mobile` were not run (see "Step 2: v0.6.2").
