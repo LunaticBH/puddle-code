@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
+import { closeReleaseNotes } from './release-notes.mjs';
 
 // The profile deletion dialog's history state (memory and history M5, protocol 28.87). The UI
 // preview's profile holds synthetic conversations, so the preview answers a plain deletion as
@@ -29,6 +30,7 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     page.setDefaultTimeout(10000);
     await page.goto(base);
+    await closeReleaseNotes(page);
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
     const settingsButton = page.getByRole('button', { name: 'Settings', exact: true });
     await settingsButton.waitFor().catch(async (error) => {
