@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect, vi } from 'vitest';
@@ -18,5 +18,32 @@ it('coalesces a burst of changes and releases unobserved worktrees', async () =>
   } finally {
     watch.dispose();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A watched worktree must still be removable: on Windows an open directory
+// handle could otherwise hold the folder and break worktree removal.
+it('lets a watched worktree folder be removed and the name be reused', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'puddle-watch-rm-'));
+  const root = join(parent, 'tree');
+  mkdirSync(join(root, '.git'), { recursive: true });
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'file'), 'text');
+  const watch = new WorktreeWatch(
+    () => root,
+    () => {},
+  );
+  try {
+    expect(watch.set(['a'])).toEqual(['a']);
+    rmSync(root, { recursive: true });
+    expect(existsSync(root)).toBe(false);
+    mkdirSync(root);
+    expect(existsSync(root)).toBe(true);
+    watch.set([]);
+    rmSync(root, { recursive: true });
+    expect(existsSync(root)).toBe(false);
+  } finally {
+    watch.dispose();
+    rmSync(parent, { recursive: true, force: true });
   }
 });

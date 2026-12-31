@@ -441,6 +441,7 @@ packages/daemon/test/runtime/controller/programmes/programme-turns.test.ts
 packages/daemon/test/runtime/controller/programmes/scripted-providers.test.ts
 packages/daemon/test/runtime/controller/programmes/turn-retention.test.ts
 packages/daemon/test/runtime/controller/prompt-answer.test.ts
+packages/daemon/test/runtime/controller/reboot-owner-loss.test.ts
 packages/daemon/test/runtime/controller/reconcile.test.ts
 packages/daemon/test/runtime/controller/recovery.test.ts
 packages/daemon/test/runtime/controller/session-limit.test.ts
@@ -609,6 +610,7 @@ packages/daemon/test/sessions/native-creation.test.ts
 packages/daemon/test/sessions/onboarding-shutdown.test.ts
 packages/daemon/test/sessions/onboarding.test.ts
 packages/daemon/test/sessions/prompt-answer-service.test.ts
+packages/daemon/test/sessions/reboot-resume.test.ts
 packages/daemon/test/sessions/runtime-provider.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/session-service.test.ts
