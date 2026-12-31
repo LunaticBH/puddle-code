@@ -87,7 +87,8 @@ async function owner(options: { prompt?: string; resume?: boolean }) {
   });
   cleanups.push(() => agent.close());
   const command = await agent.prepare();
-  expect(agent.state().native_sync).toBe('full');
+  // Upstream (a2413fbd): synchronisation is full once the session start hook binds.
+  expect(agent.state().native_sync).toBe('fallback');
   const send = async (body: Record<string, unknown>) => {
     const response = await fetch(command.env.PUDDLE_AGENT_SIGNAL_URL!, {
       method: 'POST',
@@ -115,6 +116,7 @@ describe('the status of a launch that sent no prompt (K15)', () => {
     // Before the hook only the screen speaks, and any output reads as running.
     expect(agent.state().status).toBe('running');
     await start('resume');
+    expect(agent.state().native_sync).toBe('full');
     expect(agent.state().status).toBe('waiting_input');
     draw(agent);
     expect(agent.state().status).toBe('waiting_input');

@@ -135,8 +135,10 @@ describe('probes that start the CLI', () => {
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'puddle-agent-view-'));
       try {
+        // Upstream (a2413fbd) has no refusing floor, so the launch now reaches the
+        // interactive control, which needs its owning terminal.
         const resource = await prepareClaudeInteractive(
-          { ...context(), account: { config_dir: dir } },
+          { ...context(), account: { config_dir: dir }, writeInput: () => undefined },
           [2, 1, 300],
         );
         await resource.dispose();

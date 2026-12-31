@@ -78,7 +78,8 @@ async function claudeAgent(form: 'npm' | 'batch' = 'npm') {
   });
   cleanups.push(() => agent.close());
   const command = await agent.prepare();
-  expect(agent.state().native_sync).toBe('full');
+  // Upstream (a2413fbd): synchronisation is full once the session start hook binds.
+  expect(agent.state().native_sync).toBe('fallback');
   const send = async (body: Record<string, unknown>) => {
     const response = await fetch(command.env.PUDDLE_AGENT_SIGNAL_URL!, {
       method: 'POST',
@@ -90,6 +91,7 @@ async function claudeAgent(form: 'npm' | 'batch' = 'npm') {
   };
   const ref = randomUUID();
   await send({ event: 'session_start', agent_session_ref: ref, cwd: home, source: 'startup' });
+  expect(agent.state().native_sync).toBe('full');
   const turn = async (end: Record<string, unknown>, conversation = ref) => {
     const id = randomUUID();
     await send({

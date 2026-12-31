@@ -166,8 +166,10 @@ describe('the ConPTY helper build script', () => {
       readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
     ) as { scripts: Record<string, string>; dependencies: Record<string, string> };
     // S4-6 appended the windowless launcher's step (puddle-hidden.test.ts).
+    // Upstream (a2413fbd) appended the build label step.
     expect(manifest.scripts.build).toBe(
-      'tsc -b && node scripts/build-conpty-helper.mjs && node scripts/build-puddle-hidden.mjs',
+      'tsc -b && node scripts/build-conpty-helper.mjs && node scripts/build-puddle-hidden.mjs' +
+        ' && node ../../scripts/write-build-version.mjs',
     );
     expect(manifest.dependencies['node-pty']).toBe('1.1.0');
     const installed = createRequire(import.meta.url)('node-pty/package.json') as {
