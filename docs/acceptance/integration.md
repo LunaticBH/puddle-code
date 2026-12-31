@@ -2849,9 +2849,107 @@ Not verified:
 - The collapsed rail and the status bar show no limit mark, as upstream draws no marks there.
 - Linux tests after the repair commits. They changed web files only, which passed on Windows.
 
+### Step 3: v0.6.4
+
+Merge commit `146221fe`, `merge(upstream): v0.6.4`. It joins the official repository up to `b3db9b4a`, 27 commits holding v0.6.3 and v0.6.4. They bring terminal history pages, the storage toast in place of the banner, migrations 054 to 056 (prompt times and reboot resume), reboot recovery, paced SSH traffic and a bulk forward channel, the bundled workspace start read, the compact session list over SSH, media thumbnails and application 28.38 to 28.46. The fork's later commits are listed below.
+
+The fork's counter stays at 15, so a fresh database ends at (56, 15). `PROTOCOL_VERSION` is 28.120: the fork list beside the compact overview. Upstream left `RELEASE_PROTOCOLS` at 28.37.
+
+Conflict groups, 37 files: the 27 the plan names and ten more (see the plan's deviations).
+
+- Protocol and WebSocket schemas (`protocol.ts`, `ws/messages.ts`, `shared/index.ts`, `api/agents/sessions.ts`, `api.test.ts`). Upstream added paged, redraw, pace and resume to attach, and history, received, watch-worktrees, redraw and framed output. The fork has the observe attach and the replay size. Both kept. Attach takes every field, with the fork's rule that an observer names no size. Upstream's protocol entries sit below the fork's in number order.
+- The session list overview. Upstream sends compact columns over SSH and leaves out `agent_session_ref`. The fork's views read it and seven fork fields. Official as the base with fork extras: upstream's columns stay exact, and `fork_columns=1` adds a separate fork list per row (28.120). The web asks for it over SSH and merges it back.
+- The gap rule. A peer at 28.119 is a build of the first merge and is refused 28.38 to 28.46.
+- The gateway and the terminal controller (`ws/gateway.ts`, `runtime/controller/terminals.ts`, `http/routes/sessions.ts`). Upstream added history pages, redraw, pacing, worktree watches, continuations and a prompt time on a terminal submission. The fork has observers, owner input and peer routing. Both kept. An observer neither takes nor parks a continuation.
+- The web socket manager and the terminal (`ws.ts`, `Terminal.tsx`). Upstream's `attachViewer`, wheel batches and history pages, with the fork's observe attach, readiness listeners and boolean write. `onData` gains the replay size as a sixth argument.
+- Reboot recovery (`daemon.ts`, `runtime/host.ts`, `runtime/index.ts`, `recovery.test.ts`, `runtime-database.ts`). Upstream's `stopForSignal` writes shutdown evidence on SIGTERM. The Windows `shutdown` request calls `stop()` and writes none. Upstream's SIGTERM test is skipped on Windows. The boot read starts beside the database open.
+- Agents (`claude-code/index.ts`, `codex/rollout.ts`, `gemini-cli/history.ts`, `gemini-cli/index.ts`). Upstream's last prompt times, with the fork's imports kept.
+- Sessions (`sessions/service.ts`). Upstream records a prompt time on a spawn's prompt. Kept beside the fork's launch options.
+- Storage (`StorageBanner.tsx` deleted upstream). The banner is gone. The fork's poll that runs only while the window has focus moved into `StorageToast`.
+- Sidebar and phone (`SessionList.tsx`, `SessionRow.tsx`, `session-presentation.ts`, `PhoneSessions.tsx`, `ShellLayout.tsx`). Upstream's text with the fork's `shownStatus`, peer tooltip and peer search put back, no larger. The archived row's unused `lastActive` went, as upstream removed it.
+- Queries (`queries.ts`, `worktree-queries.ts`). Upstream's `sidebarCache` and `worktreeInterval`, with the fork's rule that only named queries read on focus. The status cache sync stays in the fork's `use-status-cache-sync.ts`, with upstream's sidebar gate and session refreshes moved into it.
+- Previews (`HtmlPreview.tsx`, `MarkdownPreview.tsx`). Upstream's file editor settings with the fork's sanitiser.
+- Tests (`fake-ssh.mjs`, `ws-gateway-output.test.ts`, `terminal-gateway.test.ts`, `session-events.test.ts`, `ws-manager.test.ts`, `file-editor-settings.mjs`). Both sides kept. The fake SSH helper reports a listening port only for TCP. The runtime database helper takes grants and a boot id.
+- `SPEC.md`. Upstream's text with the fork's paragraphs.
+
+The merge commit also put `windowsHide` on upstream's bulk forward and thumbnail spawns, with `SystemRoot` for the decoder on Windows.
+
+Commits after the merge:
+
+- `d8a0e365`, `test(daemon)`: three migration tests and the restart database fixture expect upstream's 054 to 056 columns.
+- `8676d3bf`, `test`: upstream's new test files joined the gate lists: `pty/history-pages`, `pty/pacing` and `pty/worktree-watch` in the daemon list, `serve/ssh-terminal` and `transport/bulk-forward` in the CLI list.
+- `e0adda84`, `test(daemon)`: reboot resume beside the switch, the owner loss on a changed boot, and a watched worktree folder that can be removed and its name reused.
+- `efc2c409`, `test(daemon)`: a reboot resume at a usage limit launches once and takes no old limit decision.
+- `d53337c1`, `fix(web)`: over SSH, chat transcript pages and the move review's preflight read wait with the session lists, not behind sidebar reads.
+- `a26eec8d`, `feat(daemon)`: a kept continue message and a switch's prompt record a prompt time.
+- `e974f6b8`, `feat(daemon)`: a dispatched peer turn records the child's prompt time.
+- `7f0b2728`, `test(web)`: `profile-delete.mjs` closes the 0.6.4 release note, which covered the Settings button.
+- `6b83f86a`, `docs(acceptance)`: the peer coverage names the new peer test, which the peer gate check requires.
+
+Where official did the same job, step 3:
+
+- Prompt times in the sidebar and the phone list: adopted official. The chat project home still orders by last activity: a named follow-up.
+- Prompt times for messages Puddle sends: official as the base with fork extras. A kept continue message, a switch's prompt and a dispatched peer turn record one through `recordPrompt`. A restart note does not, as upstream records none for it.
+- The composer reaching `isTerminalSubmission`: adopted official. `pty/fork-composer-submission.test.ts` shows that both the paste with Enter and the typed line count as a submission.
+- `observeInput` and `isTerminalSubmission`: both kept, as different jobs. `observeInput` sets the unattended mark, the peer takeover and the capture burst on any line end. `isTerminalSubmission` sets the prompt time.
+- The storage notice: official as the base with fork extras (the focus-only poll).
+- Reboot recovery: official as the base with fork extras (the Windows boot identity, the stop requests of Shut down and the switch, new tests). A real Windows restart is a named follow-up.
+- The compact overview: official as the base with fork extras (`fork_columns`).
+- The SSH bulk channel on a Windows client: adopted official, which does not open it. None of our own added.
+- Worktree change notifications on Windows: checked by a test. The artifacts index on the hints is a named follow-up.
+- The thumbnail and bulk forward spawns: `windowsHide` added. The build version `git` call is not in this range.
+
+Reboot recovery against the switch, auto continue and the Windows supervisor:
+
+- Upstream's boot identity is `null` on Windows, so upstream runs no reboot recovery there. The fork reads one from the registry: the machine id and the memory manager's boot id, through `reg.exe`, bounded and with no window. So the feature runs on Windows in this tree. The read took 44 to 50 ms on Windows 11 in three runs.
+- A Windows owner stops through the `shutdown` request and writes no signal evidence. A Windows reboot loss is therefore known by the changed boot alone. `runtime/controller/reboot-owner-loss.test.ts` kills a real owner and sets its launch record to an earlier boot. A changed boot marks the runtime for one resume. A changed boot after a stop request marks nothing. A loss on the same boot is not a reboot loss and goes through ordinary auto-resume. The mark is taken once and then is gone.
+- `sessions/reboot-resume.test.ts` runs the daemon's boot pass with fake agents. A session that was switched comes back once, on the target account. A second pass does nothing. A source runtime of a switch carries a stop request and never comes back. A kept continue message is dropped, as a boot auto-resume drops it, and the resume withdraws an older held decision. An older marked runtime with a newer unmarked one resumes nothing. A runtime marked at a usage limit is not taken by the continue decision, which reads only prepared, running and exited runtimes, and is resumed once on its own account.
+
+Reads over SSH:
+
+- The bundled start read and the compact list. Every session field that chat, the switch state and the peer view read arrives. Upstream leaves out five: `agent_session_ref`, `conversation_id`, `parent_conversation_id`, `git_summary` and `cwd`. The fork list carries `agent_session_ref` back. No web code reads the other four from the list. No view falls back to a request per session. The only request per session in the web is upstream's huddle buffer transport.
+- Priority classes for GET requests over SSH: `restore` holds the version, profiles, a project and the project's session list. `sessions` holds the catalogue, `/api/sessions` and, since `d53337c1`, chat transcript pages and the move review's preflight. Everything else is `sidebar`, and previews are `media`. Before the fix, chat pages and the move review waited behind sidebar reads on a slow link.
+- Chat entries, switch events and peer events arrive on the WebSocket as session events. Upstream's daemon pacing governs terminal output only, so none of them is paced. Chat sends go through terminal input. POST requests are not queued.
+
+The commute check with 054 to 056 in: `test/db/fork` passed on Windows and Linux. New starting points: upstream at 54, 55 and 56, merged builds at (56, 1) to (56, 14) in place of (53, 1) to (53, 14), and earlier merged builds at (53, 1) to (55, 15), 45 of them. Every one ends at (56, 15).
+
+| System | Set | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | Typecheck, lint and build at the merge, and after `a26eec8d` | 2 | Exit 0. `e974f6b8` was linted per file |
+| Windows | `@puddle/shared`, whole project | 1 | 110 files passed |
+| Windows | `@puddle/web`, whole project | 1 | 310 files, 2,873 tests passed |
+| Windows | Changed and importing daemon files, then `test/db/fork` | 1 each | 270 files passed after `d8a0e365`. `db/fork` passed |
+| Windows | New tests: reboot resume, owner loss, worktree watch, recovery, composer submission, both prompt time files | 1 to 3 each | All pass |
+| Windows | Session files of the daemon gate, and peer asks with the move | 1 | 81 files with one failure, `switching-state`, fixed in `a26eec8d`. Then 102 tests passed |
+| Windows | Daemon gate list, 685 files, 16 parts | 1 | 685 files passed, 7,785 tests passed and 147 skipped, after one fix (below) |
+| Windows | CLI gate list, 77 files, and connector gate list, 15 files | 1 | 711 passed, 6 skipped, and 75 passed |
+| Linux in WSL | Typecheck, lint and build at the merge | 1 | Exit 0 |
+| Linux in WSL | Daemon, 356 files in chunks | 1 | Known failures and named huddle flakes only, after `d8a0e365` |
+| Linux in WSL | Shared and connector, CLI, web | 1 each | 137 files passed, 18 passed, 54 files and 743 tests passed |
+| Linux in WSL | Session files (90) and peer files (23) of the daemon, and the new tests | 1 | All pass |
+| Linux in WSL | Fork browser checks, headless Chromium | 1 to 2 each | All pass after `7f0b2728`, see below |
+| Linux in WSL | Upstream's `test:preview` checks at `b3db9b4a`, 36 | 1 each | 19 fail, every one on the list known since step 2 |
+
+- The whole daemon gate ran in 16 parts at `7f0b2728` and `6b83f86a`, one after another. Part 4 failed in `peers/acceptance-gates.test.ts`: the peer acceptance document did not name the new `peers/fork-ask-prompt-time.test.ts`. `6b83f86a` names it, and part 4 then passed at `6b83f86a`, 43 files. That commit changed a document only, so the other parts stand.
+- Fork browser checks: every one passed except two. `profile-delete.mjs` failed because the 0.6.4 release note covered the Settings button, and `7f0b2728` closes it first. `shutdown.mjs` failed its 115 ms settle bound for Settings and the host menu, at 132 and 135 ms. A scratch copy with opaque panels passed (Settings 10 and 101, palette 37 and 93, host menu 18 and 90). The cause is upstream's translucent default: a named follow-up.
+- Upstream's checks: none is a new failure. `file-editor-settings.mjs` left the list and now passes. `huddle/canvas/large-graph.browser.mjs` is not in `b3db9b4a`'s list and was not run. The 19: `ripple-fit`, `ripple-seam`, `ripple-styles`, `ripple-interactions`, `ripple-input`, `ripple-mobile`, `pane-drag`, `dirty-peek`, `close.browser`, `duplicates.browser`, `editor-save-conflict`, `appearance-motion`, `ui-quality`, `single-pane`, `rail-focus`, `host-appearance`, `host-peek`, `workspace-transitions` and `workspace-actions`.
+- `perf-popups.mjs`, last and twice, medians for mount and settle in milliseconds. As it is: Settings 197 and 147 (6 frames, worst 50), New agent 30 and 95, Layouts 13 and 113, the host menu 19 and 94. The first run of that pair gave Settings 196 and 149, New agent settle 135 and Layouts settle 121. With translucent panels off through a scratch copy: Settings 210 and 112, New agent 26 and 102, Layouts 12 and 100, the host menu 19 and 95, with 17 frames and a worst frame of 17 ms.
+- Against step 2, only the Settings mount is more than 20 ms higher: 197 against 144. A pure `b3db9b4a` tree built in WSL from an archive, with the fork's script, measures Settings 218 and 280, New agent 57 and 231, Layouts 13 and 182 and the host menu 19 and 178, and with opaque panels Settings 209 and 200. So the growth is upstream 0.6.4's. A named follow-up.
+- `perf-dialogs.mjs` passed (Import mount 75 and 78 ms). `perf-focus.mjs` passed: 4 requests per focus and 0 shell renders.
+- `useWallpaperInk` is unchanged from `9f9d74e7` to `b3db9b4a` and to this tree.
+- The Linux load before the browser runs was 1.73, 2.18 and 1.50 on 32 cores, with I/O pressure 2.94 and CPU pressure 0.13 over 300 seconds. Before the whole Linux run it was 0.49, 0.64 and 0.60. Another session's jobs were running in WSL and were not touched.
+- Upstream test files added in the range, `pty/history-pages`, `pty/pacing`, `pty/worktree-watch`, `serve/ssh-terminal` and `transport/bulk-forward`, all pass on Windows and are in their gate lists. The changed ones were already there. None is outside the Windows gate.
+
+Not verified:
+
+- A real Windows restart, Fast Startup, and a real Linux or macOS reboot. The tests inject boot ids.
+- A real SSH link under load. The priority classes rest on a unit test and reading the code.
+- `pnpm test:mobile`, `pnpm test:e2e`, `pnpm test:ssh`, macOS, the desktop shell and packaged builds.
+- The popup timings on a real GPU.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green nine times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13") and at `7f8c02bc` (see "Step 2: v0.6.2"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `7f8c02bc` is covered.
+- The whole Windows daemon gate list has been green ten times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2") and at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `6b83f86a` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
