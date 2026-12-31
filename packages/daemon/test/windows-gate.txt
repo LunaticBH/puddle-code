@@ -388,7 +388,9 @@ packages/daemon/test/pty/device-replies.test.ts
 packages/daemon/test/pty/entry-job.test.ts
 packages/daemon/test/pty/env-osc-host-paths.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
+packages/daemon/test/pty/history-pages.test.ts
 packages/daemon/test/pty/own-console.test.ts
+packages/daemon/test/pty/pacing.test.ts
 packages/daemon/test/pty/powershell-language.test.ts
 packages/daemon/test/pty/pty-manager-seam.test.ts
 packages/daemon/test/pty/pty-roots.test.ts
@@ -416,6 +418,7 @@ packages/daemon/test/pty/terminal-screen-state.test.ts
 packages/daemon/test/pty/terminal-theme.test.ts
 packages/daemon/test/pty/windows-foreground.test.ts
 packages/daemon/test/pty/windows-pty.test.ts
+packages/daemon/test/pty/worktree-watch.test.ts
 packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
 packages/daemon/test/puddlang/outcomes.test.ts
