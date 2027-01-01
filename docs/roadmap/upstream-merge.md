@@ -1144,6 +1144,14 @@ conversation catalogue.
 
 ### Follow-ups, not in this batch
 
+- The Windows CLI's write-ahead log reader checks salts and commit frames but not frame checksums,
+  so a torn last commit after a writer crash can read as committed. Every such error is
+  conservative (review finding F4).
+- A mixed file (an official database a pre-merge fork build migrated) is refused for good with no
+  documented repair and no kept copy. Design the hand repair of 1.7a (review finding F6).
+- Host removal (`migrate: false`) refuses a legacy file that no open of this release has bridged,
+  for example a pre-merge home where this release was installed and never started. Let the removal
+  phase take it, or document one start first (review finding F11).
 - One launch carrier for model, effort and flags.
 - "Compare accounts" does not report command flags that differ between two accounts.
 - Windows drive paths in OSC 8 file URLs, which upstream's embedded file links read as POSIX paths.

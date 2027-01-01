@@ -216,3 +216,18 @@ stop, the check bounds the schema from below by the running release's pair. Whil
 the header is still a legacy single counter, that bound keeps its single reading, so
 a rollback to a build that opens the legacy file unchanged is not refused. The exact
 reading after the stop is checked again.
+
+**Going back to an earlier fork build (unsupported).** This release's update checks
+refuse a candidate without `FORK_CAPABILITIES.json` once the fork counter is above
+0. An earlier CLI, update preflight or checkpoint reader compares one number: it reads
+`user_version` (52 to 56) against the candidate's 67, and drops
+`fork_schema_version` from a checkpoint. So it may accept such a build, and that
+daemon then refuses to start after the running one has stopped. Its first migration
+(old 053 on a (52, n) file, old 057 on a (56, n) file with n of 5 or more) finds its
+table or column already there and rolls back, so the file keeps its content and
+selecting this release again opens it. A (56, n) file with n below 5, left by a crash
+part way through the fork track, is the exception: the earlier build's 057 to 067
+succeed, and the file reads as schema (67, n), which this release refuses as newer.
+The only way back to an earlier fork build is the kept copy of a bridged home, put in
+place of `puddle.db` by hand with the daemon stopped. It holds nothing written since
+the bridge. A home a merged build created, or an official one, has no such copy.
