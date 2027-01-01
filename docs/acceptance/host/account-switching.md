@@ -1158,7 +1158,7 @@ It held: the top status line and the section 13 status line of the design said K
 
 ## Second check and fix-up
 
-Two more checks read the K26 build after its fix-up, one on switches and one on restarts, and the lead added eight open points (P1 to P8). Each point that held was reproduced, pinned by a test seen failing against the code before its fix and fixed in its own commit. The decisions are K26.21 onwards in section 13.9 of the design.
+Two more checks read the K26 build after its fix-up, one on switches and one on restarts, and the lead added eight open points (P1 to P8). Each point that held was reproduced, pinned by a test seen failing against the code before its fix and fixed in its own commit. The decisions are K26.21 onwards in section 13.10 of the design.
 
 ### P1: the official shutdown observation file
 
