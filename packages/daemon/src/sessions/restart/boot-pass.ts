@@ -8,13 +8,16 @@ import type { SessionService } from '../service.js';
  * switching K26.1). It runs after the server listens, so resumed agents get
  * the signal variables too. In order:
  *
- * 1. With automatic resume on, automatic continue decides first (`decide`):
- *    due second decisions, then limits whose owner a reboot took (K26.9,
- *    K26.10). Its own launches select new owners, so nothing below repeats them.
+ * 1. Automatic continue decides first (`decide`): due second decisions, then
+ *    limits whose owner a reboot took (K26.9, K26.10). Its own launches select
+ *    new owners, so nothing below repeats them. It runs whatever the automatic
+ *    resume setting is: a continue automatic continue promised, or was asked
+ *    to make at a limit, is not an auto-resume (K26.14).
  * 2. Each reboot mark is consumed once before its placement resumes, then,
  *    with automatic resume on, every interrupted placement resumes. A session
- *    whose second decision still waits for its reset is held: it is skipped
- *    and keeps its mark, so no boot launch takes it before the reset.
+ *    whose second decision still waits for its reset is held, with automatic
+ *    resume on or off: it is skipped and keeps its mark, so no boot launch
+ *    takes it before the reset and the decision still finds its proof.
  * 3. The coordinator's own timer starts (`started`).
  */
 export interface BootPassDeps {
@@ -43,7 +46,7 @@ export interface BootPassDeps {
 /** Runs the pass. Resolves to the sessions it asked to resume, in order. */
 export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
   const warn = deps.warn ?? ((message: string) => console.warn(message));
-  const held = (id: string) => deps.autoResume && (deps.held?.(id) ?? false);
+  const held = (id: string) => deps.held?.(id) ?? false;
   const resumed: string[] = [];
   const resumeAtBoot = async (id: string) => {
     // A consumed orchestrator action must not become a fresh boot-time launch.
@@ -68,9 +71,9 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
     }
   };
   try {
-    // With automatic resume off nothing a reboot stopped starts by itself,
-    // automatic continue included: the marks are consumed below unused.
-    if (deps.autoResume && deps.decide) {
+    // With automatic resume off the plain boot resumes below do not run, and
+    // the marks of sessions nothing holds are consumed unused.
+    if (deps.decide) {
       try {
         await deps.decide();
       } catch (error) {

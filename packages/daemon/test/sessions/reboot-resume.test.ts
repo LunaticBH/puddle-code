@@ -349,8 +349,9 @@ it('holds a session whose second decision waits for its reset, keeping its mark'
   // A second restart before the reset holds it again.
   expect(await bootPass(f, { interrupted: [session.id], held })).toEqual([]);
   expect(launch).not.toHaveBeenCalled();
-  // With automatic resume off nothing is held: the mark is consumed unused.
+  // With automatic resume off it is held too: the promise is not an
+  // auto-resume, so its mark stays for the decision (check finding 2).
   expect(await bootPass(f, { autoResume: false, held })).toEqual([]);
-  expect(f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)).toEqual([]);
+  expect(f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)).toEqual([old.runtime_id]);
   expect(launch).not.toHaveBeenCalled();
 });

@@ -86,26 +86,34 @@ describe('the boot pass', () => {
     expect(takeRebootResume.mock.calls.map((call) => call[0])).toEqual(['r2']);
   });
 
-  it('neither decides nor holds when automatic resume is off', async () => {
+  // Check finding 2: a promised continue is not an auto-resume. Automatic
+  // continue decides and a held session keeps its mark whatever the automatic
+  // resume setting is. Only the plain boot resumes wait for that setting.
+  it('decides and holds with automatic resume off, and resumes nothing else', async () => {
     const decide = vi.fn(async () => {});
     const takeRebootResume = vi.fn(() => null);
+    const resume = vi.fn(async () => ({}) as never);
     const started = vi.fn();
     await runBootPass(
       deps({
         autoResume: false,
         runtimes: {
-          rebootResumeCandidates: () => ['r1'],
+          rebootResumeCandidates: () => ['r1', 'r2'],
           takeRebootResume,
           unstartedHuddleSessions: () => new Set<string>(),
-          get: (() => ({ active_session_id: 's1' })) as never,
+          get: ((id: string) => ({ active_session_id: id === 'r1' ? 's1' : 's2' })) as never,
         },
+        service: { resume },
+        interrupted: ['s3'],
         decide,
-        held: () => true,
+        held: (id) => id === 's1',
         started,
       }),
     );
-    expect(decide).not.toHaveBeenCalled();
-    expect(takeRebootResume).toHaveBeenCalledWith('r1', 'boot', false);
+    expect(decide).toHaveBeenCalledTimes(1);
+    // The held session's mark stays. The other is consumed unused.
+    expect(takeRebootResume.mock.calls).toEqual([['r2', 'boot', false]]);
+    expect(resume).not.toHaveBeenCalled();
     expect(started).toHaveBeenCalledTimes(1);
   });
 });

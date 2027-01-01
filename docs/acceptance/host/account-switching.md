@@ -1089,3 +1089,14 @@ The durable switch record (K26.4 to K26.8, fork migration 016) is not built in t
 - A real Windows restart with Fast Startup on, where the kernel boot id may not change.
 - A real macOS restart under launchd.
 - The switch record (R4) is not built, so none of its crash points can be checked.
+
+## Fix-up after the check
+
+An adversarial check of the K26 build found seven points. Each one that held was reproduced, pinned by a test seen failing against the code before its fix and fixed in its own commit. The decisions are in section 13.9 of the design.
+
+### Check finding 2: automatic resume off (K26.14)
+
+With automatic resume off the boot pass skipped automatic continue and consumed a held session's reboot mark, so the second decision was cancelled `changed` at its reset with no notice. The pass now decides and holds whatever that setting is.
+
+- `test/sessions/restart/boot-pass.test.ts`: "decides and holds with automatic resume off, and resumes nothing else" replaces the pin that neither happened. Against the code before the fix it failed (`decide` called 0 times).
+- `test/sessions/reboot-resume.test.ts`: the held session keeps its mark on a boot with automatic resume off. Against the code before the fix it failed (the mark was consumed). After the fix both files gave 15 passed.

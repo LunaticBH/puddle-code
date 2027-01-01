@@ -633,6 +633,12 @@ A read-only check of this section against the code found twelve points. Each was
 11. **Shut down rests on an in-memory fence.** Resolution: when Shut down raises its fence, every record becomes a kept message durably, in one statement, before any session stops. A switch cut off after that point continues nothing at the next start.
 12. **One drain at boot.** Resolution: step 3 drains again while any reboot-marked limit that counts is still undecided, at most until the oldest such limit passes the limit window, then step 4 resumes the rest as today.
 
+### 13.9 Fix-up after the check (2027-01-01)
+
+An adversarial check of the built part found seven points. The decisions they led to:
+
+**K26.14 Automatic resume off does not stop a promised continue.** The boot pass runs automatic continue's boot decisions and holds a session a pending second decision waits on whatever the automatic resume setting is. A continue the owner asked automatic continue to make at a limit, or one it already promised, is not an auto-resume. Before this, with automatic resume off, the boot pass consumed the held session's reboot mark and the entry was cancelled at its due time with no notice. With automatic resume off the plain boot resumes still do not run.
+
 ## Deviations
 
 2026-12-05, P1:

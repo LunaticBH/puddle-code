@@ -1456,7 +1456,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       interrupted: reconciled.interrupted,
       autoResumeIds: () => runtimeReconciler.autoResumeIds(),
       // Due second decisions and limits a reboot left act before any boot resume,
-      // and a chat still waiting for its reset is held (K26.9, K26.10).
+      // and a chat still waiting for its reset is held (K26.9, K26.10), with
+      // automatic resume on or off (K26.14).
       decide: () => autoContinue.decideAtBoot(),
       held: (id) => autoContinueStore.redecisions.hasPending(id),
       started: () => autoContinue.start(),
