@@ -541,10 +541,18 @@ minors. Reasons:
   does not do it.
 - A build left at the package version 0.6.4 collides with upstream's release ledger (checked
   2026-12-30): `componentProtocolForVersion('0.6.4')` returns 28.46 from `RELEASE_PROTOCOLS` before it
-  looks at the running build, so the CLI inventory records such a desktop as an official 28.46. Every
-  build that leaves the worktree takes a 0.6.1000 or later version, the Windows e2e archives included.
-  The upgrade archive in `dist-release/upgrade` must then be newer than the first archive, for example
-  0.6.1001 over 0.6.1000. The working rules that name v0.5.11 and v0.5.12 archives change with step 3.
+  looks at the running build, so the CLI inventory records such a desktop as an official 28.46.
+- Corrected 2026-12-31. The CLI asks every launch and install for the host release it pins, its own
+  package version, and both installers refuse an archive of another release (`install.sh` says
+  "staged version mismatch", the Windows installer names both releases). So a `puddle launch
+  --tarball` or `puddle install daemon --tarball` of this tree takes only a 0.6.4 archive, and the
+  first archive of the Windows e2e list is 0.6.4. A test build for a test home is a host archive of
+  0.6.1000 or later, installed with `puddle upgrade daemon --tarball`, which takes the release from
+  the archive's name. The e2e upgrade archive is 0.6.1000 or later too. The CLI and the desktop
+  run from the worktree at 0.6.4 and are not packaged in this batch: `build-cli-tarball.mjs` keeps
+  requiring the package version, and no standalone CLI or desktop archive leaves the worktree. The
+  ledger's 28.46 for 0.6.4 can then reach only the inventory line of a CLI or desktop built here,
+  never an installed host component. No build refuses 0.6.4, because the e2e list needs it.
 - `install.sh` now compares `--version` output with `BUILD_VERSION`. The Windows smoke check
   (`cli/src/lib/installation/windows/smoke.ts`) still expects `VERSION` and must read `BUILD_VERSION`
   the same way, or every Windows install of a merged build fails its smoke test (step 4).
@@ -1514,3 +1522,8 @@ conversation catalogue.
   step 2's ten "Files row" checks, eight still wait for a Files row, which `18fdcd39` stopped
   showing at load. `appearance-motion.mjs` waits for a Navigators button the same commit removed.
   Official repaired `file-editor-settings.mjs` in `110737cf`.
+- 2026-12-31, fix-up after the check. Section 3 asked that every build leaving the worktree, the
+  Windows e2e archives included, take 0.6.1000 or later. A launch of a 0.6.1000 archive from this
+  tree's CLI is refused: the CLI pins 0.6.4 and the installer refuses an archive of another
+  release, on POSIX as on Windows. Section 3 now keeps the first archive and the CLI at 0.6.4 and
+  names only host archives installed by `puddle upgrade daemon --tarball` 0.6.1000 and later.

@@ -3195,9 +3195,53 @@ Not verified:
 - The checks on official's macOS machine, with its fonts and Chrome 153. Every result here is Chrome 151 on Linux.
 - The later steps of each failing check, behind its first failure. `workspace-actions.mjs`, for one, presses Meta with a digit, which the app reads as Control on Linux.
 
+### Fix-up after the check (2026-12-31)
+
+No merge. The check at `6f1fac2e` reported six findings. Each was checked again before any change.
+
+- A 0.6.1000 Windows archive never completes its first launch. The symptom is real, the reading was not. The e2e wait built its message when it began, so it showed no output. A probe that listed the home and the output every 15 s found the CLI had exited 1 within 15 s: `installing puddled 0.6.4 on this machine`, then `archive version metadata mismatch`. The CLI asks every launch and install for the release it pins, its own 0.6.4, and the installer refuses an archive that holds another release. `install.sh` does the same on POSIX ("staged version mismatch"). The release ledger plays no part. `f96b0ddd` names both releases in the refusal and points to `puddle upgrade daemon --tarball`. The three Windows e2e files whose wait names a launch's output now read it when the wait ends. The new installer case failed first on the old message.
+- The naming rule conflicted with the build scripts. Real. Plan section 3 now keeps the CLI and the first e2e archive at 0.6.4 and names only host archives installed with `puddle upgrade daemon --tarball` 0.6.1000 and later, the e2e upgrade archive included. No build refuses 0.6.4, because the e2e list needs it. The whole Windows e2e list passed with 0.6.4 first and 0.6.1000 as the upgrade.
+- Upstream's `cli test/installation/source/file.test.ts` outside the gate. Real, with a product fault behind it. `3c824a90` runs System32's `tar.exe` for a supplied archive on Windows, through the fork's `installation/source/fork-tar.ts` and one call in upstream's `file.ts`, and reads its CRLF listing with LF line ends. `fork-file-tar.test.ts` failed first with GNU tar's "Cannot connect to C: resolve failed", then with the CRLF listing, and passes now. It joined the CLI gate list, now 81 files.
+- Two lead commits lack the Co-Authored-By line. Rejected. `bf3fc69a` and `7833b8f1` both end with a Co-Authored-By line. It names the lead session's model, not the line the other commits give. Every one of the 45 first-parent fork commits from `ff0b330d` to `6f1fac2e` has the line.
+- A broken link to the Windows port status report. Real, and older than this batch. The report exists only on the old port's ref. `docs/engineering/host/windows-native.md` now links the Windows acceptance record, which holds the list of what is not verified.
+- The checker's own conduct. Nothing to change.
+
+Outside the Windows gate: `cli test/installation/source/file.test.ts`. Its fixtures build archives with the `tar` and `zip` found on `PATH` (Git's GNU tar reads `C:` as a host, and Windows has no `zip`). It failed 6 of 6 at the fixture on Windows once after the fix, and passes 5 of 6 on Linux, where WSL has no `zip`. `fork-file-tar.test.ts` covers the product path on Windows.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | `windows-local.test.ts` with the checker's 0.6.1000 archive, before the change | 1 | Failed at 180 s, message with no output |
+| Windows | A probe copy of it, snapshots every 15 s | 1 | CLI exit 1 at under 15 s, the mismatch printed, no supervisor started |
+| Windows | New installer case, before and after the message change | 1 each | Failed on the message, then passed |
+| Windows | `fork-file-tar.test.ts` before the seam, with the CRLF listing, after | 1 each | GNU tar error, "not a Puddle host archive", pass |
+| Windows | `windows-installer`, `fork-file-tar`, source `build`, `checkout` and `cli/source` | 5 | 49 passed, 1 skipped each run |
+| Windows | Upstream's `source/file.test.ts` after the fix | 1 | 6 of 6 fail at the fixture |
+| Windows | `windows-local.test.ts` with 0.6.1000 after the change | 1 | Fails at 180 s, the message now holds the CLI's output |
+| Windows | `windows-local.test.ts`, A 0.6.4 | 5 | Pass, 98 to 100 s |
+| Windows | `windows-shutdown.test.ts`, A 0.6.4 | 5 | Pass, 115 to 118 s |
+| Windows | `windows-history-workers.test.ts`, A 0.6.4 | 5 | 3 of 3 tests each run, 171 to 173 s |
+| Windows | `windows-upgrade.test.ts`, A 0.6.4, B 0.6.1000 | 1 | Pass, 87 s |
+| Windows | `windows-removal.test.ts`, A 0.6.4 | 1 | Pass, 138 s |
+| Windows | Typecheck, lint and build on the tree of the two fix commits | 1 | Exit 0. Gate lists daemon 686, CLI 81, connector 15, CLI e2e 5 |
+| Linux in WSL | The six CLI files above | 1 | 4 passed, `windows-installer` skipped, `file.test.ts` 5 of 6 (no `zip`) |
+| Linux in WSL | Build, then `pnpm test:e2e` | 1 | 10 files and 30 tests passed, 6 skipped |
+| Windows | Daemon gate list, 686 files, 16 parts, at `3c824a90` | 1 | 686 files passed, 7,806 tests passed and 153 skipped, 64 minutes |
+| Linux in WSL | Fork browser checks, 55, in 8 batches | 1 | All 8 batches exit 0 with no failure. The first script of three batches lost its output to the WSL bridge, so 5 are known by exit code only |
+| Linux in WSL | `shutdown.mjs`, with a scratch runner copy capped at 900 s | 1 | Pass. Settings 10 and 101, the palette 36 and 95, the host menu 18 and 91 |
+| Linux in WSL | `perf-popups.mjs`, last | 1 | Pass, translucent panels off under software rendering. Settings 88 and 107, New agent 24 and 103, Layouts 14 and 94, the host menu 21 and 99, 17 frames, worst 17 ms |
+
+The WSL load before the browser runs was 2.02 on 32 cores, with I/O pressure 0.02 and CPU pressure 0.15 over 300 seconds. The other session's jobs in WSL were not touched. No web code changed in this fix-up.
+
+Not verified:
+
+- A launch from a CLI built at 0.6.1000. No build of this batch changes a package version.
+- `puddle install` from a supplied `.tar.gz` through the real runner and a real SSH host from Windows. The new test drives `prepareInstallFile` with System32's `tar.exe` and a local archive only.
+- A supplied archive whose path holds characters outside the ANSI code page, which `tar.exe` reads its arguments in.
+- macOS and the POSIX installer's refusal message, which was read, not run.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green eleven times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) and at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `fab844e6` is covered.
+- The whole Windows daemon gate list has been green twelve times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) and at `3c824a90` (see "Fix-up after the check (2026-12-31)"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `3c824a90` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
