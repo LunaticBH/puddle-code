@@ -1210,7 +1210,10 @@ conversation catalogue.
 - No protocol number changes. `FORK_CAPABILITIES.json` is passive release metadata, and the
   checkpoint and restart records are private files. A bump would also break the renumbering of P2.
 - The Windows CLI reads a single counter of 53 to 67 as a legacy fork file. No official database can
-  exist on a Windows host, since only the fork runs there. Its reader keeps the name
+  exist on a Windows host, since only the fork runs there. Changed on 2027-01-01 (review finding F1):
+  an official home copied or restored onto a Windows host can, so a single counter of 53 up to
+  `UPSTREAM_SCHEMA_CEILING` (56) is read as possibly either. It refuses a candidate without fork
+  metadata, and a pair candidate must fit both readings. Its reader keeps the name
   `readSqliteUserVersion` while it now reads both header words.
 - Tests that run only on POSIX (startup, restart recovery, the update worker) ran on the Linux clone.
   The Windows gate gains the eight files under `test/db/fork/`.

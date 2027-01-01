@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  UPSTREAM_SCHEMA_CEILING,
   forkReleaseCapabilitiesSchema,
   hostReleaseCapabilities,
   type HostReleaseCapabilities,
@@ -29,6 +30,12 @@ const host = (database?: number): HostReleaseCapabilities =>
   hostReleaseCapabilities('9.9.9', database);
 
 describe('database pairs', () => {
+  // Review finding F1: the Windows CLI reads a single counter up to this
+  // number as possibly official, so it moves with every merge of upstream migrations.
+  it('names the newest upstream migration for readers without SQLite', () => {
+    expect(UPSTREAM_SCHEMA_CEILING).toBe(DATABASE_SCHEMA_VERSION);
+  });
+
   it('reads a legacy single counter as its pair', () => {
     expect(legacySchema(LEGACY_BASE - 10)).toEqual({
       upstream: LEGACY_BASE - 10,

@@ -487,7 +487,8 @@ describe('database pairs', () => {
   });
 
   it('bounds a running database schema from below on both counters', () => {
-    expect(lowerBound(legacy, 67, merged)).toEqual(bridged);
+    // The legacy header keeps its single reading until the file is bridged (F5).
+    expect(lowerBound(legacy, 67, merged)).toEqual({ ...bridged, single: 67 });
     expect(lowerBound({ known: true, version: 52, fork: 3 }, 67, merged)).toEqual(bridged);
     expect(lowerBound({ known: true, version: 56, fork: 15 }, 67, merged)).toEqual({
       known: true,
@@ -527,5 +528,94 @@ describe('database pairs', () => {
     expect(() => requireCeiling(premerge, bridged)).toThrow(
       /does not know the fork database track/,
     );
+  });
+});
+
+/**
+ * Review finding F1: a single counter of 53 up to the newest official
+ * migration this release carries, with application_id 0, may be an official
+ * database or a legacy fork file, and the header cannot tell them apart. Only
+ * a candidate that knows the fork track, and fits both readings, may take it.
+ */
+describe('an ambiguous single counter', () => {
+  const premerge = { version: '2.0.0', daemon: { name: 'x~y' }, runtime: null, ceiling: 67 };
+  const official56: SchemaReading = { known: true, version: 56 };
+
+  it('refuses a candidate without fork metadata, saying why', () => {
+    for (const version of [53, 54, 55, 56]) {
+      let error: unknown;
+      try {
+        requireCeiling(premerge, { known: true, version });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(CliError);
+      expect((error as CliError).message).toContain('could be an official database');
+      expect((error as CliError).hint).toContain('FORK_CAPABILITIES.json');
+    }
+  });
+
+  it('admits a pair candidate only when it fits both readings', () => {
+    const pair = (upstream: number, fork: number) => ({
+      ...premerge,
+      forkCeiling: { upstream, fork },
+    });
+    expect(() => requireCeiling(pair(56, 15), official56)).not.toThrow();
+    // The first merged build: it opens a legacy 56, not an official one.
+    expect(() => requireCeiling(pair(52, 15), official56)).toThrow(/schema \(56, 4\)/);
+    expect(() => requireCeiling(pair(56, 3), official56)).toThrow(/schema \(56, 4\)/);
+  });
+
+  it('refuses it before the stop through the whole upgrade', async () => {
+    const { steps, taken } = fake({
+      ceiling: 67,
+      runningCeiling: 67,
+      schema: { running: official56, stopped: official56 },
+    });
+    const error = await refusal(quiescentWindowsUpgrade(steps, request));
+    expect(error.message).toContain('could be an official database');
+    expect(taken).not.toContain('stop-daemon');
+  });
+
+  it('still reads a counter above the official ones as a legacy fork file', () => {
+    expect(() => requireCeiling(premerge, { known: true, version: 57 })).not.toThrow();
+    expect(() => requireCeiling(premerge, { known: true, version: 67 })).not.toThrow();
+  });
+});
+
+/**
+ * Review finding F5: while the header is still a legacy single counter the
+ * running merged release has not bridged it, so the lower bound keeps that
+ * single reading and a rollback to a build that opens it unchanged goes on.
+ * The exact reading after the stop is checked again.
+ */
+describe('a lower bound over a legacy header', () => {
+  const premerge = { version: '2.0.0', daemon: { name: 'x~y' }, runtime: null, ceiling: 67 };
+  const legacy60: SchemaReading = { known: true, version: 60 };
+  const merged = { upstream: 56, fork: 15 };
+
+  it('keeps the single reading of the header', () => {
+    expect(() => requireCeiling(premerge, lowerBound(legacy60, 67, merged))).not.toThrow();
+    expect(() =>
+      requireCeiling({ ...premerge, ceiling: 59 }, lowerBound(legacy60, 67, merged)),
+    ).toThrow(/database schema 59/);
+    // A pair candidate still compares the running release's pair.
+    expect(() =>
+      requireCeiling(
+        { ...premerge, forkCeiling: { upstream: 56, fork: 14 } },
+        lowerBound(legacy60, 67, merged),
+      ),
+    ).toThrow(/schema \(56, 15\)/);
+  });
+
+  it('rolls back to a pre-merge release while the file is still legacy', async () => {
+    const { steps, taken } = fake({
+      ceiling: 67,
+      runningCeiling: 67,
+      runningForkCeiling: merged,
+      schema: { running: legacy60, stopped: legacy60 },
+    });
+    expect((await quiescentWindowsUpgrade(steps, request)).outcome).toBe('upgraded');
+    expect(taken).toContain('select');
   });
 });

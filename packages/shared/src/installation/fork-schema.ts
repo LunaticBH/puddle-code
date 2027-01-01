@@ -21,6 +21,15 @@ export interface DatabaseSchema {
 export const LEGACY_SCHEMA_BASE = 52;
 /** The old single counter is frozen here: its 53 to 67 were fork migrations 1 to 15. */
 export const LEGACY_SCHEMA_CEILING = 67;
+/**
+ * The newest upstream migration this release carries (review finding F1). A
+ * single counter from 53 up to here, with `application_id` 0, may be an
+ * official database as well as a legacy fork file, and a reader without SQLite
+ * cannot tell them apart. The daemon's test/db/fork/compare.test.ts keeps it
+ * equal to `DATABASE_SCHEMA_VERSION`, so a merge that brings upstream
+ * migrations moves it.
+ */
+export const UPSTREAM_SCHEMA_CEILING = 56;
 
 /** An old single counter read as its pair: n up to 52 is (n, 0), 53 to 67 is (52, n - 52). */
 export function legacySchema(version: number): DatabaseSchema {

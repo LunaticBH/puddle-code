@@ -202,3 +202,15 @@ written by this build carries `fork_schema_version` beside `schema_version`. One
 without it was written by a pre-merge build and holds the old single counter, which
 is checked against the database file and never trusted alone. The Windows CLI reads
 both header words of page 1, from the log when a committed frame holds it.
+
+**Windows upgrade readings.** A single counter of 57 to 67 with `application_id` 0
+is a legacy fork file there. A single counter of 53 up to the newest upstream
+migration this release carries (`UPSTREAM_SCHEMA_CEILING` in
+`installation/fork-schema.ts`, 56 today) may be an official database as well, and
+the header cannot tell them apart. Such a file refuses any candidate without fork
+metadata, saying why, and a candidate with fork metadata must fit both readings:
+upstream n for the official file and fork n - 52 for the legacy one. Before the
+stop, the check bounds the schema from below by the running release's pair. While
+the header is still a legacy single counter, that bound keeps its single reading, so
+a rollback to a build that opens the legacy file unchanged is not refused. The exact
+reading after the stop is checked again.

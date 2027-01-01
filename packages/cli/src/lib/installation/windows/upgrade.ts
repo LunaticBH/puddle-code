@@ -4,7 +4,9 @@ import {
   describeSchema,
   legacySchema,
   maxSchema,
+  LEGACY_SCHEMA_BASE,
   LEGACY_SCHEMA_CEILING,
+  UPSTREAM_SCHEMA_CEILING,
   type DatabaseSchema,
   type HostInspection,
   type ReleaseCeiling,
@@ -85,7 +87,19 @@ export interface ForkCeiling {
  * absent for a single-counter file (docs/roadmap/upstream-merge.md 1.5).
  */
 export type SchemaReading =
-  { known: true; version: number; fork?: number } | { known: false; reason: string };
+  | {
+      known: true;
+      version: number;
+      fork?: number;
+      /**
+       * Only in a lower bound (`lowerBound`): the header's legacy single
+       * counter, which the running merged release has not bridged yet.
+       */
+      single?: number;
+      /** Only in a lower bound: the header's single counter, which may be official or legacy. */
+      ambiguous?: number;
+    }
+  | { known: false; reason: string };
 
 /** The steps of a Windows upgrade; real ones in upgrade-steps.ts, injected in tests. */
 export interface WindowsUpgradeSteps {
@@ -449,15 +463,44 @@ function provenV2(answer: SupervisorServiceAnswer, what: string) {
 }
 
 /**
- * A known reading as its pair. A single counter is a file made before the fork
- * track existed: no official database exists on a Windows host, so 53 to 67
- * are the fork's own old numbers, read as (52, n - 52).
+ * A single counter an official build could also have written (review finding
+ * F1): 53 up to the newest upstream migration this release carries, with no
+ * fork counter. An official home copied or restored onto a Windows host reads
+ * the same as a legacy fork file there, so neither reading can be assumed.
  */
-export function readingSchema(reading: { version: number; fork?: number }): DatabaseSchema {
-  if (reading.fork !== undefined) return { upstream: reading.version, fork: reading.fork };
-  return reading.version <= LEGACY_SCHEMA_CEILING
-    ? legacySchema(reading.version)
-    : { upstream: reading.version, fork: 0, single: reading.version };
+function ambiguousSingle(reading: { version: number; fork?: number }): boolean {
+  return (
+    reading.fork === undefined &&
+    reading.version > LEGACY_SCHEMA_BASE &&
+    reading.version <= Math.min(UPSTREAM_SCHEMA_CEILING, LEGACY_SCHEMA_CEILING)
+  );
+}
+
+/** A release's single ceiling, or an unambiguous single counter, as its pair. */
+function singleSchema(version: number): DatabaseSchema {
+  return version <= LEGACY_SCHEMA_CEILING
+    ? legacySchema(version)
+    : { upstream: version, fork: 0, single: version };
+}
+
+/**
+ * A known reading as its pair. A single counter above the official ones, up to
+ * 67, is a legacy fork file, read as (52, n - 52). One an official build could
+ * also have written reads as both at once, (n, n - 52), with no single
+ * reading: a candidate must be able to open either.
+ */
+export function readingSchema(reading: {
+  version: number;
+  fork?: number;
+  single?: number;
+}): DatabaseSchema {
+  if (reading.fork !== undefined)
+    return reading.single === undefined
+      ? { upstream: reading.version, fork: reading.fork }
+      : { upstream: reading.version, fork: reading.fork, single: reading.single };
+  if (ambiguousSingle(reading))
+    return { upstream: reading.version, fork: reading.version - LEGACY_SCHEMA_BASE };
+  return singleSchema(reading.version);
 }
 
 /** The larger of what the database header shows and what the running release migrated to. */
@@ -469,14 +512,29 @@ export function lowerBound(
   const known = reading.known ? reading.version : null;
   if (known === null && ceiling === null && forkCeiling === null)
     return { known: false, reason: reading.known ? 'unknown' : reading.reason };
+  const ambiguous = reading.known && ambiguousSingle(reading) ? reading.version : undefined;
   // Single counters on both sides: a pre-merge release and a file it migrated.
-  if (forkCeiling === null && (!reading.known || reading.fork === undefined))
+  if (
+    forkCeiling === null &&
+    ambiguous === undefined &&
+    (!reading.known || reading.fork === undefined)
+  )
     return { known: true, version: Math.max(known ?? 0, ceiling ?? 0) };
-  const running = forkCeiling ?? (ceiling === null ? null : readingSchema({ version: ceiling }));
+  const running = forkCeiling ?? (ceiling === null ? null : singleSchema(ceiling));
   const header = reading.known ? readingSchema(reading) : null;
   const schema =
     header === null ? running! : running === null ? header : maxSchema(header, running);
-  return { known: true, version: schema.upstream, fork: schema.fork };
+  // A legacy header the running merged release has not bridged yet (review
+  // finding F5): a build that opens it unchanged may still take it. The exact
+  // reading after the stop is checked again.
+  const single = header?.single !== undefined && header.fork > 0 ? header.single : undefined;
+  return {
+    known: true,
+    version: schema.upstream,
+    fork: schema.fork,
+    ...(single === undefined ? {} : { single }),
+    ...(ambiguous === undefined ? {} : { ambiguous }),
+  };
 }
 
 /** The candidate's ceiling: its fork pair, else its single number. */
@@ -507,6 +565,15 @@ export function requireCeiling(candidate: UpgradeCandidate, schema: SchemaReadin
       'choose a release with HOST_CAPABILITIES.json database metadata',
     );
   const current = readingSchema(schema);
+  const ambiguous = schema.ambiguous ?? (ambiguousSingle(schema) ? schema.version : undefined);
+  if (ceiling.kind === 'single' && ambiguous !== undefined)
+    throw new CliError(
+      'upgrade_failed',
+      `this host's database has schema ${ambiguous} and no fork counter, so it could be an ` +
+        'official database or a fork database made before the fork track, and puddled ' +
+        `${candidate.version} does not know the fork database track to tell them apart`,
+      'choose a release with FORK_CAPABILITIES.json database metadata',
+    );
   if (ceiling.kind === 'single' && current.single === undefined && current.fork > 0)
     throw new CliError(
       'upgrade_failed',
@@ -518,7 +585,9 @@ export function requireCeiling(candidate: UpgradeCandidate, schema: SchemaReadin
     throw new CliError(
       'upgrade_failed',
       `puddled ${candidate.version} supports database schema ${describeCeiling(ceiling)}, but this ` +
-        `host's database is at schema ${describeSchema(current)}`,
+        `host's database is at schema ${describeSchema(
+          ceiling.kind === 'pair' ? { upstream: current.upstream, fork: current.fork } : current,
+        )}`,
       'a newer schema is never rolled back: choose a release at least as new',
     );
 }
