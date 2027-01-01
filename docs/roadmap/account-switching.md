@@ -2,7 +2,7 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/host/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. Section 13 (K26, restarts keep a pending continue) is designed and not built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/host/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -456,6 +456,163 @@ Taken 2026-12-05.
 - **`--settings` semantics.** P8b relies on `--settings <file>` merging with user settings and honouring `autoMemoryDirectory`. Both are documented scopes but unconfirmed on the binary.
 - **Store key rule.** Whether the key is still escaped from the main repository root on the installed version (`share.ts:13-16` was pinned at 2.1.209, the docs describe the working directory).
 - **Owner hook groups in the overlay.** Refusing `hooks` in the overlay is narrower than the brief. An additive merge of the owner's own hook groups would also meet it and can follow later.
+
+## 13. A pending continue survives restarts (K26)
+
+Status: design settled 2027-01-01, not built. The owner's decision: "Yes, keep the continue message across restarts". A chat that was about to continue, on its own account or another, continues once after any restart, or waits for the owner's Resume, and is never sent anything twice. This section owns the design. K2 and K13 keep their own entries in [`docs/acceptance/integration.md`](../acceptance/integration.md), and the records this section reverses point here (section 13.7).
+
+Every claim below was read on `integration` at `970c0b21c`. A claim marked "inferred" was reasoned from code and not run.
+
+### 13.1 What the code does today
+
+The brief's state had four points. Each was checked against the code.
+
+1. **Confirmed.** The boot pass (`daemon.ts`, after `profiles.onAutoContinueOff`) calls `service.resume(id)` with no options for every reboot mark and every auto-resume id. `resumeCore` then reads no kept message, `resumeSpawn` sends the restart note, and `settleContinue` clears the kept message at `beforeIntent`.
+2. **Corrected in part.** Only a verified reboot, or an owner that ended by a recorded signal shutdown with every terminal ended, gets a reboot mark (`reconcile.ts`, `commitFinal`). An agent owner lost in any other way is set `interrupted` with `runtime_owner_lost` and is never resumed at boot, because `resumableLosses` takes terminal sessions only: owner absence does not prove the agent's own processes ended. So the boot pass resumes a limited agent session into its account only after a reboot. A second decision on a lost owner also fails without any resume: `held()` takes bindings that are prepared, running or exited, and `valid()` takes sessions that are `waiting_input` or `exited`, so an `interrupted` one is cancelled as `changed` at its due time. After a reboot the boot resume's `resumed` event, which is not passive, cancels it first.
+3. **Confirmed.** The decision's `COUNTS` query takes bindings that are prepared, running or exited, a lost owner's binding is `interrupted`, and `decide` measures a limit's age up to now. It also waits for `waiting_input` or `exited`, so a signal-shutdown owner (binding `exited`, session `interrupted`) waits until its limit expires.
+4. **Confirmed, with one addition.** After the stop the session is `exited`, which the boot pass does not resume. The stop request hides the limit (`COUNTS`), and the claim stays `switching` with `ran` 1, so the limit is stranded. The message exists only in memory, with its digest in the `migrated` marker. If the daemon dies after the stop request but before the stop is sent, the owner keeps running on the source with a stale stop request, which hides its limit for good.
+
+Three more findings shape the design.
+
+- A failed switch's return to the source does **not** send the continue message. `resumeOnSource` resumes with no prompt, on purpose (`migration/service.ts`, "without the prompt", W3). The brief's R4 assumed it does. K26.6 follows R4 for a crash and leaves the live W3 path as it is.
+- The coordinator and the boot pass race. `AutoContinue` schedules its first pass about 25 ms after it is built, before the boot resumes run. They meet only at the lifecycle mutex.
+- A due second decision is refused as late once it is five minutes past its reset (`ready()` in `redecision.ts`), so a reset that passed while the computer was off never acts.
+
+### 13.2 Resolved decisions
+
+**K26.1 One boot pass, in one order.** The boot work moves out of `daemon.ts` into `sessions/restart/boot-pass.ts`, which the tests call directly. `AutoContinue` is built paused and its timer starts only when the pass ends. The order:
+
+1. The existing reconcile (`reconcilePass`, runtime reconciler connect), then `peerAsks.boot()` and `peerMoves.boot()`.
+2. Interrupted switches are settled (K26.4 to K26.7). This produces the switches to continue and the claims to settle.
+3. The coordinator runs one full drain and the pass awaits it. Second decisions come first, as today, then pending limits, lost owners included (K26.9, K26.10).
+4. The boot resumes: every reboot mark, then every auto-resume id, as today, minus held sessions (K26.9) and minus any session whose selected owner changed during steps 2 and 3. The switch continuations from step 2 are resumed here too.
+5. The coordinator's timer starts, then huddle startup recovery as today.
+
+The lifecycle mutex stays as the second line. Each launch path also rechecks at its own guard that the selected owner is still the one it reviewed, so two paths cannot both launch one session even if the order were broken.
+
+**K26.2 A loss counts only with a reboot mark.** Every automatic act on a lost owner in this section (K26.9, K26.10) needs the reconciler's reboot mark on that runtime (`reboot_resume_boot_id`). That mark is the only proof today that the agent's own processes ended. An owner that crashed without a reboot stays as it is now, interrupted for the owner's Resume, and a decision on it is cancelled as `changed`. Acting there could start a second writer on a conversation an orphaned agent still holds.
+
+**K26.3 Every boot resume offers the kept message (R1).** The boot pass passes `continuePending: true` and `byOwner: false` to `resume`. The existing `settleContinue` consumes the message at `beforeIntent`, in place of the restart note. A launch refused before that keeps it. `byOwner` false keeps the unattended mark and leaves the peer owner as it was. With auto-resume off nothing launches and the message waits for the owner's Resume. No message is ever sent after the session ran again, since every launch consumes or clears it.
+
+**K26.4 A durable record of a switch in flight (fork migration 016).** Fork migration 016 adds one column, `sessions.continue_switch`, a bounded JSON text of at most 512 bytes: `runtime` (the selected owner at the point of no return, or null), `ref`, `from`, `to` and `mark` (the session's newest event id at that moment). It is written in the same SQLite transaction as the stop request, together with `continue_pending` (the message, or null when the switch has none) and the claim's `ran` mark. `RuntimeControls.stop` gets an optional `intent` callback that `RuntimeStore.requestStop` runs inside its transaction, so a refused stop request writes none of them. Without an owner the switch writes them in one transaction where it calls `committed` today. Every launch's `beforeIntent` clears both columns in the statement that consumes the message, and archiving clears both.
+
+Why a column: the message alone cannot tell a switch cut off by a crash from a message kept for the owner's Resume after a Shut down (K26.5). Both leave the same message on a stopped session whose selected owner carries a stop request. A private event pair would also work, but control state in the audit table would need its own passive-event rules. The column is additive and nullable. An older daemon after a rollback ignores it and sees an ordinary kept message, which its Resume sends. It follows every fork-track rule: `FORK_CAPABILITIES.json`, the ceilings, the kept copy, the marker guard test, the commute test and `docs/spec/host/fork-data.md`, with failing-first tests.
+
+The same record covers Continue on the source (K13's act and the manual route), whose stop and launch have the same gap.
+
+**K26.5 How a live failure settles the record.**
+
+- The launch failed because the daemon is closing (the launcher's `host_maintenance`, a drain): the failure path leaves both columns and skips the return to the source. The next boot completes the switch (K26.6). This covers `puddle refresh`, an update and an ordinary daemon stop.
+- The launch failed at Shut down's launch fence: the record is cleared and the message kept, as K2 keeps one. Shut down promises that "Sessions stay stopped after a shut down and are resumed one by one from the sidebar", and that Resume sends the message.
+- Every other failure: W3 unchanged. The source resumes without the message, and its `beforeIntent` clears both columns. A refused return to the source clears both, as today.
+
+**K26.6 The boot pass continues an interrupted switch once (R4).** For each session with a record, in step 2:
+
+- The selected owner is no longer `runtime`: something launched after the point of no return, so the target's intent was recorded. The record is cleared and the session is an ordinary interrupted one. No second copy of the message exists, because that launch consumed it.
+- `runtime` is still connected: its stop was not sent or has not ended. The pass waits for its final state within the stop's own bound (15 seconds, plus the Windows console hold where it applies). An end inside the bound goes on as below. Otherwise the record and the message are cleared and the claim is settled `failed` with `ran` kept, since a stop may have been sent. The stop is never sent again. The owner keeps the chat, and its stop request keeps hiding its limit, said in the daemon log.
+- `runtime` ended: the switch is continued once on the session's stored account, the target when the account change committed, the source otherwise. Before that the pass checks that the session is not archived, the ref is `ref`, the account is `from` or `to`, and the conversation shows no record written since the record was made (the adapter's transcript check, as K13 uses). A failed check clears both columns and the session stays as it is. With auto-resume off, the record is cleared and the message kept for the owner's Resume (K2).
+- On the target, the continuation records the `migrated` marker first when none was recorded after `mark`, so the chat folds the message as it does for a live switch. It arms the switch watch and the model fallback as the switch's own launch does.
+- The record is cleared once the continuation settles, whatever it did. Each record therefore gets one boot attempt. A crash before that attempt's durable intent repeats it once at the next boot, which is safe because nothing was dispatched.
+
+**K26.7 Claims of interrupted automatic switches.** At boot every `switching` claim was cut off. The pass settles it in step 2:
+
+- The target's intent was recorded, or the switch continues on the target: `switched`, and it counts toward the 30-minute guard.
+- The switch continues on the source: `failed` with `ran` set back to 0. The source is still limited, so the message meets the limit again and the new limit is decided afresh. A failed switch that never launched its target does not block that decision for 30 minutes.
+- Nothing stopped (no record, no stop request on the source): the claim row is deleted, so its limit is decided again under the usual age rule (K26.10). A new store method deletes only `switching` rows.
+- A stop request but no record (the window after `beforeIntent` consumed both, K26.8 row S5): `failed`, `ran` kept.
+
+**K26.8 Peer moves.** A continue move runs through the same switch, so K26.4 to K26.6 cover its chat. `peerMoves.boot()` still records a cut-off run `failed` with `interrupted` and never runs it again (X16), even when the boot pass then continues its chat on the target. The move's marker therefore reads failed beside the switch's own line. A `pending` move and a `stopping_source` hand over already survive, and a hand over stops nothing until then. A hand over cut off while it creates its chat stays as today: the source keeps running, and a chat created without its briefing is left as it is.
+
+**K26.9 A second decision keeps its promise across restarts (R2).**
+
+- An owner that survives the restart needs nothing new.
+- A session whose entry is pending is held. Steps 2 and 4 skip it, so no boot resume and no auto-resume takes it, and its reboot mark is kept while the entry is pending. A later boot skips it again.
+- `held()` and `valid()` accept a lost owner only with its reboot mark (K26.2): the binding `interrupted` or `exited`, the session `interrupted`, that binding still the session's selected owner, and the runtime, segment, account, ref and conversation unchanged. A stop request still hides the limit, so a Shut down or the owner's stop still withdraws it, as today.
+- With no owner, `fire` acts as it does today on an `exited` session: Continue on the source launches without a stop, and a move takes the switch's no-owner branch. Every existing check runs. The decision's own launch is inside `OwnerActivity.during`, and the boot pass never launches a held session, so no boot launch withdraws it.
+- A reset that passed while no daemon ran acts once at boot. `ready()` measures lateness from the later of the due time and this daemon's start, so it is on time at the first drain. `consume` already makes it act once. The reset is read fresh for the source (`freshAfter` is the reset), so a reset that did not refill the account refuses as today.
+- The owner's own use withdraws it across restarts through durable events, as now: a Resume records `resumed`. Typing reaches only a live owner, and `OwnerActivity` cancels it at once, which is durable.
+- An entry that ends without a launch (cancelled, refused, late) clears the reboot mark and starts nothing. The session stays stopped for the owner's Resume, so no later boot resumes it into the limited account.
+
+**K26.10 A limit on a lost owner is decided at boot (R3).** With automatic continue on, `COUNTS` also takes a limit whose binding carries a reboot mark and is the session's selected owner (K26.2). `decide` reads that session's turn as ended at the loss. The age is measured up to the last durable evidence that the owner was alive: the latest of the limit's `observed_at`, the owner's attention `created_at` for that runtime and segment, and the times of the retained observations the reconciler committed at boot. While a daemon runs, the coordinator claims an aged limit as `expired`, so an undecided limit at boot means the daemon stopped inside the window. An older limit still expires. A switch or a held decision then acts as K26.9 describes. Any other outcome (expired, disabled, either guard, the template, no target with no hold) leaves the session to step 4, which resumes it as today. With automatic continue off, nothing changes.
+
+**K26.11 Shut down.** Shut down's stops carry stop requests, so no reboot mark is recorded and no boot resume acts, as today. Its stop hides a held limit, which withdraws the decision. A kept message stays for the owner's Resume from the sidebar, and a switch its fence refused keeps its message (K26.5). Nothing here resumes a session Shut down stopped.
+
+**K26.12 What stays.** No wire change and no protocol minor: every new state is private to the daemon. One schema change (K26.4). No new limit, cap or budget. The 30-minute guard, the daily count and the 64-entry bound are the existing ones. The permission mode: a switch's stored account, choice and skip are written in one transaction (today `setAccountId`, `setLaunchOptions` and `setSkipPermissions` are three statements), and every continuation launches through `resumeSpawn`, which applies the account's and the profile's rules as any Resume does (inferred, pinned by a test). No new UI: a held session shows what a pending second decision shows today, and a kept message shows what K2 shows, which is nothing (the Resume sends it). Whether the limit banner shows a held decision on an `interrupted` session is unchecked. If it does not, that missing view is a follow-up.
+
+### 13.3 Crash points
+
+A switch covers one by hand, an automatic one and a peer continue. "Boot" is the pass of K26.1 with auto-resume on. With auto-resume off, every "continued" below reads "message kept for the owner's Resume".
+
+| Step | Cut off after | Durable state | At boot |
+| --- | --- | --- | --- |
+| S0 | the reviews, before the stop request | claim `switching`, `ran` 0, owner running | claim deleted, limit decided again, move `failed` (X16) |
+| S1 | the stop request, record and message (one transaction) | owner live or exiting | waits within the stop's bound, then S2, else record and message cleared, claim `failed` |
+| S2 | the source ended, before the account change (adoption, conversation copy, carried state, folder trust) | session `exited` on the source | continued on the source with the message, claim `failed` with `ran` 0 |
+| S3 | the account, choice and skip (one transaction), before `migrated` | session on the target | `migrated` recorded, continued on the target, claim `switched` |
+| S4 | `migrated`, before the target's `beforeIntent` | marker present | continued on the target, claim `switched` |
+| S5 | `beforeIntent` (message and record consumed), before the prepared binding | no target binding | stays stopped, message lost and never sent twice, claim `failed` |
+| S6 | the target's durable intent | target binding prepared | ordinary interrupted session, no second message, claim `switched` |
+| S7 | the target ran | ordinary | ordinary |
+| F1 | a live W3 return to the source, before its `beforeIntent` | record and message set, account back on the source | continued on the source with the message (K26.6) |
+| F2 | a live failure while the daemon closes | record and message set | as S2, S3 or S4 |
+| F3 | Shut down's fence refused the target | message kept, record cleared | nothing, the owner's Resume sends it |
+| C1 | Continue on the source: stop request, record, message | as S1 | as S1 |
+| C2 | Continue on the source: the source ended, before `beforeIntent` | session stopped | continued on the source with the message |
+| P1 | a move `running`, before its switch | move row `running` | move `failed` (X16), chat untouched |
+| P2 | a hand over's source stop in flight | move row `running` | move `failed`, the stop never sent again |
+| H1 | a held decision, owner survives | as now | as now |
+| H2 | a held decision, reboot | entry pending, reboot mark | held, fires once at or after the reset, mark kept meanwhile |
+| H3 | a held decision, owner crashed with no reboot | binding `interrupted`, no mark | as today, cancelled at its due time |
+| L1 | a limit undecided, reboot | limit open, reboot mark | decided at boot (K26.10), else resumed as today |
+| B1 | the boot pass, before a launch's durable intent | record, marks, message kept | the next boot repeats that step once |
+| B2 | the boot pass, after a launch's durable intent | consumed | ordinary |
+
+S5 is a window between two synchronous statements (`beforeIntent`, then `launch.json` and the prepared binding), reached only by a hard kill. It loses the message rather than sending it twice, as today. S6 still loses the switch watch, which stays in memory (the K2 gap), so a target that fails right after a restart is not reported as a failed switch.
+
+### 13.4 Tests
+
+Each is seen failing before its fix.
+
+Unit (daemon):
+
+- `db/stores/sessions`: the record and the message are written together, consumed together by the launch statement and cleared by archiving.
+- `db/stores/runtimes`: `requestStop` with an `intent` writes nothing when the placement changed.
+- `db/stores/auto-continue`: the delete takes only `switching` rows, and the settle to `failed` with `ran` 0 leaves the 30-minute guard at zero.
+- `db/stores/auto-continue-redecisions`: `held()` takes an `interrupted` binding with a reboot mark and refuses one without.
+- `sessions/migration/auto-continue`: the age is measured to the last evidence, not to now.
+- `db/fork`: fork migration 016's marker guard, commute and kept-copy tests.
+
+Daemon integration, with the real stores and `SessionService`, fake agents, a fake launcher and injected boot ids, in a new `test/sessions/restart/boot-pass.test.ts` (added to `packages/daemon/test/windows-gate.txt`) and in `test/sessions/reboot-resume.test.ts`:
+
+- R1: a reboot resume sends a kept message once in place of the restart note, with `byOwner` false and the unattended mark kept. A refused launch keeps it. Auto-resume off keeps it. A second boot sends nothing.
+- R2: a held session is not resumed at boot and keeps its mark. A reset due before the daemon started fires once at the first drain, as a launch on the source and as a move. A Resume across a restart withdraws it. A second restart before the reset keeps holding. An entry that ends without a launch clears the mark and starts nothing. An owner crash without a reboot is cancelled as today.
+- R3: a lost owner's limit inside five minutes of its last evidence is decided at boot. An older one expires and the session is resumed as today. Automatic continue off changes nothing.
+- R4: each of S0 to S6, F1 to F3, C1 and C2, cut off by a fake adapter or a hook that throws, then the boot pass run on the same database. The launch count per session is at most one, and the message is sent at most once, into the stored conversation.
+- Order: the coordinator and the boot resumes never both launch one session (the fake launcher counts launches per session).
+- The permission mode a switch stored is the one the continuation launches with.
+
+Process level, with the isolated real-daemon harness of P14c (`test/helpers/runtime-migration-daemon.ts`, `liveMigration`) and the fake adapter of `test/helpers/runtime-continue-adapter.ts`, in a new `test/sessions/migration/auto-continue-restart.test.ts`: an automatic switch is held at S2 by a gate file the fake adapter waits on, the daemon and the runtime owners are ended (SIGKILL on Linux, the owners' pipe and then the process on Windows), and a second daemon starts on the same home. The target launches once and the fake records the continue message once (`PROMPT_RECORDED`). The harness needs a second start on one home. A process test cannot change the kernel boot id, so the reboot cases stay at the daemon-integration level.
+
+### 13.5 Docs it will change
+
+- `docs/spec/sessions/fork-adapters.md`: "Auto-continue", "Auto-continue at a reset" and "A switch that does not start".
+- `docs/spec/sessions/sessions.md`: the boot auto-resume and reboot resume lines.
+- `docs/spec/host/fork-data.md`: fork migration 016.
+- `docs/spec/host/shutdown.md`: one line on a kept message after Shut down.
+- `docs/acceptance/integration.md`: a K26 entry with the runs.
+- `CHANGELOG.md`: one Daemon line.
+
+### 13.6 What stays manual
+
+- A real reboot with a held decision and a reset passed while the computer was off, on Linux with systemd, macOS with launchd and Windows.
+- A real usage limit on a signed-in Claude account with two accounts, cut off mid-switch by ending the daemon.
+- Shut down, then Start Puddle, with a kept message and with a switch in flight.
+- Whether the limit banner shows a held decision on an `interrupted` session (K26.12).
+
+### 13.7 Earlier records this reverses
+
+- K2 said every launch other than the explicit Resume drops a kept message (this document's Deviations, 2026-12-10, and the K2 entry of the acceptance document). A boot resume now sends it (K26.3). The switch watch is still forgotten at a restart.
+- The step 3 deviations of [`docs/roadmap/upstream-merge.md`](upstream-merge.md) said a reboot resume clears a kept message and that a restart skips the continue decision. K26.3, K26.9 and K26.10 restore what section 4.3 there asked for.
 
 ## Deviations
 
@@ -947,6 +1104,7 @@ Taken 2026-12-05.
 - The continue message of a failed switch is kept on the session (migration 057) and sent by the next explicit Resume only, consumed at the launch guard before durable intent. The design asked for it to be cleared when the owner sends a message of their own. A stopped chat cannot send without a launch, so every launch other than the explicit Resume drops it instead, as does archiving. A later switch replaces it only when that switch also fails before readiness.
 - A native switch to another conversation within the first minute after a switch, before readiness, is reported as a failed switch (F18) and keeps no message. Its native switch bookkeeping is unchanged. Whether Claude Code 2.1.303 ever does this after `--resume` is open (R21).
 - No wire change and no protocol minor: the kept message is not shown in the UI, and Resume says nothing more about it. The warning names it.
+- Reversed in part on 2027-01-01 by section 13 (K26.3): a boot resume now sends the kept message in place of the restart note, and a switch cut off by a restart keeps its message durably.
 
 2026-12-10, K2 review fixes:
 

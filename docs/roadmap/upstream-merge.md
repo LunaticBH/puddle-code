@@ -1513,15 +1513,19 @@ conversation catalogue.
 - Section 4.3 said a reboot resume sends a kept continue message once. It does not. The boot pass
   calls `SessionService.resume` with no continue flag, and that clears a kept message, as a boot
   auto-resume does. The session comes back once, on the account it was on, with the unattended
-  environment in place. A test pins this (`sessions/reboot-resume.test.ts`).
+  environment in place. A test pins this (`sessions/reboot-resume.test.ts`). Reversed by the
+  account switching roadmap, section 13 (K26.3): the boot pass will send the kept message once.
 - Section 4.3 asked for a test with a due second decision. A reboot-marked runtime is interrupted,
   and the continue decision only takes runtimes that are prepared, running or exited. So a usage
   limit on that runtime is not taken, and the boot pass resumes it once on its own account. A
   decision held from before is withdrawn by the resume, which is not a passive event. The test
-  checks both, with the limit's pending list empty before and after.
+  checks both, with the limit's pending list empty before and after. Reversed by the account
+  switching roadmap, section 13 (K26.9, K26.10): a held session is skipped at boot and its decision
+  acts at the reset, and a lost owner's limit is decided at boot.
 - Section "Step 3 (v0.6.4)" asked that a session at its usage limit keeps its mark and goes through
   the continue decision after a restart. It keeps its mark. It does not go through the decision,
-  for the reason above. The owner continues it by hand, as after any resume.
+  for the reason above. The owner continues it by hand, as after any resume. Reversed by the same
+  section (K26.10).
 - Section 4.3 asked for a test that a transcript change reaches a paced SSH viewer while bulk
   traffic is queued. Upstream's daemon pacing governs terminal output only, and the transcript
   stream does not pass through it. The fix above moved the chat's page reads into the `sessions`
