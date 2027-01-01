@@ -3239,6 +3239,17 @@ Not verified:
 - A supplied archive whose path holds characters outside the ANSI code page, which `tar.exe` reads its arguments in.
 - macOS and the POSIX installer's refusal message, which was read, not run.
 
+## Database track hardening
+
+No merge. An adversarial review of `08b5e3d5` ("give the fork its own migration track") reported findings F1 to F11. This section records what each became. Every new test was run against the code before its fix and seen failing.
+
+### F7 and F8: the kept copy
+
+- F7. An entry already at `puddle.db.before-fork-track-<n>` is checked before it is trusted. A folder, a link, an empty file, a legacy file of another version or a file that fails the checks below refuses the open before any write, naming the path and saying to move it. A valid copy with the database's row counts is reused. A valid copy of another state of the file is kept, and the copy goes to `.2`, then up to `.9`. A matching numbered copy is reused, so a restart loop adds none. Past `.9` the open refuses. Leftover `.partial` copies of every name and their `-wal`, `-shm` and `-journal` files are removed at the next open.
+- F8. Before the rename the new copy must answer `ok` to `PRAGMA quick_check`, classify as the same legacy file and hold the source's row count in every table. A copy that fails is removed and the open is refused with the database unbridged.
+- `VACUUM INTO` writes its copy in rollback mode (header bytes 18 and 19 read 1 and 1 with the bundled SQLite), so the check's read-only open makes no `-wal` or `-shm` beside it. The review had inferred it might.
+- Tests in `test/db/fork/kept-copy.test.ts`: seven for F7 (an empty file, a folder, a legacy file of another version, a valid copy of another state, a restart loop, the bound, leftovers) and two for F8 (a copy that fails `quick_check`, a copy with an extra row). Before the fix all nine failed: six as "the open was not refused", one with "unable to open database file" (no `.2` was written), one with no `.2` after the restart loop and one with the leftovers still present.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green twelve times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) and at `3c824a90` (see "Fix-up after the check (2026-12-31)"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `3c824a90` is covered.

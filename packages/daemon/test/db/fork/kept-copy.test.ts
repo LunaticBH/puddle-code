@@ -1,5 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
+import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../../src/db/db.js';
@@ -163,5 +175,197 @@ describe('the kept copy', () => {
     chmodSync(s.file, 0o600);
     openDatabase(s.file).close();
     expect(statSync(s.copy).mode & 0o777).toBe(0o600);
+  });
+});
+
+/** The open's refusal, or a failure when it was not refused. */
+function refusal(open: () => { close(): void }): Error {
+  try {
+    open().close();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('the open was not refused');
+}
+
+/** A legacy file at `version` with no seeded rows: a valid copy that differs from a seeded one. */
+function otherLegacy(version: number): string {
+  const s = scratch('puddle-fork-other-');
+  scratches.push(s);
+  build(s.file, { kind: 'legacy', version });
+  return s.file;
+}
+
+function expectUnwritten(s: ReturnType<typeof legacy>, before: ReturnType<typeof fileState>) {
+  expect(fileState(s.file).main.equals(before.main)).toBe(true);
+  expect(counters(s.file)).toEqual({
+    user_version: before.main.readUInt32BE(60),
+    application_id: 0,
+  });
+  expect(existsSync(`${s.copy}.2`)).toBe(false);
+}
+
+/**
+ * Review finding F7: an entry already at the kept copy's name is checked
+ * before it is trusted. Anything that is not a valid copy refuses the open
+ * before any write. A valid copy of another state of the file leads to a new
+ * numbered copy, and the numbered copies are bounded.
+ */
+describe('an entry already at the kept copy name', () => {
+  it('refuses an empty file there before any write, naming it', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    writeFileSync(s.copy, '');
+    const before = fileState(s.file);
+    const error = refusal(() => openDatabase(s.file));
+    expect(error.message).toContain(s.copy);
+    expect(error.message).toContain('is not a valid copy');
+    expect(error.message).toContain('Move it elsewhere');
+    expectUnwritten(s, before);
+    expect(statSync(s.copy).size).toBe(0);
+  });
+
+  it('refuses a folder there before any write, naming it', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    mkdirSync(s.copy);
+    const before = fileState(s.file);
+    const error = refusal(() => openDatabase(s.file));
+    expect(error.message).toContain(s.copy);
+    expect(error.message).toContain('not a regular file');
+    expectUnwritten(s, before);
+  });
+
+  it('refuses a legacy file of another version there', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    copyFileSync(otherLegacy(LEGACY_BASE + 6), s.copy);
+    const before = fileState(s.file);
+    const error = refusal(() => openDatabase(s.file));
+    expect(error.message).toContain(s.copy);
+    expect(error.message).toContain('is not a valid copy');
+    expectUnwritten(s, before);
+  });
+
+  it('keeps a valid copy of another state of the file and writes a numbered copy after it', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    copyFileSync(otherLegacy(LEGACY_BASE + 8), s.copy);
+    const earlier = readFileSync(s.copy);
+    openDatabase(s.file).close();
+    expect(readFileSync(s.copy).equals(earlier)).toBe(true);
+    expect(snapshot(`${s.copy}.2`)).toEqual(s.rows);
+    expect(existsSync(`${s.copy}.3`)).toBe(false);
+    // The numbered copy sorts after the first.
+    expect(
+      readdirSync(s.dir)
+        .filter((name) => name.includes('before-fork-track'))
+        .sort(),
+    ).toEqual([basename(s.copy), basename(`${s.copy}.2`)]);
+  });
+
+  it('reuses the numbered copy across a restart loop', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    copyFileSync(otherLegacy(LEGACY_BASE + 8), s.copy);
+    for (let i = 0; i < 3; i++)
+      expect(() =>
+        openDatabase(s.file, {
+          steps: {
+            inside: (step) => {
+              if (step.track === 'bridge') throw new Error('stopped in the bridge');
+            },
+          },
+        }),
+      ).toThrow('stopped in the bridge');
+    expect(existsSync(`${s.copy}.2`)).toBe(true);
+    expect(existsSync(`${s.copy}.3`)).toBe(false);
+    openDatabase(s.file).close();
+    expect(existsSync(`${s.copy}.3`)).toBe(false);
+  });
+
+  it('refuses once every numbered name holds a copy of another state', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    const other = otherLegacy(LEGACY_BASE + 8);
+    copyFileSync(other, s.copy);
+    for (let n = 2; n <= 9; n++) copyFileSync(other, `${s.copy}.${n}`);
+    const before = fileState(s.file);
+    const error = refusal(() => openDatabase(s.file));
+    expect(error.message).toContain(s.copy);
+    expect(error.message).toContain('Move them elsewhere');
+    expect(fileState(s.file).main.equals(before.main)).toBe(true);
+    expect(counters(s.file)).toEqual({ user_version: LEGACY_BASE + 8, application_id: 0 });
+    expect(existsSync(`${s.copy}.10`)).toBe(false);
+  });
+
+  it('removes leftover partial copies and their sidecars at the next open', () => {
+    const s = legacy(LEGACY_BASE + 4);
+    const leftovers = [`${s.copy}.partial`, `${s.copy}.2.partial`].flatMap((partial) => [
+      partial,
+      `${partial}-wal`,
+      `${partial}-shm`,
+      `${partial}-journal`,
+    ]);
+    for (const path of leftovers) writeFileSync(path, 'left');
+    openDatabase(s.file).close();
+    expect(leftovers.filter((path) => existsSync(path))).toEqual([]);
+    expect(snapshot(s.copy)).toEqual(s.rows);
+  });
+});
+
+/**
+ * Review finding F8: before the rename the copy passes `PRAGMA quick_check`
+ * and holds as many rows in each table as the database. A copy that fails is
+ * removed and the open is refused with the database unbridged.
+ */
+describe('the check of a new copy', () => {
+  it('refuses a copy that fails quick_check and removes it', () => {
+    const s = legacy(LEGACY_BASE + 9);
+    const before = fileState(s.file);
+    const error = refusal(() =>
+      openDatabase(s.file, {
+        steps: {
+          copying: (partial) => {
+            const db = new Database(partial, { readonly: true, fileMustExist: true });
+            const { rootpage } = db
+              .prepare("SELECT rootpage FROM sqlite_master WHERE name = 'repos'")
+              .get() as { rootpage: number };
+            const size = db.pragma('page_size', { simple: true }) as number;
+            db.close();
+            const fd = openSync(partial, 'r+');
+            try {
+              // An invalid b-tree page type on the table's root page.
+              writeSync(fd, Buffer.from([0xff]), 0, 1, (rootpage - 1) * size);
+            } finally {
+              closeSync(fd);
+            }
+          },
+        },
+      }),
+    );
+    expect(error.message).toContain('quick_check');
+    expect(existsSync(`${s.copy}.partial`)).toBe(false);
+    expect(existsSync(s.copy)).toBe(false);
+    expect(fileState(s.file).main.equals(before.main)).toBe(true);
+    expect(counters(s.file)).toEqual({ user_version: LEGACY_BASE + 9, application_id: 0 });
+  });
+
+  it('refuses a copy whose row count differs in a table and removes it', () => {
+    const s = legacy(LEGACY_BASE + 9);
+    const error = refusal(() =>
+      openDatabase(s.file, {
+        steps: {
+          copying: (partial) => {
+            const db = new Database(partial);
+            try {
+              db.pragma('foreign_keys = OFF');
+              db.exec("INSERT INTO repos (path) VALUES ('/extra')");
+            } finally {
+              db.close();
+            }
+          },
+        },
+      }),
+    );
+    expect(error.message).toContain('repos');
+    expect(error.message).toContain('rows');
+    expect(existsSync(`${s.copy}.partial`)).toBe(false);
+    expect(existsSync(s.copy)).toBe(false);
+    expect(counters(s.file)).toEqual({ user_version: LEGACY_BASE + 9, application_id: 0 });
   });
 });

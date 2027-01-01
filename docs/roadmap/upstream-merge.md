@@ -104,7 +104,10 @@ copied once before the bridge runs.
   source is not written. It is written under a temporary name in the same folder and renamed when
   complete. The bridge runs only after the copy reads back as the same legacy pair.
 - If the name already exists, no second copy is made and the open goes on. An earlier open made it
-  and stopped before or after the bridge.
+  and stopped before or after the bridge. Changed on 2027-01-01 (review findings F7 and F8): the entry
+  is checked first. One that is not a regular file or not a valid copy refuses the open. A valid copy
+  of another state of the file leads to a numbered copy, `.2` to `.9`. A new copy passes
+  `PRAGMA quick_check` and the source's row counts before the rename.
 - If the copy cannot be written, the open is refused with the reason and nothing is changed. A
   leftover temporary file is removed at the next open.
 - Puddle never reads the copy again and never deletes it. A purge removes it with the rest of the

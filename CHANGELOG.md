@@ -417,6 +417,7 @@ Past releases: see docs/changelogs/.
 - Word the held usage limit notification of an automatic switch whose resume started a new conversation as "The chat continues on the other account in a new conversation." Before, it said the other account ended right after it started, though the chat ran on.
 - Keep a fetch the user starts from joining an unattended background fetch, so Git Credential Manager can still ask them to sign in, while the background fetch still joins a running one.
 - Recheck a peer-started chat's caller against the exact runtime it bound, after memory admission and before its launch is dispatched.
+- Check an entry already at the kept copy's name before a fork track bridge instead of trusting it: a folder, an empty file or anything else that is not a valid copy refuses the open before any write and names the path, and a valid copy of another state of the database leads to a numbered copy (`.2` up to `.9`, reused when it matches). A new copy must pass `PRAGMA quick_check` and hold the database's row count in every table before it is renamed into place, and leftover partial copies and their sidecar files are removed at the next open.
 
 ### Runtime
 
