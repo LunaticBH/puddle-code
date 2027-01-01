@@ -1265,3 +1265,11 @@ It held. A reboot-held entry fell due, was consumed, and its act (a continue on 
 ### Final finding 2: the boot check reads the stopping turn's output (K26.31, not fixed)
 
 Read, not run, and not fixed. It is recorded as a follow-up in section 12 of the roadmap.
+
+### Gates after the final fix-up
+
+- Windows at 4442313e2: `pnpm typecheck`, `pnpm lint` and `pnpm build` exited 0. The gate lists read daemon 693, cli 81, connector 15 and cli e2e 5.
+- The redecision, coordinator, reboot resume and restart files gave 148 passed on Windows.
+- The whole Windows daemon gate at 4442313e2: 693 files in three parts (231, 231 and 231), 8009 tests passed and 154 skipped, with no failure.
+- Linux (WSL clone): setup and its build and typecheck exited 0. The redecision, coordinator, automatic continue, owner activity, process restart, reboot resume and restart files gave 227 passed.
+- No CLI or shared file changed, so the CLI gate list did not run. No UI changed, so the browser checks did not run.
