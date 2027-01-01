@@ -552,7 +552,7 @@ A switch covers one by hand, an automatic one and a peer continue. "Boot" is the
 | S2 | the source ended, before the account change (adoption, conversation copy, carried state, folder trust) | session `exited` on the source | continued on the source with the message, claim `failed` with `ran` 0 |
 | S3 | the account, choice and skip (one transaction), before `migrated` | session on the target | `migrated` recorded, continued on the target, claim `switched` |
 | S4 | `migrated`, before the target's `beforeIntent` | marker present | continued on the target, claim `switched` |
-| S5 | `beforeIntent` (message and record consumed), before the prepared binding | no target binding | stays stopped, message lost and never sent twice, claim `failed` |
+| S5 | `beforeIntent` (message and record consumed), before the prepared binding | since K26.25 one transaction with the binding: nothing committed | as S4 |
 | S6 | the target's durable intent | target binding prepared | ordinary interrupted session, no second message, claim `switched` |
 | S7 | the target ran | ordinary | ordinary |
 | F1 | a live W3 return to the source, before its `beforeIntent` | record and message set, account back on the source | continued on the source with the message (K26.6) |
@@ -569,7 +569,7 @@ A switch covers one by hand, an automatic one and a peer continue. "Boot" is the
 | B1 | the boot pass, before a launch's durable intent | record, marks, message kept | the next boot repeats that step once |
 | B2 | the boot pass, after a launch's durable intent | consumed | ordinary |
 
-S5 is a window between two synchronous statements (`beforeIntent`, then `launch.json` and the prepared binding), reached only by a hard kill. It loses the message rather than sending it twice, as today. S6 still loses the switch watch, which stays in memory (the K2 gap), so a target that fails right after a restart is not reported as a failed switch.
+S5 was a window between two synchronous statements (`beforeIntent`, then `launch.json` and the prepared binding), reached only by a hard kill, where the message was lost. Since K26.25 the guard runs inside the binding's transaction, so the window is closed. S6 still loses the switch watch, which stays in memory (the K2 gap), so a target that fails right after a restart is not reported as a failed switch.
 
 ### 13.4 Tests
 
@@ -664,6 +664,8 @@ Two more checks read the build after its fix-up, one on switches and one on rest
 **K26.26 The notice of a given-up stop names the hidden limit.** When the boot gives up a switch whose source did not end within the bound (crash row S1), the stop request stays on the live owner and hides its limit, so no limit of that owner is decided again and no reboot mark can be recorded. The stop is never sent again and the request is not cleared, since the owner may still act on it. The one notice now says that the usage limit will not be continued automatically and that stopping and resuming the session clears this. A user's stop replaces the old request (`requestStop` updates the row), and the resumed owner has none.
 
 **K26.24 A consumed second decision that launches nothing ends its hold.** K26.9 clears the reboot mark when an entry ends without a launch, but only a cancel or a refusal did: `consume` never cleared it. An entry consumed whose act was then refused before it launched (a changed review, folder trust, an unsupported migration) kept the mark, and the same boot's mark loop or a later boot resumed the chat on the limited source with the restart note. Now the act runs inside `launchOrRelease`: when it ends with the held runtime still the session's selected owner, nothing launched and the mark is released (`releaseHold`). An act that launched changed the selected owner and leaves the old binding alone. While the daemon closes the mark stays, so a switch record the act wrote is settled at the next boot (K26.6), or, when it wrote none, the claim is dropped and the limit decided again (K26.7, K26.10). The mark is not cleared at consumption, since that recovery needs it.
+
+**K26.25 A launch consumes the message with its durable intent (crash row S5).** The design accepted S5: `beforeIntent` consumed the message and the record, then `launch.json` and the prepared binding followed as separate writes, so a hard kill between them lost the message. R4 asks for a send whenever the target's intent was never recorded. `RuntimeStore.prepare` now takes an `intent` callback it runs first in its own transaction, and the launcher passes the caller's `beforeIntent` and the `launch.json` write through it. What the guard consumes commits with the binding or not at all, and a kill before the commit reads at the next boot as S4. A `launch.json` left without a binding is removed as before, and the boot reads only bindings.
 
 ## Deviations
 

@@ -491,6 +491,13 @@ export class RuntimeStore {
      * fingerprint.
      */
     origin?: 'remote' | 'local';
+    /**
+     * Runs first inside the transaction that records the prepared binding
+     * (account switching K26.25): what a launch's guard consumes, such as a
+     * kept continue message and its switch record, commits with the binding
+     * or not at all.
+     */
+    intent?: () => void;
     huddle?: {
       id: string;
       capabilities: HuddleRuntimeCapabilities;
@@ -541,6 +548,7 @@ export class RuntimeStore {
     );
     return this.db.transaction(() => {
       input.creation?.check();
+      input.intent?.();
       const previous = this.db
         .prepare('SELECT * FROM runtime_bindings WHERE runtime_id = ? OR launch_id = ?')
         .get(identity.runtime_id, identity.launch_id) as RuntimeBinding | undefined;

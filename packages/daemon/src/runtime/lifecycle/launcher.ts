@@ -63,9 +63,10 @@ interface LaunchOptions {
   /** Rechecked after admission with the exact prepared intent, before dispatch. */
   beforeLaunch?: (release: RuntimeSelectedRelease, prepared?: RuntimeIdentity) => void;
   /**
-   * Runs once after every check here that can refuse the launch and just
-   * before its durable intent (`launch.json` and the prepared binding). What it
-   * consumes is gone whatever happens to the launch after it.
+   * Runs once after every check here that can refuse the launch, inside the
+   * transaction that records its durable intent (`launch.json` and the
+   * prepared binding). What it consumes commits with that binding or not at
+   * all, and is gone whatever happens to the launch after it (K26.25).
    */
   beforeIntent?: () => void;
   /**
@@ -599,9 +600,15 @@ export class RuntimeLauncher {
       const launchBytes = Buffer.byteLength(JSON.stringify(launch));
       if (launchBytes > RUNTIME_LIMITS.frameBytes)
         throw new Error('Runtime launch context exceeds its private record limit');
-      beforeIntent?.();
-      atomicPrivateJson(join(directory, 'launch.json'), launch);
       this.deps.runtimes.prepare({
+        // In the binding's own transaction, so what the caller consumes just
+        // before the durable intent commits with it (account switching
+        // K26.25, crash row S5). A launch record without a binding is removed
+        // below, as before.
+        intent: () => {
+          beforeIntent?.();
+          atomicPrivateJson(join(directory, 'launch.json'), launch);
+        },
         identity,
         build: config.build,
         protocol: config.protocol,

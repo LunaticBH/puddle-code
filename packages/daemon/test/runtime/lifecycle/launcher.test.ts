@@ -107,6 +107,34 @@ it('removes uncommitted launch files when placement validation rejects preparati
   }
 });
 
+// Account switching K26.25 (crash row S5): what the launch's guard consumes
+// is committed with the prepared binding, so a failure between the two keeps
+// a kept continue message and its switch record for the next try.
+it('keeps what the launch consumed when preparation fails after it', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run);
+  f.db
+    .prepare('UPDATE sessions SET continue_pending = ?, continue_switch = ? WHERE id = ?')
+    .run('Continue.', '{"kept":true}', f.session.id);
+  f.db
+    .prepare('UPDATE sessions SET canonical_worktree_path = ? WHERE id = ?')
+    .run(join(f.home, 'different-placement'), f.session.id);
+  const intent = vi.fn(() => {
+    expect(f.sessions.takeContinue(f.session.id, 'Continue.')).toBe(true);
+  });
+  try {
+    await expect(
+      f.launcher.launch(f.session.id, () => f.launch.main, { beforeIntent: intent }),
+    ).rejects.toThrow('Runtime placement ownership does not match its launch identity');
+    expect(intent).toHaveBeenCalledTimes(1);
+    expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+    expect(f.sessions.switchRecord(f.session.id)).toBe('{"kept":true}');
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 it('preserves launch evidence if preparation committed before reporting an error', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run);

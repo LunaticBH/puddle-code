@@ -1204,3 +1204,10 @@ It held. A reboot-held entry that was due at once, or became due at the first dr
 - `test/sessions/migration/auto-continue-redecision.test.ts`, in "a second decision across a restart (K26.9)": "clears the reboot mark when a consumed continue on the source launches nothing" and "clears the reboot mark when a consumed move is refused before it launches". Against the code before the fix both failed (the mark read `old-boot`). "keeps the reboot mark when the daemon closes during the act" passed before and after, as it should.
 - With no mark left, neither the same boot's mark loop nor a later boot finds the session (`rebootResumeCandidates` reads the mark), so the restart note is never sent there.
 - After the fix the redecision, coordinator, reboot resume and restart files gave 144 passed.
+
+### Switches finding 5: crash row S5 lost the message (K26.25)
+
+It held by reading: the launch's guard consumed the message and the record in their own statement before the prepared binding. The guard now runs inside the binding's transaction.
+
+- `test/runtime/lifecycle/launcher.test.ts`, "keeps what the launch consumed when preparation fails after it": the guard takes the kept message, then preparation fails on a changed placement inside the same transaction, and the message and the record are both still there. Against the code before the fix it failed (the message read null). A real power loss cannot be made in a test. This failure inside the transaction stands for it, since SQLite rolls back an uncommitted transaction the same way after a crash.
+- The launcher, peer launch, account environment, resume prompt, chat artifact, reboot resume, restart and switch record files gave 114 passed and 8 skipped (launchd and POSIX cases) on Windows. `test/huddle/lifecycle/launch.test.ts` also uses `beforeIntent` and is not on the Windows gate list (huddles are not available on Windows hosts). It ran on Linux, recorded with the gates.
