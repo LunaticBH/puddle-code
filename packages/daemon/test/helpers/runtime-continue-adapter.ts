@@ -74,6 +74,32 @@ async function prepare(context: LifecycleLaunchContext) {
   return { ...resource, binary: '/bin/sh', args: [] };
 }
 
+/**
+ * A test's `switch-gate` file in an account's folder holds the daemon at the
+ * resume launch it builds for that account, after a switch stored the account
+ * and recorded its marker and before the launch's intent: it writes
+ * `switch-gated` beside the gate and waits, with the whole daemon stopped, until
+ * the gate goes or the test kills the daemon (at most two minutes). The
+ * Windows check before anything stops (`checkWindowsResume`) builds the same
+ * arguments and passes through.
+ */
+export const SWITCH_GATE = 'switch-gate';
+export const SWITCH_GATED = 'switch-gated';
+
+function gateResume(configDir: string | undefined): void {
+  if (!configDir) return;
+  const gate = join(configDir, SWITCH_GATE);
+  if (!existsSync(gate)) return;
+  if (new Error().stack?.includes('checkWindowsResume')) return;
+  writeFileSync(join(configDir, SWITCH_GATED), '');
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 120_000;
+  while (existsSync(gate)) {
+    if (Date.now() > deadline) throw new Error('The switch gate was never lifted');
+    Atomics.wait(cell, 0, 0, 50);
+  }
+}
+
 /** The file in an account's folder that makes this fixture's agent end at once. */
 export const EXIT_AT_ONCE = 'exit-at-once';
 /** The file in an account's folder that makes a resume write its prompt to the conversation. */
@@ -97,7 +123,10 @@ export const runtimeContinueTestAdapter: AgentAdapter = {
     ...runtimeTestAdapter.statusPatterns,
     limitFailure: claudeCode.statusPatterns.limitFailure!,
   },
-  resumeArgs: (ref, opts) => ['--resume', ref, ...(opts.prompt !== undefined ? [opts.prompt] : [])],
+  resumeArgs: (ref, opts) => {
+    gateResume(opts.configDir);
+    return ['--resume', ref, ...(opts.prompt !== undefined ? [opts.prompt] : [])];
+  },
   checkLoggedIn: (account) => claudeCode.checkLoggedIn!(account),
   subscriptionUsage: (account) => claudeCode.subscriptionUsage!(account),
   hasConversation: (ref, account) => existsSync(continueTranscript(account.config_dir, ref)),

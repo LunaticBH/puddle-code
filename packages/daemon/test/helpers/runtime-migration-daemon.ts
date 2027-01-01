@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, expect } from 'vitest';
 import {
@@ -186,23 +186,46 @@ async function start(
   const source = createAccount('source');
   const target = createAccount('target');
   options.beforeDaemon?.({ source, target });
-  const daemon = WINDOWS
-    ? launchWindowsDaemon(
-        f.home,
-        f.binding.runtime_id,
-        options.path?.(f.home) ?? windowsDaemonPath(),
-      )
-    : launchOwner(f.home, f.binding.runtime_id, 'daemon-owner.mjs', options.path?.(f.home));
-  tracked.daemon = daemon;
-  await waitFor(() => {
-    if (daemon.child.exitCode !== null) throw new Error(daemon.errors());
-    try {
-      ready = readRuntimeJson(join(f.home, 'test-daemon-ready.json')) as typeof ready;
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  // Prepared once: a restarted daemon runs with the same PATH.
+  const path = WINDOWS ? (options.path?.(f.home) ?? windowsDaemonPath()) : options.path?.(f.home);
+  const readyFile = join(f.home, 'test-daemon-ready.json');
+  const launchDaemon = async () => {
+    const launched = WINDOWS
+      ? launchWindowsDaemon(f.home, f.binding.runtime_id, path!)
+      : launchOwner(f.home, f.binding.runtime_id, 'daemon-owner.mjs', path);
+    tracked.daemon = launched;
+    await waitFor(() => {
+      if (launched.child.exitCode !== null) throw new Error(launched.errors());
+      try {
+        ready = readRuntimeJson(readyFile) as typeof ready;
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return launched;
+  };
+  let daemon = await launchDaemon();
+  /**
+   * Ends the daemon as a crash or power loss would, with no shutdown of its
+   * own, then starts a new one on the same home once `between` ran. POSIX
+   * sends SIGKILL. Windows terminates the daemon's own pid only while the
+   * process table shows it running with this home, and its job host then
+   * ends. Owners the daemon started are not touched.
+   */
+  const crashAndRestart = async (between?: () => void) => {
+    const exit = once(daemon.child, 'exit');
+    if (WINDOWS) {
+      const { pid } = readRuntimeJson(readyFile) as { pid: number };
+      await stopProven(pid, f.home);
+      if (!(await endedWithin(pid, 20_000))) throw new Error(`Daemon ${pid} did not end`);
+    } else daemon.child.kill('SIGKILL');
+    await exit;
+    rmSync(readyFile, { force: true });
+    between?.();
+    daemon = await launchDaemon();
+    return daemon;
+  };
   const session: Session = sessionSchema.parse(
     await request('/api/sessions', {
       project_id: f.project.id,
@@ -225,7 +248,21 @@ async function start(
     await waitFor(() => messages.some((m) => m.t === 'replay'), 10_000);
     send({ t: 'stdin', session: session.id, term: 'agent', data });
   };
-  return { f, fetchJson, request, state, source, target, session, type, daemon };
+  return {
+    f,
+    fetchJson,
+    request,
+    state,
+    source,
+    target,
+    session,
+    type,
+    crashAndRestart,
+    /** The running daemon, a new one after `crashAndRestart`. */
+    get daemon() {
+      return daemon;
+    },
+  };
 }
 
 export type MigrationDaemon = Awaited<ReturnType<typeof start>>;

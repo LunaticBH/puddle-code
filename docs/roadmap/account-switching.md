@@ -673,6 +673,8 @@ Two more checks read the build after its fix-up, one on switches and one on rest
 
 **K26.28 No new view (P6).** Read, not run: the session list's gauge and the chat use `limit_reached_at`, which counts a reboot-marked owner, so a held session shows the same limit as a live pending decision. The retry promise in the banner is window memory for both, and a kept message has no view for either. So a held session and a kept message show what their live counterparts show, as R5 asks, and the two missing views are recorded as follow-ups in section 12.
 
+**K26.29 The process test holds the switch after the account change (P2).** 13.4 planned the gate at S2 with the owners ended. At S2 the account is still the source, so the boot continues on the source (crash table), which is not the case the test is for. The gate sits in the fake adapter's `resumeArgs` at the target's launch instead, after the account and the marker are stored and before the launch's intent (S3 and S4). The source has stopped by then, so only the daemon is ended, with SIGKILL on POSIX and by its proven pid on Windows. The test counts the target's launches and checks the launch arguments and the one `migrated` marker, rather than `PROMPT_RECORDED`, which stands for a target that wrote the message and then ended.
+
 ## Deviations
 
 2026-12-05, P1:

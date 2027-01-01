@@ -578,6 +578,7 @@ packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
 packages/daemon/test/sessions/migration/auto-continue-peers.test.ts
 packages/daemon/test/sessions/migration/auto-continue-redecision.test.ts
+packages/daemon/test/sessions/migration/auto-continue-restart.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-capacity.test.ts
