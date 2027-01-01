@@ -110,7 +110,8 @@ copied once before the bridge runs.
   and stopped before or after the bridge. Changed on 2027-01-01 (review findings F7 and F8): the entry
   is checked first. One that is not a regular file or not a valid copy refuses the open. A valid copy
   of another state of the file leads to a numbered copy, `.2` to `.9`. A new copy passes
-  `PRAGMA quick_check` and the source's row counts before the rename.
+  `PRAGMA quick_check` and the source's row counts before the rename. Since the check of that work,
+  a copy also matches the source only when a digest of every row's values is the same.
 - If the copy cannot be written, the open is refused with the reason and nothing is changed. A
   leftover temporary file is removed at the next open.
 - Puddle never reads the copy again and never deletes it. A purge removes it with the rest of the

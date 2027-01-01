@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -21,17 +22,18 @@ import { DatabaseRefused, classifyDatabase } from './tracks.js';
  * classified the file, so it holds every committed log frame and the source is
  * not written. It is written under a temporary name in the same folder. Before
  * the rename it must pass `PRAGMA quick_check`, read back as the same legacy
- * file and hold as many rows in each table as the source. Puddle never deletes
- * it.
+ * file and hold the source's rows in each table: as many, with the same digest
+ * of their values. Puddle never deletes it.
  *
  * An entry already at the name is checked first (review findings F7 and F8).
  * One that is not a regular file, or not a valid copy, refuses the open before
- * any write. A valid copy with the source's row counts is the copy, kept as it
- * is. A valid copy of another state of the file (an earlier legacy file at the
- * same version, or a restored backup bridged again) is kept too, and the copy
- * goes to the next numbered name, `.2` to `.9`, which sort after the first. A
- * numbered copy that matches is reused, so a restart loop adds none. Past `.9`
- * the open refuses.
+ * any write. A valid copy with the source's rows (compared the same way) is
+ * the copy, kept as it is. A valid copy of another state of the file (an
+ * earlier legacy file at the same version, a restored backup bridged again, or
+ * the same file edited by an earlier build after an open stopped before its
+ * bridge) is kept too, and the copy goes to the next numbered name, `.2` to
+ * `.9`, which sort after the first. A numbered copy that matches is reused, so
+ * a restart loop adds none. Past `.9` the open refuses.
  */
 export function keptCopyPath(file: string, version: number, number = 1): string {
   const first = `${file}.before-fork-track-${version}`;
@@ -104,31 +106,71 @@ function attempt<T>(step: () => T): T {
   }
 }
 
-type RowCounts = Map<string, number>;
+/** A table's row count and the sum of its rows' digests, so row order does not matter. */
+interface TableRows {
+  rows: number;
+  digest: bigint;
+}
+type RowCounts = Map<string, TableRows>;
 
-/** Rows in each table, by name. */
+const DIGEST_MODULUS = 1n << 256n;
+
+/** One row's values with their storage classes, as a number. */
+function rowDigest(values: unknown[]): bigint {
+  const hash = createHash('sha256');
+  for (const value of values) {
+    if (value === null) hash.update('n;');
+    else if (typeof value === 'bigint') hash.update(`i${value};`);
+    else if (typeof value === 'number') {
+      const real = Buffer.alloc(8);
+      real.writeDoubleBE(value);
+      hash.update('r');
+      hash.update(real);
+    } else {
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'utf8');
+      hash.update(`${Buffer.isBuffer(value) ? 'b' : 't'}${bytes.length}:`);
+      hash.update(bytes);
+    }
+  }
+  return BigInt(`0x${hash.digest('hex')}`);
+}
+
+/**
+ * Rows in each table, by name: how many, and a digest of every value (the
+ * check of the hardening, so a copy of an edited file with the same counts
+ * does not match). `VACUUM INTO` may renumber rowids, so the digest ignores
+ * row order and reads only the declared columns.
+ */
 function rowCounts(db: Database.Database): RowCounts {
   const names = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
     .pluck()
     .all() as string[];
   return new Map(
-    names.sort().map((name) => [
-      name,
-      db
-        .prepare(`SELECT count(*) FROM ${quoteName(name)}`)
-        .pluck()
-        .get() as number,
-    ]),
+    names.sort().map((name): [string, TableRows] => {
+      const select = db
+        .prepare(`SELECT * FROM ${quoteName(name)}`)
+        .raw(true)
+        .safeIntegers(true);
+      let rows = 0;
+      let digest = 0n;
+      for (const row of select.iterate() as Iterable<unknown[]>) {
+        rows++;
+        digest = (digest + rowDigest(row)) % DIGEST_MODULUS;
+      }
+      return [name, { rows, digest }];
+    }),
   );
 }
 
-/** Why `copy` differs from `source` in its tables or row counts, or null when it does not. */
+/** Why `copy` differs from `source` in its tables or rows, or null when it does not. */
 function rowDifference(source: RowCounts, copy: RowCounts): string | null {
-  for (const [table, rows] of source) {
+  for (const [table, { rows, digest }] of source) {
     const copied = copy.get(table);
     if (copied === undefined) return `it has no table ${table}`;
-    if (copied !== rows) return `it holds ${copied} rows in ${table}, the database ${rows}`;
+    if (copied.rows !== rows)
+      return `it holds ${copied.rows} rows in ${table}, the database ${rows}`;
+    if (copied.digest !== digest) return `its rows in ${table} differ from the database's`;
   }
   for (const table of copy.keys())
     if (!source.has(table)) return `it has a table ${table} the database has not`;
@@ -138,7 +180,7 @@ function rowDifference(source: RowCounts, copy: RowCounts): string | null {
 /**
  * The checks a copy passes, the same for a new copy and for one found at the
  * name: `PRAGMA quick_check` answers ok and the file reads back as the same
- * legacy database. Returns its row counts, or why it is not a valid copy.
+ * legacy database. Returns its rows by table, or why it is not a valid copy.
  */
 function checkCopy(path: string, version: number): RowCounts | string {
   let copy: Database.Database;

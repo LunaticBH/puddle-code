@@ -153,17 +153,19 @@ and nothing is copied, bridged or migrated.
 from the read-only connection, committed log frames included, to
 `puddle.db.before-fork-track-<n>` beside it, through a temporary `.partial` name.
 Before the rename the copy must answer `ok` to `PRAGMA quick_check`, read back as
-the same legacy file and hold as many rows in each table as the database. A copy that
+the same legacy file and hold the database's rows in each table: as many, and the
+same values, compared by a digest of every row that ignores row order. A copy that
 fails is removed and the open is refused. A copy that passes is given the database's
 mode on POSIX, synced and renamed. Leftover partial copies and their `-wal`, `-shm`
 and `-journal` files are removed at the next open.
 
 An entry already at the name is checked the same way before it is trusted. One that
 is not a regular file, or not a valid copy, refuses the open before any write, naming
-the path: it must be moved away by hand. A valid copy with the database's row counts
-is the copy and is not made again. A valid copy of another state of the file, such as
-one left by an earlier legacy file at the same version or a restored backup bridged
-again, is kept, and the copy goes to the numbered name `<name>.2`, then `.3` and on
+the path: it must be moved away by hand. A valid copy with the database's rows,
+compared the same way, is the copy and is not made again. A valid copy of another
+state of the file, such as one left by an earlier legacy file at the same version, a
+restored backup bridged again, or the same file after an earlier build wrote to it
+when an open had stopped before its bridge, is kept, and the copy goes to the numbered name `<name>.2`, then `.3` and on
 up to `.9`, which sort after the first. A numbered copy that matches is reused, so
 repeated opens add none. When the first name and `.2` to `.9` all hold other
 states, the open refuses. Puddle reads a copy only for this check and never deletes

@@ -279,6 +279,34 @@ describe('an entry already at the kept copy name', () => {
     expect(existsSync(`${s.copy}.3`)).toBe(false);
   });
 
+  // The check of the hardening: equal row counts do not make a copy match.
+  it('writes a numbered copy when the rows changed but their counts did not', () => {
+    const s = legacy(LEGACY_BASE + 8);
+    // The first open copies, then stops inside the bridge: the file stays legacy.
+    expect(() =>
+      openDatabase(s.file, {
+        steps: {
+          inside: (step) => {
+            if (step.track === 'bridge') throw new Error('stopped in the bridge');
+          },
+        },
+      }),
+    ).toThrow('stopped in the bridge');
+    const first = readFileSync(s.copy);
+    // An earlier build used the still-legacy file again.
+    const db = new Database(s.file);
+    try {
+      db.exec("UPDATE repos SET path = '/edited-after-copy'");
+    } finally {
+      db.close();
+    }
+    const edited = snapshot(s.file);
+    openDatabase(s.file).close();
+    expect(readFileSync(s.copy).equals(first)).toBe(true);
+    expect(snapshot(`${s.copy}.2`)).toEqual(edited);
+    expect(existsSync(`${s.copy}.3`)).toBe(false);
+  });
+
   it('refuses once every numbered name holds a copy of another state', () => {
     const s = legacy(LEGACY_BASE + 8);
     const other = otherLegacy(LEGACY_BASE + 8);
@@ -364,6 +392,29 @@ describe('the check of a new copy', () => {
     );
     expect(error.message).toContain('repos');
     expect(error.message).toContain('rows');
+    expect(existsSync(`${s.copy}.partial`)).toBe(false);
+    expect(existsSync(s.copy)).toBe(false);
+    expect(counters(s.file)).toEqual({ user_version: LEGACY_BASE + 9, application_id: 0 });
+  });
+
+  // The check of the hardening: the rows are compared by value, not only counted.
+  it('refuses a copy whose rows differ with the same counts and removes it', () => {
+    const s = legacy(LEGACY_BASE + 9);
+    const error = refusal(() =>
+      openDatabase(s.file, {
+        steps: {
+          copying: (partial) => {
+            const db = new Database(partial);
+            try {
+              db.exec("UPDATE repos SET path = '/changed-in-copy'");
+            } finally {
+              db.close();
+            }
+          },
+        },
+      }),
+    );
+    expect(error.message).toContain('its rows in repos differ');
     expect(existsSync(`${s.copy}.partial`)).toBe(false);
     expect(existsSync(s.copy)).toBe(false);
     expect(counters(s.file)).toEqual({ user_version: LEGACY_BASE + 9, application_id: 0 });
