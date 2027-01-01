@@ -221,13 +221,27 @@ reading after the stop is checked again.
 refuse a candidate without `FORK_CAPABILITIES.json` once the fork counter is above
 0. An earlier CLI, update preflight or checkpoint reader compares one number: it reads
 `user_version` (52 to 56) against the candidate's 67, and drops
-`fork_schema_version` from a checkpoint. So it may accept such a build, and that
-daemon then refuses to start after the running one has stopped. Its first migration
-(old 053 on a (52, n) file, old 057 on a (56, n) file with n of 5 or more) finds its
-table or column already there and rolls back, so the file keeps its content and
-selecting this release again opens it. A (56, n) file with n below 5, left by a crash
-part way through the fork track, is the exception: the earlier build's 057 to 067
-succeed, and the file reads as schema (67, n), which this release refuses as newer.
-The only way back to an earlier fork build is the kept copy of a bridged home, put in
-place of `puddle.db` by hand with the daemon stopped. It holds nothing written since
-the bridge. A home a merged build created, or an official one, has no such copy.
+`fork_schema_version` from a checkpoint. So it may accept such a build for any file
+this release left, and that daemon starts after the running one has stopped. It runs
+its old migrations from `user_version` + 1 to 67, one transaction each. On a file at
+(u, n), with n 0 when `application_id` is 0, the first of them is fork entry u - 51.
+
+- When n is above u - 52 the file already holds that entry. The migration finds its
+  table or column and rolls back, the daemon refuses to start, and the file keeps its
+  content and both header words. Selecting this release again opens it. A finished
+  file at (56, 15) and a bridged one at (52, n) are such files.
+- Otherwise the earlier build gets past its first migration. It may run to 67 with
+  the fork tables and columns of the entries it skipped missing, or stop part way and
+  fail at the same migration on every start: on (56, 1) and (56, 0) it stops at 57.
+  With u above 52 this release then refuses the file, as newer when the fork counter
+  is above 0 or as mixed when it is 0. A stop of this release part way through either
+  track leaves such files: inside upstream's migrations above 52 on a fresh home or a
+  legacy file of 53 to 56, or before the fork track's first entries. An official home
+  at 53 to 56 reads the same. A file at (52, 0) is an official 052 home, which the
+  earlier build migrates as its own.
+
+`test/db/fork/earlier-build.test.ts` runs the old single-counter list on every pair
+and checks this rule. The only way back to an earlier fork build is the kept copy of
+a bridged home, put in place of `puddle.db` by hand with the daemon stopped. It holds
+nothing written since the bridge. A home a merged build created, or an official one,
+has no such copy.

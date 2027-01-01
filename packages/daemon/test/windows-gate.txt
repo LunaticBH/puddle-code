@@ -126,6 +126,7 @@ packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/fork/commute.test.ts
 packages/daemon/test/db/fork/compare.test.ts
+packages/daemon/test/db/fork/earlier-build.test.ts
 packages/daemon/test/db/fork/interruptions.test.ts
 packages/daemon/test/db/fork/kept-copy.test.ts
 packages/daemon/test/db/fork/legacy-sql.test.ts
