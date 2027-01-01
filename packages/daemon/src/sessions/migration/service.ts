@@ -511,30 +511,37 @@ export async function migrateSessionAccount(
   if (owner) {
     if (!deps.runtimeControls) throw changed();
     stopped = true;
-    await deps.runtimeControls.stop(
-      id,
-      authorised,
-      async (state, askedAtMs) => {
-        check();
-        const current = deps.runtimes?.ownerOf(id);
-        if (
-          current?.runtime_id !== owner.runtime_id ||
-          current.account_id !== source.id ||
-          current.active_segment_id !== owner.active_segment_id ||
-          state.identity.runtime_id !== owner.runtime_id ||
-          state.identity.incarnation !== owner.incarnation ||
-          state.identity.launch_id !== owner.launch_id ||
-          state.history.current.agent_session_ref !== ref ||
-          state.agent?.agent_session_ref !== ref
-        )
-          throw changed();
-        // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
-        await reviewPreflight(state, askedAtMs);
-        check();
-      },
-      // In the stop request's transaction: a refused stop records nothing.
-      record,
-    );
+    await deps.runtimeControls
+      .stop(
+        id,
+        authorised,
+        async (state, askedAtMs) => {
+          check();
+          const current = deps.runtimes?.ownerOf(id);
+          if (
+            current?.runtime_id !== owner.runtime_id ||
+            current.account_id !== source.id ||
+            current.active_segment_id !== owner.active_segment_id ||
+            state.identity.runtime_id !== owner.runtime_id ||
+            state.identity.incarnation !== owner.incarnation ||
+            state.identity.launch_id !== owner.launch_id ||
+            state.history.current.agent_session_ref !== ref ||
+            state.agent?.agent_session_ref !== ref
+          )
+            throw changed();
+          // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
+          await reviewPreflight(state, askedAtMs);
+          check();
+        },
+        // In the stop request's transaction: a refused stop records nothing.
+        record,
+      )
+      // A stop that was recorded and not confirmed leaves the owner as it is.
+      // Its switch is given up, unless the daemon closes (K26.5).
+      .catch((error: unknown) => {
+        abandonSwitch(deps, operations, id, recorded);
+        throw error;
+      });
     deps.events.record(id, 'killed');
   } else {
     await reviewPreflight(null);
@@ -848,6 +855,25 @@ export async function migrateSessionAccount(
     throw error;
   }
   deps.onboarding.watch(id, project.repo_id, session.worktree_path);
+}
+
+/**
+ * A switch whose stop failed after its record was written (the stop was not
+ * confirmed): the record and its message end, so no later launch or boot
+ * acts on them, unless the daemon closes, when the next boot settles it.
+ */
+export function abandonSwitch(
+  deps: Pick<Dependencies, 'sessions'>,
+  operations: Pick<Operations, 'closing'>,
+  id: string,
+  recorded: string | null,
+): void {
+  if (recorded === null || operations.closing?.() === true) return;
+  try {
+    deps.sessions.clearSwitch(id, recorded, false);
+  } catch {
+    /* The session went away. */
+  }
 }
 
 /**

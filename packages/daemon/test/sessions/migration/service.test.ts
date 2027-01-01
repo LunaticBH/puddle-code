@@ -1614,3 +1614,37 @@ describe('the switch record (K26.4, K26.5)', () => {
     }
   });
 });
+
+describe('a switch whose stop is not confirmed (K26.5)', () => {
+  for (const closing of [false, true])
+    it(`${closing ? 'keeps' : 'ends'} its record when the daemon ${closing ? 'closes' : 'stays'}`, async () => {
+      const f = fixture();
+      try {
+        f.stop.mockImplementationOnce(async (_id, _authority, review, intent) => {
+          await review?.(f.state, ASKED_AT_MS);
+          intent?.();
+          throw ApiError.conflict('runtime_stop_unconfirmed', 'not confirmed');
+        });
+        await expect(
+          migrateSessionAccount(
+            f.deps,
+            f.session.id,
+            f.target.id,
+            () => true,
+            { ...f.operations, closing: () => closing },
+            { prompt: 'Continue.' },
+          ),
+        ).rejects.toMatchObject({ code: 'runtime_stop_unconfirmed' });
+        expect(f.operations.resume).not.toHaveBeenCalled();
+        if (closing) {
+          expect(f.sessions.switchRecord(f.session.id)).not.toBeNull();
+          expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+        } else {
+          expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+          expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
+        }
+      } finally {
+        await f.close();
+      }
+    });
+});

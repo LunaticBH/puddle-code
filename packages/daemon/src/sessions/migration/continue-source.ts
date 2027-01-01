@@ -18,6 +18,7 @@ import { assertWindowsPromptFits } from '../windows-prompt.js';
 import {
   accountIdentity,
   placementIdentity,
+  abandonSwitch,
   preflightInterrupts,
   settleFailedSwitch,
   type SwitchLaunchGuard,
@@ -251,29 +252,36 @@ export async function continueOnSourceAccount(
   if (owner) {
     if (!deps.runtimeControls) throw changed();
     stopped = true;
-    await deps.runtimeControls.stop(
-      id,
-      authorised,
-      async (state, askedAtMs) => {
-        check();
-        const current = deps.runtimes?.ownerOf(id);
-        if (
-          current?.runtime_id !== owner.runtime_id ||
-          current.account_id !== account.id ||
-          current.active_segment_id !== owner.active_segment_id ||
-          state.identity.runtime_id !== owner.runtime_id ||
-          state.identity.incarnation !== owner.incarnation ||
-          state.identity.launch_id !== owner.launch_id ||
-          state.history.current.agent_session_ref !== expectedRef ||
-          state.agent?.agent_session_ref !== expectedRef
-        )
-          throw changed();
-        // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
-        await reviewPreflight(state, askedAtMs);
-        check();
-      },
-      record,
-    );
+    await deps.runtimeControls
+      .stop(
+        id,
+        authorised,
+        async (state, askedAtMs) => {
+          check();
+          const current = deps.runtimes?.ownerOf(id);
+          if (
+            current?.runtime_id !== owner.runtime_id ||
+            current.account_id !== account.id ||
+            current.active_segment_id !== owner.active_segment_id ||
+            state.identity.runtime_id !== owner.runtime_id ||
+            state.identity.incarnation !== owner.incarnation ||
+            state.identity.launch_id !== owner.launch_id ||
+            state.history.current.agent_session_ref !== expectedRef ||
+            state.agent?.agent_session_ref !== expectedRef
+          )
+            throw changed();
+          // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
+          await reviewPreflight(state, askedAtMs);
+          check();
+        },
+        record,
+      )
+      // A stop that was recorded and not confirmed leaves the owner as it is.
+      // Its switch is given up, unless the daemon closes (K26.5).
+      .catch((error: unknown) => {
+        abandonSwitch(deps, operations, id, recorded);
+        throw error;
+      });
     deps.events.record(id, 'killed');
   } else {
     await reviewPreflight(null);
