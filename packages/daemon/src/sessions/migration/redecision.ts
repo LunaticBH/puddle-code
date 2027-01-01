@@ -76,7 +76,11 @@ export interface RedecisionHost {
   /** The guard refusing an automatic switch for the session now, or null. */
   guard(sessionId: string, now: number): { outcome: AutoContinueOutcome; detail: string } | null;
   /** Says that the retry an entry's notice promised will not happen (K13 review). */
-  withdrawn(sessionId: string, entries: readonly RedecisionKey[], reason: WithdrawnReason): void;
+  withdrawn(
+    sessionId: string,
+    entries: readonly (RedecisionKey & { shown?: boolean })[],
+    reason: WithdrawnReason,
+  ): void;
   /** The automatic switch, already claimed, run as the first decision runs it. */
   move(
     row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
@@ -265,7 +269,9 @@ export class Redecisions {
     console.warn(`auto-continue: reset decision for runtime ${entry.runtimeId} failed (${kind})`);
     if (!this.late(entry)) return 'waiting';
     let settled: boolean;
+    let shown = false;
     try {
+      shown = this.deps.store.redecisions.limitShown(entry);
       settled = this.deps.store.redecisions.settle(
         entry,
         'refused',
@@ -275,7 +281,7 @@ export class Redecisions {
     } catch {
       return 'waiting';
     }
-    if (settled) this.host.withdrawn(entry.sessionId, [entry], 'unreadable');
+    if (settled) this.host.withdrawn(entry.sessionId, [{ ...entry, shown }], 'unreadable');
     return 'decided';
   }
 
@@ -495,8 +501,10 @@ export class Redecisions {
    * the first notice made is taken back while the session shows that limit.
    */
   private cancel(entry: Redecision, reason: WithdrawnReason): Decision {
+    // Read first: settling clears a reboot hold's mark, which hides the limit (K26.16).
+    const shown = this.deps.store.redecisions.limitShown(entry);
     if (this.deps.store.redecisions.settle(entry, 'cancelled', reason, new Date(this.now())))
-      this.host.withdrawn(entry.sessionId, [entry], reason);
+      this.host.withdrawn(entry.sessionId, [{ ...entry, shown }], reason);
     return 'decided';
   }
 

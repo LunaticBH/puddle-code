@@ -18,7 +18,10 @@ import { ApiError } from '../../http/errors.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { canContinueElsewhere } from '../notification-content.js';
 import type { NoticeEvent } from '../service.js';
-import type { RedecisionKey } from '../../db/stores/auto-continue-redecisions.js';
+import type {
+  CancelledRedecision,
+  RedecisionKey,
+} from '../../db/stores/auto-continue-redecisions.js';
 import {
   GUARD_INTERVAL,
   INVALID_TEMPLATE,
@@ -666,10 +669,16 @@ export class AutoContinue {
    * Nothing is said once the limit no longer shows. Never throws: it runs
    * on the owner's input and from microtasks.
    */
-  withdrawn(sessionId: string, entries: readonly RedecisionKey[], reason: WithdrawnReason): void {
+  withdrawn(
+    sessionId: string,
+    entries: readonly (RedecisionKey & { shown?: boolean })[],
+    reason: WithdrawnReason,
+  ): void {
     if (this.closed) return;
     try {
-      if (!entries.some((entry) => this.deps.store.redecisions.limitShown(entry))) return;
+      // `shown` was read before the cancel cleared a reboot hold's mark (K26.16).
+      if (!entries.some((entry) => entry.shown ?? this.deps.store.redecisions.limitShown(entry)))
+        return;
       const session = this.deps.sessions.get(sessionId);
       this.notify(session, WITHDRAWN_TITLE, withdrawn(reason));
     } catch (error) {
@@ -690,10 +699,24 @@ export class AutoContinue {
       'disabled',
       new Date(this.now()),
     );
-    const bySession = new Map<string, RedecisionKey[]>();
+    const bySession = new Map<string, CancelledRedecision[]>();
     for (const entry of cancelled)
       bySession.set(entry.sessionId, [...(bySession.get(entry.sessionId) ?? []), entry]);
     for (const [sessionId, entries] of bySession) this.withdrawn(sessionId, entries, 'disabled');
+  }
+
+  /**
+   * Shut down stopped every session (K26.16). It promises that sessions stay
+   * stopped and are resumed one by one from the sidebar, so every pending
+   * second decision is cancelled durably, a reboot hold's included, and each
+   * session whose banner promised a retry is told it will not happen.
+   */
+  shutDown(): void {
+    const cancelled = this.deps.store.redecisions.cancelAll('shutdown', new Date(this.now()));
+    const bySession = new Map<string, CancelledRedecision[]>();
+    for (const entry of cancelled)
+      bySession.set(entry.sessionId, [...(bySession.get(entry.sessionId) ?? []), entry]);
+    for (const [sessionId, entries] of bySession) this.withdrawn(sessionId, entries, 'shutdown');
   }
 
   /** Decide nothing while maintenance checkpoints application state. */

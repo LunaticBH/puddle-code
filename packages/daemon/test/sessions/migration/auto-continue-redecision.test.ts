@@ -1156,6 +1156,40 @@ describe('a second decision across a restart (K26.9)', () => {
     expect(f.entry(limit)).toBeNull();
   });
 
+  // Check finding 4: Shut down keeps sessions stopped, so it withdraws a held
+  // decision durably, with its notice, and the next start continues nothing.
+  it('withdraws a reboot-held decision at Shut down, so the next start does not continue it', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    const coordinator = restart(f);
+    await coordinator.flush();
+    const before = f.notices.length;
+    coordinator.shutDown();
+    expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'shutdown' });
+    expect(f.notices.slice(before)).toMatchObject([
+      { title: WITHDRAWN_TITLE, auto_continue_reason: withdrawn('shutdown') },
+    ]);
+    expect(mark(f)).toBeNull();
+    f.tick(2 * HOUR);
+    await restart(f).flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+  });
+
+  // The notice is read before the hold's mark is cleared, so a reboot-held
+  // entry the setting withdraws still says so (check finding 2's notice).
+  it('tells a reboot-held session when turning automatic continue off withdraws it', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    restart(f);
+    const before = f.notices.length;
+    f.profiles.patchSettings(f.profile.id, { autoContinue: false });
+    expect(f.entry(limit)?.state).toBe('cancelled');
+    expect(f.notices.slice(before)).toMatchObject([{ auto_continue_reason: withdrawn('disabled') }]);
+  });
+
   it('clears the reboot mark when the held decision ends without a launch', async () => {
     const f = setup();
     const { limit } = await held(f);

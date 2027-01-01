@@ -50,6 +50,12 @@ export interface RedecisionKey {
 /** A row cancelled without acting, by its key and session. */
 export interface CancelledRedecision extends RedecisionKey {
   sessionId: string;
+  /**
+   * Whether the session still showed the row's limit when it was cancelled,
+   * read before the hold's reboot mark was cleared (K26.16): the withdrawal
+   * notice follows this, since the cleared mark hides the limit afterwards.
+   */
+  shown?: boolean;
 }
 
 /** What the second decision is bound to, written with the first decision's refusal. */
@@ -211,6 +217,9 @@ export class RedecisionStore {
           WHERE session_id = ? AND state = 'pending'`,
         )
         .all(sessionId) as Array<{ runtime_id: string; limit_id: string }>;
+      const shown = rows.map((row) =>
+        this.limitShown({ runtimeId: row.runtime_id, limitId: row.limit_id }),
+      );
       this.db
         .prepare(
           `UPDATE auto_continue_redecisions SET state = 'cancelled', reason = ?, settled_at = ?
@@ -218,10 +227,26 @@ export class RedecisionStore {
         )
         .run(reason, now.toISOString(), sessionId);
       for (const row of rows) this.endHold(row.runtime_id);
-      return rows.map((row) => ({ runtimeId: row.runtime_id, limitId: row.limit_id, sessionId }));
+      return rows.map((row, index) => ({
+        runtimeId: row.runtime_id,
+        limitId: row.limit_id,
+        sessionId,
+        shown: shown[index]!,
+      }));
     })();
     this.refresh(sessionId);
     return cancelled;
+  }
+
+  /**
+   * Cancels every pending row (Shut down, K26.16): sessions stay stopped after
+   * a shut down, so no entry continues one at the next start.
+   */
+  cancelAll(reason: string, now = new Date()): CancelledRedecision[] {
+    const sessions = this.db
+      .prepare(`SELECT DISTINCT session_id FROM auto_continue_redecisions WHERE state = 'pending'`)
+      .all() as Array<{ session_id: string }>;
+    return sessions.flatMap((row) => this.cancelSession(row.session_id, reason, now));
   }
 
   /** Cancels every pending row of a profile's accounts (automatic continue turned off). */

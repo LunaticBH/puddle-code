@@ -641,6 +641,8 @@ An adversarial check of the built part found seven points. The decisions they le
 
 **K26.15 A reset that passed while the computer was off.** For a limit a reboot left, the source's reset is read as it held the account at the owner's last evidence of life, since the live reader skips every window whose reset has passed. When that reset has passed, the refusal for capacity stores a second decision due at once, so the same boot continues the chat on the source with the continue message under every check the second decision makes (fresh usage after the reset, exact account, conversation and model, the guards, the preflight), or moves it to an account that gained capacity. Its notice says the reset passed and Puddle tries again now. A live owner keeps today's rule.
 
+**K26.16 Shut down withdraws pending second decisions.** Shut down promises that sessions stay stopped and are resumed one by one from the sidebar. It stops only live owners, so a session a reboot left held had nothing written and its entry acted at the reset after Start Puddle. Once an attempt has stopped every reviewed session (`sessions_stopped`), every pending entry is cancelled durably with the reason `shutdown` and the withdrawal notice. An incomplete or abandoned attempt leaves them, since its sessions may still run. The withdrawal notice follows whether the limit showed before the cancel, since clearing a hold's reboot mark hides the limit afterwards.
+
 ## Deviations
 
 2026-12-05, P1:

@@ -51,7 +51,7 @@ export const LATE =
 
 /** Why a stored second decision was withdrawn without acting (K13 review). */
 export type WithdrawnReason =
-  'input' | 'event' | 'conversation' | 'disabled' | 'changed' | 'unreadable';
+  'input' | 'event' | 'conversation' | 'disabled' | 'changed' | 'unreadable' | 'shutdown';
 
 /** The title of the notice that takes back a promised retry (K13 review). */
 export const WITHDRAWN_TITLE = 'Auto-continue will not continue the session';
@@ -65,6 +65,8 @@ export function withdrawn(reason: WithdrawnReason): string {
       return 'The session changed after its limit, so Puddle will not continue it after the reset.';
     case 'unreadable':
       return 'Puddle could not read the session after the reset, so it will not continue it.';
+    case 'shutdown':
+      return 'Puddle was shut down, so it will not continue the session after the reset.';
     default:
       return 'The session was used after its limit, so Puddle will not continue it after the reset.';
   }

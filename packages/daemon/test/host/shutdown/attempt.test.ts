@@ -14,6 +14,7 @@ function deferred() {
 }
 
 function fixture(kinds: Kind[]) {
+  const sessionsStopped = vi.fn<() => void>();
   const f = shutdownFixture(kinds);
   const fences: Array<{ lifted: boolean; drain: ReturnType<typeof vi.fn> }> = [];
   let drain: () => Promise<void> = async () => {};
@@ -40,6 +41,7 @@ function fixture(kinds: Kind[]) {
       stopping: (id) => notices.push(`stopping ${id}`),
       cancelled: (id) => notices.push(`cancelled ${id}`),
     },
+    sessionsStopped,
   });
   const channel = {};
   const run = (command: Parameters<HostShutdown['execute']>[0], on: object = channel) =>
@@ -76,6 +78,7 @@ function fixture(kinds: Kind[]) {
     fences,
     notices,
     killed,
+    sessionsStopped,
     channel,
     run,
     review,
@@ -108,6 +111,21 @@ it('stops huddles, then agents, then terminals, and holds the launch fence', asy
   expect(f.fences[0]!.drain).toHaveBeenCalledOnce();
   expect(f.fences[0]!.lifted).toBe(false);
   expect(f.notices).toEqual([]);
+});
+
+// Account switching K26.16: sessions stay stopped after a shut down, so what
+// would continue one at the next start is withdrawn once every session stopped,
+// and never after an incomplete attempt.
+it('withdraws pending continues once every session is stopped, and not otherwise', async () => {
+  const done = fixture(['agent']);
+  expect((await done.settle(await done.start(await done.review()))).phase).toBe('sessions_stopped');
+  expect(done.sessionsStopped).toHaveBeenCalledOnce();
+  const partial = fixture(['agent', 'terminal']);
+  partial.states.get(partial.rows[0]!.active_session_id)!.journal.persistence_pending = true;
+  expect((await partial.settle(await partial.start(await partial.review()))).phase).toBe(
+    'incomplete',
+  );
+  expect(partial.sessionsStopped).not.toHaveBeenCalled();
 });
 
 it('answers changed for a different fingerprint or an unknown review, before stopping anything', async () => {

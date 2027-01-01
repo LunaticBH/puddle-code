@@ -1550,6 +1550,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         stopping: (id) => gateway.hostStopping(id),
         cancelled: (id) => gateway.hostStoppingCancelled(id),
       },
+      // Sessions stay stopped after a shut down: no second decision continues one (K26.16).
+      sessionsStopped: () => autoContinue.shutDown(),
       ...(opts.exit
         ? {
             exit: {

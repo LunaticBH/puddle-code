@@ -48,6 +48,12 @@ export interface HostShutdownDependencies {
   fence(): RuntimeLaunchFence | null;
   notify: { stopping(attemptId: string): void; cancelled(attemptId: string): void };
   /**
+   * Every reviewed session is stopped (account switching K26.16). Sessions stay
+   * stopped after a shut down, so what would continue one by itself at the next
+   * start (a pending second decision) is withdrawn here. Never throws.
+   */
+  sessionsStopped?(): void;
+  /**
    * A daemon no service manager supervises (P4). `permitted` checks the installer's marker
    * and both pid records. `request` runs the daemon's ordinary graceful close, as SIGTERM
    * does, then exits. Absent where nothing may end this process, as in tests and fixtures.
@@ -442,6 +448,11 @@ export class HostShutdown {
       return;
     }
     attempt.phase = 'sessions_stopped';
+    try {
+      this.deps.sessionsStopped?.();
+    } catch {
+      // What it withdraws is checked again where it would act.
+    }
     // The channel may have closed, or abandon arrived, during the drain. Both lift
     // the fence as they happen. This repeats it for a daemon that began closing.
     if (this.closing) this.lift(attempt);

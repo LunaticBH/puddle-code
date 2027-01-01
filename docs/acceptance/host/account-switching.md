@@ -1108,3 +1108,11 @@ A limit a reboot left, with no account free and the source's reset passed while 
 - `test/sessions/migration/auto-continue-redecision.test.ts`: "continues a rebooted limit on the source once when its reset passed while off" (the entry is due at the boot time, its notice says the reset passed, the mark stays, then one continue on the source with "Continue.", and a later pass sends nothing), and the pin that a live owner stores nothing for a passed reset.
 - `test/sessions/migration/auto-continue.test.ts`: the passed-reset wording, and the reader returns a reset as held at an earlier time while it returns none as held now.
 - Against the three source files before the fix: 2 failed and 91 passed in the two files. After it: 93 passed.
+
+### Check finding 4: Shut down and a reboot-held session (K26.16)
+
+Shut down stops only live owners, so a session a reboot left held by a pending second decision had nothing written, and after Start Puddle the entry continued it at its reset. Once an attempt reaches `sessions_stopped`, `AutoContinue.shutDown` now cancels every pending entry with the reason `shutdown` and the withdrawal notice. The withdrawal notice is now decided by whether the limit showed before the cancel, because clearing a hold's mark hides the limit.
+
+- `test/sessions/migration/auto-continue-redecision.test.ts`: "withdraws a reboot-held decision at Shut down, so the next start does not continue it" (entry cancelled `shutdown`, one withdrawal notice, mark cleared, nothing continues after a restart past the reset), and "tells a reboot-held session when turning automatic continue off withdraws it".
+- `test/host/shutdown/attempt.test.ts`: the hook runs once when every session stopped and never after an incomplete attempt.
+- Against the five source files before the fix: 3 failed and 69 passed in the two files (the hook not called, `shutDown` missing, no notice). After it: 72 passed.
