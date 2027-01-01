@@ -245,7 +245,10 @@ describe('boot settlement of a cut-off switch (K26.6)', () => {
       },
       { turns: true },
     );
-    for (const conversationActivity of [async (): Promise<ConversationActivity> => 'unknown', unread]) {
+    for (const conversationActivity of [
+      async (): Promise<ConversationActivity> => 'unknown',
+      unread,
+    ]) {
       const f = setup();
       f.claim();
       f.record();

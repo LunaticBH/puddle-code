@@ -90,9 +90,13 @@ describe('the boot check counts only a conversation that moved on (P3)', () => {
     // Written after the record: nothing here is a new prompt or reply.
     t.system('shutdown_summary', { content: 'Session ended' }, { at: after(2) });
     t.user('[Request interrupted by user]', { at: after(3) });
-    t.system('api_error', { error: { status: 529, error: { type: 'overloaded_error' } } }, {
-      at: after(4),
-    });
+    t.system(
+      'api_error',
+      { error: { status: 529, error: { type: 'overloaded_error' } } },
+      {
+        at: after(4),
+      },
+    );
     t.system('turn_duration', { durationMs: 1200 }, { at: after(5) });
     t.interruptedResult('toolu_1', call.uuid as string, undefined, { at: after(6) });
     t.noResponseReply({ at: after(7) });
