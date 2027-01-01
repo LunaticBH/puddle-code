@@ -140,6 +140,15 @@ F16 continue-switch (account switching K26.4) is the first entry with no single-
 number: the legacy range ends at 067, so a legacy file is never read as holding it, and
 no kept copy or legacy marker names it.
 
+An official migration that made a table or column the fork track adds would make that
+fork entry fail on every open (`duplicate column name`), so
+`test/db/fork/official-names.test.ts` guards every one of them, not only the fifteen
+legacy markers. It reads them from the fork track's own schema: every table the fork
+migrations create, and every column they add to a table upstream's migrations make,
+from a scratch database (`forkSchemaNames` in `test/helpers/db/official-names.ts`).
+A later fork entry is covered with no list to keep (account switching, second check
+P4).
+
 **Opening.** `openDatabase` first classifies the file on its own read-only
 connection, closed before the read-write one opens, so a refusal of the
 classification never checkpoints log frames into the main file. A missing or empty

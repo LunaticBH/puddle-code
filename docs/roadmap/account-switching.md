@@ -667,6 +667,8 @@ Two more checks read the build after its fix-up, one on switches and one on rest
 
 **K26.25 A launch consumes the message with its durable intent (crash row S5).** The design accepted S5: `beforeIntent` consumed the message and the record, then `launch.json` and the prepared binding followed as separate writes, so a hard kill between them lost the message. R4 asks for a send whenever the target's intent was never recorded. `RuntimeStore.prepare` now takes an `intent` callback it runs first in its own transaction, and the launcher passes the caller's `beforeIntent` and the `launch.json` write through it. What the guard consumes commits with the binding or not at all, and a kill before the commit reads at the next boot as S4. A `launch.json` left without a binding is removed as before, and the boot reads only bindings.
 
+**K26.27 The fork marker guard covers every fork name (P4).** The guard against an official migration naming a fork marker checked only the fifteen legacy markers, so an official `sessions.continue_switch` would have passed it and then failed fork entry 16 on every open. It now also covers every table the fork track creates and every column it adds to an upstream table, read from a scratch database built with both tracks, so later fork entries need no list kept by hand. The rest of P4 was checked and needed nothing: `earlier-build.test.ts` builds its fork counters from `FORK_MIGRATIONS` (0 to 16), the commute and kept-copy tests and `FORK_CAPABILITIES.json` read `FORK_SCHEMA_VERSION`, and neither the Windows upgrader nor `shared/src/installation/fork-schema.ts` names a fork count. The only 15 there is the frozen legacy range.
+
 ## Deviations
 
 2026-12-05, P1:

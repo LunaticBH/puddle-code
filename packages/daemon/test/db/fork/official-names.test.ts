@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS } from '../../../src/db/migrations/index.js';
 import { LEGACY_MARKERS } from '../../../src/db/fork/tracks.js';
-import { forkMarkersNamedIn } from '../../helpers/db/official-names.js';
+import { forkMarkersNamedIn, forkSchemaNames } from '../../helpers/db/official-names.js';
 import { apply, scratch, upstreamCounter } from '../../helpers/db/fork.js';
 
 /**
@@ -36,10 +36,33 @@ describe('official migrations and the fork markers', () => {
               .get(marker.table, marker.column),
       );
       expect(made).toEqual([]);
+      // Nor any other table or column the fork track adds (second check, P4).
+      const tables = new Set(
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all() as string[],
+      );
+      const other = forkSchemaNames().filter((name) =>
+        name.column === undefined
+          ? tables.has(name.table)
+          : db
+              .prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?')
+              .get(name.table, name.column),
+      );
+      expect(other).toEqual([]);
     } finally {
       db.close();
       s.remove();
     }
+  });
+
+  it('cover every table and column the fork track adds, fork entry 16 included', () => {
+    const names = forkSchemaNames().map((n) => (n.column ? `${n.table}.${n.column}` : n.table));
+    expect(names).toContain('sessions.continue_switch');
+    expect(names).toContain('accounts.peer_note');
+    // Each legacy marker is covered: its column, or its fork table as a whole.
+    for (const marker of LEGACY_MARKERS)
+      expect(
+        names.includes(marker.table) || names.includes(`${marker.table}.${marker.column}`),
+      ).toBe(true);
   });
 
   it.each([
@@ -49,6 +72,10 @@ describe('official migrations and the fork markers', () => {
       'a marker column in a new table',
       'CREATE TABLE huddle_runtime_spawns (completed_stop INTEGER);',
     ],
+    // Second check, P4: a column a fork entry after the legacy range adds.
+    ['a later fork column', 'ALTER TABLE sessions ADD COLUMN continue_switch TEXT;'],
+    // A column a legacy entry adds beside its one marker.
+    ['a legacy column beyond its marker', 'ALTER TABLE accounts ADD COLUMN peer_note TEXT;'],
   ])('finds %s added to a copy of the folder', (_label, sql) => {
     const copy = mkdtempSync(join(tmpdir(), 'puddle-official-names-'));
     try {
