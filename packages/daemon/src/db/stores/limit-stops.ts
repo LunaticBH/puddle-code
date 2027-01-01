@@ -28,3 +28,22 @@ export const completedStop = (runtime: string) =>
 export const spawnStopRequested = (runtime: string) =>
   `EXISTS (SELECT 1 FROM huddle_runtime_spawns h
     WHERE h.runtime_id = ${runtime} AND h.stop_requested = 1)`;
+
+/**
+ * Whether a binding's limit still counts: the owner is prepared, running or
+ * exited, or a reboot took it (account switching K26.2, K26.9, K26.10). The
+ * reconciler's reboot mark (`reboot_resume_boot_id`) is the only proof that
+ * the agent's own processes ended, so an owner lost any other way does not
+ * count. A boot resume consumes the mark, and its launch selects a new owner.
+ * `binding` is the SQL alias of the `runtime_bindings` row.
+ */
+export const limitOwnerCounts = (binding: string) => `(
+  ${binding}.state IN ('prepared', 'running', 'exited')
+  OR (${binding}.state = 'interrupted' AND ${binding}.reboot_resume_boot_id IS NOT NULL))`;
+
+/**
+ * Whether the session's stopped state comes from a reboot the owner did not
+ * survive: an `interrupted` session counts only with the mark (K26.2).
+ */
+export const interruptedByReboot = (session: string, binding: string) =>
+  `(${session}.status != 'interrupted' OR ${binding}.reboot_resume_boot_id IS NOT NULL)`;

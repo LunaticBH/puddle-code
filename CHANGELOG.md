@@ -337,6 +337,8 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep a second decision waiting for a limit reset across a computer restart: the session stays stopped until the reset, then continues or moves once as it would have, and a reset that passed while the computer was off acts once at boot. The owner using the session still withdraws it (account switching K26.9).
+- Decide a usage limit seen shortly before the computer restarted at boot, before any session is resumed, with its age measured to the last moment the owner was known alive, so a recent limit still moves or waits for its reset and an old one expires as before (account switching K26.10).
 - Send a continue message a failed switch kept when the daemon or the computer restarts and brings the session back, in place of the restart note and only once, instead of dropping it. A launch that starts a new conversation still drops it (account switching K26).
 - Allow Puddlang to run on hosts that provide the required Node module APIs regardless of the bundled Node patch release.
 - Stop an open peer ask from writing its row to the database on every read of its result, about once every 2 s, when nothing about the child changed (peer agents X23).

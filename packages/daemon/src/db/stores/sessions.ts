@@ -12,7 +12,7 @@ import {
 } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
-import { stopHidesLimit } from './limit-stops.js';
+import { limitOwnerCounts, stopHidesLimit } from './limit-stops.js';
 import { conversationRunsPage, type ConversationRunPage } from './conversation-runs.js';
 import { ProgrammeSpawnStore } from './programme-spawns.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
@@ -188,7 +188,7 @@ const openLimit = (column: string) => `
     WHERE tp.session_id = s.id AND s.kind = 'agent' AND s.status != 'archived'
       AND l.session_id = s.id AND rb.active_session_id = s.id
       AND rb.active_segment_id = l.segment_id AND rb.account_id = s.account_id
-      AND rb.state IN ('prepared', 'running', 'exited')
+      AND ${limitOwnerCounts('rb')}
       AND NOT ${stopHidesLimit('rb.runtime_id')}
     LIMIT 1)`;
 const LIMIT_REACHED_AT = openLimit('l.observed_at');

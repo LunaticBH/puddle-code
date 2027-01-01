@@ -1,6 +1,6 @@
 import type { RuntimeLimitSource } from '@puddle/shared';
 import type { Db } from '../db.js';
-import { spawnStopRequested } from './limit-stops.js';
+import { limitOwnerCounts, spawnStopRequested } from './limit-stops.js';
 import { peerStartedSql } from './peer-links.js';
 import { RedecisionStore, type NewRedecision } from './auto-continue-redecisions.js';
 
@@ -40,6 +40,17 @@ export interface PendingAutoContinue {
   observedAt: string;
   /** The limit's native segment, as `pending` lists it. */
   segmentId?: string;
+  /**
+   * A reboot took the owner (its binding carries the reconciler's reboot
+   * mark, K26.10): its turn ended at the loss, and the limit's age runs to
+   * `aliveAt`, not to now.
+   */
+  rebooted?: boolean;
+  /**
+   * The owner's last owner-stamped evidence of life for the limit's segment:
+   * the later of the limit's own time and its attention's `created_at`.
+   */
+  aliveAt?: string;
 }
 
 interface Row {
@@ -50,13 +61,16 @@ interface Row {
   source: RuntimeLimitSource;
   observed_at: string;
   segment_id: string;
+  rebooted: number;
+  attention_at: string | null;
 }
 
 /**
  * Which limits count, following the session projection of `limit_reached_at`
  * (P10): the open row of the owner the placement currently selects, for its
  * active segment and the session's own account, with the binding `prepared`,
- * `running` or `exited` and no stop request. A lost or failed owner keeps its
+ * `running` or `exited`, or `interrupted` with the reconciler's reboot mark
+ * (K26.2), and no stop request. An owner lost or failed any other way keeps its
  * row open, so the binding decides, never `cleared_at` alone. A plain screen
  * match never drives a switch, so those rows are not listed at all. A huddle
  * spawn's cleanup stop counts from its own request, which comes before the
@@ -75,7 +89,7 @@ const COUNTS = `
     AND s.kind = 'agent' AND s.status != 'archived'
     AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
     AND rb.account_id = s.account_id
-    AND rb.state IN ('prepared', 'running', 'exited')
+    AND ${limitOwnerCounts('rb')}
     AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
     AND NOT ${spawnStopRequested('rb.runtime_id')}
     AND NOT ${peerStartedSql('s.id')}`;
@@ -85,7 +99,10 @@ const ELIGIBLE = `${COUNTS}
       WHERE a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id)`;
 
 const COLUMNS = `l.runtime_id, l.limit_id, l.session_id, rb.account_id, l.source, l.observed_at,
-  l.segment_id`;
+  l.segment_id, rb.reboot_resume_boot_id IS NOT NULL AS rebooted,
+  (SELECT json_extract(ra.attention, '$.created_at') FROM runtime_attention ra
+    WHERE ra.runtime_id = l.runtime_id
+      AND json_extract(ra.attention, '$.segment_id') = l.segment_id) AS attention_at`;
 
 const toPending = (row: Row): PendingAutoContinue => ({
   runtimeId: row.runtime_id,
@@ -95,7 +112,15 @@ const toPending = (row: Row): PendingAutoContinue => ({
   source: row.source,
   observedAt: row.observed_at,
   segmentId: row.segment_id,
+  ...(row.rebooted ? { rebooted: true, aliveAt: aliveAt(row) } : {}),
 });
+
+/** The later of the limit's time and the attention's, both stamped by the owner. */
+function aliveAt(row: Row): string {
+  const limit = Date.parse(row.observed_at);
+  const attention = row.attention_at === null ? Number.NaN : Date.parse(row.attention_at);
+  return Number.isFinite(attention) && attention > limit ? row.attention_at! : row.observed_at;
+}
 
 /** The durable claims of the auto-continue coordinator (migration 054). */
 export class AutoContinueStore {
@@ -134,6 +159,13 @@ export class AutoContinueStore {
               AND a.outcome = 'switching'))`,
       )
       .get(runtimeId);
+  }
+
+  /** Whether a limit whose owner a reboot took is still undecided (K26.1, K26.10). */
+  rebootUndecided(): boolean {
+    return !!this.db
+      .prepare(`SELECT 1 ${ELIGIBLE} AND rb.reboot_resume_boot_id IS NOT NULL LIMIT 1`)
+      .get();
   }
 
   /** Whether this exact limit is still eligible and undecided. */

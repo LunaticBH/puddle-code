@@ -1,5 +1,10 @@
 import type { Db } from '../db.js';
-import { completedStop, stopHidesLimit } from './limit-stops.js';
+import {
+  completedStop,
+  interruptedByReboot,
+  limitOwnerCounts,
+  stopHidesLimit,
+} from './limit-stops.js';
 
 /**
  * The second decisions automatic continue keeps for limits it refused only
@@ -212,6 +217,7 @@ export class RedecisionStore {
           WHERE session_id = ? AND state = 'pending'`,
         )
         .run(reason, now.toISOString(), sessionId);
+      for (const row of rows) this.endHold(row.runtime_id);
       return rows.map((row) => ({ runtimeId: row.runtime_id, limitId: row.limit_id, sessionId }));
     })();
     this.refresh(sessionId);
@@ -245,7 +251,7 @@ export class RedecisionStore {
         WHERE l.runtime_id = ? AND l.limit_id = ? AND l.cleared_at IS NULL
           AND s.kind = 'agent' AND s.status != 'archived'
           AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
-          AND rb.account_id = s.account_id AND rb.state IN ('prepared', 'running', 'exited')
+          AND rb.account_id = s.account_id AND ${limitOwnerCounts('rb')}
           AND NOT ${stopHidesLimit('rb.runtime_id')}`,
       )
       .get(key.runtimeId, key.limitId);
@@ -292,14 +298,33 @@ export class RedecisionStore {
     reason: string,
     now: Date,
   ): boolean {
-    const changes = this.db
-      .prepare(
-        `UPDATE auto_continue_redecisions SET state = ?, reason = ?, settled_at = ?
-        WHERE runtime_id = ? AND limit_id = ? AND state = 'pending'`,
-      )
-      .run(state, reason, now.toISOString(), key.runtimeId, key.limitId).changes;
+    const changes = this.db.transaction(() => {
+      const settled = this.db
+        .prepare(
+          `UPDATE auto_continue_redecisions SET state = ?, reason = ?, settled_at = ?
+          WHERE runtime_id = ? AND limit_id = ? AND state = 'pending'`,
+        )
+        .run(state, reason, now.toISOString(), key.runtimeId, key.limitId).changes;
+      if (settled === 1) this.endHold(key.runtimeId);
+      return settled;
+    })();
     this.refresh(key.sessionId);
     return changes === 1;
+  }
+
+  /**
+   * A second decision that ends without a launch leaves its chat stopped for
+   * the owner's Resume (K26.9): the reboot mark the hold kept is cleared, so
+   * no later boot resumes the chat into the account at its limit. An owner
+   * that survived carries no mark, and a live binding is never touched.
+   */
+  private endHold(runtimeId: string): void {
+    this.db
+      .prepare(
+        `UPDATE runtime_bindings SET reboot_resume_boot_id = NULL
+        WHERE runtime_id = ? AND state IN ('interrupted', 'exited')`,
+      )
+      .run(runtimeId);
   }
 
   /**
@@ -327,11 +352,12 @@ export class RedecisionStore {
           AND s.kind = 'agent' AND s.status != 'archived'
           AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
           AND rb.account_id = s.account_id AND s.account_id = r.account_id
-          AND rb.state IN ('prepared', 'running', 'exited')
+          AND ${limitOwnerCounts('rb')} AND ${interruptedByReboot('s', 'rb')}
           AND NOT ${stopHidesLimit('rb.runtime_id')}
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id
             AND e.id > r.event_mark AND e.type NOT IN (${passive})
-            AND NOT (e.type = 'runtime_shell_exited' AND ${completedStop('rb.runtime_id')}))`,
+            AND NOT (e.type = 'runtime_shell_exited'
+              AND (${completedStop('rb.runtime_id')} OR rb.reboot_resume_boot_id IS NOT NULL)))`,
       )
       .get(entry.runtimeId, entry.limitId, ...PASSIVE_EVENTS);
   }
@@ -357,6 +383,20 @@ export class RedecisionStore {
       .prepare(
         `SELECT 1 FROM terminal_placements tp
         WHERE tp.session_id = ? AND ${completedStop('tp.runtime_id')}`,
+      )
+      .get(sessionId);
+  }
+
+  /**
+   * Whether the session's selected owner carries the reconciler's reboot mark:
+   * its shells ended with the computer, not by the owner's hand (K26.13).
+   */
+  rebootEnded(sessionId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM terminal_placements tp
+        JOIN runtime_bindings rb ON rb.runtime_id = tp.runtime_id
+        WHERE tp.session_id = ? AND rb.reboot_resume_boot_id IS NOT NULL`,
       )
       .get(sessionId);
   }

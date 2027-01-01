@@ -1377,6 +1377,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         ),
     };
     const autoContinue = new AutoContinue({
+      // Its passes start after the boot pass below, in one order (K26.1).
+      deferStart: true,
       store: autoContinueStore,
       sessions,
       accounts,
@@ -1453,6 +1455,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       autoResume: config.autoResume,
       interrupted: reconciled.interrupted,
       autoResumeIds: () => runtimeReconciler.autoResumeIds(),
+      // Due second decisions and limits a reboot left act before any boot resume,
+      // and a chat still waiting for its reset is held (K26.9, K26.10).
+      decide: () => autoContinue.decideAtBoot(),
+      held: (id) => autoContinueStore.redecisions.hasPending(id),
+      started: () => autoContinue.start(),
     });
 
     // This is separate from agent auto-resume: each huddle run needs its own explicit opt-in.

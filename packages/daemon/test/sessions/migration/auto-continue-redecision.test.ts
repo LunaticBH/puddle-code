@@ -1004,3 +1004,129 @@ describe('a second decision across restarts and maintenance (K13)', () => {
     expect(f.armed()?.ms).toBe(30 * MINUTE);
   });
 });
+
+/**
+ * A second decision whose owner a reboot took (account switching K26.9, R2).
+ * The reconciler's reboot mark is the proof that the agent's processes ended.
+ * A new coordinator on the same database stands for the restarted daemon.
+ */
+describe('a second decision across a restart (K26.9)', () => {
+  function reboot(f: Fixture, how: { mark?: boolean; signal?: boolean } = {}) {
+    f.db
+      .prepare(
+        'UPDATE runtime_bindings SET state = ?, reboot_resume_boot_id = ? WHERE runtime_id = ?',
+      )
+      .run(
+        how.signal ? 'exited' : 'interrupted',
+        how.mark === false ? null : 'old-boot',
+        f.binding.runtime_id,
+      );
+    f.sessions.setStatus(f.session.id, 'interrupted');
+    if (!how.signal) f.events.record(f.session.id, 'interrupted', { reason: 'runtime_owner_lost' });
+  }
+
+  function restart(f: Fixture) {
+    f.coordinator?.close();
+    return f.start();
+  }
+
+  const mark = (f: Fixture) =>
+    (
+      f.db
+        .prepare('SELECT reboot_resume_boot_id AS mark FROM runtime_bindings WHERE runtime_id = ?')
+        .get(f.binding.runtime_id) as { mark: string | null }
+    ).mark;
+
+  it('continues a held chat once at boot when its reset passed while the computer was off', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = restart(f);
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(f.deps.continueSession.mock.calls[0]![2]).toMatchObject({
+      expectedAccount: f.account!.id,
+      expectedRef: 'exact-ref',
+      prompt: 'Continue.',
+    });
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps holding a chat whose reset is still ahead, then acts at the reset', async () => {
+    const f = setup();
+    const { limit } = await held(f, 3 * HOUR);
+    reboot(f);
+    f.tick(HOUR);
+    const coordinator = restart(f);
+    await coordinator.flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.entry(limit)?.state).toBe('pending');
+    expect(mark(f)).toBe('old-boot');
+    f.tick(2 * HOUR + REDECIDE_MARGIN_MS);
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves a held chat at boot to an account that gained capacity', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    f.deps.sourceCapacity.mockResolvedValue(candidate(f.account!.id, 'exhausted'));
+    f.deps.selectTarget.mockResolvedValue(f.selected);
+    await restart(f).flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate.mock.calls[0]![1]).toBe(f.target.id);
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'switch' });
+  });
+
+  it('continues a held chat whose owner stopped for a signal with an extra shell open', async () => {
+    const f = setup();
+    await held(f);
+    reboot(f, { signal: true });
+    // The owner's final journal ends each shell, recorded at boot.
+    f.events.record(f.session.id, 'runtime_shell_exited', { term: 'shell-1' });
+    f.tick(2 * HOUR);
+    await restart(f).flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('withdraws a held chat the owner resumed across the restart', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.events.record(f.session.id, 'resumed', { was_interrupted: true });
+    f.tick(2 * HOUR);
+    await restart(f).flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.entry(limit)?.state).toBe('cancelled');
+  });
+
+  it('cancels, as before, a held chat whose owner crashed without a reboot', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f, { mark: false });
+    f.tick(2 * HOUR);
+    await restart(f).flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'changed' });
+  });
+
+  it('clears the reboot mark when the held decision ends without a launch', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    f.deps.sourceCapacity.mockResolvedValue(candidate(f.account!.id, 'exhausted'));
+    await restart(f).flush();
+    expect(f.entry(limit)?.state).toBe('refused');
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    // No later boot resumes it into the account at its limit.
+    expect(mark(f)).toBeNull();
+  });
+});

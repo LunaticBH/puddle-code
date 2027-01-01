@@ -109,7 +109,7 @@ function runtime(
 /** The boot pass of `daemon.ts` (`runBootPass`), with automatic resume on. */
 function bootPass(
   f: ReturnType<typeof setup>['f'],
-  options: { autoResume?: boolean; interrupted?: string[] } = {},
+  options: { autoResume?: boolean; interrupted?: string[]; held?: (id: string) => boolean } = {},
 ) {
   return runBootPass({
     runtimes: f.stores.runtimes,
@@ -117,6 +117,7 @@ function bootPass(
     hostBootId: NEW_BOOT,
     autoResume: options.autoResume ?? true,
     interrupted: options.interrupted ?? [],
+    ...(options.held ? { held: options.held } : {}),
     autoResumeIds: () => [],
   });
 }
@@ -277,10 +278,11 @@ it('resumes nothing when only an older runtime of the placement was marked', asy
 });
 
 // A Windows reboot loses the owner while its agent runs, so its runtime ends
-// interrupted. A usage limit it reported is then no longer automatic
-// continue's to decide: the reboot resume is the one launch, on the account
-// the placement holds, and no switch follows from the old limit.
-it('resumes a session at its usage limit once and leaves its old limit undecided', async () => {
+// interrupted with the reconciler's mark. Its limit counts for automatic
+// continue at boot (K26.10), and when nothing decided it the reboot resume is
+// the one launch, on the account the placement holds. The new owner then
+// leaves the old limit behind.
+it('counts a marked limit at boot, and resumes the session once when nothing decided it', async () => {
   const { f, launch, source } = setup();
   const session = await placement(f);
   conversation(source.config_dir);
@@ -292,14 +294,15 @@ it('resumes a session at its usage limit once and leaves its old limit undecided
     )
     .run(old.runtime_id, 'limit-1', session.id, old.active_segment_id, new Date().toISOString());
   const limits = new AutoContinueStore(fixtureDatabase(f));
-  // The same limit counts while its runtime runs: only the interrupted end excludes it.
-  const state = fixtureDatabase(f).prepare(
-    'UPDATE runtime_bindings SET state = ? WHERE runtime_id = ?',
-  );
-  state.run('running', old.runtime_id);
   expect(limits.pending().map((row) => row.limitId)).toEqual(['limit-1']);
-  state.run('interrupted', old.runtime_id);
+  expect(limits.pending()[0]).toMatchObject({ rebooted: true });
+  expect(limits.rebootUndecided()).toBe(true);
+  // Without the mark, a lost owner's limit does not count (K26.2).
+  fixtureDatabase(f)
+    .prepare('UPDATE runtime_bindings SET reboot_resume_boot_id = NULL WHERE runtime_id = ?')
+    .run(old.runtime_id);
   expect(limits.pending()).toEqual([]);
+  f.stores.runtimes.recordRebootResume(old.runtime_id, OLD_BOOT);
   launch.mockClear();
 
   expect(await bootPass(f)).toEqual([session.id]);
@@ -308,4 +311,47 @@ it('resumes a session at its usage limit once and leaves its old limit undecided
   expect(limits.pending()).toEqual([]);
   expect(await bootPass(f)).toEqual([]);
   expect(launch).toHaveBeenCalledTimes(1);
+});
+
+// K26.9: a second decision that waits for its reset holds the session. No boot
+// launch takes it, and its reboot mark stays as the decision's proof.
+it('holds a session whose second decision waits for its reset, keeping its mark', async () => {
+  const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  const old = runtime(f, session.id, true);
+  const store = new AutoContinueStore(fixtureDatabase(f));
+  const now = new Date();
+  expect(
+    store.redecisions.insert(
+      {
+        runtimeId: old.runtime_id,
+        limitId: 'limit-1',
+        sessionId: session.id,
+        accountId: source.id,
+        segmentId: old.active_segment_id!,
+        conversationId: null,
+        agentSessionRef: 'chat-ref',
+        agentModel: null,
+        limitModel: null,
+        eventMark: store.redecisions.eventMark(session.id),
+        resetAt: new Date(now.getTime() + 3_600_000).toISOString(),
+        dueAt: new Date(now.getTime() + 3_660_000).toISOString(),
+      },
+      now,
+    ),
+  ).toBe(true);
+  launch.mockClear();
+
+  const held = (id: string) => store.redecisions.hasPending(id);
+  expect(await bootPass(f, { interrupted: [session.id], held })).toEqual([]);
+  expect(launch).not.toHaveBeenCalled();
+  expect(f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)).toEqual([old.runtime_id]);
+  // A second restart before the reset holds it again.
+  expect(await bootPass(f, { interrupted: [session.id], held })).toEqual([]);
+  expect(launch).not.toHaveBeenCalled();
+  // With automatic resume off nothing is held: the mark is consumed unused.
+  expect(await bootPass(f, { autoResume: false, held })).toEqual([]);
+  expect(f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)).toEqual([]);
+  expect(launch).not.toHaveBeenCalled();
 });

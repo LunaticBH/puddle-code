@@ -1174,3 +1174,117 @@ describe('auto-continue on a Windows host', () => {
     expect(reader).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * A limit whose owner a reboot took before automatic continue decided it
+ * (account switching K26.10, R3). The reconciler's reboot mark is the proof
+ * that the agent's processes ended. The age runs to the owner's last
+ * owner-stamped evidence, never to the boot.
+ */
+describe('auto-continue after a reboot (K26.10)', () => {
+  /** The owner lost in a reboot, as the reconciler leaves it at boot. */
+  function reboot(f: Fixture, how: { mark?: boolean; signal?: boolean } = {}) {
+    f.db
+      .prepare(
+        'UPDATE runtime_bindings SET state = ?, reboot_resume_boot_id = ? WHERE runtime_id = ?',
+      )
+      .run(
+        how.signal ? 'exited' : 'interrupted',
+        how.mark === false ? null : 'old-boot',
+        f.binding.runtime_id,
+      );
+    f.sessions.setStatus(f.session.id, 'interrupted');
+  }
+
+  /** The owner's own waiting attention, stamped by the owner at `at`. */
+  function attention(f: Fixture, at: number) {
+    f.db
+      .prepare(
+        `INSERT INTO runtime_attention (runtime_id, cursor, session_id, event_id, attention)
+        VALUES (?, 1, ?, 'e1', ?)`,
+      )
+      .run(
+        f.binding.runtime_id,
+        f.session.id,
+        JSON.stringify({
+          id: randomUUID(),
+          segment_id: f.binding.active_segment_id,
+          reason: 'waiting_input',
+          created_at: new Date(at).toISOString(),
+        }),
+      );
+  }
+
+  it('decides at boot a limit its owner saw a minute before a reboot', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    reboot(f);
+    // The computer stayed off for two hours.
+    f.tick(120 * MINUTE);
+    await f.start().flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate.mock.calls[0]![1]).toBe(f.target.id);
+    expect(f.deps.migrate.mock.calls[0]![3]).toMatchObject({ prompt: 'Continue.' });
+    expect(f.decision(limit)?.outcome).toBe('switched');
+  });
+
+  it('decides a limit of an owner that stopped for a signal at the reboot', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    reboot(f, { signal: true });
+    f.tick(120 * MINUTE);
+    await f.start().flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(limit)?.outcome).toBe('switched');
+  });
+
+  it('still expires a limit its owner outlived past the limit window', async () => {
+    const f = setup();
+    const limit = f.limit('hook');
+    // The owner was alive and waiting ten minutes after the limit.
+    attention(f, NOW + 10 * MINUTE);
+    reboot(f);
+    f.tick(120 * MINUTE);
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('expired');
+  });
+
+  it('leaves the limit of an owner lost without a reboot mark alone', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    reboot(f, { mark: false });
+    f.tick(120 * MINUTE);
+    await f.start().flush();
+    expect(f.store.pending()).toEqual([]);
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)).toBeNull();
+  });
+
+  it('switches nothing when automatic continue is off', async () => {
+    const f = setup({});
+    const limit = f.limit('hook', MINUTE);
+    reboot(f);
+    f.tick(120 * MINUTE);
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.deps.selectTarget).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('disabled');
+  });
+
+  // K26.1: built for the daemon's boot pass, it runs nothing by itself until
+  // started, and the pass's step decides the limits a reboot left.
+  it('runs no pass by itself before start, and decides a reboot limit at boot', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    reboot(f);
+    f.tick(120 * MINUTE);
+    const coordinator = f.start({ deferStart: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(f.decision(limit)).toBeNull();
+    await coordinator.decideAtBoot(1_000);
+    expect(f.decision(limit)?.outcome).toBe('switched');
+    expect(f.store.rebootUndecided()).toBe(false);
+    coordinator.start();
+  });
+});

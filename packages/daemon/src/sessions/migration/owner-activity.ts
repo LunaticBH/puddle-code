@@ -35,7 +35,7 @@ const KEPT_SESSIONS = 4096;
 
 export interface OwnerActivityDeps {
   redecisions: Pick<RedecisionStore, 'hasPending' | 'cancelSession'> &
-    Partial<Pick<RedecisionStore, 'completedStop'>>;
+    Partial<Pick<RedecisionStore, 'completedStop' | 'rebootEnded'>>;
   events?: Pick<EventStore, 'onRecord'>;
   now?: () => number;
 }
@@ -62,6 +62,8 @@ export class OwnerActivity {
         if (PASSIVE_EVENTS.includes(type) || this.acting.has(sessionId)) return;
         // A finished huddle run's cleanup ends the chat's extra shells too (A8).
         if (type === 'runtime_shell_exited' && deps.redecisions.completedStop?.(sessionId)) return;
+        // So does a reboot, recorded from the lost owner's final journal (K26.13).
+        if (type === 'runtime_shell_exited' && deps.redecisions.rebootEnded?.(sessionId)) return;
         this.used(sessionId);
         queueMicrotask(() => this.cancel(sessionId, 'event'));
       }) ?? null;

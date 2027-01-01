@@ -83,6 +83,10 @@ import type {
 export const LIMIT_MAX_AGE_MS = 5 * 60_000;
 /** A limit first seen while its turn was still wrapping up may wait this long. */
 export const WRAP_UP_MAX_MS = 30 * 60_000;
+/** How long the boot pass waits for limits a reboot left undecided (K26.1). */
+export const BOOT_DECIDE_MS = 30_000;
+/** The pause between the boot pass's passes while one still waits. */
+const BOOT_RETRY_MS = 500;
 /** At most one automatic switch per session in this window... */
 export const SWITCH_INTERVAL_MS = 30 * 60_000;
 /** ...and at most this many per session in a day. */
@@ -222,6 +226,12 @@ export interface AutoContinueDeps {
    */
   conversationActivity?: ConversationActivityReader;
   timers?: AutoContinueTimers;
+  /**
+   * Built by the daemon before its boot pass (account switching K26.1): no
+   * pass runs by itself until `start`, so the boot decisions and the boot
+   * resumes come in one order. `flush` still runs a pass when asked.
+   */
+  deferStart?: boolean;
   /** The time zone the notice names a reset in. The host's when absent. */
   timeZone?: string;
 }
@@ -229,6 +239,8 @@ export interface AutoContinueDeps {
 export class AutoContinue {
   private closed = false;
   private paused = false;
+  /** False until `start` when built deferred (K26.1). */
+  private started: boolean;
   private readonly admission = new HostAdmission();
   private timer: NodeJS.Timeout | null = null;
   /** The one host timer for the earliest due second decision (K13). */
@@ -258,8 +270,32 @@ export class AutoContinue {
       move: (row, session, target, options) => this.move(row, session, target, options),
       withdrawn: (sessionId, entries, reason) => this.withdrawn(sessionId, entries, reason),
     });
+    this.started = !deps.deferStart;
     deps.reconciler.on('changed', this.onChanged);
     this.schedule();
+  }
+
+  /** Lets passes run by themselves, after the daemon's boot pass (K26.1). */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.schedule();
+    this.arm();
+  }
+
+  /**
+   * The boot pass's step (K26.1): runs passes until no limit whose owner a
+   * reboot took is still undecided (K26.10), at most for `boundMs`. A limit
+   * left waiting then gets the ordinary boot resume.
+   */
+  async decideAtBoot(boundMs = BOOT_DECIDE_MS): Promise<void> {
+    const until = Date.now() + boundMs;
+    for (;;) {
+      await this.flush();
+      if (this.closed || this.paused || !this.deps.store.rebootUndecided()) return;
+      if (Date.now() >= until) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, BOOT_RETRY_MS).unref());
+    }
   }
 
   private now(): number {
@@ -273,7 +309,7 @@ export class AutoContinue {
   };
 
   private schedule(delay = 25): void {
-    if (this.closed || this.paused || this.timer || this.active) return;
+    if (!this.started || this.closed || this.paused || this.timer || this.active) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.flush();
@@ -311,7 +347,7 @@ export class AutoContinue {
   private arm(): void {
     if (this.dueTimer !== null) this.timers.clearTimeout(this.dueTimer);
     this.dueTimer = null;
-    if (this.closed || this.paused) return;
+    if (!this.started || this.closed || this.paused) return;
     let due: number | null;
     try {
       due = this.redecisions.nextDue();
@@ -385,15 +421,23 @@ export class AutoContinue {
     if (!settings.autoContinue) return this.record(row, 'disabled');
 
     const now = this.now();
-    const age = now - Date.parse(row.observedAt);
+    const observed = Date.parse(row.observedAt);
+    // A reboot ended the owner's turn at the loss (K26.10): the age runs to its
+    // last owner-stamped evidence of life, so a limit seen just before the
+    // computer went off is decided at boot and an older one still expires.
+    const age = (row.rebooted ? Date.parse(row.aliveAt ?? row.observedAt) : now) - observed;
     const running = session.status === 'starting' || session.status === 'running';
     if (running && age <= LIMIT_MAX_AGE_MS) this.wrapping.add(key(row));
     const deadline = this.wrapping.has(key(row)) ? WRAP_UP_MAX_MS : LIMIT_MAX_AGE_MS;
     // Old limits are dropped without a notice, so a restart never raises a backlog.
-    if (!Number.isFinite(age) || age < -FUTURE_SKEW_MS || age > deadline)
+    if (!Number.isFinite(age) || now - observed < -FUTURE_SKEW_MS || age > deadline)
       return this.record(row, 'expired');
     // Claude may keep "wrapping up" after the limit text. Never cut that turn short.
-    if (session.status !== 'waiting_input' && session.status !== 'exited') return 'waiting';
+    const ended =
+      session.status === 'waiting_input' ||
+      session.status === 'exited' ||
+      (row.rebooted === true && session.status === 'interrupted');
+    if (!ended) return 'waiting';
     // Which model the limit was for, so every reason names it (K19).
     const limitModel = (await this.readLimitModel(row)) ?? undefined;
     const refuse = (outcome: AutoContinueOutcome, detail: string) =>

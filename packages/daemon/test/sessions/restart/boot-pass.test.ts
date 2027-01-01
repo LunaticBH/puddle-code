@@ -12,6 +12,7 @@ function deps(overrides: Partial<BootPassDeps> = {}): BootPassDeps {
       rebootResumeCandidates: () => [],
       takeRebootResume: () => null,
       unstartedHuddleSessions: () => new Set<string>(),
+      get: () => undefined,
     },
     service: { resume: vi.fn(async () => ({}) as never) },
     hostBootId: 'boot',
@@ -51,5 +52,60 @@ describe('the boot pass', () => {
     });
     await runBootPass(deps({ service: { resume }, interrupted: ['s1'] }));
     expect(resume).toHaveBeenCalledTimes(1);
+  });
+
+  // K26.1: automatic continue decides before any boot resume, a held session
+  // is skipped with its mark kept, and the coordinator starts at the end.
+  it('decides first, holds a session waiting for its reset and starts the coordinator last', async () => {
+    const order: string[] = [];
+    const takeRebootResume = vi.fn((runtimeId: string) => (runtimeId === 'r2' ? 's2' : null));
+    await runBootPass(
+      deps({
+        runtimes: {
+          rebootResumeCandidates: () => ['r1', 'r2'],
+          takeRebootResume,
+          unstartedHuddleSessions: () => new Set<string>(),
+          get: ((id: string) => ({ active_session_id: id === 'r1' ? 's1' : 's2' })) as never,
+        },
+        service: {
+          resume: vi.fn(async (id: string) => {
+            order.push(`resume ${id}`);
+            return {} as never;
+          }),
+        },
+        interrupted: ['s1', 's3'],
+        decide: async () => {
+          order.push('decide');
+        },
+        held: (id) => id === 's1',
+        started: () => order.push('started'),
+      }),
+    );
+    expect(order).toEqual(['decide', 'resume s2', 'resume s3', 'started']);
+    // The held session's mark was never taken.
+    expect(takeRebootResume.mock.calls.map((call) => call[0])).toEqual(['r2']);
+  });
+
+  it('neither decides nor holds when automatic resume is off', async () => {
+    const decide = vi.fn(async () => {});
+    const takeRebootResume = vi.fn(() => null);
+    const started = vi.fn();
+    await runBootPass(
+      deps({
+        autoResume: false,
+        runtimes: {
+          rebootResumeCandidates: () => ['r1'],
+          takeRebootResume,
+          unstartedHuddleSessions: () => new Set<string>(),
+          get: (() => ({ active_session_id: 's1' })) as never,
+        },
+        decide,
+        held: () => true,
+        started,
+      }),
+    );
+    expect(decide).not.toHaveBeenCalled();
+    expect(takeRebootResume).toHaveBeenCalledWith('r1', 'boot', false);
+    expect(started).toHaveBeenCalledTimes(1);
   });
 });

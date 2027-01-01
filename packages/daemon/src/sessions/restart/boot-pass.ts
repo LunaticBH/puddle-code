@@ -4,15 +4,23 @@ import type { SessionService } from '../service.js';
 
 /**
  * The daemon's boot pass (SPEC §4, "Auto-resume", and upstream reboot
- * recovery): each reboot mark is consumed once before its placement resumes,
- * then, with automatic resume on, every interrupted placement resumes. It runs
- * after the server listens, so resumed agents get the signal variables too.
- * Moved out of `daemon.ts` so tests run the same pass (account switching K26.1).
+ * recovery), moved out of `daemon.ts` so tests run the same pass (account
+ * switching K26.1). It runs after the server listens, so resumed agents get
+ * the signal variables too. In order:
+ *
+ * 1. With automatic resume on, automatic continue decides first (`decide`):
+ *    due second decisions, then limits whose owner a reboot took (K26.9,
+ *    K26.10). Its own launches select new owners, so nothing below repeats them.
+ * 2. Each reboot mark is consumed once before its placement resumes, then,
+ *    with automatic resume on, every interrupted placement resumes. A session
+ *    whose second decision still waits for its reset is held: it is skipped
+ *    and keeps its mark, so no boot launch takes it before the reset.
+ * 3. The coordinator's own timer starts (`started`).
  */
 export interface BootPassDeps {
   runtimes: Pick<
     RuntimeStore,
-    'rebootResumeCandidates' | 'takeRebootResume' | 'unstartedHuddleSessions'
+    'rebootResumeCandidates' | 'takeRebootResume' | 'unstartedHuddleSessions' | 'get'
   >;
   service: Pick<SessionService, 'resume'>;
   /** The current kernel boot id, or null where the host cannot read one. */
@@ -23,12 +31,19 @@ export interface BootPassDeps {
   interrupted: readonly string[];
   /** The independent reconciler's auto-resume ids, read after the reboot marks. */
   autoResumeIds: () => readonly string[];
+  /** Automatic continue's boot decisions (step 1), awaited before any resume. */
+  decide?: () => Promise<void>;
+  /** Whether a second decision holds the session until its reset (K26.9). */
+  held?: (sessionId: string) => boolean;
+  /** Starts the coordinator's own timer once the pass has launched what it will. */
+  started?: () => void;
   warn?: (message: string) => void;
 }
 
 /** Runs the pass. Resolves to the sessions it asked to resume, in order. */
 export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
   const warn = deps.warn ?? ((message: string) => console.warn(message));
+  const held = (id: string) => deps.autoResume && (deps.held?.(id) ?? false);
   const resumed: string[] = [];
   const resumeAtBoot = async (id: string) => {
     // A consumed orchestrator action must not become a fresh boot-time launch.
@@ -52,16 +67,33 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
       warn(`auto-resume ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  if (deps.hostBootId) {
-    for (const runtimeId of deps.runtimes.rebootResumeCandidates(deps.hostBootId)) {
-      const id = deps.runtimes.takeRebootResume(runtimeId, deps.hostBootId, deps.autoResume);
-      if (id) await resumeAtBoot(id);
+  try {
+    // With automatic resume off nothing a reboot stopped starts by itself,
+    // automatic continue included: the marks are consumed below unused.
+    if (deps.autoResume && deps.decide) {
+      try {
+        await deps.decide();
+      } catch (error) {
+        warn(`auto-continue at boot failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      }
     }
-  }
-  if (deps.autoResume) {
-    for (const id of new Set([...deps.interrupted, ...deps.autoResumeIds()])) {
-      await resumeAtBoot(id);
+    if (deps.hostBootId) {
+      for (const runtimeId of deps.runtimes.rebootResumeCandidates(deps.hostBootId)) {
+        const session = deps.runtimes.get(runtimeId)?.active_session_id;
+        // Held until its reset: the mark stays, as the decision's proof (K26.9).
+        if (session && held(session)) continue;
+        const id = deps.runtimes.takeRebootResume(runtimeId, deps.hostBootId, deps.autoResume);
+        if (id) await resumeAtBoot(id);
+      }
     }
+    if (deps.autoResume) {
+      for (const id of new Set([...deps.interrupted, ...deps.autoResumeIds()])) {
+        if (held(id)) continue;
+        await resumeAtBoot(id);
+      }
+    }
+  } finally {
+    deps.started?.();
   }
   return resumed;
 }

@@ -449,7 +449,11 @@ export class Redecisions {
       if (!this.deps.store.redecisions.held(entry)) return false;
       const session = this.deps.sessions.get(entry.sessionId);
       return (
-        (session.status === 'waiting_input' || session.status === 'exited') &&
+        // An interrupted session counts only with its owner's reboot mark, which
+        // the store's check requires (K26.9).
+        (session.status === 'waiting_input' ||
+          session.status === 'exited' ||
+          session.status === 'interrupted') &&
         !session.conversation_missing &&
         (session.agent_session_ref ?? null) === entry.agentSessionRef &&
         (session.conversation_id ?? null) === entry.conversationId &&
