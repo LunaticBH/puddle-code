@@ -836,6 +836,15 @@ export class SessionStore {
     );
   }
 
+  /**
+   * Runs `write` as one SQLite transaction, so a switch's account, move
+   * choice and skip are stored together or not at all (account switching
+   * K26.12, second check finding 6).
+   */
+  atomically<T>(write: () => T): T {
+    return this.db.transaction(write)();
+  }
+
   /** The session's newest event id, the mark a switch record carries. */
   eventMark(id: string): number {
     const row = this.db

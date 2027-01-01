@@ -1169,3 +1169,9 @@ Round one appended `signalShutdownThisBoot` and `launchBootId` to `runtime/owner
 It held. A target launch refused because the daemon was closing still ran the rollback: the conversation was copied back, the account was set to the source and `migration_withdrawn` was recorded, so the next boot continued on the source. The failure path now leaves everything as a crash would once a record exists and the daemon closes.
 
 - `test/sessions/migration/service.test.ts`, "leaves the account on the target, as a crash would, when the target launch fails while the daemon closes": the account stays on the target, nothing is copied or carried back, the events are `killed` and `migrated` only, and the record and the message stay. Against the code before the fix it failed (the account read the source). The boot continuation on a record whose account is the target is pinned by the existing `test/sessions/restart/switches.test.ts` case for row S3.
+
+### Switches finding 6: the account, choice and skip in one write (K26.12)
+
+It held: the roadmap said one transaction and the code used three statements. They now run in one SQLite transaction (`SessionStore.atomically`).
+
+- `test/sessions/migration/service.test.ts`, "writes the account and a move choice together, or neither": the choice write throws while the daemon closes, so nothing is put back by the failure path (K26.21), and the account must still read the source. Against the commit before this fix it failed (the account read the target). After it the file gave 85 passed.

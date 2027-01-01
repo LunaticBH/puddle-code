@@ -708,25 +708,28 @@ export async function migrateSessionAccount(
       check(true);
       if (requireFolderTrust && trust === 'asks') throw folderTrustRefused();
     }
-    deps.sessions.setAccountId(id, target.id);
-    expectedAccount = target.id;
-    // A move's own choices (peer agents X5) are stored with the account, in the
-    // same tick, so a switch refused before here stored none of them.
-    if (choice) {
-      const current = deps.sessions.get(id);
-      previousChoice = {
-        model: current.agent_model ?? null,
-        effort: current.agent_effort ?? null,
-      };
-      deps.sessions.setLaunchOptions(id, choice);
-    }
     // Skip from the target alone, by the rule of 3.7 (neverSkip included).
     // Turned on here for a target that permits it. Otherwise the launch
     // requests none and turns a source's skip off, the way any switch drops
     // it, with the K25 check prepareLaunch ran for this planned skip.
     const targetSkip = skip === 'target_account' ? planned().skip : undefined;
-    if (targetSkip && !deps.sessions.get(id).skip_permissions)
-      deps.sessions.setSkipPermissions(id, true);
+    // The account, a move's own choices (peer agents X5) and the skip are one
+    // transaction, so a switch refused or cut off before here stored none of
+    // them, and none is ever stored without the others (K26.12).
+    deps.sessions.atomically(() => {
+      deps.sessions.setAccountId(id, target.id);
+      if (choice) {
+        const current = deps.sessions.get(id);
+        previousChoice = {
+          model: current.agent_model ?? null,
+          effort: current.agent_effort ?? null,
+        };
+        deps.sessions.setLaunchOptions(id, choice);
+      }
+      if (targetSkip && !deps.sessions.get(id).skip_permissions)
+        deps.sessions.setSkipPermissions(id, true);
+    });
+    expectedAccount = target.id;
     check(true);
     const guard: SwitchLaunchGuard = (release, prepared) => {
       check(true, prepared);

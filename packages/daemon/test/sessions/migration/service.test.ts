@@ -1609,6 +1609,31 @@ describe('the switch record (K26.4, K26.5)', () => {
     }
   });
 
+  // Second check, switches finding 6: the account, the choice and the skip
+  // are one write, so a cut between them never leaves a mixed chat.
+  it('writes the account and a move choice together, or neither', async () => {
+    const f = fixture();
+    try {
+      const setLaunchOptions = vi
+        .spyOn(f.sessions, 'setLaunchOptions')
+        .mockImplementationOnce(() => {
+          throw new Error('cut off');
+        });
+      const operations = { ...f.operations, closing: () => true };
+      await expect(
+        migrateSessionAccount(f.deps, f.session.id, f.target.id, () => true, operations, {
+          prompt: 'Continue.',
+          launchOptions: { model: null, effort: null },
+        }),
+      ).rejects.toThrow('cut off');
+      setLaunchOptions.mockRestore();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.operations.resume).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
   it("keeps only the message when Shut down's fence refused the target", async () => {
     const f = fixture();
     try {
