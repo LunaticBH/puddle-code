@@ -1190,3 +1190,9 @@ It held, by reading and by projecting realistic records. What counts as activity
 - `test/sessions/restart/switches.test.ts`, "keeps the message for the owner's Resume when the conversation cannot be read": with `unknown` and with a reader whose page throws `transcript_unsupported`, the message stays, the record ends, one notice names Resume and the claim reads `switched`. Against the code before the fix it failed (the message read null). "refuses when the conversation moved on" keeps the clear for `new`.
 - The daemon now passes `{ turns: true }` to both the boot settlement's reader and the second decision's reader. That wiring in `daemon.ts` was checked by reading.
 - After the fix the switches, activity, boot pass and reboot resume files gave 38 passed.
+
+### Switches finding 8: the given-up stop hid the limit silently (K26.26)
+
+It held by reading: after the boot gives up a switch past the stop bound, the stop request stays, `stopHidesLimit` hides the limit and the notice did not say so. The notice now does.
+
+- `test/sessions/restart/switches.test.ts`, "gives up a switch whose owner is still live after the bound, never stopping it again": the notice names the limit that will not be continued automatically and tells the owner to stop the session and resume it. Against the code before the fix it failed on the text. After it the file gave 16 passed.

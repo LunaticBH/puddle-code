@@ -177,6 +177,11 @@ describe('boot settlement of a cut-off switch (K26.6)', () => {
     expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
     expect(f.claimRow()).toEqual({ outcome: 'failed', ran: 1 });
     expect(f.notice).toHaveBeenCalledTimes(1);
+    // Second check, switches finding 8: the stop request stays and hides the
+    // limit, so the notice says that no automatic continue follows and how to
+    // clear it.
+    expect(f.notice.mock.calls[0]![1]).toMatch(/limit will not be continued automatically/);
+    expect(f.notice.mock.calls[0]![1]).toMatch(/Stop the session and resume it/);
   });
 
   it('continues a lost owner only under a changed kernel boot (K26.2)', async () => {

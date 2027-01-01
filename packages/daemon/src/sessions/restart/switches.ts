@@ -120,8 +120,10 @@ export async function settleSwitches(deps: SwitchSettleDeps): Promise<SwitchSett
       if (!ended(deps, record)) {
         clear(false);
         settle(claim, 'failed');
+        // The stop request stays and keeps hiding the limit, so no automatic
+        // continue follows until the owner stops and resumes the chat (K26.26).
         const detail =
-          'A restart cut off a switch while this session was stopping. Puddle did not continue it, and its agent may still run.';
+          'A restart cut off a switch while this session was stopping. Puddle did not continue it, and its agent may still run. Its usage limit will not be continued automatically. Stop the session and resume it to clear this.';
         warn(`switch of ${row.id} given up: its owner did not end`);
         deps.notice?.(row.id, detail);
         continue;
