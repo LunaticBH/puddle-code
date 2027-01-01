@@ -51,6 +51,7 @@ packages/cli/test/installation/host/updates.test.ts
 packages/cli/test/installation/host/upgrade.test.ts
 packages/cli/test/installation/source/build.test.ts
 packages/cli/test/installation/source/checkout.test.ts
+packages/cli/test/installation/source/fork-file-tar.test.ts
 packages/cli/test/installation/sqlite-schema.test.ts
 packages/cli/test/installation/windows-installer-units.test.ts
 packages/cli/test/installation/windows-installer.test.ts

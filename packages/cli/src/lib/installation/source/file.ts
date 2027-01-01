@@ -10,6 +10,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { CliError, type Logger } from '../../types.js';
 import { parseSums } from '../desktop-update.js';
 import type { SourceBuild, SourceComponent, SourceRunner } from './types.js';
+import { inspectSupplied } from './fork-tar.js';
 
 const filePattern = /\.(?:tar\.gz|tgz|zip|AppImage)$/i;
 const versionPattern = /^\d+\.\d+\.\d+$/;
@@ -95,7 +96,7 @@ export async function prepareInstallFile(options: {
     );
   await writeFile(`${archive}.sha256`, `${digest}  ${name}\n`);
   const inspect = (command: string, args: string[]) =>
-    run(command, args, { cwd: directory, capture: true, timeoutMs: 30_000 });
+    inspectSupplied(run, command, args, { cwd: directory, capture: true, timeoutMs: 30_000 });
   let version: string | undefined;
   let cliKind: SourceBuild['cliKind'];
   if (component === 'desktop') {
