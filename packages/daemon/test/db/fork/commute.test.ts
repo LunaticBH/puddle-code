@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -9,38 +9,64 @@ import { LEGACY_BASE } from '../../../src/db/fork/counters.js';
 import {
   apply,
   forkCounter,
+  lostRows,
   normalisedSchema,
   scratch,
+  seedEveryTable,
+  snapshotOf,
   upstreamCounter,
+  type Rows,
 } from '../../helpers/db/fork.js';
 
 /**
  * Plan 1.8: the two tracks commute. Base 001 to 052, then upstream's track
  * then the fork track on one file, and the fork track then upstream's track on
  * another, give the same normalised schema. Column order may differ, so no
- * code may depend on it.
+ * code may depend on it. With `seeded`, one row is written in every table
+ * at the base, once, and both orders start from copies of that file: every
+ * seeded row survives both, and both end with the same rows (review finding
+ * F10). `seeded` receives the seeded rows, then the rows after each order.
  */
-function both(upstream: readonly Migration[], fork: readonly Migration[]) {
-  const base = MIGRATIONS.filter((m) => m.version <= LEGACY_BASE);
-  const run = (order: 'upstream-first' | 'fork-first') => {
-    const s = scratch();
-    const db = new Database(s.file);
+function both(upstream: readonly Migration[], fork: readonly Migration[], seeded?: Rows[]) {
+  const base = scratch();
+  try {
+    const db = new Database(base.file);
     try {
-      apply(db, base, upstreamCounter);
-      if (order === 'upstream-first') {
-        apply(db, upstream, upstreamCounter);
-        apply(db, fork, forkCounter);
-      } else {
-        apply(db, fork, forkCounter);
-        apply(db, upstream, upstreamCounter);
+      apply(
+        db,
+        MIGRATIONS.filter((m) => m.version <= LEGACY_BASE),
+        upstreamCounter,
+      );
+      if (seeded) {
+        seedEveryTable(db);
+        seeded.push(snapshotOf(db));
       }
-      return normalisedSchema(db);
     } finally {
       db.close();
-      s.remove();
     }
-  };
-  return { upstreamFirst: run('upstream-first'), forkFirst: run('fork-first') };
+    const run = (order: 'upstream-first' | 'fork-first') => {
+      const s = scratch();
+      copyFileSync(base.file, s.file);
+      const db = new Database(s.file);
+      try {
+        if (order === 'upstream-first') {
+          apply(db, upstream, upstreamCounter);
+          apply(db, fork, forkCounter);
+        } else {
+          apply(db, fork, forkCounter);
+          apply(db, upstream, upstreamCounter);
+        }
+        if (seeded) seeded.push(snapshotOf(db));
+        return normalisedSchema(db);
+      } finally {
+        db.close();
+        s.remove();
+      }
+    };
+    return { upstreamFirst: run('upstream-first'), forkFirst: run('fork-first') };
+  } finally {
+    base.remove();
+  }
 }
 
 const upstreamAbove = MIGRATIONS.filter((m) => m.version > LEGACY_BASE);
@@ -58,10 +84,62 @@ function upstreamSessionColumns(): string[] {
   }
 }
 
+/** Each table's rows as sorted text, with each row's columns in name order. */
+function rowSet(rows: Rows): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(rows).map(([table, list]) => [
+      table,
+      list
+        .map((row) =>
+          JSON.stringify(
+            Object.keys(row)
+              .sort()
+              .map((key) => {
+                const value = row[key];
+                return [key, Buffer.isBuffer(value) ? `blob:${value.toString('hex')}` : value];
+              }),
+          ),
+        )
+        .sort(),
+    ]),
+  );
+}
+
 describe('the two tracks', () => {
+  it('have upstream migrations above the base to commute with', () => {
+    expect(upstreamAbove.map((m) => m.version)).toEqual(
+      MIGRATIONS.filter((m) => m.version > LEGACY_BASE).map((m) => m.version),
+    );
+    expect(upstreamAbove.length).toBeGreaterThan(0);
+  });
+
   it('commute', () => {
     const { upstreamFirst, forkFirst } = both(upstreamAbove, FORK_MIGRATIONS);
     expect(forkFirst).toEqual(upstreamFirst);
+  });
+
+  it('keep every seeded row in both orders and end with the same rows', () => {
+    const seen: Rows[] = [];
+    const { upstreamFirst, forkFirst } = both(upstreamAbove, FORK_MIGRATIONS, seen);
+    expect(forkFirst).toEqual(upstreamFirst);
+    const [seed, afterUpstreamFirst, afterForkFirst] = seen;
+    const kept = lostRows(seed!, afterUpstreamFirst!);
+    expect(kept.lost).toEqual([]);
+    expect(kept.compared).toBe(Object.values(seed!).reduce((n, rows) => n + rows.length, 0));
+    expect(kept.compared).toBeGreaterThan(30);
+    expect(lostRows(seed!, afterForkFirst!).lost).toEqual([]);
+    expect(rowSet(afterForkFirst!)).toEqual(rowSet(afterUpstreamFirst!));
+  });
+
+  it('fail the data check when an upstream backfill reads what the fork track adds', () => {
+    const backfill: Migration = {
+      version: (MIGRATIONS.at(-1)?.version ?? LEGACY_BASE) + 1,
+      name: 'synthetic-order-backfill',
+      sql: "UPDATE repos SET path = path || (SELECT count(*) FROM pragma_table_info('sessions'));",
+    };
+    const seen: Rows[] = [];
+    both([...upstreamAbove, backfill], FORK_MIGRATIONS, seen);
+    expect(rowSet(seen[2]!)).not.toEqual(rowSet(seen[1]!));
   });
 
   it('fail the check when an upstream migration rebuilds sessions with its own columns', () => {
