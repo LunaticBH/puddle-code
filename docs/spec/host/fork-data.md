@@ -187,7 +187,9 @@ connection closes. The refusals are:
 - a fork counter above 0 on an upstream counter below 52, or a single counter whose
   fork tables do not match it: "Database schema N does not match its fork tables
   (...); it was not opened and nothing was written."
-- a file with both upstream's `accounts.command_flags` and fork tables, which a
+- a file with both upstream's `accounts.command_flags` and fork tables (the
+  classifier relies on no official migration naming a fork marker, which
+  `test/db/fork/official-names.test.ts` checks), which a
   pre-merge fork build leaves when it runs on an official database: "Database schema
   N is mixed: a fork build ran on an official database, ...; it was not opened and
   nothing was written, and it needs a repair by hand."

@@ -129,6 +129,7 @@ packages/daemon/test/db/fork/compare.test.ts
 packages/daemon/test/db/fork/interruptions.test.ts
 packages/daemon/test/db/fork/kept-copy.test.ts
 packages/daemon/test/db/fork/legacy-sql.test.ts
+packages/daemon/test/db/fork/official-names.test.ts
 packages/daemon/test/db/fork/read-only.test.ts
 packages/daemon/test/db/fork/refusals.test.ts
 packages/daemon/test/db/fork/starting-points.test.ts
