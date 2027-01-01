@@ -4,6 +4,7 @@ import { readFactor, readScripts } from './unicode-atoms';
 import {
   ACCENT,
   BINARY,
+  DELIMITER_TEX,
   LARGE_OPERATORS,
   MATH_LETTER,
   PREFIX,
@@ -18,7 +19,12 @@ const MATH_SIGNAL = new RegExp(
 const ACCENT_MARK = new RegExp(`[${Object.keys(ACCENT).join('')}]`, 'u');
 const ABSOLUTE_VALUE = /\|[ \t]*[^|\s][^|]*\|/;
 const STRONG_LETTER = new RegExp(`^${MATH_LETTER}`, 'u');
-const ISOLATED_FACTOR = /^[a-zA-Z](?![\p{L}\p{N}])/u;
+const SCRIPT_START = String.raw`(?:[${SCRIPT_CHARACTERS}]|[ \t]*[_^]\{)`;
+const ISOLATED_FACTOR = new RegExp(String.raw`^[a-zA-Z](?:${SCRIPT_START}|(?![\p{L}\p{N}]))`, 'u');
+const MATH_ARGUMENT = new RegExp(
+  String.raw`^\([ \t]*(?:[a-zA-Z]${SCRIPT_START}|${MATH_LETTER}(?:${SCRIPT_START}|(?![\p{L}\p{N}]))|[∇∂])`,
+  'u',
+);
 const GREEK_RUN = /\p{Script=Greek}{2,8}(?=[ \t]*[=<>≈≠≤≥+−-])/uy;
 const PRODUCT_LETTER = /^(?:[a-z]|(?=\p{Script=Greek})\p{Ll})/u;
 const OPERATOR = /[=+*/<>∈∉⊂⊆∪∩≈≠≤≥→↦×÷·⊙±−-]/;
@@ -43,9 +49,6 @@ const OPEN_TEX: Readonly<Record<string, string>> = {
   '∥': '\\lVert ',
   '||': '\\lVert ',
   '|': '\\lvert ',
-  '⌊': '\\lfloor ',
-  '⌈': '\\lceil ',
-  '⟨': '\\langle ',
 };
 const CLOSE_TEX: Readonly<Record<string, string>> = {
   '}': '\\}',
@@ -53,9 +56,6 @@ const CLOSE_TEX: Readonly<Record<string, string>> = {
   '∥': '\\rVert',
   '||': '\\rVert',
   '|': '\\rvert',
-  '⌋': '\\rfloor',
-  '⌉': '\\rceil',
-  '⟩': '\\rangle',
 };
 
 function hasMathSignal(text: string): boolean {
@@ -134,6 +134,7 @@ export function readMathExpression(
             ((pos === end || line[end - 1] === 'Δ') && PRODUCT_LETTER.test(tail)))))
     )
       needsOperand = true;
+    const spacedArgument = spacedProduct && pos > end && MATH_ARGUMENT.test(tail);
     mayMultiply = false;
     spacedProduct = false;
     previousMathLetter = false;
@@ -143,12 +144,15 @@ export function readMathExpression(
       token = closer.tex;
     } else if (
       CLOSERS[delimiter] &&
-      (needsOperand || (!pipe && pos === end)) &&
+      (needsOperand || (!pipe && pos === end) || spacedArgument) &&
       (delimiter !== '|' || closer?.delimiter !== '|')
     ) {
       const closing = CLOSERS[delimiter]!;
-      closers.push({ delimiter: closing, tex: CLOSE_TEX[closing] ?? closing });
-      token = OPEN_TEX[delimiter] ?? delimiter;
+      closers.push({
+        delimiter: closing,
+        tex: CLOSE_TEX[closing] ?? DELIMITER_TEX[closing] ?? closing,
+      });
+      token = OPEN_TEX[delimiter] ?? DELIMITER_TEX[delimiter] ?? delimiter;
       needsOperand = true;
     } else if (!needsOperand && differential) {
       token = `\\,d${differential[1]}`;
