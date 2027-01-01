@@ -76,7 +76,10 @@ Why the header word and not a table:
    before the read-write one opens. A missing or empty file skips it. Reason (checked 2026-12-30): a
    read-write connection that closes after a refusal checkpoints any committed WAL frames into the
    main file, so a refused file would change. A read-only connection leaves both files as they were.
-   Today's `db.ts` has the same gap.
+   Today's `db.ts` has the same gap. Corrected on 2027-01-01 (review finding F3): a read-only
+   connection may create `-shm`, and `-wal` when none exists, and refusals raised after the
+   read-write open (the counter recheck, host maintenance on another upstream counter) may still
+   checkpoint committed frames into the main file. The content and both header words stay unchanged.
 2. Journal mode, foreign keys and busy timeout, as upstream has them.
 3. If the file is a legacy fork database, the bridge (`db/fork/bridge.ts`) runs in one transaction:
    it sets `user_version = 52` and `application_id = 0x50460000 + (old − 52)`. It writes nothing else.

@@ -18,14 +18,18 @@ import {
   counters,
   fileState,
   scratch,
+  snapshot,
   upstreamCounter,
   writeWithFrames,
 } from '../../helpers/db/fork.js';
 
 /**
  * Plan 1.2 and 1.3: a file this build cannot handle is refused before any
- * write. Its main file, its log and its journal mode stay exactly as they
- * were, and no copy is made.
+ * write, and no copy is made. A refusal of the read-only classification
+ * leaves the main file, its log and its journal mode byte for byte, apart
+ * from the `-shm` the read-only connection may create. A refusal raised after
+ * the read-write open keeps only the content and both header words (the last
+ * case below, review finding F3).
  */
 const scratches: Array<ReturnType<typeof scratch>> = [];
 afterEach(() => {
@@ -213,5 +217,28 @@ describe('refusals', () => {
     const s = folder();
     build(s.file, { kind: 'merged', upstream: UPSTREAM_CEILING, fork: FORK_CEILING });
     openDatabase(s.file, { migrate: false }).close();
+  });
+});
+
+/**
+ * Review finding F3: a refusal raised after the read-write connection opened
+ * (here host maintenance on an older upstream counter, which the read-only
+ * classification lets through) closes that connection, and its close may
+ * checkpoint committed log frames into the main file. So the main file's
+ * bytes are not the claim: its logical content and both header words are.
+ */
+describe('a refusal after the read-write open', () => {
+  it('keeps the content and header words of a file with committed log frames', () => {
+    const s = folder();
+    build(s.file, { kind: 'merged', upstream: UPSTREAM_CEILING - 1, fork: FORK_CEILING });
+    writeWithFrames(s.file, "INSERT INTO repos (path) VALUES ('/framed');");
+    const rows = snapshot(s.file);
+    const words = counters(s.file);
+    expect(rows.repos).toContainEqual(expect.objectContaining({ path: '/framed' }));
+    expect(() => openDatabase(s.file, { migrate: false })).toThrow(
+      'Host maintenance requires the current database schema',
+    );
+    expect(counters(s.file)).toEqual(words);
+    expect(snapshot(s.file)).toEqual(rows);
   });
 });

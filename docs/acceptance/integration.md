@@ -2520,7 +2520,7 @@ What was built:
 - The fork counter lives in `application_id` as `0x50460000 + n`, with "PF" in the high half. The value 0 means fork 0. Any other value belongs to another application and is refused.
 - `db/fork/` reads a file without writing before anything else. It keeps a copy of a legacy file, bridges it once and runs the fork track after upstream's migrations. `db.ts` gains five seam lines.
 - A legacy file has `application_id` 0, `user_version` 53 to 67 and the marker tables and columns of its counter. It is copied with `VACUUM INTO` to `puddle.db.before-fork-track-<n>` and verified. Then one immediate transaction moves it to upstream 52 and fork n minus 52.
-- Mixed, foreign and newer files are refused. The main file, its log and the journal mode stay as they were.
+- Mixed, foreign and newer files are refused. The main file, its log and the journal mode stay as they were. Corrected on 2027-01-01 (review finding F3): what stays is the logical content and both header words. The read-only classification may create `-shm`, and `-wal` when none exists, and a refusal raised after the read-write open may checkpoint committed frames into the main file. See "Database track hardening".
 - Every reader of the schema number compares both counters: the startup huddle check, update preflight and its fingerprint, shutdown checkpoints, adoption, restart recovery, the update worker, and the Windows CLI header reader and upgrade steps.
 - Release archives carry `FORK_CAPABILITIES.json` with both counters and the release version. `HOST_CAPABILITIES.json` states 67, so a pre-merge build can still move forward. A candidate without fork metadata never takes a database on the fork track.
 - A fresh database ends at upstream 52 and fork 15, since no upstream migration beyond 052 is in the tree yet.
@@ -3249,6 +3249,12 @@ No merge. An adversarial review of `08b5e3d5` ("give the fork its own migration 
 - F8. Before the rename the new copy must answer `ok` to `PRAGMA quick_check`, classify as the same legacy file and hold the source's row count in every table. A copy that fails is removed and the open is refused with the database unbridged.
 - `VACUUM INTO` writes its copy in rollback mode (header bytes 18 and 19 read 1 and 1 with the bundled SQLite), so the check's read-only open makes no `-wal` or `-shm` beside it. The review had inferred it might.
 - Tests in `test/db/fork/kept-copy.test.ts`: seven for F7 (an empty file, a folder, a legacy file of another version, a valid copy of another state, a restart loop, the bound, leftovers) and two for F8 (a copy that fails `quick_check`, a copy with an extra row). Before the fix all nine failed: six as "the open was not refused", one with "unable to open database file" (no `.2` was written), one with no `.2` after the restart loop and one with the leftovers still present.
+
+### F3: what a refusal or an inspection leaves unchanged
+
+- Wording only. The SPEC topic, the CHANGELOG line of the migration track, the P1 entry above, the plan's section 1.2 and the comments of `db/fork/open.ts` and `refusals.test.ts` now say what the code does. A refused or inspected file keeps its logical content and both header words. A read-only inspection may create `-shm`, and `-wal` when none exists. A refusal raised after the read-write connection opened may checkpoint committed frames into the main file when that connection closes.
+- Two tests assert that claim, not a byte-identical folder. `read-only.test.ts` reads a cleanly closed WAL file with no `-wal` through `readDatabaseFileSchema`: rows and header words match what the writer read before it closed, and only `puddle.db-wal` or `puddle.db-shm` may appear. `refusals.test.ts` refuses host maintenance on a (55, 15) file whose last row sits in committed log frames: rows and header words are unchanged.
+- The code was right and both tests pass against it. To see them fail, the code was changed for one run and then restored from a saved copy: `readDatabaseFileSchema` opened read-write and deleted the `repos` rows, and `openDatabase` ran upstream's migrations before the maintenance check. Both tests failed, the second on `user_version` 56 against 55.
 
 ## Not tested
 

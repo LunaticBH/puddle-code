@@ -26,8 +26,17 @@ const MAINTENANCE =
  * Step 1: read both counters and classify the file on its own read-only
  * connection, closed before the read-write one opens. A read-write connection
  * that closed after a refusal would checkpoint committed log frames into the
- * main file, so a refused file would change. A legacy file is copied here,
- * from the same read-only connection, before anything writes to it.
+ * main file, so the refusals of this step leave the main file's bytes as they
+ * were. A legacy file is copied here, from the same read-only connection,
+ * before anything writes to it.
+ *
+ * What stays unchanged is narrower than the files (review finding F3). The
+ * read-only connection may create `-shm`, and `-wal` when none exists, and
+ * cannot remove them. A refusal raised later, on the read-write connection
+ * (the recheck below, or upstream's own checks in db.ts such as host
+ * maintenance on another upstream counter), closes that connection, and the
+ * close may checkpoint committed frames into the main file. In every case the
+ * logical content and both header words stay unchanged.
  */
 export function inspectForkTrack(
   file: string,

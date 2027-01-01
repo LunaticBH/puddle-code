@@ -119,7 +119,7 @@ the official repository's list and gains only upstream's own entries. The fork's
 migrations live in `db/fork/migrations/` and count in `application_id`: its high half
 reads `PF` (0x5046), its low half is the fork version, and 0 means fork version 0.
 Any other `application_id` belongs to another application and is refused. A schema
-is the pair (upstream, fork). A fresh database ends at (52, 15) today: upstream's
+is the pair (upstream, fork). A fresh database ends at (56, 15) today: upstream's
 ceiling, then this build's fork ceiling (`FORK_SCHEMA_VERSION`). Upstream's entries
 run first, then the fork's, each in its own transaction that also sets its counter.
 No upstream entry writes `application_id` and no fork entry writes `user_version`.
@@ -136,8 +136,9 @@ SQL byte for byte:
 | F05 continue-pending       | 057 | F10 peer-settings             | 062 | F15 peer-moves             | 067 |
 
 **Opening.** `openDatabase` first classifies the file on its own read-only
-connection, closed before the read-write one opens, so a refusal never checkpoints
-log frames into the main file. A missing or empty file is created fresh. A
+connection, closed before the read-write one opens, so a refusal of the
+classification never checkpoints log frames into the main file. A missing or empty
+file is created fresh. A
 **legacy** file, made by a fork build before the two tracks, has `application_id` 0,
 a `user_version` of 53 to 67, no `accounts.command_flags`, and each old migration's
 own table or column present exactly when its number is at most the counter. It reads
@@ -168,7 +169,13 @@ repeated opens add none. When the first name and `.2` to `.9` all hold other
 states, the open refuses. Puddle reads a copy only for this check and never deletes
 it: it is the way back to a pre-merge build, by hand.
 
-**Refusals.** Each says what it saw and that nothing was written:
+**Refusals.** Each says what it saw and that nothing was written. A refused file
+keeps its logical content and both header words. It does not always keep its files
+byte for byte: the read-only classification may create `-shm`, and `-wal` when
+none exists, and a refusal raised after the read-write connection opened (the
+counters changing between the two connections, or host maintenance on another
+upstream counter) may checkpoint committed log frames into the main file when that
+connection closes. The refusals are:
 
 - an `application_id` of another application: "Database application_id N belongs to
   another application; it was not opened and nothing was written."
