@@ -645,6 +645,8 @@ An adversarial check of the built part found seven points. The decisions they le
 
 **K26.17 Shell exits at a shutdown.** The reconciler records the final journal's shell exits before it writes the reboot mark, in one transaction, and a daemon still connected while the service manager stops the owner records them live before any mark exists. `OwnerActivity` now reads a shell exit a microtask after the transaction that recorded it, and also treats it as passive when the session's selected owner wrote its signal shutdown evidence during the current boot (`signalShutdownThisBoot`, which reads the owner's launch record and its `signal-shutdown.json`). Every other event is read as before.
 
+**K26.18 Nothing acts during a signal shutdown.** Since K26.13 an owner stopped by SIGTERM with its evidence written keeps its limit, and a daemon still connected may see the agent exit with that limit open before its own close, or see the owner retire with a reboot mark of the current boot. The coordinator and the second decision now wait on any runtime whose signal shutdown evidence names the current boot. A reboot changes the boot id, so the boot pass then decides as K26.10 says. A limit that waits with no reboot (the owner's service stopped by hand, say) has its age counted to now and expires after five minutes, as before K26.13. The boot pass's drain ignores reboot marks of the current boot, so a daemon restart after such a stop adds no wait.
+
 ## Deviations
 
 2026-12-05, P1:

@@ -230,6 +230,15 @@ export interface AutoContinueDeps {
   conversationActivity?: ConversationActivityReader;
   timers?: AutoContinueTimers;
   /**
+   * Whether the runtime stopped for a signal with its evidence written during
+   * the current boot (K26.18, `signalShutdownThisBoot`): the computer is
+   * shutting down or restarting, and the limit it kept (K26.13) is decided
+   * after the reboot. Nothing acts on it before then. Absent reads false.
+   */
+  signalShutdown?(runtimeId: string): boolean;
+  /** The current kernel boot id: a reboot mark of this boot is not a reboot yet. */
+  hostBootId?: string | null;
+  /**
    * Built by the daemon before its boot pass (account switching K26.1): no
    * pass runs by itself until `start`, so the boot decisions and the boot
    * resumes come in one order. `flush` still runs a pass when asked.
@@ -295,7 +304,8 @@ export class AutoContinue {
     const until = Date.now() + boundMs;
     for (;;) {
       await this.flush();
-      if (this.closed || this.paused || !this.deps.store.rebootUndecided()) return;
+      if (this.closed || this.paused || !this.deps.store.rebootUndecided(this.deps.hostBootId))
+        return;
       if (Date.now() >= until) return;
       await new Promise<void>((resolve) => setTimeout(resolve, BOOT_RETRY_MS).unref());
     }
@@ -441,6 +451,11 @@ export class AutoContinue {
       session.status === 'exited' ||
       (row.rebooted === true && session.status === 'interrupted');
     if (!ended) return 'waiting';
+    // The owner stopped for a signal this boot: the computer is going down, and
+    // the limit is decided after the reboot (K26.18). It waits, with its age
+    // counted to now, so one that was no reboot expires as any old limit does.
+    if (this.deps.signalShutdown?.(row.runtimeId))
+      return now - observed > LIMIT_MAX_AGE_MS ? this.record(row, 'expired') : 'waiting';
     // Which model the limit was for, so every reason names it (K19).
     const limitModel = (await this.readLimitModel(row)) ?? undefined;
     const refuse = (outcome: AutoContinueOutcome, detail: string) =>

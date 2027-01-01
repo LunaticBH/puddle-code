@@ -1112,6 +1112,23 @@ describe('a second decision across a restart (K26.9)', () => {
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
   });
 
+  // Check finding 7 (K26.18): nothing acts on an owner that stopped for a
+  // signal this boot, while the computer shuts down.
+  it('waits at the reset while its owner stopped for a signal this boot', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    f.db
+      .prepare("UPDATE runtime_bindings SET state = 'exited' WHERE runtime_id = ?")
+      .run(f.binding.runtime_id);
+    f.sessions.setStatus(f.session.id, 'exited');
+    f.tick(HOUR + REDECIDE_MARGIN_MS);
+    f.coordinator?.close();
+    const waiting = f.start({ signalShutdown: () => true });
+    await waiting.flush();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.entry(limit)?.state).toBe('pending');
+  });
+
   it('withdraws a held chat the owner resumed across the restart', async () => {
     const f = setup();
     const { limit } = await held(f);

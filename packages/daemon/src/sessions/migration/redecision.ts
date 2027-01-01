@@ -313,6 +313,9 @@ export class Redecisions {
     // A finished huddle run's cleanup is stopping the chat (A8): wait for its exit.
     if (this.deps.store.redecisions.stopping(entry))
       return this.late(entry) ? this.refuse(entry, session, 'late', LATE) : 'waiting';
+    // Its owner stopped for a signal this boot: nothing acts until the reboot (K26.18).
+    if (this.deps.signalShutdown?.(entry.runtimeId))
+      return this.late(entry) ? this.refuse(entry, session, 'late', LATE) : 'waiting';
     if (!this.valid(entry)) return this.cancel(entry, 'changed');
     if (!this.deps.ready(entry.runtimeId)) {
       if (this.late(entry)) return this.refuse(entry, session, 'late', LATE);

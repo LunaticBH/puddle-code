@@ -161,11 +161,17 @@ export class AutoContinueStore {
       .get(runtimeId);
   }
 
-  /** Whether a limit whose owner a reboot took is still undecided (K26.1, K26.10). */
-  rebootUndecided(): boolean {
+  /**
+   * Whether a limit whose owner a reboot took is still undecided (K26.1,
+   * K26.10). A mark of `bootId`, the current boot, is not a reboot yet (K26.18).
+   */
+  rebootUndecided(bootId?: string | null): boolean {
     return !!this.db
-      .prepare(`SELECT 1 ${ELIGIBLE} AND rb.reboot_resume_boot_id IS NOT NULL LIMIT 1`)
-      .get();
+      .prepare(
+        `SELECT 1 ${ELIGIBLE} AND rb.reboot_resume_boot_id IS NOT NULL
+        AND rb.reboot_resume_boot_id IS NOT ? LIMIT 1`,
+      )
+      .get(bootId ?? null);
   }
 
   /** Whether this exact limit is still eligible and undecided. */

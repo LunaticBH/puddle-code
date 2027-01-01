@@ -1388,6 +1388,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const autoContinue = new AutoContinue({
       // Its passes start after the boot pass below, in one order (K26.1).
       deferStart: true,
+      // A limit an owner kept through a signal shutdown waits for the reboot (K26.18).
+      signalShutdown: (runtimeId) =>
+        signalShutdownThisBoot(runtimeDirectory(paths.home, runtimeId), hostBootId),
+      hostBootId,
       store: autoContinueStore,
       sessions,
       accounts,

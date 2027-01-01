@@ -1288,3 +1288,47 @@ describe('auto-continue after a reboot (K26.10)', () => {
     coordinator.start();
   });
 });
+
+/**
+ * Check finding 7 (K26.18): an owner the service manager stops for a signal
+ * keeps its limit open for the decision after the reboot (K26.13). Until that
+ * reboot nothing may act on it, so a still-connected daemon does not launch a
+ * move while the computer shuts down.
+ */
+describe('auto-continue during a signal shutdown (K26.18)', () => {
+  it('waits on a limit whose owner stopped for a signal this boot, then expires it', async () => {
+    const f = setup();
+    const limit = f.limit('hook');
+    f.db
+      .prepare("UPDATE runtime_bindings SET state = 'exited' WHERE runtime_id = ?")
+      .run(f.binding.runtime_id);
+    f.sessions.setStatus(f.session.id, 'exited');
+    const signalShutdown = vi.fn((_runtimeId: string) => true);
+    const coordinator = f.start({ signalShutdown });
+    await coordinator.flush();
+    expect(signalShutdown).toHaveBeenCalledWith(f.binding.runtime_id);
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)).toBeNull();
+    f.tick(6 * MINUTE);
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('expired');
+  });
+
+  it('waits on a marked limit whose reboot has not happened yet', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    f.db
+      .prepare(
+        "UPDATE runtime_bindings SET state = 'exited', reboot_resume_boot_id = 'this-boot' WHERE runtime_id = ?",
+      )
+      .run(f.binding.runtime_id);
+    f.sessions.setStatus(f.session.id, 'exited');
+    await f.start({ signalShutdown: () => true }).flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)).toBeNull();
+    // The boot pass does not wait for a mark of the current boot.
+    expect(f.store.rebootUndecided('this-boot')).toBe(false);
+    expect(f.store.rebootUndecided('next-boot')).toBe(true);
+  });
+});

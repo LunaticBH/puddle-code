@@ -1125,3 +1125,11 @@ Shut down stops only live owners, so a session a reboot left held by a pending s
 - `test/sessions/migration/owner-activity.test.ts`: the live signal shutdown case, the mark written after the record, and an ordinary exit that still counts. Against the code before the fix the first two failed.
 - `test/runtime/ownership/shutdown-observation.test.ts` (new, added to the Windows gate list): the evidence counts only during its own boot, for its own launch identity and for a launch with a boot id. Against the code before the fix both failed (no such export).
 - After the fix the three files gave 82 passed.
+
+### Check finding 7: a limit kept through a signal shutdown (K26.18)
+
+The check found this by reading. It holds: with the limit kept (K26.13), a still-connected daemon's coordinator decided a limit of an owner whose session read `exited` after its signal shutdown, and a due second decision on such an owner continued it. Both now wait while the owner's signal shutdown evidence names the current boot.
+
+- `test/sessions/migration/auto-continue-coordinator.test.ts`, "auto-continue during a signal shutdown (K26.18)": a live owner's limit waits, then expires after five minutes with nothing moved, and a reboot mark of the current boot waits too while the boot pass's drain ignores it. Against the code before the fix both failed (`migrate` called).
+- `test/sessions/migration/auto-continue-redecision.test.ts`: a due second decision waits while its owner stopped for a signal this boot. Against the code before the fix it failed (`continueSession` called).
+- After the fix the two files with `reboot-resume` gave 120 passed.
