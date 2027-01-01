@@ -269,7 +269,7 @@ export class Redecisions {
     console.warn(`auto-continue: reset decision for runtime ${entry.runtimeId} failed (${kind})`);
     if (!this.late(entry)) return 'waiting';
     let settled: boolean;
-    let shown = false;
+    let shown: boolean;
     try {
       shown = this.deps.store.redecisions.limitShown(entry);
       settled = this.deps.store.redecisions.settle(
