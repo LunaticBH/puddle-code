@@ -1240,3 +1240,11 @@ Built. `test/sessions/migration/auto-continue-restart.test.ts` runs a real test 
 ### P5: the two-agents lock
 
 It did not hold. `test/huddle/operations/two-agents.test.ts` was run 10 times on the Linux clone with round one's fixture change and 10 times with it reverted (the provider owner's `stopForSignal` back to `stop`, the only part that runs here, since no caller of `prepare` in this file passes the new boot id). It failed 6 times (5 with `database is locked`) with the change and 5 times (3 with `database is locked`) without it. Every lock came from the fixture's own `admitFixtureOwner` at setup, opening the host memory ledger (`HostMemoryLedger.openExisting` or `readGrant`) while the huddle owner it had just launched was writing. No signal has been sent at that point, so round one's change cannot reach it. The other failures were `Huddle adoption observation timed out`. This file is already named as a known timing failure in `docs/acceptance/integration.md`, so it was not changed here.
+
+### Gates after the second fix-up
+
+- Windows at 20ad7d2cf: `pnpm typecheck` and `pnpm build` exited 0. `pnpm lint` first refused Prettier's layout of two tests from this round (`activity.test.ts` and `switches.test.ts`), which has its own commit with no change to what they check, and then exited 0.
+- Every test this round added or changed ran 3 times on Windows: the restart test 1 passed each time, the owner test 10 passed each time, and the service, switches, activity, second decision, launcher, fork marker guard and fork boot files 182 passed and 7 skipped each time. The migration owner test, which shares the changed helper, gave 4 passed.
+- The whole Windows daemon gate at 20ad7d2cf: 693 files in three parts, 8005 tests passed and 154 skipped, with no failure.
+- Linux (WSL clone): setup and its build, typecheck and lint exited 0. The restart, owner, migration owner, launcher, fork boot and huddle launch files gave 36 passed and 3 skipped (the Windows-only cases). The whole `test/sessions` and `test/db` folders gave 119 files passed and 1 skipped, 1841 tests passed and 19 skipped.
+- No CLI or shared file changed, so the CLI gate list did not run. Not run here: the browser checks (no UI changed) and a native run with a real agent, which needs the owner.
