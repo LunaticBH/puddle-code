@@ -1148,3 +1148,10 @@ The check found this by reading, and it held: nothing recorded a switch in fligh
 ### Check finding 6: the status lines (K26.20)
 
 It held: the top status line and the section 13 status line of the design said K26 was designed and not built. Both now name what is built. This is a document fix with no test.
+
+### Gates after the fix-up
+
+- Windows: `pnpm typecheck` and `pnpm build` exited 0. `pnpm lint` first refused one useless assignment from the finding 4 fix, Prettier's layout of five files from the earlier fix-up commits and the gate list's order after the finding 5 fix. Each has its own commit, with no behaviour change, and `pnpm lint` then exited 0.
+- The whole Windows daemon gate at 5f0fee727: 692 files in three parts, 7990 tests passed and 154 skipped, with no failure.
+- Linux (WSL clone): typecheck, lint and build exited 0. The changed daemon files (the restart and reboot-resume files, the switch record, the switch, Continue on the source, the automatic continue, second decision and owner activity files, the Shut down attempt, the shutdown observation, the runtime controls and every `db` test) gave 39 files and 677 passed, and the switch files again at the tip gave 114 passed.
+- Not run here: the browser checks (no UI changed) and a native run with a real agent, which needs the owner.
