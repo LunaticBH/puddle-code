@@ -1163,3 +1163,9 @@ Two more checks read the K26 build after its fix-up, one on switches and one on 
 ### P1: the official shutdown observation file
 
 Round one appended `signalShutdownThisBoot` and `launchBootId` to `runtime/ownership/shutdown-observation.ts`, which was byte-identical to official's. Both now live in the fork module `runtime/ownership/fork-boot.ts`, which imports the official evidence reader, and the official file is byte-identical to `origin/main` again (`git diff --quiet origin/main` exits 0). The test moved with them to `test/runtime/ownership/fork-boot.test.ts`, and the Windows gate list names the new path. No behaviour changed: the moved test gave 2 passed.
+
+### Switches finding 1: a closing daemon put the account back (K26.21)
+
+It held. A target launch refused because the daemon was closing still ran the rollback: the conversation was copied back, the account was set to the source and `migration_withdrawn` was recorded, so the next boot continued on the source. The failure path now leaves everything as a crash would once a record exists and the daemon closes.
+
+- `test/sessions/migration/service.test.ts`, "leaves the account on the target, as a crash would, when the target launch fails while the daemon closes": the account stays on the target, nothing is copied or carried back, the events are `killed` and `migrated` only, and the record and the message stay. Against the code before the fix it failed (the account read the source). The boot continuation on a record whose account is the target is pinned by the existing `test/sessions/restart/switches.test.ts` case for row S3.

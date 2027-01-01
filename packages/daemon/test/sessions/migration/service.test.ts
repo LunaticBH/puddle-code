@@ -1582,6 +1582,33 @@ describe('the switch record (K26.4, K26.5)', () => {
     }
   });
 
+  // Second check, switches finding 1: a closing refusal after the account
+  // change leaves the chat where a hard kill would, on the target, so the next
+  // boot continues there and never sends the message on the source.
+  it('leaves the account on the target, as a crash would, when the target launch fails while the daemon closes', async () => {
+    const f = fixture();
+    try {
+      f.operations.resume.mockRejectedValueOnce(
+        new ApiError(503, 'host_maintenance', 'Runtime launcher is closing'),
+      );
+      const operations = { ...f.operations, closing: () => true };
+      await expect(
+        migrateSessionAccount(f.deps, f.session.id, f.target.id, () => true, operations, {
+          prompt: 'Continue.',
+        }),
+      ).rejects.toMatchObject({ code: 'host_maintenance' });
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      // Nothing copied back, nothing carried back and no withdrawn marker.
+      expect(f.copied).toHaveBeenCalledTimes(1);
+      expect(f.undoCarry).not.toHaveBeenCalled();
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'migrated']);
+      expect(parseSwitchRecord(f.sessions.switchRecord(f.session.id))?.to).toBe(f.target.id);
+      expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+    } finally {
+      await f.close();
+    }
+  });
+
   it("keeps only the message when Shut down's fence refused the target", async () => {
     const f = fixture();
     try {

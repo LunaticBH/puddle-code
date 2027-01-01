@@ -782,6 +782,12 @@ export async function migrateSessionAccount(
         targetSkip,
       );
   } catch (error) {
+    // The daemon closes after the switch was recorded (K26.5): everything
+    // stays as a hard kill here would leave it. The account, the choice, the
+    // skip, the copied conversation, the carried state and the chat marker are
+    // not put back, so the next boot continues on the account this switch
+    // reached, never on the source once the target was committed (K26.21).
+    if (recorded !== null && operations.closing?.() === true) throw error;
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.
     const mayRun = targetMayRun();

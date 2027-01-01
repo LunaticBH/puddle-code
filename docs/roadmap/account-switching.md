@@ -651,6 +651,12 @@ An adversarial check of the built part found seven points. The decisions they le
 
 **K26.20 The status lines (check finding 6).** The top status line and the section 13 status line said section 13 was not built. Both now say what is built.
 
+### 13.10 Second check and fix-up (2027-01-01)
+
+Two more checks read the build after its fix-up, one on switches and one on restarts, and the lead added eight open points. The decisions they led to:
+
+**K26.21 A closing daemon leaves a switch as a crash would.** The switch's failure path used to put the account, the move's choice and skip, the copied conversation and the carried state back on the source and record `migration_withdrawn` before `settleFailedSwitch` saw that the daemon was closing. The next boot then found the account on the source and continued there, so an automatic switch sent its continue message into the limited account, where a new limit could lead to a second continue message on the target. Now, once a record exists and the daemon is closing, the failure path puts nothing back and does not resume the source. The durable state is what a hard kill at that step leaves, so the next boot continues on the account the switch reached (crash row F2).
+
 ## Deviations
 
 2026-12-05, P1:
