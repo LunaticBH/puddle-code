@@ -3352,3 +3352,7 @@ An adversarial check of the hardening above reported three findings. Each was re
 - 19 of official's 37 `test:preview` checks fail at the tip. Each fails the same way on the pure official head, where 20 fail, because a later official commit broke it and the check was not updated (see "Step 6: official's own browser checks"). So a browser checks only 18 of official's preview checks in the merged tree.
 - No official check in that list is kept from running by the WSL runner, once it runs through `int-browser-official.sh`. That runner cannot give Chrome 153, which Playwright 1.63 wants, or official's macOS fonts. It uses the installed Chrome 151 headless shell and hides the system Ubuntu fonts. `chat-browser.sh` reads scripts from `test/dev` only, so it cannot name the five official checks that live elsewhere, and it shows the system fonts.
 - Upstream's 0.6 chrome was seen only in headless Chromium in WSL. Its popup timings on a real GPU, the CLI e2e list against a current development archive and `pnpm test:mobile` were not run (see "Step 2: v0.6.2").
+
+### K26: a pending continue survives restarts
+
+Recorded in [`docs/acceptance/host/account-switching.md`](host/account-switching.md), section "K26: a pending continue survives restarts".

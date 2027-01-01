@@ -1430,9 +1430,10 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * `continuePending`: the explicit Resume (the route). It sends, once, the
-   * continue message a failed switch kept (SPEC §5, "A switch that does not
-   * start"). Every other launch of the session drops that message.
+   * `continuePending`: the explicit Resume (the route) and the daemon's boot
+   * pass. It sends, once, the continue message a failed switch kept (SPEC §5,
+   * "A switch that does not start") in place of the restart note. Every other
+   * launch of the session drops that message.
    *
    * `byOwner`: the owner pressed Resume (the route). It ends an unattended
    * chat's mark (artifacts and schedules A7): this launch goes without the
@@ -1447,6 +1448,12 @@ export class SessionService extends EventEmitter {
       byOwner?: boolean;
       /** The Resume route's lease (peer agents X10, rule 9). Absent keeps the previous origin. */
       origin?: 'remote' | 'local';
+      /**
+       * The daemon's boot pass (account switching K26.3): a kept continue
+       * message goes only into the conversation it was written for. A launch
+       * that starts a new conversation (K22) drops it instead.
+       */
+      atBoot?: boolean;
     } = {},
   ): Promise<Session> {
     return this.lifecycleMutex.run('native-conversation-switch', () =>
@@ -1460,6 +1467,7 @@ export class SessionService extends EventEmitter {
         options.continuePending,
         options.byOwner,
         options.origin,
+        options.atBoot,
       ),
     );
   }
@@ -1484,6 +1492,7 @@ export class SessionService extends EventEmitter {
     continuePending = false,
     byOwner = false,
     origin?: 'remote' | 'local',
+    atBoot = false,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1595,8 +1604,11 @@ export class SessionService extends EventEmitter {
     }
 
     const wasInterrupted = session.status === 'interrupted';
+    // At boot a kept message never goes into a new conversation: it was written
+    // for the old one, and this launch drops it (account switching K26.3).
+    const offers = continuePending && !(atBoot && restartFrom !== null);
     // Read after every await above, and consumed only at the launch's guard.
-    const pending = continuePending ? this.deps.sessions.pendingContinue(id) : null;
+    const pending = offers ? this.deps.sessions.pendingContinue(id) : null;
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
       // A new conversation has nothing to be told about: no note becomes its first prompt.
       interruptedNote: wasInterrupted && freshRef === undefined,
@@ -1604,7 +1616,7 @@ export class SessionService extends EventEmitter {
       beforeLaunch,
       beforeLegacySpawn,
       caller,
-      takesContinue: continuePending,
+      takesContinue: offers,
       ...(pending === null ? {} : { pendingContinue: pending }),
       ...(byOwner ? { byOwner: true } : {}),
       ...(origin === undefined ? {} : { origin }),

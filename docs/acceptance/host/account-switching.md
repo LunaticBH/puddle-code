@@ -1043,3 +1043,14 @@ Each package lists here what it could not verify and why.
 - Windows. Renaming a file that a live Claude holds open can fail with EPERM or EBUSY there. The swap means such a failure leaves the account linked and the rest in staging for reconcile, but until then the remaining files sit outside the store. A merge on Windows should run with the agent stopped, or the rename should be retried a bounded number of times on EPERM and EBUSY. Neither is built, since Windows support lands on the `integration` branch.
 - Windows. The merge uses `rename`, `rmdir` and `lstat` only, but junctions and case-insensitive name collisions were not run.
 - A merge across file systems. The canonical store and the account folders both sit under the Puddle home, so `rename` is expected to stay on one device. That was not tested on a split layout.
+
+## K26: a pending continue survives restarts
+
+Design: section 13 of [`docs/roadmap/account-switching.md`](../../roadmap/account-switching.md), with the design check resolved in 13.8. Built on `integration` from `35af41300`. Each test below was seen failing against the code before its fix, with the run recorded.
+
+### R1: a kept continue message at boot
+
+The boot pass moved into `sessions/restart/boot-pass.ts` (`18f7baca7`, no change in behaviour), and the reboot resume tests now run that module. Every boot resume passes `continuePending` and `atBoot`, never `byOwner`. The launch guard consumes the kept message in place of the restart note, exactly as the explicit Resume does.
+
+- `test/sessions/reboot-resume.test.ts`: the old "drops a kept continue message" test is replaced. New: a reboot resume sends the message once, keeps the unattended mark, records its digest on `resumed`, and a second boot sends nothing. A boot auto-resume sends it once. Against the code before the fix both failed with the restart note as the prompt (2 failed, 7 passed). Pins that passed before and after: a refused boot launch keeps the message, automatic resume off keeps it for the Resume, and a boot launch that starts a new conversation (K22) drops it.
+- `test/sessions/restart/boot-pass.test.ts` (new, added to the Windows gate list): the pass offers the message at boot without acting for the owner, resumes once more with the restart note when a Windows host refuses the message itself, and never retries after any other refusal. Against the committed pass 2 of 3 failed as expected.

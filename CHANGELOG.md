@@ -337,6 +337,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Send a continue message a failed switch kept when the daemon or the computer restarts and brings the session back, in place of the restart note and only once, instead of dropping it. A launch that starts a new conversation still drops it (account switching K26).
 - Allow Puddlang to run on hosts that provide the required Node module APIs regardless of the bundled Node patch release.
 - Stop an open peer ask from writing its row to the database on every read of its result, about once every 2 s, when nothing about the child changed (peer agents X23).
 - Stop a stuck history worker without stopping Puddle: history work now runs in a hidden child process that is killed when it ignores its close, where stopping a worker thread could crash the daemon on Windows or never return inside a long search statement. A killed worker's leftover index journal is removed at the next open.

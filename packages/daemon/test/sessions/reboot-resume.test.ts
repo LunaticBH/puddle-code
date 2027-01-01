@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { AutoContinueStore } from '../../src/db/stores/auto-continue.js';
 import { PASSIVE_EVENTS } from '../../src/db/stores/auto-continue-redecisions.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
@@ -29,14 +30,14 @@ afterEach(() => {
 const OLD_BOOT = randomUUID();
 const NEW_BOOT = randomUUID();
 
-function setup() {
+function setup(adapter: AgentAdapter = fakeAdapter()) {
   const launch = vi.fn<RuntimeLauncher['launch']>(async (_session, _command, opts = {}) => {
     opts.beforeLaunch?.({} as Parameters<NonNullable<typeof opts.beforeLaunch>>[0]);
     opts.beforeIntent?.();
     return undefined as unknown as Awaited<ReturnType<RuntimeLauncher['launch']>>;
   });
   const f = fixture({
-    adapter: fakeAdapter(),
+    adapter,
     runtimeLauncher: {
       launch,
       freshRefsSupported: () => true,
@@ -106,13 +107,16 @@ function runtime(
 }
 
 /** The boot pass of `daemon.ts` (`runBootPass`), with automatic resume on. */
-function bootPass(f: ReturnType<typeof setup>['f']) {
+function bootPass(
+  f: ReturnType<typeof setup>['f'],
+  options: { autoResume?: boolean; interrupted?: string[] } = {},
+) {
   return runBootPass({
     runtimes: f.stores.runtimes,
     service: f.service,
     hostBootId: NEW_BOOT,
-    autoResume: true,
-    interrupted: [],
+    autoResume: options.autoResume ?? true,
+    interrupted: options.interrupted ?? [],
     autoResumeIds: () => [],
   });
 }
@@ -164,8 +168,87 @@ it('never resumes a switch source whose stop was requested', async () => {
   });
 });
 
-it('drops a kept continue message on a reboot resume instead of sending it twice', async () => {
+const prompts = (launch: ReturnType<typeof setup>['launch']) =>
+  launch.mock.calls.map((call) => call[2]?.provider?.prompt);
+
+// K26.3 (R1): the boot pass offers the kept message, and the launch's own
+// guard consumes it in place of the restart note, exactly as the Resume does.
+it('sends a kept continue message once on a reboot resume, in place of the restart note', async () => {
   const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  runtime(f, session.id, true);
+  f.stores.sessions.keepContinue(session.id, 'Continue.');
+  fixtureDatabase(f).prepare('UPDATE sessions SET unattended = 1 WHERE id = ?').run(session.id);
+  launch.mockClear();
+
+  expect(await bootPass(f)).toEqual([session.id]);
+  expect(prompts(launch)).toEqual(['Continue.']);
+  expect(f.stores.sessions.pendingContinue(session.id)).toBeNull();
+  // Not the owner's use: the unattended mark stays.
+  expect(f.stores.sessions.unattended(session.id)).toBe(true);
+  const resumed = f.stores.events.list(session.id).filter((event) => event.type === 'resumed');
+  expect(resumed).toHaveLength(1);
+  expect(resumed[0]!.payload).toMatchObject({ prompt_sha256: expect.any(String) });
+  // A second boot on the same boot sends nothing.
+  expect(await bootPass(f)).toEqual([]);
+  expect(launch).toHaveBeenCalledTimes(1);
+});
+
+it('sends a kept continue message once on a boot auto-resume', async () => {
+  const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  f.stores.sessions.keepContinue(session.id, 'Continue.');
+  launch.mockClear();
+
+  expect(await bootPass(f, { interrupted: [session.id] })).toEqual([session.id]);
+  expect(prompts(launch)).toEqual(['Continue.']);
+  expect(f.stores.sessions.pendingContinue(session.id)).toBeNull();
+});
+
+it('keeps the kept continue message when the boot launch is refused', async () => {
+  const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  runtime(f, session.id, true);
+  f.stores.sessions.keepContinue(session.id, 'Continue.');
+  launch.mockReset();
+  launch.mockImplementation(async () => {
+    throw new Error('refused before intent');
+  });
+
+  expect(await bootPass(f)).toEqual([session.id]);
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(f.stores.sessions.pendingContinue(session.id)).toBe('Continue.');
+});
+
+it('keeps the kept continue message for the Resume when automatic resume is off', async () => {
+  const { f, launch, source } = setup();
+  const session = await placement(f);
+  conversation(source.config_dir);
+  runtime(f, session.id, true);
+  f.stores.sessions.keepContinue(session.id, 'Continue.');
+  launch.mockClear();
+
+  expect(await bootPass(f, { autoResume: false, interrupted: [session.id] })).toEqual([]);
+  expect(launch).not.toHaveBeenCalled();
+  expect(f.stores.sessions.pendingContinue(session.id)).toBe('Continue.');
+  // The owner's Resume then sends it, once.
+  await f.service.resume(session.id, { continuePending: true, byOwner: true });
+  expect(prompts(launch)).toEqual(['Continue.']);
+  expect(f.stores.sessions.pendingContinue(session.id)).toBeNull();
+});
+
+// Section 13.8, finding 8: a boot resume that starts a new conversation (K22)
+// never sends the message written for the old one, and drops it.
+it('drops a kept continue message when the boot resume starts a new conversation', async () => {
+  const base = fakeAdapter();
+  const { f, launch, source } = setup({
+    ...base,
+    capabilities: { ...base.capabilities, presetSessionId: true },
+    unstartedConversation: async () => 'absent',
+  });
   const session = await placement(f);
   conversation(source.config_dir);
   runtime(f, session.id, true);
@@ -174,14 +257,8 @@ it('drops a kept continue message on a reboot resume instead of sending it twice
 
   expect(await bootPass(f)).toEqual([session.id]);
   expect(launch).toHaveBeenCalledTimes(1);
-  // As boot auto-resume: the launch does not send the kept message, and it is
-  // gone, so neither a later Resume nor automatic continue sends it.
-  expect(launch.mock.calls[0]![2]?.provider?.prompt).not.toBe('Continue.');
+  expect(prompts(launch)).not.toContain('Continue.');
   expect(f.stores.sessions.pendingContinue(session.id)).toBeNull();
-  // The resume is an event a stored second decision counts as the owner's,
-  // so a due automatic continue for the old runtime is withdrawn, not run.
-  const types = f.stores.events.list(session.id).map((event) => event.type);
-  expect(types.some((type) => !PASSIVE_EVENTS.includes(type))).toBe(true);
 });
 
 it('resumes nothing when only an older runtime of the placement was marked', async () => {

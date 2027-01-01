@@ -1,4 +1,5 @@
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
+import { ApiError } from '../../http/errors.js';
 import type { SessionService } from '../service.js';
 
 /**
@@ -33,9 +34,23 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
     // A consumed orchestrator action must not become a fresh boot-time launch.
     if (deps.runtimes.unstartedHuddleSessions().has(id)) return;
     resumed.push(id);
-    await deps.service
-      .resume(id)
-      .catch((e: Error) => warn(`auto-resume ${id} failed: ${e.message}`));
+    try {
+      // A kept continue message goes in place of the restart note, consumed at
+      // the launch's guard as the Resume consumes it. The pass is not the
+      // owner: the unattended mark stays (account switching K26.3).
+      await deps.service.resume(id, { continuePending: true, atBoot: true });
+    } catch (error) {
+      // A Windows host that cannot carry the message refuses before anything
+      // starts. That message can never be sent here, so the session comes back
+      // with the restart note, which drops it.
+      if (error instanceof ApiError && error.code === 'invalid_continue_prompt') {
+        await deps.service
+          .resume(id)
+          .catch((e: Error) => warn(`auto-resume ${id} failed: ${e.message}`));
+        return;
+      }
+      warn(`auto-resume ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
   if (deps.hostBootId) {
     for (const runtimeId of deps.runtimes.rebootResumeCandidates(deps.hostBootId)) {
