@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { MigrationPreflight, RuntimeState } from '@puddle/shared';
 import { migrateSessionAccount } from '../../../src/sessions/migration/service.js';
+import { parseSwitchRecord } from '../../../src/sessions/migration/switch-record.js';
+import { ApiError } from '../../../src/http/errors.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { ProjectStore } from '../../../src/db/stores/projects.js';
@@ -61,9 +63,12 @@ function fixture() {
       _id: string,
       authority: () => boolean,
       review?: (state: RuntimeState, askedAtMs: number) => void | Promise<void>,
+      intent?: () => void,
     ) => {
       expect(authority()).toBe(true);
       await review?.(state, ASKED_AT_MS);
+      // As RuntimeStore.requestStop: the caller's intent in the stop request's transaction.
+      intent?.();
       f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
         f.sessions.setStatus(f.session.id, 'exited'),
       );
@@ -1489,6 +1494,121 @@ describe('folder trust', () => {
       await expect(f.migrate({ requireFolderTrust: true })).rejects.toThrow('retention');
       expect(f.operations.folderTrustOutlook).not.toHaveBeenCalled();
       expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+});
+
+/**
+ * Account switching K26.4 and K26.5 (R4): the switch in flight is recorded
+ * with the stop request, and a failure decides what the record keeps.
+ */
+describe('the switch record (K26.4, K26.5)', () => {
+  it('is written with the message and the claim in the stop request, after the last review', async () => {
+    const f = fixture();
+    try {
+      const committed = vi.fn(() => {
+        // The claim's mark and the record are one transaction.
+        expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+      });
+      f.operations.resume.mockImplementationOnce(async (_s, _a, _ad, _p, _r, guard) => {
+        const record = parseSwitchRecord(f.sessions.switchRecord(f.session.id));
+        expect(record).toMatchObject({
+          runtime: f.binding.runtime_id,
+          ref: 'exact-ref',
+          from: f.account!.id,
+          to: f.target.id,
+        });
+        expect(record).not.toHaveProperty('peer');
+        guard(resolveInstalledRuntimeRelease(f.home));
+      });
+      await f.migrate({ prompt: 'Continue.', committed });
+      expect(committed).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('records nothing when the stop is refused', async () => {
+    const f = fixture();
+    try {
+      const committed = vi.fn();
+      f.operations.preflight.mockResolvedValue(reviewed('b'));
+      await expect(
+        f.migrate({ prompt: 'Continue.', committed, expectedPreflight: 'a'.repeat(64) }),
+      ).rejects.toMatchObject({ code: 'migration_review_changed' });
+      expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
+      expect(committed).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("marks a peer move's continue", async () => {
+    const f = fixture();
+    try {
+      let peer: unknown;
+      f.operations.resume.mockImplementationOnce(async () => {
+        peer = parseSwitchRecord(f.sessions.switchRecord(f.session.id))?.peer;
+        throw new Error('stop here');
+      });
+      await expect(
+        f.migrate({ prompt: 'Continue.', skip: 'target_account', carryTrust: true }),
+      ).rejects.toThrow();
+      expect(peer).toBe(true);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps the record and skips the return to the source while the daemon closes', async () => {
+    const f = fixture();
+    try {
+      f.operations.resume.mockRejectedValueOnce(new Error('closing'));
+      const operations = { ...f.operations, closing: () => true };
+      await expect(
+        migrateSessionAccount(f.deps, f.session.id, f.target.id, () => true, operations, {
+          prompt: 'Continue.',
+        }),
+      ).rejects.toThrow('closing');
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.sessions.switchRecord(f.session.id)).not.toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("keeps only the message when Shut down's fence refused the target", async () => {
+    const f = fixture();
+    try {
+      f.operations.resume.mockRejectedValueOnce(
+        ApiError.conflict('host_shutting_down', 'Puddle is shutting down on this host.'),
+      );
+      await expect(f.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        code: 'host_shutting_down',
+      });
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('returns to the source as before on any other failure, and ends the record and message', async () => {
+    const f = fixture();
+    try {
+      f.operations.resume.mockRejectedValueOnce(new Error('target refused'));
+      await expect(f.migrate({ prompt: 'Continue.' })).rejects.toThrow();
+      // The source's resume, without the message (W3).
+      expect(f.operations.resume).toHaveBeenCalledTimes(2);
+      expect(f.operations.resume.mock.calls[1]![6]).toBeUndefined();
+      expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
     } finally {
       await f.close();
     }

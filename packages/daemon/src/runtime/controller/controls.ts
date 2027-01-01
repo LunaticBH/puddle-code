@@ -210,6 +210,11 @@ export class RuntimeControls {
      * lower bound on when the owner composed that state.
      */
     review?: (state: RuntimeState, askedAtMs: number) => void | Promise<void>,
+    /**
+     * Written in the stop request's own transaction, after the last check, so
+     * a refused stop writes none of it (account switching K26.4).
+     */
+    intent?: () => void,
   ): Promise<void> {
     await this.run(sessionId, authorised, async (target) => {
       // Shell admission shares this queue. Native switches remain fenced by the
@@ -224,6 +229,7 @@ export class RuntimeControls {
         target.id,
         target.placement.session_id,
         target.placement.segment_id,
+        intent,
       );
       try {
         await target.client.request({ t: 'stop', placement: target.placement });

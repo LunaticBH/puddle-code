@@ -14,13 +14,15 @@ import { forkMigration012 } from './012-peer-turns.js';
 import { forkMigration013 } from './013-peer-cancel-requests.js';
 import { forkMigration014 } from './014-peer-turn-reasons.js';
 import { forkMigration015 } from './015-peer-moves.js';
+import { forkMigration016 } from './016-continue-switch.js';
 
 /**
  * The fork's own migration track (SPEC §3, "Two migration tracks"). It runs
  * after upstream's `MIGRATIONS` on every open and counts in SQLite's
  * `application_id` header word, never in `user_version`. Ordered and
- * append-only. Entry n was the single-counter migration 52 + n, with the same
- * name and byte-identical SQL. Upstream's list in `../../migrations/` stays the
+ * append-only. Entries 1 to 15 were the single-counter migrations 52 + n, with
+ * the same name and byte-identical SQL. Later entries have no single-counter
+ * number. Upstream's list in `../../migrations/` stays the
  * official repository's.
  */
 export const FORK_MIGRATIONS: Migration[] = [
@@ -39,6 +41,7 @@ export const FORK_MIGRATIONS: Migration[] = [
   forkMigration013,
   forkMigration014,
   forkMigration015,
+  forkMigration016,
 ];
 
 /** Highest fork migration understood by this daemon build. Upstream's ceiling is `DATABASE_SCHEMA_VERSION`. */

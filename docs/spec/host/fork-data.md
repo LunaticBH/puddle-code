@@ -25,6 +25,7 @@ After `cwd TEXT,                             -- terminal-only, worktree-relat`:
   continue_pending TEXT,                -- a failed switch's continue message for the next Resume (fork migration F05, §5), never on the wire
   unattended INTEGER NOT NULL DEFAULT 0, -- 1 while nobody has taken over a chat a huddle spawned (fork migration F07, §4), never on the wire
   peer_control INTEGER,                 -- the chat's peer switch: null follows the profile's peerControl, 0 off, 1 on, follows the runtime through a native switch (fork migration F10, §11)
+  continue_switch TEXT,                 -- a switch in flight, bounded JSON of at most 512 bytes (fork migration F16, account switching K26.4, §5), never on the wire
 ```
 
 After `);`:
@@ -119,7 +120,7 @@ the official repository's list and gains only upstream's own entries. The fork's
 migrations live in `db/fork/migrations/` and count in `application_id`: its high half
 reads `PF` (0x5046), its low half is the fork version, and 0 means fork version 0.
 Any other `application_id` belongs to another application and is refused. A schema
-is the pair (upstream, fork). A fresh database ends at (56, 15) today: upstream's
+is the pair (upstream, fork). A fresh database ends at (56, 16) today: upstream's
 ceiling, then this build's fork ceiling (`FORK_SCHEMA_VERSION`). Upstream's entries
 run first, then the fork's, each in its own transaction that also sets its counter.
 No upstream entry writes `application_id` and no fork entry writes `user_version`.
@@ -134,6 +135,10 @@ SQL byte for byte:
 | F03 session-launch-options | 055 | F08 huddle-completed-stop     | 060 | F13 peer-cancel-requests   | 065 |
 | F04 project-kind           | 056 | F09 peer-links                | 061 | F14 peer-turn-reasons      | 066 |
 | F05 continue-pending       | 057 | F10 peer-settings             | 062 | F15 peer-moves             | 067 |
+
+F16 continue-switch (account switching K26.4) is the first entry with no single-counter
+number: the legacy range ends at 067, so a legacy file is never read as holding it, and
+no kept copy or legacy marker names it.
 
 **Opening.** `openDatabase` first classifies the file on its own read-only
 connection, closed before the read-write one opens, so a refusal of the
@@ -232,7 +237,7 @@ its old migrations from `user_version` + 1 to 67, one transaction each. On a fil
 - When n is above u - 52 the file already holds that entry. The migration finds its
   table or column and rolls back, the daemon refuses to start, and the file keeps its
   content and both header words. Selecting this release again opens it. A finished
-  file at (56, 15) and a bridged one at (52, n) are such files.
+  file at (56, 16) and a bridged one at (52, n) are such files.
 - Otherwise the earlier build gets past its first migration. It may run to 67 with
   the fork tables and columns of the entries it skipped missing, or stop part way and
   fail at the same migration on every start: on (56, 1) and (56, 0) it stops at 57.

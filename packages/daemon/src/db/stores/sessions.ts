@@ -48,6 +48,7 @@ interface Row {
   history_pending: number;
   /** A failed switch's kept continue message (migration 057). Never on the wire. */
   continue_pending: string | null;
+  continue_switch: string | null;
   /** 1 while nobody has taken over a chat a huddle spawned (migration 059). Never on the wire. */
   unattended: number;
   agent_model: string | null;
@@ -112,6 +113,7 @@ function toSession(r: Row): Session {
     native_sync,
     history_pending: _historyPending,
     continue_pending: _continuePending,
+    continue_switch: _continueSwitch,
     unattended: _unattended,
     joined_conversation_id,
     joined_agent_session_ref,
@@ -549,14 +551,16 @@ export class SessionStore {
   }
 
   setStatus(id: string, status: SessionStatus): Session {
-    // An archived session keeps no continue message (migration 057).
+    // An archived session keeps no continue message (migration 057) and no
+    // switch in flight (fork migration F16, account switching K26.4).
     this.db
       .prepare(
         `UPDATE sessions SET status = ?, updated_at = ?,
-        continue_pending = CASE WHEN ? = 'archived' THEN NULL ELSE continue_pending END
+        continue_pending = CASE WHEN ? = 'archived' THEN NULL ELSE continue_pending END,
+        continue_switch = CASE WHEN ? = 'archived' THEN NULL ELSE continue_switch END
         WHERE id = ?`,
       )
-      .run(status, new Date().toISOString(), status, id);
+      .run(status, new Date().toISOString(), status, status, id);
     return this.get(id);
   }
 
@@ -792,24 +796,124 @@ export class SessionStore {
   /**
    * Consumes exactly `message`, once. False when it is no longer the kept one
    * (cleared or replaced meanwhile), so a launch never sends a stale message.
+   * The switch record goes in the same statement (account switching K26.4).
    */
   takeContinue(id: string, message: string): boolean {
     return (
       this.db
         .prepare(
-          `UPDATE sessions SET continue_pending = NULL WHERE id = ? AND continue_pending = ?`,
+          `UPDATE sessions SET continue_pending = NULL, continue_switch = NULL
+          WHERE id = ? AND continue_pending = ?`,
         )
         .run(id, message).changes === 1
     );
   }
 
-  /** Drops any kept continue message. */
+  /** Drops any kept continue message and any switch record, in one statement. */
   clearContinue(id: string): void {
     this.db
       .prepare(
-        `UPDATE sessions SET continue_pending = NULL WHERE id = ? AND continue_pending IS NOT NULL`,
+        `UPDATE sessions SET continue_pending = NULL, continue_switch = NULL
+        WHERE id = ? AND (continue_pending IS NOT NULL OR continue_switch IS NOT NULL)`,
       )
       .run(id);
+  }
+
+  /**
+   * A switch in flight (fork migration F16, account switching K26.4): its
+   * record and its continue message, or none, written together. Called inside
+   * the stop request's transaction, or where a switch without an owner
+   * commits. An archived session takes neither.
+   */
+  recordSwitch(id: string, record: string, message: string | null): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE sessions SET continue_switch = ?, continue_pending = ?
+          WHERE id = ? AND status != 'archived'`,
+        )
+        .run(record, message, id).changes === 1
+    );
+  }
+
+  /** The session's newest event id, the mark a switch record carries. */
+  eventMark(id: string): number {
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM events WHERE session_id = ?`)
+      .get(id) as { id: number };
+    return row.id;
+  }
+
+  /** The stored switch record's text, or null. */
+  switchRecord(id: string): string | null {
+    const row = this.db.prepare(`SELECT continue_switch FROM sessions WHERE id = ?`).get(id) as
+      { continue_switch: string | null } | undefined;
+    return row?.continue_switch ?? null;
+  }
+
+  /** Every session with a switch record, for the boot pass (K26.6). */
+  switchRecords(): Array<{ id: string; record: string }> {
+    return this.db
+      .prepare(
+        `SELECT id, continue_switch AS record FROM sessions
+        WHERE continue_switch IS NOT NULL ORDER BY id`,
+      )
+      .all() as Array<{ id: string; record: string }>;
+  }
+
+  /**
+   * Whether the session was used after a switch record was written: an event
+   * after `mark` whose type `ignore` does not name, or a prompt after `at`
+   * (account switching K26.6).
+   */
+  usedSince(id: string, mark: number, at: string, ignore: readonly string[]): boolean {
+    const skipped = ignore.length ? ignore.map(() => '?').join(', ') : "''";
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM sessions s WHERE s.id = ? AND (
+          (s.last_prompt_at IS NOT NULL AND julianday(s.last_prompt_at) > julianday(?))
+          OR EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND e.id > ?
+            AND e.type NOT IN (${skipped})))`,
+      )
+      .get(id, at, mark, ...ignore);
+  }
+
+  /** Whether a `migrated` marker after `mark` stands, with no withdrawal after it. */
+  migratedAfter(id: string, mark: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM events m WHERE m.session_id = ? AND m.id > ? AND m.type = 'migrated'
+          AND NOT EXISTS (SELECT 1 FROM events w WHERE w.session_id = m.session_id
+            AND w.id > m.id AND w.type = 'migration_withdrawn')`,
+      )
+      .get(id, mark);
+  }
+
+  /**
+   * Shut down (account switching K26.11): every switch record ends and its
+   * message stays for the owner's Resume, so no boot continues a session Shut
+   * down stopped. Returns how many it ended.
+   */
+  keepSwitchMessages(): number {
+    return this.db
+      .prepare(`UPDATE sessions SET continue_switch = NULL WHERE continue_switch IS NOT NULL`)
+      .run().changes;
+  }
+
+  /**
+   * Ends exactly `record`: it and, unless `keepMessage`, the continue message.
+   * False when another record replaced it meanwhile, which stays.
+   */
+  clearSwitch(id: string, record: string, keepMessage: boolean): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE sessions SET continue_switch = NULL,
+          continue_pending = CASE WHEN ? THEN continue_pending ELSE NULL END
+          WHERE id = ? AND continue_switch = ?`,
+        )
+        .run(keepMessage ? 1 : 0, id, record).changes === 1
+    );
   }
 
   /**

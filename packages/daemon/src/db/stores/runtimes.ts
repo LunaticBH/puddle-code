@@ -247,7 +247,12 @@ export class RuntimeStore {
     );
   }
 
-  requestStop(id: string, sessionId: string, segmentId: string): void {
+  /**
+   * Records the stop request. `intent` runs in the same transaction, so a
+   * refused request writes nothing of the caller's either (account switching
+   * K26.4), and a throw from it refuses the request.
+   */
+  requestStop(id: string, sessionId: string, segmentId: string, intent?: () => void): void {
     this.db.transaction(() => {
       const current = this.get(id);
       if (
@@ -264,6 +269,7 @@ export class RuntimeStore {
         segment_id = excluded.segment_id, requested_at = excluded.requested_at`,
         )
         .run(id, sessionId, segmentId, new Date().toISOString());
+      intent?.();
     })();
   }
 

@@ -142,6 +142,7 @@ it('migrates schema 42 without changing ordinary owner identities, fingerprints 
       continue_pending: null,
       unattended: 0,
       peer_control: null,
+      continue_switch: null,
       last_prompt_at: null,
     })),
     runtime_bindings: before['runtime_bindings']!.map((row) => ({

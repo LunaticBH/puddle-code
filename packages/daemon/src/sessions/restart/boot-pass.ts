@@ -8,6 +8,10 @@ import type { SessionService } from '../service.js';
  * switching K26.1). It runs after the server listens, so resumed agents get
  * the signal variables too. In order:
  *
+ * 0. Switches a restart cut off are settled once (`settleSwitches`, K26.6,
+ *    K26.7): each continues once with its message or is cleared, and every
+ *    claim of an automatic switch is settled. The steps below leave those
+ *    sessions alone.
  * 1. Automatic continue decides first (`decide`): due second decisions, then
  *    limits whose owner a reboot took (K26.9, K26.10). Its own launches select
  *    new owners, so nothing below repeats them. It runs whatever the automatic
@@ -34,6 +38,8 @@ export interface BootPassDeps {
   interrupted: readonly string[];
   /** The independent reconciler's auto-resume ids, read after the reboot marks. */
   autoResumeIds: () => readonly string[];
+  /** Step 0: settles cut-off switches. Resolves to the sessions it handled. */
+  settleSwitches?: () => Promise<ReadonlySet<string>>;
   /** Automatic continue's boot decisions (step 1), awaited before any resume. */
   decide?: () => Promise<void>;
   /** Whether a second decision holds the session until its reset (K26.9). */
@@ -46,6 +52,7 @@ export interface BootPassDeps {
 /** Runs the pass. Resolves to the sessions it asked to resume, in order. */
 export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
   const warn = deps.warn ?? ((message: string) => console.warn(message));
+  let switched: ReadonlySet<string> = new Set();
   const held = (id: string) => deps.held?.(id) ?? false;
   const resumed: string[] = [];
   const resumeAtBoot = async (id: string) => {
@@ -71,6 +78,15 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
     }
   };
   try {
+    if (deps.settleSwitches) {
+      try {
+        switched = await deps.settleSwitches();
+      } catch (error) {
+        warn(
+          `switch settlement at boot failed: ${error instanceof Error ? error.name : 'unknown'}`,
+        );
+      }
+    }
     // With automatic resume off the plain boot resumes below do not run, and
     // the marks of sessions nothing holds are consumed unused.
     if (deps.decide) {
@@ -83,6 +99,11 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
     if (deps.hostBootId) {
       for (const runtimeId of deps.runtimes.rebootResumeCandidates(deps.hostBootId)) {
         const session = deps.runtimes.get(runtimeId)?.active_session_id;
+        // Step 0 handled it: its mark is consumed unused.
+        if (session && switched.has(session)) {
+          deps.runtimes.takeRebootResume(runtimeId, deps.hostBootId, false);
+          continue;
+        }
         // Held until its reset: the mark stays, as the decision's proof (K26.9).
         if (session && held(session)) continue;
         const id = deps.runtimes.takeRebootResume(runtimeId, deps.hostBootId, deps.autoResume);
@@ -91,7 +112,7 @@ export async function runBootPass(deps: BootPassDeps): Promise<string[]> {
     }
     if (deps.autoResume) {
       for (const id of new Set([...deps.interrupted, ...deps.autoResumeIds()])) {
-        if (held(id)) continue;
+        if (held(id) || switched.has(id)) continue;
         await resumeAtBoot(id);
       }
     }

@@ -1937,6 +1937,8 @@ export class SessionService extends EventEmitter {
                 this.checkWindowsResume(id, account, adapter, ref, prompt, planned),
               launchOptionsSupported: (agent) => this.launchOptionsSupported(agent),
               kill: (sessionId, check) => this.kill(sessionId, check),
+              // A switch the daemon's close cuts off keeps its record (K26.5).
+              closing: () => this.shuttingDown,
               // The model fallback watches this launch (SPEC §5, "Model and effort"),
               // and on the target the switch watch does ("A switch that does not start").
               resume: async (
@@ -2042,6 +2044,7 @@ export class SessionService extends EventEmitter {
             checkLaunch: (account, adapter, ref, prompt) =>
               this.checkWindowsResume(id, account, adapter, ref, prompt),
             kill: (sessionId, check) => this.kill(sessionId, check),
+            closing: () => this.shuttingDown,
             resume: (session, account, adapter, profile, ref, beforeLaunch, prompt) =>
               this.resumeSpawn(session, account, adapter, profile, ref, {
                 interruptedNote: false,

@@ -60,3 +60,18 @@ export function signalShutdownThisBoot(directory: string, bootId: string | null)
     return false;
   }
 }
+
+/**
+ * The kernel boot id an owner launched under, or null when its launch record
+ * is missing, unreadable or names none (account switching K26.6). A boot id
+ * other than the host's is evidence that the owner's processes ended.
+ */
+export function launchBootId(directory: string): string | null {
+  try {
+    return (
+      runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json'))).boot_id ?? null
+    );
+  } catch {
+    return null;
+  }
+}

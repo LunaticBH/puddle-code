@@ -19,8 +19,10 @@ import {
   accountIdentity,
   placementIdentity,
   preflightInterrupts,
+  settleFailedSwitch,
   type SwitchLaunchGuard,
 } from './service.js';
+import { writeSwitchRecord } from './switch-record.js';
 import { resumeOnSource, type ResumeWording } from './stay.js';
 import { matchesLaunchOwner } from '../runtime/launch-guard.js';
 
@@ -84,6 +86,8 @@ export interface ContinueOperations {
     state: RuntimeState | null,
     stateReadAtMs?: number,
   ): Promise<MigrationPreflight>;
+  /** Whether the daemon is closing: a failed continue then keeps its record (K26.5). */
+  closing?(): boolean;
 }
 
 export interface ContinueOnSourceOptions {
@@ -234,31 +238,47 @@ export async function continueOnSourceAccount(
 
   // Whether this continue stopped the session, so a refused launch resumes it.
   let stopped = false;
+  // The same record as a switch's, with one account (account switching K26.4).
+  let recorded: string | null = null;
+  const record = () => {
+    recorded = writeSwitchRecord(
+      deps.sessions,
+      id,
+      { runtime: selected, ref: expectedRef, from: account.id, to: account.id },
+      prompt,
+    );
+  };
   if (owner) {
     if (!deps.runtimeControls) throw changed();
     stopped = true;
-    await deps.runtimeControls.stop(id, authorised, async (state, askedAtMs) => {
-      check();
-      const current = deps.runtimes?.ownerOf(id);
-      if (
-        current?.runtime_id !== owner.runtime_id ||
-        current.account_id !== account.id ||
-        current.active_segment_id !== owner.active_segment_id ||
-        state.identity.runtime_id !== owner.runtime_id ||
-        state.identity.incarnation !== owner.incarnation ||
-        state.identity.launch_id !== owner.launch_id ||
-        state.history.current.agent_session_ref !== expectedRef ||
-        state.agent?.agent_session_ref !== expectedRef
-      )
-        throw changed();
-      // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
-      await reviewPreflight(state, askedAtMs);
-      check();
-    });
+    await deps.runtimeControls.stop(
+      id,
+      authorised,
+      async (state, askedAtMs) => {
+        check();
+        const current = deps.runtimes?.ownerOf(id);
+        if (
+          current?.runtime_id !== owner.runtime_id ||
+          current.account_id !== account.id ||
+          current.active_segment_id !== owner.active_segment_id ||
+          state.identity.runtime_id !== owner.runtime_id ||
+          state.identity.incarnation !== owner.incarnation ||
+          state.identity.launch_id !== owner.launch_id ||
+          state.history.current.agent_session_ref !== expectedRef ||
+          state.agent?.agent_session_ref !== expectedRef
+        )
+          throw changed();
+        // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
+        await reviewPreflight(state, askedAtMs);
+        check();
+      },
+      record,
+    );
     deps.events.record(id, 'killed');
   } else {
     await reviewPreflight(null);
     check();
+    record();
     if (['starting', 'running', 'waiting_input'].includes(session.status)) {
       stopped = true;
       await operations.kill(id, authorised);
@@ -306,31 +326,33 @@ export async function continueOnSourceAccount(
         : {}),
     });
   } catch (error) {
-    if (stopped && !mayRun())
-      await resumeOnSource(
-        error,
-        {
-          check: () => check(true),
-          resume: () =>
-            operations.resume(
-              session,
-              account,
-              adapter,
-              project.profile_id,
-              expectedRef,
-              (release) => {
-                check(true);
-                if (release === undefined) legacySpawn = true;
-              },
-              undefined,
-            ),
-          record: () => {
-            deps.events.record(id, 'resumed', { was_interrupted: false });
-            deps.onboarding.watch(id, project.repo_id, session.worktree_path);
+    await settleFailedSwitch(deps, operations, id, recorded, error, async () => {
+      if (stopped && !mayRun())
+        await resumeOnSource(
+          error,
+          {
+            check: () => check(true),
+            resume: () =>
+              operations.resume(
+                session,
+                account,
+                adapter,
+                project.profile_id,
+                expectedRef,
+                (release) => {
+                  check(true);
+                  if (release === undefined) legacySpawn = true;
+                },
+                undefined,
+              ),
+            record: () => {
+              deps.events.record(id, 'resumed', { was_interrupted: false });
+              deps.onboarding.watch(id, project.repo_id, session.worktree_path);
+            },
           },
-        },
-        WORDING,
-      );
+          WORDING,
+        );
+    });
     throw error;
   }
   deps.onboarding.watch(id, project.repo_id, session.worktree_path);

@@ -91,9 +91,15 @@ import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { runBootPass } from './sessions/restart/boot-pass.js';
-import { signalShutdownThisBoot } from './runtime/ownership/shutdown-observation.js';
+import { launchBootId, signalShutdownThisBoot } from './runtime/ownership/shutdown-observation.js';
+import { settleSwitches } from './sessions/restart/switches.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
-import { SessionService, type SessionSwitchEvent, type StatusEvent } from './sessions/service.js';
+import {
+  SessionService,
+  type NoticeEvent,
+  type SessionSwitchEvent,
+  type StatusEvent,
+} from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
 import { followTranscriptContinuity } from './sessions/transcript/continuity.js';
 import { TranscriptFollowers } from './sessions/transcript/follower.js';
@@ -1468,6 +1474,27 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       autoResume: config.autoResume,
       interrupted: reconciled.interrupted,
       autoResumeIds: () => runtimeReconciler.autoResumeIds(),
+      // Switches a restart cut off continue once or are cleared, and their
+      // claims are settled, before anything else launches (K26.6, K26.7).
+      settleSwitches: () =>
+        settleSwitches({
+          sessions,
+          runtimes,
+          events,
+          claims: autoContinueStore,
+          service,
+          autoResume: config.autoResume,
+          hostBootId,
+          launchBootId: (id) => launchBootId(runtimeDirectory(paths.home, id)),
+          conversationActivity: transcriptActivity(transcripts),
+          notice: (session, detail) =>
+            service.emit('notice', {
+              level: 'warning',
+              title: 'Switch not continued',
+              detail,
+              session,
+            } satisfies NoticeEvent),
+        }),
       // Due second decisions and limits a reboot left act before any boot resume,
       // and a chat still waiting for its reset is held (K26.9, K26.10), with
       // automatic resume on or off (K26.14).
@@ -1564,7 +1591,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         cancelled: (id) => gateway.hostStoppingCancelled(id),
       },
       // Sessions stay stopped after a shut down: no second decision continues one (K26.16).
-      sessionsStopped: () => autoContinue.shutDown(),
+      // A switch in flight keeps only its message, for the owner's Resume (K26.11).
+      sessionsStopped: () => {
+        sessions.keepSwitchMessages();
+        autoContinue.shutDown();
+      },
       ...(opts.exit
         ? {
             exit: {

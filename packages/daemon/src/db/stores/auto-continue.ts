@@ -288,6 +288,56 @@ export class AutoContinueStore {
       .run(row.runtimeId, row.limitId);
   }
 
+  /**
+   * Every claim a restart cut off (account switching K26.7): at boot no
+   * switch is in flight, so each `switching` row is settled once.
+   */
+  switchingClaims(): Array<{
+    runtimeId: string;
+    limitId: string;
+    sessionId: string;
+    targetAccountId: number | null;
+  }> {
+    return this.db
+      .prepare(
+        `SELECT runtime_id AS runtimeId, limit_id AS limitId, session_id AS sessionId,
+          target_account_id AS targetAccountId
+        FROM auto_continue_attempts WHERE outcome = 'switching' ORDER BY decided_at, runtime_id`,
+      )
+      .all() as Array<{
+      runtimeId: string;
+      limitId: string;
+      sessionId: string;
+      targetAccountId: number | null;
+    }>;
+  }
+
+  /**
+   * A cut-off switch that continues on its source (K26.7): `failed`, and it
+   * no longer counts toward the 30 minute guard, since no target launched.
+   */
+  settleOnSource(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>): void {
+    this.db
+      .prepare(
+        `UPDATE auto_continue_attempts SET outcome = 'failed', ran = 0
+        WHERE runtime_id = ? AND limit_id = ? AND outcome = 'switching'`,
+      )
+      .run(row.runtimeId, row.limitId);
+  }
+
+  /**
+   * A cut-off switch that stopped nothing (K26.7): its claim goes, so its limit
+   * is decided again under the usual age rule. Only a `switching` row.
+   */
+  dropSwitching(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>): void {
+    this.db
+      .prepare(
+        `DELETE FROM auto_continue_attempts
+        WHERE runtime_id = ? AND limit_id = ? AND outcome = 'switching'`,
+      )
+      .run(row.runtimeId, row.limitId);
+  }
+
   /** Switches that ran for the session at or after `since`, for the 30 minute guard. */
   switchesSince(sessionId: string, since: Date): number {
     const row = this.db

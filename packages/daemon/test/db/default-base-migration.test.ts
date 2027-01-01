@@ -86,6 +86,7 @@ it('clears every legacy repository default once while preserving settings and pl
       continue_pending: null,
       unattended: 0,
       peer_control: null,
+      continue_switch: null,
       last_prompt_at: null,
     })),
   );

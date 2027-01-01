@@ -99,6 +99,7 @@ it('migrates saved scripted sessions to headless while preserving their state an
     continue_pending: null,
     unattended: 0,
     peer_control: null,
+    continue_switch: null,
     last_prompt_at: null,
   }));
   expect(rows()).toEqual(expected);

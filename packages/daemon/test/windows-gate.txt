@@ -604,6 +604,7 @@ packages/daemon/test/sessions/migration/service.test.ts
 packages/daemon/test/sessions/migration/switch-hold.test.ts
 packages/daemon/test/sessions/migration/switch-model.test.ts
 packages/daemon/test/sessions/migration/switch-permissions.test.ts
+packages/daemon/test/sessions/migration/switch-record.test.ts
 packages/daemon/test/sessions/migration/switch-watch.test.ts
 packages/daemon/test/sessions/migration/switching-state.test.ts
 packages/daemon/test/sessions/migration/task-carry.test.ts
@@ -618,6 +619,7 @@ packages/daemon/test/sessions/onboarding.test.ts
 packages/daemon/test/sessions/prompt-answer-service.test.ts
 packages/daemon/test/sessions/reboot-resume.test.ts
 packages/daemon/test/sessions/restart/boot-pass.test.ts
+packages/daemon/test/sessions/restart/switches.test.ts
 packages/daemon/test/sessions/runtime-provider.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/runtime/launch-guard.test.ts

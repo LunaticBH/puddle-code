@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MigrationPreflight, RuntimeState } from '@puddle/shared';
 import { continueOnSourceAccount } from '../../../src/sessions/migration/continue-source.js';
+import { parseSwitchRecord } from '../../../src/sessions/migration/switch-record.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { ProjectStore } from '../../../src/db/stores/projects.js';
@@ -56,9 +57,12 @@ function fixture(status: 'waiting_input' | 'exited' = 'waiting_input') {
       _id: string,
       authority: () => boolean,
       review?: (state: RuntimeState, askedAtMs: number) => void | Promise<void>,
+      intent?: () => void,
     ) => {
       expect(authority()).toBe(true);
       await review?.(state, ASKED_AT_MS);
+      // As RuntimeStore.requestStop: the caller's intent in the stop request's transaction.
+      intent?.();
       f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
         f.sessions.setStatus(f.session.id, 'exited'),
       );
@@ -233,6 +237,56 @@ describe('continue on the same account at a reset (K13)', () => {
       const events = f.events.list(f.session.id);
       expect(events.map((event) => event.type)).toEqual(['killed', 'resumed']);
       expect(events.at(-1)!.payload).toEqual({ was_interrupted: false });
+    } finally {
+      await f.close();
+    }
+  });
+});
+
+describe('the switch record on the source (K26.4, C1)', () => {
+  it('is written with the message in the stop request, with one account', async () => {
+    const f = fixture();
+    try {
+      f.resume.mockImplementationOnce(async (_s, _a, _ad, _p, _r, guard) => {
+        expect(parseSwitchRecord(f.sessions.switchRecord(f.session.id))).toMatchObject({
+          runtime: f.binding.runtime_id,
+          ref: 'exact-ref',
+          from: f.account!.id,
+          to: f.account!.id,
+        });
+        expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
+        guard(resolveInstalledRuntimeRelease(f.home));
+        return { skip: false };
+      });
+      await f.run();
+      expect(f.resume).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps its record for the next boot while the daemon closes (C2)', async () => {
+    const f = fixture();
+    try {
+      f.resume.mockRejectedValueOnce(new Error('closing'));
+      await expect(
+        continueOnSourceAccount(
+          f.deps,
+          f.session.id,
+          () => true,
+          { ...f.operations, closing: () => true },
+          {
+            expectedPreflight: 'a'.repeat(64),
+            prompt: 'Continue.',
+            expectedAccount: f.account!.id,
+            expectedRef: 'exact-ref',
+            expectedModel: null,
+          },
+        ),
+      ).rejects.toThrow('closing');
+      expect(f.resume).toHaveBeenCalledTimes(1);
+      expect(f.sessions.switchRecord(f.session.id)).not.toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBe('Continue.');
     } finally {
       await f.close();
     }

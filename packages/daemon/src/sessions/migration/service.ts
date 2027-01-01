@@ -29,6 +29,7 @@ import {
   type MoveOptions,
 } from './move-options.js';
 import { resumeOnSource } from './stay.js';
+import { fenceRefused, writeSwitchRecord } from './switch-record.js';
 
 type Dependencies = Pick<
   SessionServiceDeps,
@@ -154,6 +155,11 @@ interface Operations {
   ): FolderTrustOutlook | null;
   /** The wait between adoption attempts on Windows; a real timer by default. */
   sleep?(ms: number): Promise<void>;
+  /**
+   * Whether the daemon is closing (the session service's shutdown flag). A
+   * switch that fails then keeps its record for the next boot (K26.5).
+   */
+  closing?(): boolean;
 }
 
 /**
@@ -482,33 +488,58 @@ export async function migrateSessionAccount(
   }
   // Whether this switch stopped the session, so a failure may resume it again.
   let stopped = false;
+  // The switch in flight (account switching K26.4): written with the stop
+  // request, or where a switch without an owner commits, so a restart that
+  // cuts the switch off finishes it once at the next boot (K26.6).
+  let recorded: string | null = null;
+  const record = () => {
+    recorded = writeSwitchRecord(
+      deps.sessions,
+      id,
+      {
+        runtime: selected,
+        ref,
+        from: source.id,
+        to: target.id,
+        // A peer move's continue is the only switch that takes its skip from the target.
+        ...(skip === 'target_account' ? { peer: true as const } : {}),
+      },
+      prompt,
+    );
+    committed?.();
+  };
   if (owner) {
     if (!deps.runtimeControls) throw changed();
     stopped = true;
-    await deps.runtimeControls.stop(id, authorised, async (state, askedAtMs) => {
-      check();
-      const current = deps.runtimes?.ownerOf(id);
-      if (
-        current?.runtime_id !== owner.runtime_id ||
-        current.account_id !== source.id ||
-        current.active_segment_id !== owner.active_segment_id ||
-        state.identity.runtime_id !== owner.runtime_id ||
-        state.identity.incarnation !== owner.incarnation ||
-        state.identity.launch_id !== owner.launch_id ||
-        state.history.current.agent_session_ref !== ref ||
-        state.agent?.agent_session_ref !== ref
-      )
-        throw changed();
-      // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
-      await reviewPreflight(state, askedAtMs);
-      check();
-      committed?.();
-    });
+    await deps.runtimeControls.stop(
+      id,
+      authorised,
+      async (state, askedAtMs) => {
+        check();
+        const current = deps.runtimes?.ownerOf(id);
+        if (
+          current?.runtime_id !== owner.runtime_id ||
+          current.account_id !== source.id ||
+          current.active_segment_id !== owner.active_segment_id ||
+          state.identity.runtime_id !== owner.runtime_id ||
+          state.identity.incarnation !== owner.incarnation ||
+          state.identity.launch_id !== owner.launch_id ||
+          state.history.current.agent_session_ref !== ref ||
+          state.agent?.agent_session_ref !== ref
+        )
+          throw changed();
+        // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
+        await reviewPreflight(state, askedAtMs);
+        check();
+      },
+      // In the stop request's transaction: a refused stop records nothing.
+      record,
+    );
     deps.events.record(id, 'killed');
   } else {
     await reviewPreflight(null);
     check();
-    committed?.();
+    record();
     if (['starting', 'running', 'waiting_input'].includes(session.status)) {
       stopped = true;
       await operations.kill(id, authorised);
@@ -811,8 +842,47 @@ export async function migrateSessionAccount(
         /* The session went away: there is no chat to correct. */
       }
     }
-    if (stopped && !mayRun) await resumeOnSource(error, sourceResume);
+    await settleFailedSwitch(deps, operations, id, recorded, error, async () => {
+      if (stopped && !mayRun) await resumeOnSource(error, sourceResume);
+    });
     throw error;
   }
   deps.onboarding.watch(id, project.repo_id, session.worktree_path);
+}
+
+/**
+ * What a failed switch does with its record (account switching K26.5). While
+ * the daemon closes, the record and the message stay, and the source is not
+ * resumed: the next boot finishes the switch. At Shut down's launch fence,
+ * the record goes and the message stays for the owner's Resume (K2). Every
+ * other failure returns to the source as before (W3), which sends no message,
+ * and then ends the record and the message, unless that return consumed them.
+ */
+export async function settleFailedSwitch(
+  deps: Pick<Dependencies, 'sessions'>,
+  operations: Pick<Operations, 'closing'>,
+  id: string,
+  recorded: string | null,
+  error: unknown,
+  returnToSource: () => Promise<void>,
+): Promise<void> {
+  const closing = () => operations.closing?.() === true;
+  const clear = (keepMessage: boolean) => {
+    if (recorded === null) return;
+    try {
+      deps.sessions.clearSwitch(id, recorded, keepMessage);
+    } catch {
+      /* The session went away: nothing is kept. */
+    }
+  };
+  if (recorded !== null && closing()) return;
+  if (recorded !== null && fenceRefused(error)) {
+    clear(true);
+    return;
+  }
+  try {
+    await returnToSource();
+  } finally {
+    if (!closing()) clear(false);
+  }
 }
