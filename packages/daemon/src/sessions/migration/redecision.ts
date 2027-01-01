@@ -400,7 +400,7 @@ export class Redecisions {
       return this.cancel(entry, 'changed');
     const authorised = this.authority(entry, consumedAt);
     try {
-      await this.acting(session.id, () =>
+      await this.launchOrRelease(entry, () =>
         this.deps.continueSession!(session.id, authorised, {
           expectedPreflight: fingerprint,
           ...(prompt !== undefined ? { prompt } : {}),
@@ -449,7 +449,7 @@ export class Redecisions {
     )
       return this.cancel(entry, 'changed');
     const authorised = this.authority(entry, consumedAt);
-    await this.acting(session.id, () =>
+    await this.launchOrRelease(entry, () =>
       this.host.move(entry, session, target, {
         fingerprint,
         prompt,
@@ -460,6 +460,27 @@ export class Redecisions {
       }),
     );
     return 'decided';
+  }
+
+  /**
+   * The act of a consumed entry. When it ends with the held runtime still the
+   * session's selected owner, nothing launched, and the hold's reboot mark is
+   * released, so no boot resumes the chat into the limited account (K26.9,
+   * K26.24). While the daemon closes the mark stays: a switch record or an
+   * undecided limit then settles at the next boot.
+   */
+  private async launchOrRelease<T>(entry: Redecision, act: () => Promise<T>): Promise<T> {
+    try {
+      return await this.acting(entry.sessionId, act);
+    } finally {
+      if (!this.host.closed()) {
+        try {
+          this.deps.store.redecisions.releaseHold(entry);
+        } catch {
+          /* The session went away. */
+        }
+      }
+    }
   }
 
   /** The act's own events (a stop, a resume, a switch) do not withdraw its authority. */

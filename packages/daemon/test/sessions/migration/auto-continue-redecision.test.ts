@@ -6,6 +6,7 @@ import type { MigrationPreflight, RuntimeLimit } from '@puddle/shared';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
 import { REDECISIONS_MAX } from '../../../src/db/stores/auto-continue-redecisions.js';
+import { ApiError } from '../../../src/http/errors.js';
 import {
   AutoContinue,
   type AutoContinueDeps,
@@ -1082,6 +1083,55 @@ describe('a second decision across a restart (K26.9)', () => {
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     expect(f.deps.migrate.mock.calls[0]![1]).toBe(f.target.id);
     expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'switch' });
+  });
+
+  // Second check, restarts finding 1: a consumed entry whose act is refused
+  // before any launch leaves the chat stopped for the owner's Resume. Its
+  // reboot mark goes with it, so neither this boot's mark loop nor a later
+  // boot resumes the chat into the account at its limit (K26.9, K26.24).
+  it('clears the reboot mark when a consumed continue on the source launches nothing', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    f.deps.continueSession.mockRejectedValueOnce(
+      ApiError.conflict('migration_review_changed', 'The review changed.'),
+    );
+    await restart(f).flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+    expect(mark(f)).toBeNull();
+  });
+
+  it('clears the reboot mark when a consumed move is refused before it launches', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    f.deps.sourceCapacity.mockResolvedValue(candidate(f.account!.id, 'exhausted'));
+    f.deps.selectTarget.mockResolvedValue(f.selected);
+    f.deps.migrate.mockRejectedValueOnce(
+      ApiError.conflict('migration_review_changed', 'The review changed.'),
+    );
+    await restart(f).flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'switch' });
+    expect(mark(f)).toBeNull();
+  });
+
+  it('keeps the reboot mark when the daemon closes during the act', async () => {
+    const f = setup();
+    await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = restart(f);
+    f.deps.continueSession.mockImplementationOnce(async () => {
+      coordinator.close();
+      throw new ApiError(503, 'host_maintenance', 'Runtime launcher is closing');
+    });
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(mark(f)).toBe('old-boot');
   });
 
   it('continues a held chat whose owner stopped for a signal with an extra shell open', async () => {

@@ -663,6 +663,8 @@ Two more checks read the build after its fix-up, one on switches and one on rest
 
 **K26.26 The notice of a given-up stop names the hidden limit.** When the boot gives up a switch whose source did not end within the bound (crash row S1), the stop request stays on the live owner and hides its limit, so no limit of that owner is decided again and no reboot mark can be recorded. The stop is never sent again and the request is not cleared, since the owner may still act on it. The one notice now says that the usage limit will not be continued automatically and that stopping and resuming the session clears this. A user's stop replaces the old request (`requestStop` updates the row), and the resumed owner has none.
 
+**K26.24 A consumed second decision that launches nothing ends its hold.** K26.9 clears the reboot mark when an entry ends without a launch, but only a cancel or a refusal did: `consume` never cleared it. An entry consumed whose act was then refused before it launched (a changed review, folder trust, an unsupported migration) kept the mark, and the same boot's mark loop or a later boot resumed the chat on the limited source with the restart note. Now the act runs inside `launchOrRelease`: when it ends with the held runtime still the session's selected owner, nothing launched and the mark is released (`releaseHold`). An act that launched changed the selected owner and leaves the old binding alone. While the daemon closes the mark stays, so a switch record the act wrote is settled at the next boot (K26.6), or, when it wrote none, the claim is dropped and the limit decided again (K26.7, K26.10). The mark is not cleared at consumption, since that recovery needs it.
+
 ## Deviations
 
 2026-12-05, P1:

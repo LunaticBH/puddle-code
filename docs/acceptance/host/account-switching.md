@@ -1196,3 +1196,11 @@ It held, by reading and by projecting realistic records. What counts as activity
 It held by reading: after the boot gives up a switch past the stop bound, the stop request stays, `stopHidesLimit` hides the limit and the notice did not say so. The notice now does.
 
 - `test/sessions/restart/switches.test.ts`, "gives up a switch whose owner is still live after the bound, never stopping it again": the notice names the limit that will not be continued automatically and tells the owner to stop the session and resume it. Against the code before the fix it failed on the text. After it the file gave 16 passed.
+
+### Restarts finding 1: a consumed decision refused before launching (K26.24)
+
+It held. A reboot-held entry that was due at once, or became due at the first drain, was consumed, its act was refused before launching, and the reboot mark stayed, so the mark loop resumed the chat on the limited source with the restart note.
+
+- `test/sessions/migration/auto-continue-redecision.test.ts`, in "a second decision across a restart (K26.9)": "clears the reboot mark when a consumed continue on the source launches nothing" and "clears the reboot mark when a consumed move is refused before it launches". Against the code before the fix both failed (the mark read `old-boot`). "keeps the reboot mark when the daemon closes during the act" passed before and after, as it should.
+- With no mark left, neither the same boot's mark loop nor a later boot finds the session (`rebootResumeCandidates` reads the mark), so the restart note is never sent there.
+- After the fix the redecision, coordinator, reboot resume and restart files gave 144 passed.

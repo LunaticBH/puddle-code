@@ -338,6 +338,24 @@ export class RedecisionStore {
   }
 
   /**
+   * A consumed entry whose act launched nothing (account switching K26.24):
+   * the reboot mark its hold kept is cleared while its runtime is still the
+   * session's selected owner, so the chat stays stopped for the owner's
+   * Resume and no boot resumes it into the account at its limit. An act that
+   * launched selected a new owner, and the old mark is left alone.
+   */
+  releaseHold(key: RedecisionKey & { sessionId: string }): void {
+    this.db
+      .prepare(
+        `UPDATE runtime_bindings SET reboot_resume_boot_id = NULL
+        WHERE runtime_id = ? AND state IN ('interrupted', 'exited')
+          AND EXISTS (SELECT 1 FROM terminal_placements tp
+            WHERE tp.session_id = ? AND tp.runtime_id = runtime_bindings.runtime_id)`,
+      )
+      .run(key.runtimeId, key.sessionId);
+  }
+
+  /**
    * A second decision that ends without a launch leaves its chat stopped for
    * the owner's Resume (K26.9): the reboot mark the hold kept is cleared, so
    * no later boot resumes the chat into the account at its limit. An owner
