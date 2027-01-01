@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { AutoContinueStore } from '../../src/db/stores/auto-continue.js';
-import { PASSIVE_EVENTS } from '../../src/db/stores/auto-continue-redecisions.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import { runBootPass } from '../../src/sessions/restart/boot-pass.js';
 import {
