@@ -4,10 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { atomicPrivateJson, initialisePrivateHome } from '@puddle/shared/node';
-import {
-  recordSignalShutdown,
-  signalShutdownThisBoot,
-} from '../../../src/runtime/ownership/shutdown-observation.js';
+import { signalShutdownThisBoot } from '../../../src/runtime/ownership/fork-boot.js';
+import { recordSignalShutdown } from '../../../src/runtime/ownership/shutdown-observation.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 
 /**

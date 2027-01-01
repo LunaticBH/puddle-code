@@ -91,7 +91,7 @@ import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { runBootPass } from './sessions/restart/boot-pass.js';
-import { launchBootId, signalShutdownThisBoot } from './runtime/ownership/shutdown-observation.js';
+import { launchBootId, signalShutdownThisBoot } from './runtime/ownership/fork-boot.js';
 import { settleSwitches } from './sessions/restart/switches.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import {

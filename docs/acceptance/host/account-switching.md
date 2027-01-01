@@ -1155,3 +1155,11 @@ It held: the top status line and the section 13 status line of the design said K
 - The whole Windows daemon gate at 5f0fee727: 692 files in three parts, 7990 tests passed and 154 skipped, with no failure.
 - Linux (WSL clone): typecheck, lint and build exited 0. The changed daemon files (the restart and reboot-resume files, the switch record, the switch, Continue on the source, the automatic continue, second decision and owner activity files, the Shut down attempt, the shutdown observation, the runtime controls and every `db` test) gave 39 files and 677 passed, and the switch files again at the tip gave 114 passed.
 - Not run here: the browser checks (no UI changed) and a native run with a real agent, which needs the owner.
+
+## Second check and fix-up
+
+Two more checks read the K26 build after its fix-up, one on switches and one on restarts, and the lead added eight open points (P1 to P8). Each point that held was reproduced, pinned by a test seen failing against the code before its fix and fixed in its own commit. The decisions are K26.21 onwards in section 13.9 of the design.
+
+### P1: the official shutdown observation file
+
+Round one appended `signalShutdownThisBoot` and `launchBootId` to `runtime/ownership/shutdown-observation.ts`, which was byte-identical to official's. Both now live in the fork module `runtime/ownership/fork-boot.ts`, which imports the official evidence reader, and the official file is byte-identical to `origin/main` again (`git diff --quiet origin/main` exits 0). The test moved with them to `test/runtime/ownership/fork-boot.test.ts`, and the Windows gate list names the new path. No behaviour changed: the moved test gave 2 passed.
