@@ -3285,9 +3285,37 @@ No merge. An adversarial review of `08b5e3d5` ("give the fork its own migration 
 
 - Each has a one-line entry in the follow-ups of `docs/roadmap/upstream-merge.md`: the unchecked write-ahead log frame checksums of the Windows reader (F4), the missing repair for mixed files (F6) and host removal refusing a legacy file no open has bridged (F11). No code changed for them.
 
+### Runs
+
+Commits `afa4dd7c` (F7, F8), `7ae0d3e8` (F3), `04afc396` (F1, F5), `ce5a2a64` (F9), `61fabc23` (F10) and `be4ffb6b` (F2 and the follow-ups). No wire shape changed, so `PROTOCOL_VERSION` did not. `UPSTREAM_SCHEMA_CEILING` is a new exported constant of the shared package, not a wire shape. The gates ran at `be4ffb6b`. Only this record changed after them.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | Typecheck, lint and build | 1 | Exit 0. Gate lists daemon 687, CLI 81, connector 15, CLI e2e 5 |
+| Windows | `test/db/fork/`, 9 files | 3 | 178 passed and 1 skipped, each run, about 5.5 minutes each |
+| Windows | `windows-upgrade.test.ts` | 3 | 44 passed, each run |
+| Windows | CLI gate list, 81 files | 1 | 81 files passed, 745 tests passed, 6 skipped |
+| Windows | Daemon gate list, 687 files, 16 parts | 1 | 687 files passed, 7,826 tests passed and 153 skipped, 63 minutes |
+| Linux in WSL | Setup and typecheck | 1 | Exit 0 |
+| Linux in WSL | `test/db/`, 24 files with the 9 of `test/db/fork/` | 1 | 229 passed, none skipped |
+| Linux in WSL | `windows-upgrade`, `windows-upgrade-home`, `windows-upgrade-routing` and `sqlite-schema` CLI files | 1 | 3 files passed and 1 skipped, 63 tests passed and 15 skipped |
+| Linux in WSL | `test/dev/inline-math.mjs` through `int-browser-official.sh`, for the `ef870991` merge | 1 | Passed in 5 s |
+
+- The one Windows skip in `test/db/fork/` is the kept copy's file mode, which Windows does not keep. It runs on Linux.
+- The WSL load before the Linux runs was 0.13 with I/O pressure 0.03 over 300 seconds. Before the browser check it was 1.69, with I/O pressure 1.01 over 10 seconds and 53 over 300 seconds after the Linux test run. The other session's jobs in WSL were not touched.
+
+### Not verified
+
+- A real legacy home, a real Windows upgrade and a real downgrade. Every database was a seeded temporary file.
+- An earlier fork build's CLI, preflight or daemon. F2 was checked with the old single-counter migration list on fixtures, and its readers were read, not run.
+- On Windows, an official database from an official build newer than this release (57 or more) still reads as a legacy fork file, and its daemon refuses it only at start, after the stop.
+- `quick_check` is not `integrity_check`: it does not compare indexes with their tables. Row counts, not row contents, decide whether a copy found at the name matches.
+- A kill during `VACUUM INTO` or the rename, power loss, and two openers at once (F10's kill-test gaps). Only the leftovers such a stop would leave were tested.
+- macOS, the whole Linux daemon list and the e2e harnesses at this tip.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green twelve times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) and at `3c824a90` (see "Fix-up after the check (2026-12-31)"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `3c824a90` is covered.
+- The whole Windows daemon gate list has been green thirteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") and at `be4ffb6b` (see "Database track hardening"). The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `be4ffb6b` is covered.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
