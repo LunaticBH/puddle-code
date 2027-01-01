@@ -657,6 +657,8 @@ Two more checks read the build after its fix-up, one on switches and one on rest
 
 **K26.21 A closing daemon leaves a switch as a crash would.** The switch's failure path used to put the account, the move's choice and skip, the copied conversation and the carried state back on the source and record `migration_withdrawn` before `settleFailedSwitch` saw that the daemon was closing. The next boot then found the account on the source and continued there, so an automatic switch sent its continue message into the limited account, where a new limit could lead to a second continue message on the target. Now, once a record exists and the daemon is closing, the failure path puts nothing back and does not resume the source. The durable state is what a hard kill at that step leaves, so the next boot continues on the account the switch reached (crash row F2).
 
+**K26.22 A peer move a restart cuts off keeps its note.** K26.8 dropped the message of a peer move's record at boot, with no notice. The chat that asked for the move is the one that stopped, so no live agent learned of the cut, and the chat sat stopped on whichever account it reached. Now the record ends, the note stays as a kept message for the owner's Resume (K2) and the session gets one notice that says so, with automatic resume on or off. The move row still reads `failed` with `interrupted` (X16), and the boot pass still never continues a peer move, so the `neverSkip` concern of K26.8 cannot arise: the owner's Resume goes through the ordinary skip rule.
+
 ## Deviations
 
 2026-12-05, P1:

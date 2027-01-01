@@ -233,14 +233,23 @@ describe('boot settlement of a cut-off switch (K26.6)', () => {
     expect(ref.resume).not.toHaveBeenCalled();
   });
 
-  it("clears a peer move's record with its message (K26.8)", async () => {
-    const f = setup();
-    f.record(f.target.id, { peer: true });
-    f.sessions.setAccountId(f.session.id, f.target.id);
-    await settleSwitches(f.deps());
-    expect(f.resume).not.toHaveBeenCalled();
-    expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
-    expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+  // Second check, switches finding 2: a peer move cut off by a restart keeps
+  // its note for the owner's Resume, with one notice, and is never continued.
+  it("keeps a peer move's message for the owner's Resume, with one notice (K26.22)", async () => {
+    for (const autoResume of [true, false]) {
+      const f = setup();
+      f.record(f.target.id, { peer: true });
+      f.sessions.setAccountId(f.session.id, f.target.id);
+      await settleSwitches(f.deps({ autoResume }));
+      expect(f.resume).not.toHaveBeenCalled();
+      expect(f.sessions.pendingContinue(f.session.id)).toBe(MESSAGE);
+      expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+      expect(f.notice).toHaveBeenCalledTimes(1);
+      expect(f.notice.mock.calls[0]![1]).toMatch(/Resume/);
+      // A second boot says nothing more.
+      await settleSwitches(f.deps({ autoResume }));
+      expect(f.notice).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("keeps the message for the owner's Resume with automatic resume off (K2)", async () => {

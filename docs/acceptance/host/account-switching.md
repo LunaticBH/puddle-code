@@ -1175,3 +1175,9 @@ It held. A target launch refused because the daemon was closing still ran the ro
 It held: the roadmap said one transaction and the code used three statements. They now run in one SQLite transaction (`SessionStore.atomically`).
 
 - `test/sessions/migration/service.test.ts`, "writes the account and a move choice together, or neither": the choice write throws while the daemon closes, so nothing is put back by the failure path (K26.21), and the account must still read the source. Against the commit before this fix it failed (the account read the target). After it the file gave 85 passed.
+
+### Switches finding 2: a cut-off peer move dropped its note (K26.22)
+
+It held: the boot settlement cleared a peer move's record with its message and sent no notice, so the chat stayed stopped with its note gone. The note now stays for the owner's Resume, with one notice.
+
+- `test/sessions/restart/switches.test.ts`, "keeps a peer move's message for the owner's Resume, with one notice (K26.22)", with automatic resume on and off, replaces the case that pinned the drop. Against the code before the fix it failed (the message read null). After it the file gave 15 passed.

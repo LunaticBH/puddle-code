@@ -141,10 +141,17 @@ export async function settleSwitches(deps: SwitchSettleDeps): Promise<SwitchSett
         settle(claim, 'failed');
         continue;
       }
-      // A peer move's continue is never continued at boot (K26.8).
+      // A peer move's continue is never continued at boot (K26.8): the chat
+      // that asked for it is the one that stopped, so no live agent learns of
+      // the cut. Its note waits for the owner's Resume, as K2 keeps a message,
+      // and one notice says so (K26.22).
       if (record.peer) {
-        clear(false);
+        clear(true);
         settle(claim, 'failed');
+        deps.notice?.(
+          row.id,
+          'A restart cut off a move of this session to another account. Its note was not sent: Resume the session to send it.',
+        );
         continue;
       }
       // With automatic resume off the message waits for the owner's Resume (K2).
