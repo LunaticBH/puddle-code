@@ -459,7 +459,7 @@ Taken 2026-12-05.
 
 ## 13. A pending continue survives restarts (K26)
 
-Status: design settled 2027-01-01, not built. The owner's decision: "Yes, keep the continue message across restarts". A chat that was about to continue, on its own account or another, continues once after any restart, or waits for the owner's Resume, and is never sent anything twice. This section owns the design. K2 and K13 keep their own entries in [`docs/acceptance/integration.md`](../acceptance/integration.md), and the records this section reverses point here (section 13.7).
+Status: design settled 2027-01-01. Built on `integration`: K26.1 (without step 2), K26.2, K26.3, K26.9, K26.10 and K26.13, recorded in the K26 section of [`docs/acceptance/host/account-switching.md`](../acceptance/host/account-switching.md). Not built: the switch record and everything that rests on it (K26.4 to K26.8, step 2 of K26.1, findings 3 to 7, 9 and 11), so a switch cut off by a restart still loses its message as before. The owner's decision: "Yes, keep the continue message across restarts". A chat that was about to continue, on its own account or another, continues once after any restart, or waits for the owner's Resume, and is never sent anything twice. This section owns the design. K2 and K13 keep their own entries in [`docs/acceptance/integration.md`](../acceptance/integration.md), and the records this section reverses point here (section 13.7).
 
 Every claim below was read on `integration` at `970c0b21c`. A claim marked "inferred" was reasoned from code and not run.
 
