@@ -130,7 +130,7 @@ describe.runIf(windows)('history workers in a running daemon on this Windows mac
     const opened = await waitFor(
       () => invitation(frontend.output()),
       (value) => value !== null,
-      `the launch (${frontend.output()} ${log('supervisor.log')} ${log('puddled.out.log')})`,
+      () => `the launch (${frontend.output()} ${log('supervisor.log')} ${log('puddled.out.log')})`,
       180_000,
       200,
     );

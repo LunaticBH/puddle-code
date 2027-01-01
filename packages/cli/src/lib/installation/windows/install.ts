@@ -402,8 +402,13 @@ export async function stageGeneration(
   renameWithRetrySync(tree, path, 'win32');
   created.push(path);
   if (daemon) checkpoint('generation');
-  if (releaseVersion(path) !== version)
-    throw new CliError('not_installed', 'archive version metadata mismatch');
+  const held = releaseVersion(path);
+  if (held !== version)
+    throw new CliError(
+      'not_installed',
+      `archive version metadata mismatch: the archive holds puddled ${held ?? '(no VERSION)'}, not ${version}`,
+      'a launch installs the release this CLI pins; puddle upgrade daemon --tarball <zip> installs the archive’s own release',
+    );
   if (!daemon) requirePublished(path, 'runtime', version);
   await requireSmoke(
     layout,

@@ -135,14 +135,16 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
   async function until<T>(
     read: () => T | Promise<T>,
     accept: (value: T) => boolean,
-    what: string,
+    // A function reads the output when the wait ends, not when it starts.
+    what: string | (() => string),
     ms = 180_000,
   ): Promise<T> {
     const deadline = Date.now() + ms;
     for (;;) {
       const value = await read();
       if (accept(value)) return value;
-      if (Date.now() > deadline) throw new Error(`${what} did not happen in time`);
+      if (Date.now() > deadline)
+        throw new Error(`${typeof what === 'function' ? what() : what} did not happen in time`);
       await new Promise((done) => setTimeout(done, 200));
     }
   }
@@ -263,7 +265,8 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
     const opened = await until(
       () => invitation(first.output()),
       (value) => value !== null,
-      `the first launch (${first.output()} ${log('supervisor.log')} ${log('puddled.out.log')})`,
+      () =>
+        `the first launch (${first.output()} ${log('supervisor.log')} ${log('puddled.out.log')})`,
     );
     expect(opened!.origin).toBe(`http://localhost:${port}`);
     const request = await browser(opened!.origin, opened!.invitation);

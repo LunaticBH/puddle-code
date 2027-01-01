@@ -100,7 +100,8 @@ export const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done
 export async function waitFor<T>(
   read: () => T | Promise<T>,
   accept: (value: T) => boolean,
-  what: string,
+  // A function reads the output when the wait ends, not when it starts.
+  what: string | (() => string),
   ms: number,
   every: number,
 ): Promise<T> {
@@ -108,7 +109,8 @@ export async function waitFor<T>(
   for (;;) {
     const value = await read();
     if (accept(value)) return value;
-    if (performance.now() > deadline) throw new Error(`${what} did not happen in ${ms} ms`);
+    if (performance.now() > deadline)
+      throw new Error(`${typeof what === 'function' ? what() : what} did not happen in ${ms} ms`);
     await sleep(every);
   }
 }

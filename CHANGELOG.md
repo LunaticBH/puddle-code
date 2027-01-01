@@ -169,6 +169,7 @@ Past releases: see docs/changelogs/.
 - Open Settings on Appearance in about half the time: the controls draw at once and each wallpaper preview fills its tile after the first frame, one per frame, without moving anything. A closed select builds only its chosen option until it opens.
 - Stop terminal, chat and editor output from starting the wallpaper ink scan, which only the chrome around them can change.
 - Draw the chat's "Latest" button and reveal line on their 85 per cent fill without a blur of their own, like the chat's other banners.
+- Name both releases when a local Windows zip holds another release than the one a launch or install asked for, and point to `puddle upgrade daemon --tarball`, which takes the release from the zip's name.
 
 ### Daemon
 

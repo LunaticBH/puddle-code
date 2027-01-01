@@ -522,6 +522,21 @@ describe.runIf(process.platform === 'win32')('the local Windows installer', () =
     expect(staging(at)).toEqual([]);
   });
 
+  it('refuses a local zip of another release than the one asked for, naming both, keeping no generation', async () => {
+    const fixture = await archive('0.6.1000');
+    const at = home();
+    const error = await refused(installWindowsDaemon(options(at, fixture, { version: VERSION })));
+    expect(error.message).toBe(
+      'archive version metadata mismatch: the archive holds puddled 0.6.1000, not 1.2.3',
+    );
+    expect(error.hint).toBe(
+      'a launch installs the release this CLI pins; puddle upgrade daemon --tarball <zip> installs the archive’s own release',
+    );
+    expect(selected(at, 'current')).toBeNull();
+    expect(generations(at)).toEqual([]);
+    expect(staging(at)).toEqual([]);
+  });
+
   it('installs a local zip whose file name is not ASCII when the version is named', async () => {
     const fixture = await archive();
     const renamed = join(temp('puddle-win-archive-'), 'puddled-é.zip');
