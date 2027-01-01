@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
-import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
+import { ApiError } from '../../../src/http/errors.js';
+import {
+  transcriptActivity,
+  type ConversationActivity,
+} from '../../../src/sessions/migration/activity.js';
 import { writeSwitchRecord } from '../../../src/sessions/migration/switch-record.js';
 import { runBootPass } from '../../../src/sessions/restart/boot-pass.js';
 import { settleSwitches, type SwitchSettleDeps } from '../../../src/sessions/restart/switches.js';
@@ -215,13 +219,39 @@ describe('boot settlement of a cut-off switch (K26.6)', () => {
     expect(own.resume).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses when the conversation changed or cannot be read', async () => {
-    for (const activity of ['new', 'unknown'] as const) {
+  it('refuses when the conversation moved on', async () => {
+    const f = setup();
+    f.record();
+    await settleSwitches(f.deps({ conversationActivity: async () => 'new' }));
+    expect(f.resume).not.toHaveBeenCalled();
+    expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
+    expect(f.notice).not.toHaveBeenCalled();
+  });
+
+  // Second check, switches finding 3 (P3): a conversation Puddle cannot read,
+  // as for every agent without a transcript, keeps the message for the
+  // owner's Resume with one notice, and nothing is sent by itself (K26.23).
+  it("keeps the message for the owner's Resume when the conversation cannot be read", async () => {
+    const unread = transcriptActivity(
+      {
+        page: async () => {
+          throw ApiError.conflict('transcript_unsupported', 'No transcript for this agent.');
+        },
+      },
+      { turns: true },
+    );
+    for (const conversationActivity of [async (): Promise<ConversationActivity> => 'unknown', unread]) {
       const f = setup();
+      f.claim();
       f.record();
-      await settleSwitches(f.deps({ conversationActivity: async () => activity }));
+      f.sessions.setAccountId(f.session.id, f.target.id);
+      await settleSwitches(f.deps({ conversationActivity }));
       expect(f.resume).not.toHaveBeenCalled();
-      expect(f.sessions.pendingContinue(f.session.id)).toBeNull();
+      expect(f.sessions.pendingContinue(f.session.id)).toBe(MESSAGE);
+      expect(f.sessions.switchRecord(f.session.id)).toBeNull();
+      expect(f.notice).toHaveBeenCalledTimes(1);
+      expect(f.notice.mock.calls[0]![1]).toMatch(/Resume/);
+      expect(f.claimRow()).toEqual({ outcome: 'switched', ran: 1 });
     }
   });
 

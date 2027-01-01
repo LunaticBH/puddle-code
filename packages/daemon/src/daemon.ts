@@ -1414,7 +1414,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         service.continueOnSource(id, authorised, options),
       activity: ownerActivity,
       // A turn added outside Puddle withdraws a second decision (K13 review).
-      conversationActivity: transcriptActivity(transcripts),
+      // Only a prompt or turn counts: an agent a restart stopped may write
+      // other records on its way out (K26.23).
+      conversationActivity: transcriptActivity(transcripts, { turns: true }),
       preflight: (id) => service.migrationPreflight(id, () => true),
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),
@@ -1486,7 +1488,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           autoResume: config.autoResume,
           hostBootId,
           launchBootId: (id) => launchBootId(runtimeDirectory(paths.home, id)),
-          conversationActivity: transcriptActivity(transcripts),
+          // Only a new prompt or turn since the record counts: a stopping agent may
+          // write other records on its way out (K26.23).
+          conversationActivity: transcriptActivity(transcripts, { turns: true }),
           notice: (session, detail) =>
             service.emit('notice', {
               level: 'warning',

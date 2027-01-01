@@ -128,6 +128,9 @@ export async function settleSwitches(deps: SwitchSettleDeps): Promise<SwitchSett
       }
       const session = deps.sessions.get(row.id);
       const onTarget = record.to !== record.from && session.account_id === record.to;
+      // Only a new prompt or turn counts (K26.23). A conversation Puddle cannot
+      // read keeps the message for the owner's Resume below.
+      const conversation = await activity(deps, row.id, record);
       if (
         session.status === 'archived' ||
         !['exited', 'interrupted'].includes(session.status) ||
@@ -135,7 +138,7 @@ export async function settleSwitches(deps: SwitchSettleDeps): Promise<SwitchSett
         (session.account_id !== record.from && session.account_id !== record.to) ||
         selected() !== record.runtime ||
         deps.sessions.usedSince(row.id, record.mark, record.at, SWITCH_OWN_EVENTS) ||
-        (await activity(deps, row.id, record)) !== 'none'
+        conversation === 'new'
       ) {
         clear(false);
         settle(claim, 'failed');
@@ -158,6 +161,18 @@ export async function settleSwitches(deps: SwitchSettleDeps): Promise<SwitchSett
       if (!deps.autoResume) {
         clear(true);
         settle(claim, onTarget ? 'switched' : 'source');
+        continue;
+      }
+      // Nothing proves the conversation unchanged, as for an agent with no
+      // transcript: nothing is sent by itself. The message waits for the
+      // owner's Resume, and one notice says so (K26.23).
+      if (conversation !== 'none') {
+        clear(true);
+        settle(claim, onTarget ? 'switched' : 'source');
+        deps.notice?.(
+          row.id,
+          'A restart cut off a switch of this session. Puddle could not check that the conversation was unchanged, so it did not continue it: Resume the session to send its continue message.',
+        );
         continue;
       }
       // On the target, the chat's switch marker comes first, as for a live switch.
