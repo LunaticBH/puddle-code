@@ -92,8 +92,9 @@ export type SchemaReading =
       version: number;
       fork?: number;
       /**
-       * Only in a lower bound (`lowerBound`): the header's legacy single
-       * counter, which the running merged release has not bridged yet.
+       * Only in a lower bound (`lowerBound`): the header's single counter, a
+       * legacy one the running merged release has not bridged yet or one at
+       * 52 or below it has not migrated past.
        */
       single?: number;
       /** Only in a lower bound: the header's single counter, which may be official or legacy. */
@@ -524,10 +525,12 @@ export function lowerBound(
   const header = reading.known ? readingSchema(reading) : null;
   const schema =
     header === null ? running! : running === null ? header : maxSchema(header, running);
-  // A legacy header the running merged release has not bridged yet (review
-  // finding F5): a build that opens it unchanged may still take it. The exact
-  // reading after the stop is checked again.
-  const single = header?.single !== undefined && header.fork > 0 ? header.single : undefined;
+  // A single-counter header the running merged release has not bridged or
+  // migrated past 52 (review finding F5): a legacy file of 53 to 67, or one at
+  // 52 or below, as a merged open that failed inside upstream 053 leaves it. A
+  // build that opens it unchanged may still take it. The exact reading after
+  // the stop is checked again.
+  const single = header?.single;
   return {
     known: true,
     version: schema.upstream,

@@ -213,9 +213,10 @@ the header cannot tell them apart. Such a file refuses any candidate without for
 metadata, saying why, and a candidate with fork metadata must fit both readings:
 upstream n for the official file and fork n - 52 for the legacy one. Before the
 stop, the check bounds the schema from below by the running release's pair. While
-the header is still a legacy single counter, that bound keeps its single reading, so
-a rollback to a build that opens the legacy file unchanged is not refused. The exact
-reading after the stop is checked again.
+the header is still a single counter, a legacy one of 57 to 67 or one of 52 or below
+(as a merged open that failed inside upstream 053 leaves it), that bound keeps its
+single reading, so a rollback to a build that opens the file unchanged is not
+refused. The exact reading after the stop is checked again.
 
 **Going back to an earlier fork build (unsupported).** This release's update checks
 refuse a candidate without `FORK_CAPABILITIES.json` once the fork counter is above

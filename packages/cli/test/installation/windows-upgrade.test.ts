@@ -618,4 +618,34 @@ describe('a lower bound over a legacy header', () => {
     expect((await quiescentWindowsUpgrade(steps, request)).outcome).toBe('upgraded');
     expect(taken).toContain('select');
   });
+
+  // The check of the hardening: a header at 52 or below is a single counter
+  // too, left for example by a merged open that failed inside upstream 053.
+  it('keeps the single reading of a header at 52 or below', () => {
+    for (const version of [40, 52]) {
+      const header: SchemaReading = { known: true, version };
+      expect(lowerBound(header, 67, merged)).toEqual({
+        known: true,
+        version: 56,
+        fork: 15,
+        single: version,
+      });
+      expect(() => requireCeiling(premerge, lowerBound(header, 67, merged))).not.toThrow();
+      expect(() =>
+        requireCeiling({ ...premerge, ceiling: version - 1 }, lowerBound(header, 67, merged)),
+      ).toThrow(new RegExp(`database schema ${version - 1}`));
+    }
+  });
+
+  it('rolls back to a pre-merge release from a header at 52', async () => {
+    const header: SchemaReading = { known: true, version: 52 };
+    const { steps, taken } = fake({
+      ceiling: 67,
+      runningCeiling: 67,
+      runningForkCeiling: merged,
+      schema: { running: header, stopped: header },
+    });
+    expect((await quiescentWindowsUpgrade(steps, request)).outcome).toBe('upgraded');
+    expect(taken).toContain('select');
+  });
 });
