@@ -1076,3 +1076,16 @@ The owner's `stopForSignal` keeps its limit condition when it recorded its signa
 ### R4: not built
 
 The durable switch record (K26.4 to K26.8, fork migration 016) is not built in this step. A switch cut off between its stop request and its target's launch still loses its continue message, and a claim left `switching` stays as before. Rows S0 to S6, F1, F2, C1, C2 and P1 to P2 of the crash table in section 13.3 of the design are open. F3 was not checked in this step.
+
+### K26 gates
+
+- Windows: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0 at `76f1a070b`. The six changed test files (`reboot-resume`, `restart/boot-pass`, `auto-continue-coordinator`, `auto-continue-redecision`, `limit-owner`, `controller/recovery`) three times in a row: 137 passed and 3 skipped each time (the skips include the new Linux-only signal test). The whole Windows daemon gate at `108490704`, 689 files in three parts: 7,933 passed, 154 skipped, none failed. The later `76f1a070b` only drops an unused test import.
+- Linux: setup and build exit 0, typecheck and lint exit 0 at `76f1a070b`. The seven changed test files with `owner-activity`: 168 passed. `test/sessions` and `test/db` together: 116 files passed and 1 skipped, 1,773 tests passed.
+- The CLI did not change, so its gate was not run.
+
+### K26: what stays manual
+
+- A real Claude account at its real usage limit, with a second account, through a real restart: a limit decided at boot, and a second decision that fires once at its reset after the computer was off.
+- A real Windows restart with Fast Startup on, where the kernel boot id may not change.
+- A real macOS restart under launchd.
+- The switch record (R4) is not built, so none of its crash points can be checked.
