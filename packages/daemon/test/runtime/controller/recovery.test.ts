@@ -269,6 +269,42 @@ it.each([
   },
 );
 
+// K26.13: an owner that cleared its limit as the signal stopped it (every owner
+// before this change did) still leaves the open limit for automatic continue
+// once its final state earns a reboot mark.
+it('keeps the open limit of a signal shutdown that earns a reboot mark', async () => {
+  const previousBoot = randomUUID();
+  const nextBoot = randomUUID();
+  const f = runtimeDatabase('interactive', 'runtime-test', nextBoot);
+  try {
+    const owner = launchOwner(f.home, f.binding.runtime_id, 'provider-owner.mjs');
+    await waitForOwner(owner, f.directory);
+    const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+    clients.push(client);
+    await f.reconciler.attach(f.binding.runtime_id, client);
+    const current = placement(client);
+    f.db
+      .prepare(
+        `INSERT INTO runtime_limits (runtime_id, limit_id, session_id, segment_id, source, observed_at)
+        VALUES (?, 'limit-1', ?, ?, 'hook', ?)`,
+      )
+      .run(f.binding.runtime_id, current.session_id, current.segment_id, new Date().toISOString());
+    recordSignalShutdown(f.directory, f.launch.identity, current.segment_id);
+    const exited = once(owner.child, 'exit');
+    await client.request({ t: 'stop', placement: current });
+    await exited;
+    atomicPrivateJson(join(f.directory, 'launch.json'), { ...f.launch, boot_id: previousBoot });
+    expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(true);
+    expect(f.runtimes.rebootResumeCandidates(nextBoot)).toEqual([f.binding.runtime_id]);
+    expect(
+      f.db.prepare("SELECT cleared_at FROM runtime_limits WHERE limit_id = 'limit-1'").get(),
+    ).toEqual({ cleared_at: null });
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
 it('fences an unstarted launch and preserves unresolved ownership when retained history has a gap', async () => {
   const f = runtimeDatabase();
   try {

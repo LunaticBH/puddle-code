@@ -739,7 +739,10 @@ export class RuntimeReconciler extends EventEmitter {
         !state.journal.persistence_pending &&
         state.journal.cursor === journal.cursor;
       if (ended) {
-        this.applyState(id, state);
+        // A signal shutdown that earned a reboot mark keeps the limit its chat
+        // was waiting at, even from an owner that cleared it as it stopped, so
+        // automatic continue can decide it after the reboot (K26.13).
+        this.applyState(id, state, recoverWhenRebooted && state.state === 'exited');
         this.deps.runtimes.finish(id, state.state as 'exited' | 'failed', () => {
           this.observations.interruptRunning(current);
           this.deps.sessions.setStatus(
@@ -949,7 +952,7 @@ export class RuntimeReconciler extends EventEmitter {
     }
   }
 
-  private applyState(id: string, state: RuntimeState): void {
+  private applyState(id: string, state: RuntimeState, keepOpenLimit = false): void {
     if (state.state === 'prepared') throw new RuntimePreparing('Runtime launch is still preparing');
     this.deps.db.transaction(() => {
       const binding = this.current(id);
@@ -1014,7 +1017,7 @@ export class RuntimeReconciler extends EventEmitter {
         this.attention.observe(id, state.event_cursor, binding.active_session_id, state.attention);
       }
       // An owner without limit events omits the field: nothing is known, nothing changes.
-      if (state.limit !== undefined) {
+      if (state.limit !== undefined && !(state.limit === null && keepOpenLimit)) {
         if (
           state.limit &&
           (binding.agent_type === null || state.limit.segment_id !== binding.active_segment_id)

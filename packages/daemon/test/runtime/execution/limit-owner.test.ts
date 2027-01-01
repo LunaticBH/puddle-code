@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { readHostBootIdentity } from '@puddle/shared/node/host-control';
 import type { RuntimeEvent } from '@puddle/shared';
 import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import type { RuntimeLimit } from '../../../src/runtime/state/limit.js';
@@ -138,6 +139,26 @@ describe('runtime owner limit condition', () => {
     await exited;
     expect(recorded(home)).toBeNull();
   });
+
+  // K26.13: a service manager's SIGTERM at a reboot is nobody's choice to end
+  // the chat, so the limit it waits at survives into the final state. Windows
+  // cannot deliver SIGTERM to a child: it ends the process without a handler.
+  it.skipIf(process.platform === 'win32')(
+    'keeps the condition when a signal stops the owner with reboot evidence',
+    async () => {
+      const bootId = await readHostBootIdentity();
+      const { home, launch, client, owner } = await setup('interactive', { bootId });
+      await printLimit(client);
+      await waitFor(home, (value) => value?.source === 'screen');
+      const exited = once(owner.child, 'exit');
+      owner.child.kill('SIGTERM');
+      await exited;
+      expect(recorded(home)).toMatchObject({
+        source: 'screen',
+        segment_id: launch.identity.runtime_id,
+      });
+    },
+  );
 
   it('keeps the condition after the agent exits on its own', async () => {
     const { home, launch, client, owner } = await setup('interactive');

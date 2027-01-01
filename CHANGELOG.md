@@ -463,6 +463,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Keep the usage limit a chat was waiting at when the service manager stops its owner for a restart and the owner records its reboot evidence, so the daemon can decide it after the restart. A deliberate stop still clears it (account switching K26.13).
 - Keep both Codex chats writable after `/fork`, `/new` and `/clear` on compatible builds including 0.171.0.
 - Allow compatible Claude Code, Codex, Gemini CLI and OpenCode builds to use native and headless integrations regardless of the release used to test them.
 - Accept compatible Claude background workers through supervisor protocol 1 without requiring a specific CLI patch release.

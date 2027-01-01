@@ -1218,6 +1218,7 @@ export class RuntimeHost {
    */
   stopForSignal(signal: 'SIGTERM' | 'SIGINT'): Promise<void> {
     const main = this.terminals.get('agent');
+    let evidence = false;
     if (
       signal === 'SIGTERM' &&
       this.launch.boot_id &&
@@ -1231,21 +1232,25 @@ export class RuntimeHost {
           this.launch.identity,
           this.segments.state().current.id,
         );
+        evidence = true;
       } catch {
         // Shutdown must still proceed if evidence cannot be written.
       }
     }
-    return this.stop();
+    // Nobody chose to end this chat: a usage limit it was waiting at stays in
+    // the final state, so automatic continue can decide it after the reboot
+    // (account switching K26.13).
+    return this.stop(true, evidence);
   }
 
-  stop(expected = true): Promise<void> {
+  stop(expected = true, keepLimit = false): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.ptys.beginShutdown();
     this.prompts.clear();
     if (expected) {
       this.expectedExit = true;
       this.attention.clear();
-      this.limits.clear();
+      if (!keepLimit) this.limits.clear();
     }
     this.stopPromise = this.close();
     return this.stopPromise;

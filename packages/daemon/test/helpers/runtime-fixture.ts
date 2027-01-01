@@ -325,7 +325,7 @@ export function admitFixtureOwner(home: string, id: string): void {
   if (!admitted)
     reserveRuntimeLaunchMemory(home, launch.identity, Buffer.byteLength(JSON.stringify(launch)));
 }
-export function prepare(provider?: 'interactive' | 'headless') {
+export function prepare(provider?: 'interactive' | 'headless', options: { bootId?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-runtime-host-'));
   homes.push(home);
   const controller = acquireRuntimeController(home);
@@ -343,6 +343,7 @@ export function prepare(provider?: 'interactive' | 'headless') {
     },
     secret: randomBytes(32).toString('hex'),
     main: fixtureCommand(home),
+    ...(options.bootId ? { boot_id: options.bootId } : {}),
     ...(provider
       ? {
           provider: {
@@ -359,8 +360,11 @@ export function prepare(provider?: 'interactive' | 'headless') {
   socketDirectories.set(dirname(ipcPath(home, `runtime:${launch.identity.runtime_id}`)), home);
   return { home, launch, controller, directory };
 }
-export async function setup(provider?: 'interactive' | 'headless') {
-  const { home, launch, controller, directory } = prepare(provider);
+export async function setup(
+  provider?: 'interactive' | 'headless',
+  options: { bootId?: string } = {},
+) {
+  const { home, launch, controller, directory } = prepare(provider, options);
   const owner = launchOwner(
     home,
     launch.identity.runtime_id,

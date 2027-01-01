@@ -87,7 +87,8 @@ RuntimeJournal.prototype.flush = async function () {
   }
   return flush.call(this);
 };
+// As the production entry point does: SIGTERM may leave reboot evidence.
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.on(signal, () => {
-    void host.stop().then(() => process.exit(0));
+    void host.stopForSignal(signal).then(() => process.exit(0));
   });
