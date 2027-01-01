@@ -78,7 +78,10 @@ describe('shell exits at a signal shutdown', () => {
   function listening({
     signalEnded,
     ...redecisions
-  }: { signalEnded?: () => boolean; rebootEnded?: () => boolean }) {
+  }: {
+    signalEnded?: () => boolean;
+    rebootEnded?: () => boolean;
+  }) {
     let listener: ((sessionId: string, type: string) => void) | null = null;
     const cancelSession = vi.fn((sessionId: string) => [
       { runtimeId: 'runtime', limitId: 'limit', sessionId },

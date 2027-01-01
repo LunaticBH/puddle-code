@@ -59,7 +59,11 @@ it('is true only for evidence written during the current boot', () => {
 it('proves nothing for another owner or a launch with no boot id', () => {
   const boot = randomUUID();
   const other = owner(boot);
-  recordSignalShutdown(other.directory, { ...other.identity, launch_id: randomUUID() }, randomUUID());
+  recordSignalShutdown(
+    other.directory,
+    { ...other.identity, launch_id: randomUUID() },
+    randomUUID(),
+  );
   expect(signalShutdownThisBoot(other.directory, boot)).toBe(false);
   const unbooted = owner(undefined);
   recordSignalShutdown(unbooted.directory, unbooted.identity, randomUUID());

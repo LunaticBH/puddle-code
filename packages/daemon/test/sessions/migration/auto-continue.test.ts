@@ -1147,12 +1147,16 @@ describe('the reset of a limit and the source at it (K13)', () => {
       liveRateLimits: () => ({
         captured_at: new Date(now - 90 * MINUTE).toISOString(),
         windows: [
-          { key: 'session', used_percentage: 100, resets_at: new Date(now - (60 * MINUTE)).toISOString() },
+          {
+            key: 'session',
+            used_percentage: 100,
+            resets_at: new Date(now - 60 * MINUTE).toISOString(),
+          },
         ],
       }),
     } as unknown as Parameters<typeof accountResetTime>[0];
     const someone = {} as Account;
     expect(accountResetTime(held, someone, EVERY, now)).toBeNull();
-    expect(accountResetTime(held, someone, EVERY, now, now - 90 * MINUTE)).toBe(now - (60 * MINUTE));
+    expect(accountResetTime(held, someone, EVERY, now, now - 90 * MINUTE)).toBe(now - 60 * MINUTE);
   });
 });

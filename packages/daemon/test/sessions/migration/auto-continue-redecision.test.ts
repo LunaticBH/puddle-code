@@ -1221,7 +1221,9 @@ describe('a second decision across a restart (K26.9)', () => {
     const before = f.notices.length;
     f.profiles.patchSettings(f.profile.id, { autoContinue: false });
     expect(f.entry(limit)?.state).toBe('cancelled');
-    expect(f.notices.slice(before)).toMatchObject([{ auto_continue_reason: withdrawn('disabled') }]);
+    expect(f.notices.slice(before)).toMatchObject([
+      { auto_continue_reason: withdrawn('disabled') },
+    ]);
   });
 
   it('clears the reboot mark when the held decision ends without a launch', async () => {

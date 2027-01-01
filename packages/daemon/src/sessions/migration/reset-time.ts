@@ -111,7 +111,8 @@ export function resetTimeReader(
  */
 export function tryAgainText(resetAt: number, now: number, timeZone?: string): string {
   // A reset that passed while no daemon ran (K26.15): the entry is due at once.
-  if (resetAt <= now) return `The reset ${when(resetAt, now, timeZone)} has passed, so Puddle tries again now.`;
+  if (resetAt <= now)
+    return `The reset ${when(resetAt, now, timeZone)} has passed, so Puddle tries again now.`;
   return `Puddle will try again after the reset ${when(resetAt, now, timeZone)}.`;
 }
 
