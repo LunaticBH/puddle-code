@@ -45,7 +45,7 @@ CREATE TABLE auto_continue_redecisions ( -- automatic continue's second decision
   reset_at TEXT NOT NULL,                -- the earliest known reset of the accounts that held it
   due_at TEXT NOT NULL,                  -- reset_at plus one minute
   stored_at TEXT NOT NULL,
-  state TEXT NOT NULL,                   -- pending|consumed|cancelled|refused, never back to pending
+  state TEXT NOT NULL,                   -- pending|consumed|cancelled|refused, back to pending only for an act a closing daemon cut off before it did anything (K26.30)
   action TEXT,                           -- source|switch, once consumed
   reason TEXT,                           -- why it was cancelled or refused
   settled_at TEXT,

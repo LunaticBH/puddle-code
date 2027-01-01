@@ -27,6 +27,7 @@ import type {
   ContinueTargetSelection,
 } from '../../../src/sessions/migration/target.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
+import { runBootPass } from '../../../src/sessions/restart/boot-pass.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 
 /**
@@ -1132,6 +1133,129 @@ describe('a second decision across a restart (K26.9)', () => {
     await coordinator.flush();
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
     expect(mark(f)).toBe('old-boot');
+  });
+
+  // Final check, finding 1: a daemon closing while a consumed act runs, before
+  // it wrote a switch record or launched anything, leaves nothing for the next
+  // boot to finish. The entry goes back to pending, with the refusal it checks,
+  // so the next boot holds the chat and decides once more under every check,
+  // and never resumes it with the restart note (K26.30).
+  async function nextBoot(f: Fixture) {
+    const coordinator = restart(f);
+    const resumes: Array<{ id: string; options: unknown }> = [];
+    await runBootPass({
+      runtimes: f.runtimes,
+      service: {
+        resume: (async (id: string, options?: unknown) => {
+          resumes.push({ id, options });
+          return {};
+        }) as never,
+      },
+      hostBootId: 'new-boot',
+      autoResume: true,
+      interrupted: [],
+      autoResumeIds: () =>
+        f.sessions.get(f.session.id).status === 'interrupted' ? [f.session.id] : [],
+      decide: () => coordinator.decideAtBoot(0),
+      held: (id) => f.store.redecisions.hasPending(id),
+      warn: () => {},
+    });
+    return resumes;
+  }
+
+  it('decides again at the next boot when the daemon closes before a continue on the source records anything', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = restart(f);
+    f.deps.continueSession.mockImplementationOnce(async () => {
+      coordinator.close();
+      throw new ApiError(503, 'upstream_expired', 'The daemon is closing');
+    });
+    await coordinator.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    expect(mark(f)).toBe('old-boot');
+    f.deps.continueSession.mockImplementationOnce(async (id) => {
+      f.sessions.setStatus(id, 'running');
+    });
+    const resumes = await nextBoot(f);
+    expect(resumes).toEqual([]);
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(2);
+    expect(f.deps.continueSession.mock.calls[1]![2]).toMatchObject({
+      expectedAccount: f.account!.id,
+      expectedRef: 'exact-ref',
+      prompt: 'Continue.',
+    });
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+  });
+
+  it('decides again at the next boot when the daemon closes before a move records anything', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    f.deps.sourceCapacity.mockResolvedValue(candidate(f.account!.id, 'exhausted'));
+    f.deps.selectTarget.mockResolvedValue(f.selected);
+    const coordinator = restart(f);
+    f.deps.migrate.mockImplementationOnce(async () => {
+      coordinator.close();
+      throw new ApiError(503, 'upstream_expired', 'The daemon is closing');
+    });
+    await coordinator.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    expect(f.decision(limit)).toMatchObject({ outcome: 'no_target' });
+    expect(mark(f)).toBe('old-boot');
+    f.deps.migrate.mockImplementationOnce(async (id) => {
+      f.sessions.setStatus(id, 'running');
+    });
+    const resumes = await nextBoot(f);
+    expect(resumes).toEqual([]);
+    expect(f.deps.migrate).toHaveBeenCalledTimes(2);
+    expect(f.deps.migrate.mock.calls[1]![1]).toBe(f.target.id);
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'switch' });
+    expect(f.decision(limit)).toMatchObject({ outcome: 'switched' });
+  });
+
+  it('keeps a consumed entry consumed when its act recorded a switch before the daemon closed', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = restart(f);
+    f.deps.continueSession.mockImplementationOnce(async (id) => {
+      f.sessions.recordSwitch(
+        id,
+        JSON.stringify({
+          runtime: f.binding.runtime_id,
+          ref: 'exact-ref',
+          from: f.account!.id,
+          to: f.account!.id,
+          mark: 0,
+          at: new Date(f.now()).toISOString(),
+        }),
+        'Continue.',
+      );
+      coordinator.close();
+      throw new ApiError(503, 'upstream_expired', 'The daemon is closing');
+    });
+    await coordinator.flush();
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+  });
+
+  it('keeps a consumed entry consumed when Shut down closes the daemon during its act', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = restart(f);
+    f.deps.continueSession.mockImplementationOnce(async () => {
+      coordinator.shutDown();
+      coordinator.close();
+      throw new ApiError(503, 'upstream_expired', 'The daemon is closing');
+    });
+    await coordinator.flush();
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
   });
 
   it('continues a held chat whose owner stopped for a signal with an extra shell open', async () => {

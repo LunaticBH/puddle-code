@@ -258,6 +258,31 @@ export class AutoContinueStore {
     );
   }
 
+  /**
+   * Undoes `reclaim` for a second decision whose switch never ran and that
+   * goes back to pending as the daemon closes (K26.30): the refusal returns
+   * with the time it was first recorded, `decidedAt`. False when the claim is
+   * not that switch, or it ran.
+   */
+  unreclaim(
+    row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
+    targetAccountId: number,
+    reclaimedAt: Date,
+    decidedAt: string,
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE auto_continue_attempts
+          SET outcome = 'no_target', target_account_id = NULL, decided_at = ?, ran = NULL
+          WHERE runtime_id = ? AND limit_id = ? AND outcome IN ('switching', 'failed')
+            AND target_account_id = ? AND decided_at = ? AND ran = 0`,
+        )
+        .run(decidedAt, row.runtimeId, row.limitId, targetAccountId, reclaimedAt.toISOString())
+        .changes === 1
+    );
+  }
+
   /** The claimed switch got past its own refusals: it counts toward the 30 minute guard. */
   ran(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>): void {
     this.db

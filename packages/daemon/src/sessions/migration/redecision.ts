@@ -33,8 +33,11 @@ import type { ContinueCandidate, ContinueTargetSelection } from './target.js';
  * limit with no use by its owner since, the continue message, the guards and
  * the preflight. The entry is consumed in the same transaction as the last of
  * those checks, before any launch or input intent, and never goes back to
- * pending, so an uncertain reply is never retried and a restart never fires it
- * twice. A second refusal for capacity stores nothing more.
+ * pending once its act may have done anything, so an uncertain reply is never
+ * retried and a restart never fires it twice. Only an act the closing daemon
+ * cut off before it recorded a switch or launched returns it to pending, with
+ * the refusal it checks, so the next boot decides once more (K26.30). A second
+ * refusal for capacity stores nothing more.
  */
 
 /** A reset further ahead than the weekly window stores nothing. */
@@ -68,6 +71,8 @@ type Decision = 'decided' | 'waiting';
 export interface RedecisionHost {
   /** Closed: authority is withdrawn from any act under way. */
   closed(): boolean;
+  /** Shut down stopped every session: nothing held continues one at the next start (K26.16). */
+  shutDown(): boolean;
   /** Closed or paused: no act starts. */
   halted(): boolean;
   notify(session: Session, title: string, detail: string): void;
@@ -399,8 +404,12 @@ export class Redecisions {
     )
       return this.cancel(entry, 'changed');
     const authorised = this.authority(entry, consumedAt);
+    const restore = () =>
+      this.deps.store.redecisions.restore(entry, 'source', new Date(consumedAt), () =>
+        this.valid(entry),
+      );
     try {
-      await this.launchOrRelease(entry, () =>
+      await this.launchOrRelease(entry, restore, () =>
         this.deps.continueSession!(session.id, authorised, {
           expectedPreflight: fingerprint,
           ...(prompt !== undefined ? { prompt } : {}),
@@ -449,7 +458,17 @@ export class Redecisions {
     )
       return this.cancel(entry, 'changed');
     const authorised = this.authority(entry, consumedAt);
-    await this.launchOrRelease(entry, () =>
+    // The claim goes back to the refusal first, which the check below reads.
+    const restore = () =>
+      this.deps.store.redecisions.restore(
+        entry,
+        'switch',
+        new Date(consumedAt),
+        () =>
+          this.deps.store.unreclaim(entry, target, new Date(consumedAt), entry.storedAt) &&
+          this.valid(entry),
+      );
+    await this.launchOrRelease(entry, restore, () =>
       this.host.move(entry, session, target, {
         fingerprint,
         prompt,
@@ -466,19 +485,26 @@ export class Redecisions {
    * The act of a consumed entry. When it ends with the held runtime still the
    * session's selected owner, nothing launched, and the hold's reboot mark is
    * released, so no boot resumes the chat into the limited account (K26.9,
-   * K26.24). While the daemon closes the mark stays: a switch record or an
-   * undecided limit then settles at the next boot.
+   * K26.24). While the daemon closes the mark stays. A switch record the act
+   * wrote then settles at the next boot. An act cut off before it recorded a
+   * switch or launched leaves the next boot nothing to finish, so its entry
+   * goes back to pending (`restore`, K26.30), still held, and is decided once
+   * more under every check. After Shut down it stays consumed: sessions stay
+   * stopped (K26.16).
    */
-  private async launchOrRelease<T>(entry: Redecision, act: () => Promise<T>): Promise<T> {
+  private async launchOrRelease<T>(
+    entry: Redecision,
+    restore: () => boolean,
+    act: () => Promise<T>,
+  ): Promise<T> {
     try {
       return await this.acting(entry.sessionId, act);
     } finally {
-      if (!this.host.closed()) {
-        try {
-          this.deps.store.redecisions.releaseHold(entry);
-        } catch {
-          /* The session went away. */
-        }
+      try {
+        if (!this.host.closed()) this.deps.store.redecisions.releaseHold(entry);
+        else if (!this.host.shutDown()) restore();
+      } catch {
+        /* The session went away, or the database closed first: nothing to undo. */
       }
     }
   }

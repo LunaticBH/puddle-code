@@ -251,6 +251,8 @@ export interface AutoContinueDeps {
 export class AutoContinue {
   private closed = false;
   private paused = false;
+  /** Shut down stopped every session (K26.16): no act cut off by the close goes back to pending. */
+  private stoppedByShutDown = false;
   /** False until `start` when built deferred (K26.1). */
   private started: boolean;
   private readonly admission = new HostAdmission();
@@ -275,6 +277,7 @@ export class AutoContinue {
     this.timers = deps.timers ?? HOST_TIMERS;
     this.redecisions = new Redecisions(deps, {
       closed: () => this.closed,
+      shutDown: () => this.stoppedByShutDown,
       halted: () => this.closed || this.paused,
       notify: (session, title, detail) => this.notify(session, title, detail),
       templateRefusal: (template, accountId) => this.templateRefusal(template, accountId),
@@ -727,6 +730,7 @@ export class AutoContinue {
    * session whose banner promised a retry is told it will not happen.
    */
   shutDown(): void {
+    this.stoppedByShutDown = true;
     const cancelled = this.deps.store.redecisions.cancelAll('shutdown', new Date(this.now()));
     const bySession = new Map<string, CancelledRedecision[]>();
     for (const entry of cancelled)

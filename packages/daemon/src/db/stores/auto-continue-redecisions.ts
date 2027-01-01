@@ -12,7 +12,9 @@ import {
  * limit. A row is `pending` until it is consumed just before the coordinator
  * acts, cancelled when the owner used the session or turned automatic continue
  * off, or refused when the second decision found nothing to do. None of these
- * goes back to `pending`, so a restart never decides a limit a third time.
+ * goes back to `pending`, so a restart never decides a limit a third time,
+ * except a consumption whose act the closing daemon cut off before it did
+ * anything (`restore`, K26.30).
  *
  * The store keeps the ids of sessions with a pending row in memory, read once
  * at construction and refreshed by every write here, so the owner's input can
@@ -307,6 +309,51 @@ export class RedecisionStore {
     let done: boolean;
     try {
       consumed();
+      done = true;
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
+      done = false;
+    }
+    this.refresh(key.sessionId);
+    return done;
+  }
+
+  /**
+   * Returns a row consumed at `consumedAt` for `action` to pending, when its
+   * act ended as the daemon closed and left nothing for the next boot to
+   * finish (account switching K26.30): the session carries no switch record
+   * and no kept continue message. `check` runs last, in the same transaction,
+   * and may write what goes back with it. False, with nothing written, when
+   * it returns false or the row is not that consumption.
+   */
+  restore(
+    key: RedecisionKey & { sessionId: string },
+    action: 'source' | 'switch',
+    consumedAt: Date,
+    check: () => boolean,
+  ): boolean {
+    const restored = this.db.transaction(() => {
+      const changes = this.db
+        .prepare(
+          `UPDATE auto_continue_redecisions SET state = 'pending', action = NULL, settled_at = NULL
+          WHERE runtime_id = ? AND limit_id = ? AND session_id = ? AND state = 'consumed'
+            AND action = ? AND settled_at = ?
+            AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ?
+              AND s.continue_switch IS NULL AND s.continue_pending IS NULL)`,
+        )
+        .run(
+          key.runtimeId,
+          key.limitId,
+          key.sessionId,
+          action,
+          consumedAt.toISOString(),
+          key.sessionId,
+        ).changes;
+      if (changes !== 1 || !check()) throw new Rollback();
+    });
+    let done: boolean;
+    try {
+      restored();
       done = true;
     } catch (error) {
       if (!(error instanceof Rollback)) throw error;

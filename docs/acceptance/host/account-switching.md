@@ -1248,3 +1248,20 @@ It did not hold. `test/huddle/operations/two-agents.test.ts` was run 10 times on
 - The whole Windows daemon gate at 20ad7d2cf: 693 files in three parts, 8005 tests passed and 154 skipped, with no failure.
 - Linux (WSL clone): setup and its build, typecheck and lint exited 0. The restart, owner, migration owner, launcher, fork boot and huddle launch files gave 36 passed and 3 skipped (the Windows-only cases). The whole `test/sessions` and `test/db` folders gave 119 files passed and 1 skipped, 1841 tests passed and 19 skipped.
 - No CLI or shared file changed, so the CLI gate list did not run. Not run here: the browser checks (no UI changed) and a native run with a real agent, which needs the owner.
+
+## Final check and fix-up
+
+A final check read round two and found one medium point and one low point. Both are recorded in section 13.11 of the roadmap.
+
+### Final finding 1: a close cuts off a consumed decision before its record (K26.30)
+
+It held. A reboot-held entry fell due, was consumed, and its act (a continue on the source, or a move whose claim `reclaim` had taken) was refused as the daemon closed, before `migrate` or the continue on the source wrote a switch record. The mark stayed, no record existed and the entry was consumed, so the next boot's mark loop and its automatic resume resumed the chat with the restart note, into the still limited source when the act was a move.
+
+- `test/sessions/migration/auto-continue-redecision.test.ts`, in "a second decision across a restart (K26.9)": "decides again at the next boot when the daemon closes before a continue on the source records anything" and "... before a move records anything". Each act closes the coordinator and throws, then the next boot runs the real `runBootPass` with a new coordinator's `decideAtBoot`, `held` read from `hasPending`, boot id `new-boot` and automatic resume on. Against the code before the fix both failed (`expected 'consumed' to be 'pending'`). With those two checks taken out they failed at the boot (two resumes with `continuePending` where none was expected), as the check reported.
+- After the fix the entry is pending again with its mark, a move's claim reads `no_target` again, and the next boot resumes nothing. It continues on the source once with `Continue.` on the source account and the exact conversation, or moves once to the target, and the claim then reads `switched`.
+- Two more cases pin what stays consumed: "keeps a consumed entry consumed when its act recorded a switch before the daemon closed" and "... when Shut down closes the daemon during its act". With the session's record and message condition taken out of `restore`, and with the Shut down condition taken out of `launchOrRelease`, each failed (the entry read pending).
+- The redecision file gave 57 passed on Windows after the fix.
+
+### Final finding 2: the boot check reads the stopping turn's output (K26.31, not fixed)
+
+Read, not run, and not fixed. It is recorded as a follow-up in section 12 of the roadmap.
