@@ -1218,3 +1218,7 @@ It held for the guard. Copying the official migrations folder and appending `ALT
 
 - `test/db/fork/official-names.test.ts`: two copy-folder cases for those columns. Against the helper before the fix both failed (nothing found). After it the guard reads every table and column the fork track adds from a scratch database (`forkSchemaNames`), "make none of them" checks those names too, and a new case pins that the names include `sessions.continue_switch`, `accounts.peer_note` and every legacy marker. The file gave 8 passed.
 - The rest of the lead's P4 premise did not hold. `test/db/fork/earlier-build.test.ts` takes its fork counters from `FORK_MIGRATIONS`, so it runs 0 to 16. The commute and kept-copy tests and the generated `FORK_CAPABILITIES.json` follow `FORK_SCHEMA_VERSION`. `packages/cli/src/lib/installation/windows/upgrade.ts` reads the pair from the archive, and `packages/shared/src/installation/fork-schema.ts` names only the frozen legacy range. `test/db/fork` gave 10 files, 273 passed and 1 skipped before the sanity case was corrected, then the guard file 8 passed.
+
+### P8: the repository map
+
+The worktree's `CLAUDE.md` lists no `sessions` subdirectories (its table names `daemon/src/sessions` and `daemon/src/sessions/migration` only, and points to the full map for smaller directories), so it needed no line. The full map in `docs/engineering/map.md` lists `legacy/` and `transcript/` under `src/sessions/`, and now names `restart/` beside them.

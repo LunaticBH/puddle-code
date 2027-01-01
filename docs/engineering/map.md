@@ -52,6 +52,7 @@ packages/
 │   │                      # windows/: a native Windows home's verbs through its supervisor (28.74)
 │   ├── src/sessions/     # placement service, shared environment/identity and watched conversation catalogue
 │   │   ├── legacy/       # daemon-owned PTYs, nonce/conversation indexes, signals and exit handling
+│   │   ├── restart/      # the boot pass: switches a restart cut off, boot decisions, then resumes
 │   │   └── transcript/   # agent-neutral bounded transcript line reader, bounded JSON, pages, cursors,
 │   │                     # active chain, tail, the guarded page service, live followers and switch continuity
 │   │                     # (chat mode), with Claude's projection and
