@@ -1143,3 +1143,7 @@ The check found this by reading, and it held: nothing recorded a switch in fligh
 - `test/sessions/migration/service.test.ts` and `continue-source.test.ts`: the record and the claim are written in the stop request after the last review (C1), a peer move's record is marked, a failure while the daemon closes keeps the record and skips the return to the source (F2, C2), and a failure at Shut down's fence keeps only the message (F3). With the switch and Continue on the source at the code before the fix those six failed. Two more pin that a refused stop records nothing and that any other failure still returns to the source without the message and ends both (W3). They passed before the fix too, since nothing was recorded then, and guard the new path.
 - The combined Windows run of the db/fork, host shutdown, migration, restart, reboot-resume and controls files on the gate list gave 58 files and 1296 passed.
 - Three migration tests that compare whole session rows (`test/db/agent-mode-migration.test.ts`, `default-base-migration.test.ts`, `huddle-migration.test.ts`) failed on the new column and now list it. After that the gate-listed `db`, `host/startup`, `peers` and `updates` files passed, and the two CLI schema files gave 55 passed.
+
+### Check finding 6: the status lines (K26.20)
+
+It held: the top status line and the section 13 status line of the design said K26 was designed and not built. Both now name what is built. This is a document fix with no test.
