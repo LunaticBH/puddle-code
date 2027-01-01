@@ -90,6 +90,7 @@ import { MarkerFileSync } from './sessions/onboarding.js';
 import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
+import { runBootPass } from './sessions/restart/boot-pass.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent, type StatusEvent } from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
@@ -1445,24 +1446,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     bootSwitches.length = 0;
     for (const fork of bootForks) attachFork(fork);
     bootForks.length = 0;
-    const resumeAtBoot = async (id: string) => {
-      // A consumed orchestrator action must not become a fresh boot-time launch.
-      if (!runtimes.unstartedHuddleSessions().has(id))
-        await service
-          .resume(id)
-          .catch((e) => console.warn(`auto-resume ${id} failed: ${e.message}`));
-    };
-    if (hostBootId) {
-      for (const runtimeId of runtimes.rebootResumeCandidates(hostBootId)) {
-        const id = runtimes.takeRebootResume(runtimeId, hostBootId, config.autoResume);
-        if (id) await resumeAtBoot(id);
-      }
-    }
-    if (config.autoResume) {
-      for (const id of new Set([...reconciled.interrupted, ...runtimeReconciler.autoResumeIds()])) {
-        await resumeAtBoot(id);
-      }
-    }
+    await runBootPass({
+      runtimes,
+      service,
+      hostBootId,
+      autoResume: config.autoResume,
+      interrupted: reconciled.interrupted,
+      autoResumeIds: () => runtimeReconciler.autoResumeIds(),
+    });
 
     // This is separate from agent auto-resume: each huddle run needs its own explicit opt-in.
     if (runtimeLauncher)

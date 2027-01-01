@@ -6,6 +6,7 @@ import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
 import { AutoContinueStore } from '../../src/db/stores/auto-continue.js';
 import { PASSIVE_EVENTS } from '../../src/db/stores/auto-continue-redecisions.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
+import { runBootPass } from '../../src/sessions/restart/boot-pass.js';
 import {
   disposeFixture,
   fakeAdapter,
@@ -104,17 +105,16 @@ function runtime(
   return f.stores.runtimes.get(binding.runtime_id)!;
 }
 
-/** The boot pass of `daemon.ts`, with automatic resume on. */
-async function bootPass(f: ReturnType<typeof setup>['f']) {
-  const resumed: string[] = [];
-  for (const runtimeId of f.stores.runtimes.rebootResumeCandidates(NEW_BOOT)) {
-    const id = f.stores.runtimes.takeRebootResume(runtimeId, NEW_BOOT, true);
-    if (id) {
-      await f.service.resume(id);
-      resumed.push(id);
-    }
-  }
-  return resumed;
+/** The boot pass of `daemon.ts` (`runBootPass`), with automatic resume on. */
+function bootPass(f: ReturnType<typeof setup>['f']) {
+  return runBootPass({
+    runtimes: f.stores.runtimes,
+    service: f.service,
+    hostBootId: NEW_BOOT,
+    autoResume: true,
+    interrupted: [],
+    autoResumeIds: () => [],
+  });
 }
 
 const conversation = (dir: string) => writeFileSync(join(dir, 'conv-chat-ref'), '');
