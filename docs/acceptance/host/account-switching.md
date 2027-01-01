@@ -1222,3 +1222,7 @@ It held for the guard. Copying the official migrations folder and appending `ALT
 ### P8: the repository map
 
 The worktree's `CLAUDE.md` lists no `sessions` subdirectories (its table names `daemon/src/sessions` and `daemon/src/sessions/migration` only, and points to the full map for smaller directories), so it needed no line. The full map in `docs/engineering/map.md` lists `legacy/` and `transcript/` under `src/sessions/`, and now names `restart/` beside them.
+
+### Restarts finding 2 and P6: what the chat and the session list show (K26.28)
+
+Read, not run. `db/stores/sessions.ts` builds `limit_reached_at` with `limitOwnerCounts`, so a reboot-held `interrupted` session shows the usage limit in the session list's gauge (`web/src/features/workspace/sessions/fork-alerts.tsx`) and in the chat, with the same label as a live pending decision. The banner's retry promise comes from the notice's `auto_continue_reason` (`lib/transport/ws.ts` into `features/chat/limit-refusal.ts`) and lives in one window's memory, for a live and a held decision alike. Nothing in `packages/web` or `packages/shared` reads `continue_pending`. No UI changed. The two missing views are follow-ups in section 12 of the design.
