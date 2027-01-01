@@ -502,8 +502,8 @@ packages/daemon/test/runtime/lifecycle/windows-launch.test.ts
 packages/daemon/test/runtime/lifecycle/windows-lifetime.test.ts
 packages/daemon/test/runtime/lifecycle/windows-waits.test.ts
 packages/daemon/test/runtime/ownership/claims.test.ts
-packages/daemon/test/runtime/ownership/shutdown-observation.test.ts
 packages/daemon/test/runtime/ownership/controller-contention.test.ts
+packages/daemon/test/runtime/ownership/shutdown-observation.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/peer-helper-pin.test.ts
 packages/daemon/test/runtime/prompt-answer-keeps-turn.test.ts
