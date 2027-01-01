@@ -37,6 +37,12 @@ export interface OwnerActivityDeps {
   redecisions: Pick<RedecisionStore, 'hasPending' | 'cancelSession'> &
     Partial<Pick<RedecisionStore, 'completedStop' | 'rebootEnded'>>;
   events?: Pick<EventStore, 'onRecord'>;
+  /**
+   * Whether the session's selected owner stopped for a signal with its
+   * evidence written this boot (K26.17): a still-connected daemon records
+   * its shells' exits live, before any reboot mark exists.
+   */
+  signalEnded?(sessionId: string): boolean;
   now?: () => number;
 }
 
@@ -60,10 +66,16 @@ export class OwnerActivity {
     this.unsubscribe =
       deps.events?.onRecord((sessionId, type) => {
         if (PASSIVE_EVENTS.includes(type) || this.acting.has(sessionId)) return;
-        // A finished huddle run's cleanup ends the chat's extra shells too (A8).
-        if (type === 'runtime_shell_exited' && deps.redecisions.completedStop?.(sessionId)) return;
-        // So does a reboot, recorded from the lost owner's final journal (K26.13).
-        if (type === 'runtime_shell_exited' && deps.redecisions.rebootEnded?.(sessionId)) return;
+        if (type === 'runtime_shell_exited') {
+          // Read after the transaction that recorded it (K26.17): the reconciler
+          // records the final journal's shell exits before the reboot mark.
+          queueMicrotask(() => {
+            if (this.shellEndedForOwner(sessionId)) return;
+            this.used(sessionId);
+            this.cancel(sessionId, 'event');
+          });
+          return;
+        }
         this.used(sessionId);
         queueMicrotask(() => this.cancel(sessionId, 'event'));
       }) ?? null;
@@ -71,6 +83,25 @@ export class OwnerActivity {
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
+  }
+
+  /**
+   * Whether a shell's exit came from something other than the owner: a
+   * finished huddle run's cleanup (A8), a reboot the lost owner's final
+   * journal shows (K26.13), or a signal shutdown this boot (K26.17). An
+   * unreadable answer counts as the owner's, as before.
+   */
+  private shellEndedForOwner(sessionId: string): boolean {
+    try {
+      const { redecisions } = this.deps;
+      return (
+        !!redecisions.completedStop?.(sessionId) ||
+        !!redecisions.rebootEnded?.(sessionId) ||
+        !!this.deps.signalEnded?.(sessionId)
+      );
+    } catch {
+      return false;
+    }
   }
 
   /** What a viewer sent to one of the session's terminals, before it is forwarded. */

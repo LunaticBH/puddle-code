@@ -91,6 +91,7 @@ import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { runBootPass } from './sessions/restart/boot-pass.js';
+import { signalShutdownThisBoot } from './runtime/ownership/shutdown-observation.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent, type StatusEvent } from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
@@ -600,6 +601,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const ownerActivity = new OwnerActivity({
       redecisions: autoContinueStore.redecisions,
       events,
+      // Shells a signal shutdown ends this boot are not the owner's use (K26.17).
+      signalEnded: (sessionId) => {
+        const owner = runtimes.selectedOwner(sessionId);
+        return (
+          !!owner &&
+          signalShutdownThisBoot(runtimeDirectory(paths.home, owner.runtime_id), hostBootId)
+        );
+      },
     });
     failedStartup.push(() => ownerActivity.close());
     // The owner taking over a chat another chat started, and handing it back

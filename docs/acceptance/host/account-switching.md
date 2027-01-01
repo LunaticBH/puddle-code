@@ -1116,3 +1116,12 @@ Shut down stops only live owners, so a session a reboot left held by a pending s
 - `test/sessions/migration/auto-continue-redecision.test.ts`: "withdraws a reboot-held decision at Shut down, so the next start does not continue it" (entry cancelled `shutdown`, one withdrawal notice, mark cleared, nothing continues after a restart past the reset), and "tells a reboot-held session when turning automatic continue off withdraws it".
 - `test/host/shutdown/attempt.test.ts`: the hook runs once when every session stopped and never after an incomplete attempt.
 - Against the five source files before the fix: 3 failed and 69 passed in the two files (the hook not called, `shutDown` missing, no notice). After it: 72 passed.
+
+### Check finding 5: a shell exit before the reboot mark (K26.17)
+
+`commitFinal` records the final journal's `runtime_shell_exited` events before `recordRebootResume`, and `OwnerActivity` read the mark at once, so it queued a cancel with reason `event`. A still-connected daemon recording the exits live during a signal shutdown had no mark to read at all. The exit is now read after the recording transaction, and the owner's signal shutdown evidence of the current boot counts too.
+
+- `test/sessions/migration/auto-continue-redecision.test.ts`: "keeps a held chat whose shell exit was recorded before its reboot mark" (exit and mark in one transaction, the entry stays pending and continues once after a restart). Against `owner-activity.ts` before the fix it failed (`cancelled`, 1 failed and 48 passed).
+- `test/sessions/migration/owner-activity.test.ts`: the live signal shutdown case, the mark written after the record, and an ordinary exit that still counts. Against the code before the fix the first two failed.
+- `test/runtime/ownership/shutdown-observation.test.ts` (new, added to the Windows gate list): the evidence counts only during its own boot, for its own launch identity and for a launch with a boot id. Against the code before the fix both failed (no such export).
+- After the fix the three files gave 82 passed.

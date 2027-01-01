@@ -67,3 +67,56 @@ describe('owner typing for automatic continue', () => {
     expect(counts(data)).toBe(true);
   });
 });
+
+/**
+ * Shell exits a shutdown ends (account switching K26.17, check finding 5). A
+ * still-connected daemon records them live, before any reboot mark exists,
+ * when the owner stops for a signal with its evidence written. They are read
+ * a microtask later, after the transaction that recorded them.
+ */
+describe('shell exits at a signal shutdown', () => {
+  function listening({
+    signalEnded,
+    ...redecisions
+  }: { signalEnded?: () => boolean; rebootEnded?: () => boolean }) {
+    let listener: ((sessionId: string, type: string) => void) | null = null;
+    const cancelSession = vi.fn((sessionId: string) => [
+      { runtimeId: 'runtime', limitId: 'limit', sessionId },
+    ]);
+    const owner = new OwnerActivity({
+      redecisions: { hasPending: () => true, cancelSession, ...redecisions },
+      ...(signalEnded ? { signalEnded } : {}),
+      events: {
+        onRecord: (fn: (sessionId: string, type: string) => void) => {
+          listener = fn;
+          return () => {};
+        },
+      } as never,
+    });
+    return { owner, cancelSession, record: (type: string) => listener!('session-1', type) };
+  }
+
+  it('is not the owner when the owner recorded a signal shutdown this boot', async () => {
+    const { cancelSession, record } = listening({ signalEnded: () => true });
+    record('runtime_shell_exited');
+    await Promise.resolve();
+    expect(cancelSession).not.toHaveBeenCalled();
+  });
+
+  it('is read after its transaction, so a mark written later still counts', async () => {
+    let marked = false;
+    const { owner, cancelSession, record } = listening({ rebootEnded: () => marked });
+    record('runtime_shell_exited');
+    marked = true;
+    await Promise.resolve();
+    expect(cancelSession).not.toHaveBeenCalled();
+    expect(owner.since('session-1', 0)).toBe(false);
+  });
+
+  it('is still the owner otherwise', async () => {
+    const { cancelSession, record } = listening({ signalEnded: () => false });
+    record('runtime_shell_exited');
+    await Promise.resolve();
+    expect(cancelSession).toHaveBeenCalledOnce();
+  });
+});

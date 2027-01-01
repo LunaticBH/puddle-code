@@ -1095,6 +1095,23 @@ describe('a second decision across a restart (K26.9)', () => {
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
   });
 
+  // Check finding 5: the reconciler records the final journal's shell exits
+  // before it writes the reboot mark, in one transaction. The exit is read
+  // again after that commit, so it is not taken for the owner's use.
+  it('keeps a held chat whose shell exit was recorded before its reboot mark', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    f.db.transaction(() => {
+      f.events.record(f.session.id, 'runtime_shell_exited', { term: 'shell-1' });
+      reboot(f, { signal: true });
+    })();
+    await Promise.resolve();
+    expect(f.entry(limit)?.state).toBe('pending');
+    f.tick(2 * HOUR);
+    await restart(f).flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
   it('withdraws a held chat the owner resumed across the restart', async () => {
     const f = setup();
     const { limit } = await held(f);

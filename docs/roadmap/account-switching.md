@@ -643,6 +643,8 @@ An adversarial check of the built part found seven points. The decisions they le
 
 **K26.16 Shut down withdraws pending second decisions.** Shut down promises that sessions stay stopped and are resumed one by one from the sidebar. It stops only live owners, so a session a reboot left held had nothing written and its entry acted at the reset after Start Puddle. Once an attempt has stopped every reviewed session (`sessions_stopped`), every pending entry is cancelled durably with the reason `shutdown` and the withdrawal notice. An incomplete or abandoned attempt leaves them, since its sessions may still run. The withdrawal notice follows whether the limit showed before the cancel, since clearing a hold's reboot mark hides the limit afterwards.
 
+**K26.17 Shell exits at a shutdown.** The reconciler records the final journal's shell exits before it writes the reboot mark, in one transaction, and a daemon still connected while the service manager stops the owner records them live before any mark exists. `OwnerActivity` now reads a shell exit a microtask after the transaction that recorded it, and also treats it as passive when the session's selected owner wrote its signal shutdown evidence during the current boot (`signalShutdownThisBoot`, which reads the owner's launch record and its `signal-shutdown.json`). Every other event is read as before.
+
 ## Deviations
 
 2026-12-05, P1:
