@@ -1135,4 +1135,24 @@ describe('the reset of a limit and the source at it (K13)', () => {
       'Puddle will try again after the reset on 6 Dec at 02:00 UTC.',
     );
   });
+
+  // K26.15: a reset that passed while no daemon ran is said as passed, and
+  // the entry is due at once. A reset read as the account was held then.
+  it('says a reset that passed while off, and reads a reset as held at the last evidence', () => {
+    const now = Date.UTC(2026, 11, 5, 14, 0);
+    expect(tryAgainText(Date.UTC(2026, 11, 5, 13, 0), now, 'UTC')).toBe(
+      'The reset at 13:00 UTC has passed, so Puddle tries again now.',
+    );
+    const held = {
+      liveRateLimits: () => ({
+        captured_at: new Date(now - 90 * MINUTE).toISOString(),
+        windows: [
+          { key: 'session', used_percentage: 100, resets_at: new Date(now - (60 * MINUTE)).toISOString() },
+        ],
+      }),
+    } as unknown as Parameters<typeof accountResetTime>[0];
+    const someone = {} as Account;
+    expect(accountResetTime(held, someone, EVERY, now)).toBeNull();
+    expect(accountResetTime(held, someone, EVERY, now, now - 90 * MINUTE)).toBe(now - (60 * MINUTE));
+  });
 });

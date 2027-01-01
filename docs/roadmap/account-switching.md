@@ -639,6 +639,8 @@ An adversarial check of the built part found seven points. The decisions they le
 
 **K26.14 Automatic resume off does not stop a promised continue.** The boot pass runs automatic continue's boot decisions and holds a session a pending second decision waits on whatever the automatic resume setting is. A continue the owner asked automatic continue to make at a limit, or one it already promised, is not an auto-resume. Before this, with automatic resume off, the boot pass consumed the held session's reboot mark and the entry was cancelled at its due time with no notice. With automatic resume off the plain boot resumes still do not run.
 
+**K26.15 A reset that passed while the computer was off.** For a limit a reboot left, the source's reset is read as it held the account at the owner's last evidence of life, since the live reader skips every window whose reset has passed. When that reset has passed, the refusal for capacity stores a second decision due at once, so the same boot continues the chat on the source with the continue message under every check the second decision makes (fresh usage after the reset, exact account, conversation and model, the guards, the preflight), or moves it to an account that gained capacity. Its notice says the reset passed and Puddle tries again now. A live owner keeps today's rule.
+
 ## Deviations
 
 2026-12-05, P1:

@@ -1100,3 +1100,11 @@ With automatic resume off the boot pass skipped automatic continue and consumed 
 
 - `test/sessions/restart/boot-pass.test.ts`: "decides and holds with automatic resume off, and resumes nothing else" replaces the pin that neither happened. Against the code before the fix it failed (`decide` called 0 times).
 - `test/sessions/reboot-resume.test.ts`: the held session keeps its mark on a boot with automatic resume off. Against the code before the fix it failed (the mark was consumed). After the fix both files gave 15 passed.
+
+### Check finding 3: a reset that passed while off (K26.15)
+
+A limit a reboot left, with no account free and the source's reset passed while the computer was off, was refused `no_target` with the notice to move it by hand, and the boot resume then brought it back with the restart note. The live reset reader also skips every window whose reset has passed, so the source's reset is now read as it held the account at the owner's last evidence, and a passed one stores a second decision due at once.
+
+- `test/sessions/migration/auto-continue-redecision.test.ts`: "continues a rebooted limit on the source once when its reset passed while off" (the entry is due at the boot time, its notice says the reset passed, the mark stays, then one continue on the source with "Continue.", and a later pass sends nothing), and the pin that a live owner stores nothing for a passed reset.
+- `test/sessions/migration/auto-continue.test.ts`: the passed-reset wording, and the reader returns a reset as held at an earlier time while it returns none as held now.
+- Against the three source files before the fix: 2 failed and 91 passed in the two files. After it: 93 passed.

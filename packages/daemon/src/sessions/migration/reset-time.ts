@@ -39,6 +39,7 @@ export function accountResetTime(
   account: Account,
   scope: ResetScope,
   now: number,
+  heldAt: number = now,
 ): number | null {
   const report = adapter.liveRateLimits?.(account) ?? null;
   if (!report) return null;
@@ -61,7 +62,10 @@ export function accountResetTime(
     if (window.resets_at === null) return null;
     const resets = Date.parse(window.resets_at);
     if (!Number.isFinite(resets)) return null;
-    if (resets <= now) continue;
+    // `heldAt` is when the account was held: now for a live owner, or the
+    // last evidence of an owner a reboot took (K26.15), whose reset may have
+    // passed since.
+    if (resets <= heldAt) continue;
     latest = latest === null ? resets : Math.max(latest, resets);
   }
   return latest;
@@ -85,12 +89,13 @@ export interface ResetReaderDeps {
 /** `accountResetTime` by account id. An adapter hook that throws knows no reset. */
 export function resetTimeReader(
   deps: ResetReaderDeps,
-): (accountId: number, scope: ResetScope) => number | null {
-  return (accountId, scope) => {
+): (accountId: number, scope: ResetScope, heldAt?: number) => number | null {
+  return (accountId, scope, heldAt) => {
     try {
       const account = deps.accounts.get(accountId);
       const adapter = deps.adapters.get(account.agent_type);
-      return accountResetTime(adapter, account, scope, deps.now?.() ?? Date.now());
+      const now = deps.now?.() ?? Date.now();
+      return accountResetTime(adapter, account, scope, now, heldAt ?? now);
     } catch {
       return null;
     }
@@ -105,6 +110,13 @@ export function resetTimeReader(
  * differ, and naming it keeps both true without a wire change.
  */
 export function tryAgainText(resetAt: number, now: number, timeZone?: string): string {
+  // A reset that passed while no daemon ran (K26.15): the entry is due at once.
+  if (resetAt <= now) return `The reset ${when(resetAt, now, timeZone)} has passed, so Puddle tries again now.`;
+  return `Puddle will try again after the reset ${when(resetAt, now, timeZone)}.`;
+}
+
+/** "at 13:00 UTC" the same day as `now`, "on 6 Dec at 02:00 UTC" on another. */
+function when(resetAt: number, now: number, timeZone?: string): string {
   const zone = timeZone === undefined ? {} : { timeZone };
   const clock = new Intl.DateTimeFormat('en-GB', {
     ...zone,
@@ -119,10 +131,9 @@ export function tryAgainText(resetAt: number, now: number, timeZone?: string): s
     month: 'short',
     year: 'numeric',
   });
-  if (day.format(resetAt) === day.format(now))
-    return `Puddle will try again after the reset at ${clock}.`;
+  if (day.format(resetAt) === day.format(now)) return `at ${clock}`;
   const date = new Intl.DateTimeFormat('en-GB', { ...zone, day: 'numeric', month: 'short' }).format(
     resetAt,
   );
-  return `Puddle will try again after the reset on ${date} at ${clock}.`;
+  return `on ${date} at ${clock}`;
 }

@@ -158,6 +158,20 @@ export class Redecisions {
         .map((candidate) => candidate.account_id),
     ];
     const now = this.now();
+    // A reboot took the owner (K26.15): the source's reset is read as it held
+    // the account at the owner's last evidence of life. One that passed while
+    // no daemon ran makes the entry due at once, so the chat continues on the
+    // source with the continue message under every check below.
+    if (row.rebooted) {
+      let passed: number | null;
+      try {
+        passed = read(row.accountId, scope, Date.parse(row.aliveAt ?? row.observedAt));
+      } catch {
+        passed = null;
+      }
+      if (passed !== null && Number.isFinite(passed) && passed <= now)
+        return this.entryFor(row, session, limitModel, passed, now);
+    }
     let earliest: number | null = null;
     for (const id of accounts) {
       let reset: number | null;
@@ -170,21 +184,31 @@ export class Redecisions {
       earliest = earliest === null ? reset : Math.min(earliest, reset);
     }
     if (earliest === null || earliest > now + REDECIDE_MAX_AHEAD_MS) return null;
+    return this.entryFor(row, session, limitModel, earliest, earliest + REDECIDE_MARGIN_MS);
+  }
+
+  private entryFor(
+    row: PendingAutoContinue,
+    session: Session,
+    limitModel: string | undefined,
+    resetAt: number,
+    dueAt: number,
+  ): { entry: NewRedecision; resetAt: number } {
     return {
-      resetAt: earliest,
+      resetAt,
       entry: {
         runtimeId: row.runtimeId,
         limitId: row.limitId,
         sessionId: session.id,
         accountId: row.accountId,
-        segmentId: row.segmentId,
+        segmentId: row.segmentId!,
         conversationId: session.conversation_id ?? null,
-        agentSessionRef: ref,
+        agentSessionRef: session.agent_session_ref!,
         agentModel: session.agent_model ?? null,
         limitModel: limitModel ?? null,
         eventMark: this.deps.store.redecisions.eventMark(session.id),
-        resetAt: new Date(earliest).toISOString(),
-        dueAt: new Date(earliest + REDECIDE_MARGIN_MS).toISOString(),
+        resetAt: new Date(resetAt).toISOString(),
+        dueAt: new Date(dueAt).toISOString(),
       },
     };
   }

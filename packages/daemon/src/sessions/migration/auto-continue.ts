@@ -190,7 +190,7 @@ export interface AutoContinueDeps {
    * live report (`reset-time.ts`), or null when unknown (K13). Without it, and
    * without `sourceCapacity` and `continueSession`, nothing is decided again.
    */
-  resetTime?(accountId: number, scope: ResetScope): number | null;
+  resetTime?(accountId: number, scope: ResetScope, heldAt?: number): number | null;
   /**
    * The source account's capacity at the reset, by the target rule
    * (`sourceContinueCapacity`), with usage read after `freshAfter`, the reset.

@@ -1116,6 +1116,46 @@ describe('a second decision across a restart (K26.9)', () => {
     expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'changed' });
   });
 
+  // Check finding 3 (R3): a limit a reboot left, with no account free and the
+  // source's reset passed while the computer was off, continues on the source
+  // with the continue message, under the second decision's checks.
+  it('continues a rebooted limit on the source once when its reset passed while off', async () => {
+    const f = setup();
+    const limit = f.limit('hook', MINUTE);
+    f.resets.set(f.account!.id, NOW + 30 * MINUTE);
+    reboot(f);
+    f.tick(2 * HOUR);
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(f.entry(limit)).toMatchObject({
+      state: 'pending',
+      reset_at: iso(NOW + 30 * MINUTE),
+      due_at: iso(NOW + 2 * HOUR),
+    });
+    expect(f.notices.at(-1)!.detail).toContain('passed');
+    expect(mark(f)).toBe('old-boot');
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(f.deps.continueSession.mock.calls[0]![2]).toMatchObject({
+      expectedAccount: f.account!.id,
+      expectedRef: 'exact-ref',
+      prompt: 'Continue.',
+    });
+    expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+    await coordinator.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores nothing due at once for a live owner whose source reset has passed', async () => {
+    const f = setup();
+    const limit = f.limit('hook');
+    f.resets.set(f.account!.id, NOW - MINUTE);
+    await f.start().flush();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(f.entry(limit)).toBeNull();
+  });
+
   it('clears the reboot mark when the held decision ends without a launch', async () => {
     const f = setup();
     const { limit } = await held(f);
