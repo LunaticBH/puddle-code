@@ -1256,6 +1256,11 @@ describe('a second decision across a restart (K26.9)', () => {
     });
     await coordinator.flush();
     expect(f.entry(limit)).toMatchObject({ state: 'consumed', action: 'source' });
+    // Sessions stay stopped after Shut down (K26.16, K26.32): the hold's
+    // reboot mark goes too, so the next start's mark loop resumes nothing.
+    expect(mark(f)).toBeNull();
+    expect(f.runtimes.rebootResumeCandidates('new-boot')).toEqual([]);
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
   });
 
   it('continues a held chat whose owner stopped for a signal with an extra shell open', async () => {

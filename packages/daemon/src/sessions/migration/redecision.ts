@@ -489,8 +489,9 @@ export class Redecisions {
    * wrote then settles at the next boot. An act cut off before it recorded a
    * switch or launched leaves the next boot nothing to finish, so its entry
    * goes back to pending (`restore`, K26.30), still held, and is decided once
-   * more under every check. After Shut down it stays consumed: sessions stay
-   * stopped (K26.16).
+   * more under every check. After Shut down it stays consumed and the mark is
+   * released even while closing, so the next start resumes nothing: sessions
+   * stay stopped (K26.16, K26.32).
    */
   private async launchOrRelease<T>(
     entry: Redecision,
@@ -501,8 +502,9 @@ export class Redecisions {
       return await this.acting(entry.sessionId, act);
     } finally {
       try {
-        if (!this.host.closed()) this.deps.store.redecisions.releaseHold(entry);
-        else if (!this.host.shutDown()) restore();
+        if (!this.host.closed() || this.host.shutDown())
+          this.deps.store.redecisions.releaseHold(entry);
+        else restore();
       } catch {
         /* The session went away, or the database closed first: nothing to undo. */
       }

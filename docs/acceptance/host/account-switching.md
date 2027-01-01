@@ -1273,3 +1273,10 @@ Read, not run, and not fixed. It is recorded as a follow-up in section 12 of the
 - The whole Windows daemon gate at 4442313e2: 693 files in three parts (231, 231 and 231), 8009 tests passed and 154 skipped, with no failure.
 - Linux (WSL clone): setup and its build and typecheck exited 0. The redecision, coordinator, automatic continue, owner activity, process restart, reboot resume and restart files gave 227 passed.
 - No CLI or shared file changed, so the CLI gate list did not run. No UI changed, so the browser checks did not run.
+
+### Shut down during a consumed act (K26.32)
+
+A review of the final fix-up found that the case "keeps a consumed entry consumed when Shut down closes the daemon during its act" pinned the entry but not the reboot mark. With Shut down and a close during the act, the mark stayed, so the next start's mark loop resumed the chat with the restart note.
+
+- The case now also expects the mark cleared and no reboot candidate left for the next boot. Before the fix it failed (`expected 'old-boot' to be null`). With that check taken out, the next boot resumed the chat with `continuePending` and `atBoot`, as the review reported.
+- After the fix: the redecision, coordinator, restart and process restart files gave 139 passed on Windows.
