@@ -1280,3 +1280,12 @@ A review of the final fix-up found that the case "keeps a consumed entry consume
 
 - The case now also expects the mark cleared and no reboot candidate left for the next boot. Before the fix it failed (`expected 'old-boot' to be null`). With that check taken out, the next boot resumed the chat with `continuePending` and `atBoot`, as the review reported.
 - After the fix: the redecision, coordinator, restart and process restart files gave 139 passed on Windows.
+
+### Whole Linux run at 2f6de4219
+
+Run on 2027-01-01 in the WSL clone, whose changed files matched `2f6de4219` by hash.
+
+- Setup, typecheck, lint and build exited 0.
+- The whole test run in four parts: 1,473 files passed and 43 skipped, 14,611 tests passed and 443 skipped. Four tests failed, in three files, and each failure is known. `huddle/operations/dispatcher` is a named timing failure. `updates/continuity/legacy-transition` fails on Linux at every tip. `cli test/installation/source/file.test.ts` needs `zip`, which the WSL machine does not have, and it failed the same way at `fab844e6`.
+- The e2e harness: 10 files passed and 6 skipped, 30 tests passed and 8 skipped.
+- Not run: the whole Windows daemon gate after `2f6de4219`. That commit changed one condition in `redecision.ts` and its test, and the changed files ran on Windows as listed above.
