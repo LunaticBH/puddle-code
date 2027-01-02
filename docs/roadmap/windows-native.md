@@ -721,6 +721,8 @@ Stage 4 raised these, and work continues on the stated default until one is answ
 23. **Is an elevated daemon a warning, as in the fork, or a refusal?** Default: a warning.
 24. **Homes created by the fork's port: refuse with instructions, or migrate in place?** Default:
     refuse. A machine that ran the fork needs the manual removal before the first launch.
+    Resolved by D55 in `port-home-adoption.md`: adopt the home in place after inspection and
+    consent, instead of refusing.
 25. **Should a home with a logon task whose supervisor is briefly absent refuse session launches?**
     Default: keep the stage 2 behaviour, which starts a `host_session` owner.
 
