@@ -10,7 +10,7 @@ import { peerRequestIdSchema } from './start.js';
  * the new ask's record, as `POST /chats/:id/asks` answers.
  */
 
-/** The application minor relay and report arrived in. */
+/** The fork number relay and report arrived in. */
 export const PEER_RELAY_FEATURE = { fork: 111 } as const;
 
 export const PEER_RELAY_LIMITS = {

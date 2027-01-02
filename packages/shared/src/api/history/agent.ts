@@ -15,11 +15,11 @@ import { HISTORY_SEARCH_ROLES, historySearchQuerySchema } from './search.js';
  *
  * Every object is strict. The skill script (M13) copies these bounds by hand
  * and ignores fields it does not know, so `v: 1` fixes every bound and enum
- * value here: a later minor may add fields, never widen a bound, add a value or
+ * value here: a later fork number may add fields, never widen a bound, add a value or
  * change a code's status under `v: 1`.
  */
 
-/** The application minor the agent routes arrived in. */
+/** The fork number the agent routes arrived in. */
 export const HISTORY_AGENT_FEATURE = { fork: 93 } as const;
 
 /** The reply version every agent route body carries as `v`. */

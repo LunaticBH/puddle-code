@@ -21,14 +21,14 @@ import { PEER_HELPER_VERSION } from '../../runtime/capabilities.js';
  *
  * Every reply is strict, so a test pins exactly what a model is shown. The
  * helper prints the fields it gets and ignores those it does not know, so a
- * later minor may add fields.
+ * later fork number may add fields.
  */
 
-/** The application minor the peer routes arrived in. */
+/** The fork number the peer routes arrived in. */
 export const PEER_ROUTES_FEATURE = { fork: 106 } as const;
 
 /**
- * The application minor of `peer_prompt_unsent` and the chat record's
+ * The fork number of `peer_prompt_unsent` and the chat record's
  * `unsent_prompt` (peer agents X46).
  */
 export const PEER_PROMPT_UNSENT_FEATURE = { fork: 114 } as const;

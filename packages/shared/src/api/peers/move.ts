@@ -28,7 +28,7 @@ export {
  * only the calling chat itself in this version. Moving a child is X32.
  */
 
-/** The application minor move arrived in. */
+/** The fork number move arrived in. */
 export const PEER_MOVE_FEATURE = { fork: 117 } as const;
 
 export const PEER_MOVE_LIMITS = Object.freeze({

@@ -17,7 +17,7 @@ import { HISTORY_LINK_AGENT_PATTERN, HISTORY_LINK_REF_CHARS } from './links.js';
  *   second while the index builds and once when a window ends.
  */
 
-/** The application minor search and the coverage event arrived in. */
+/** The fork number search and the coverage event arrived in. */
 export const HISTORY_SEARCH_FEATURE = { fork: 89 } as const;
 
 export const HISTORY_SEARCH_LIMITS = {

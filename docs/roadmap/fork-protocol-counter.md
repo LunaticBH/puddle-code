@@ -1015,6 +1015,11 @@ again in code and fixed in its own commit, numbered on from the first reviews.
     `cli/src/lib/host/shutdown/helper.ts` reads the counter from `FORK_CAPABILITIES.json` through
     `releasePeerProtocol`. The scripted rewording of 28.74 made the old parenthesis wrong. Fixed: the
     line names both files and the reader.
+19. Comments above fork floor constants still called them application minors. Holds: 24 doc
+    comments in the shared history and peer schemas and in web chat, with no number for grep 3 or
+    the floor check to see, and `artifact-actions.ts` said a host below its application minor.
+    Fixed: each now says the fork number, or the fork counter for the host, and the two notes that
+    a later minor may add fields now say a later fork number.
 
 ## Deviations while building
 

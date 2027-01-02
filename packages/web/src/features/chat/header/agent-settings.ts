@@ -24,7 +24,7 @@ import type { TuiDraft } from '../../terminal/ripple/tui-draft';
  * first new assistant record's `model` is compared with the choice.
  */
 
-/** The minor that reads and stores a session's model and effort. */
+/** The fork number that reads and stores a session's model and effort. */
 export const AGENT_SETTINGS_FEATURE = { fork: 64 } as const;
 
 /** Remote leases may not read or change the choice until the remote review (C33). */

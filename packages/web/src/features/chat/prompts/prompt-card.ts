@@ -34,7 +34,7 @@ import { mcpTool } from '../tool-summary';
  * card never shows.
  */
 
-/** The minor that answers a prompt from the chat (fork 61). */
+/** The fork number that answers a prompt from the chat (fork 61). */
 export const PROMPT_ANSWER_FEATURE = { fork: 61 } as const;
 
 export function promptAnswers(protocol: PeerProtocol | null | undefined) {

@@ -20,7 +20,7 @@ import { peerRequestIdSchema } from './start.js';
  * `reply` carries the reply.
  */
 
-/** The application minor asks arrived in. */
+/** The fork number asks arrived in. */
 export const PEER_ASKS_FEATURE = { fork: 109 } as const;
 
 export const PEER_ASK_LIMITS = {
@@ -70,10 +70,10 @@ export const PEER_OPEN_ASK_STATUSES: readonly PeerAskStatus[] = Object.freeze([
   'waiting_owner',
 ]);
 
-/** The application minor a failed ask's `reason` arrived in (peer agents X38). */
+/** The fork number a failed ask's `reason` arrived in (peer agents X38). */
 export const PEER_ASK_REASONS_FEATURE = { fork: 112 } as const;
 
-/** The application minor of the reason `permission_needed` (peer agents X47). */
+/** The fork number of the reason `permission_needed` (peer agents X47). */
 export const PEER_PERMISSION_NEEDED_FEATURE = { fork: 115 } as const;
 
 /**

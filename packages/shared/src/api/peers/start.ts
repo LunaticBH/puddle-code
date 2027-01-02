@@ -15,7 +15,7 @@ import { PEER_ROUTE_LIMITS, peerChatSchema } from './read.js';
  * is a request the child is told, not enforced.
  */
 
-/** The application minor start arrived in. */
+/** The fork number start arrived in. */
 export const PEER_START_FEATURE = { fork: 108 } as const;
 
 /** A request id the caller chose: one per mutating request, kept per caller. */

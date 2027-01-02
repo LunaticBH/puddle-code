@@ -33,7 +33,7 @@ export const AGENT_EFFORTS = [
   'ultra',
   'persistent',
 ] as const;
-/** The application minor `ultra` and `persistent` arrived in (peer agents X4). */
+/** The fork number `ultra` and `persistent` arrived in (peer agents X4). */
 export const CODEX_EFFORTS_FEATURE = { fork: 113 } as const;
 export const agentEffortSchema = z.enum(AGENT_EFFORTS);
 export type AgentEffort = z.infer<typeof agentEffortSchema>;

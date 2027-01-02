@@ -14,7 +14,7 @@ import {
 import { chatAgentSession } from '../availability';
 
 /**
- * The minor that creates chat projects (fork 65, chat-mode C30): `projects.kind`,
+ * The fork number that creates chat projects (fork 65, chat-mode C30): `projects.kind`,
  * `POST /api/projects/chat` and the `chatProjectsRoot` setting.
  */
 export const CHAT_PROJECTS_FEATURE = { fork: 65 } as const;

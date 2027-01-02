@@ -14,7 +14,7 @@ import {
  * DOM.
  */
 
-/** The minor that answers `GET /api/sessions/:id/continue-capacity`. */
+/** The fork number that answers `GET /api/sessions/:id/continue-capacity`. */
 export const CONTINUE_CAPACITY_FEATURE = { fork: 81 } as const;
 
 /**

@@ -20,7 +20,7 @@ import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
  *   names the chat a project continues. Refusals are `HISTORY_CONTINUE_REFUSALS`.
  */
 
-/** The minor the continue preflight arrived in. */
+/** The fork number the continue preflight arrived in. */
 export const HISTORY_CONTINUE_PREFLIGHT_FEATURE = { fork: 95 } as const;
 
 export const HISTORY_CONTINUE_LIMITS = {
@@ -295,7 +295,7 @@ export const HISTORY_CONTINUE_LAUNCH_CODES = [
 
 // The continue operation on the wire (memory and history M16d).
 
-/** The minor the continue operation arrived in. */
+/** The fork number the continue operation arrived in. */
 export const HISTORY_CONTINUE_FEATURE = { fork: 96 } as const;
 
 /** `POST /api/profiles/:id/history/archive/:uuid/continue`'s body, and nothing else. */

@@ -21,7 +21,7 @@ import { historySearchTargetSchema } from './search.js';
  * A link's query holds a ref and a record uuid: neither is ever logged.
  */
 
-/** The application minor links arrived in. */
+/** The fork number links arrived in. */
 export const HISTORY_LINKS_FEATURE = { fork: 90 } as const;
 
 /** The resolve query: one `link`, which the grammar must name, and nothing else. */

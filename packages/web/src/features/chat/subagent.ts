@@ -13,7 +13,7 @@ import { toolState } from './tool-summary';
  * own calls offer nothing more, so the chat never nests conversations.
  */
 
-/** The minor that pages a subagent's own conversation. */
+/** The fork number that pages a subagent's own conversation. */
 export const SUBAGENT_TRANSCRIPT_FEATURE = { fork: 59 } as const;
 
 export function subagentTranscripts(protocol: PeerProtocol | null | undefined): boolean {

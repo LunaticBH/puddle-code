@@ -233,7 +233,7 @@ export function earlierLinks(artifact: Artifact): ArtifactRow[] {
 
 /**
  * Whether this window offers row actions: the route is local and SSH only,
- * and a host below its application minor has none.
+ * and a host below its fork counter has none.
  */
 export function artifactActionsOffered(
   protocol: PeerProtocol | null | undefined,

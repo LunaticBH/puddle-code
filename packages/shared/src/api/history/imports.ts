@@ -10,7 +10,7 @@ import { z } from 'zod';
  * Puddle's own ids and uuid-shaped conversation ids only. Every list is bounded.
  */
 
-/** The application minor the import routes and the deletion guard arrived in. */
+/** The fork number the import routes and the deletion guard arrived in. */
 export const HISTORY_IMPORT_FEATURE = { fork: 87 } as const;
 
 const GIB = 1024 * 1024 * 1024;

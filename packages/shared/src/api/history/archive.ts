@@ -19,7 +19,7 @@ import { z } from 'zod';
  * the reply saying where the rest is.
  */
 
-/** The application minor the archive routes arrived in. */
+/** The fork number the archive routes arrived in. */
 export const HISTORY_ARCHIVE_FEATURE = { fork: 88 } as const;
 
 const KIB = 1024;

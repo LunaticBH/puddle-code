@@ -6,7 +6,7 @@ import {
 } from '@puddle/shared';
 
 /**
- * The minor that writes attachments into the worktree's own `uploads/`
+ * The fork number that writes attachments into the worktree's own `uploads/`
  * (fork 62, chat-mode C26). An older daemon ignores `destination` and would
  * write into the worktree root, overwriting a file of the same name, so the
  * chat offers no attachments there.

@@ -9,14 +9,14 @@ import {
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 /**
- * The minor that keeps a terminal tab's `view` (fork 56, chat-mode C6), not the
+ * The fork number that keeps a terminal tab's `view` (fork 56, chat-mode C6), not the
  * transcript route's fork 55: a fork 55 daemon strips `view` from the tab on every
  * write, so a chat chosen there would silently turn back into a terminal.
  */
 export const CHAT_VIEW_FEATURE = { fork: 56 } as const;
 
 /**
- * The minor that sends live transcript hints over the WebSocket (fork 57,
+ * The fork number that sends live transcript hints over the WebSocket (fork 57,
  * chat-mode C11). An older daemon refuses the subscription as a malformed
  * message, so its chats pull on status changes instead.
  */
