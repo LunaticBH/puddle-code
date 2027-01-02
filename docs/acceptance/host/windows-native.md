@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower. The numbers this document gives for the two branches before they were joined on 2026-12-08 did not change.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status, 2026-12-05: stage 1 (shared platform layer) is built on `windows-native` and verified on
 Windows 11 x64. Its Linux run shows no regression against upstream. No later stage has been started. Upstream base: v0.5.10
 (`5b4f5dd9`). Design intent is in [the roadmap](../../roadmap/windows-native.md). This document

@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower. The numbers this document gives for the two branches before they were joined on 2026-12-08 did not change.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status: design, 2026-12-05. This is the plan for rebuilding the native Windows port on the branch
 `windows-native`, on top of upstream `main` at v0.5.10 (`5b4f5dd9`). It is not a claim that any of
 the behaviour below exists. What has actually been delivered and verified is recorded in

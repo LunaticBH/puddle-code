@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status: design written on 2026-12-21. What is built, and how it was verified, is in [`docs/acceptance/peer-agents.md`](../acceptance/workspace/peer-agents.md) (see "2026-12-30, X24 reading" under "Review notes"). X0 lands this design with an empty `docs/acceptance/peer-agents.md` before any code. Three competing designs were judged for intent, safety and buildability. This document takes the control-and-risk design as its base, grafts in the best of the other two, and fixes what the judges said must be fixed. The Decisions section records each choice where the judges disagreed. A second review on the same day checked the plan for security, feasibility and intent. Its changes are listed under "Review notes".
 
 Branch: `integration`, at `26752916`. The baseline is application protocol 28.100 (`packages/shared/src/protocol.ts:484`, `PROTOCOL_VERSION`), runtime protocol 1.3 (`packages/shared/src/runtime/protocol.ts:18`, `RUNTIME_PROTOCOL_VERSION`) and migration 059 (`packages/daemon/src/db/migrations/059-session-unattended.ts`). The protocol minors, runtime capabilities and migrations this design plans carry no number here. Each takes the next free one when its package lands.

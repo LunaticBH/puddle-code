@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower. The numbers this document gives for the two branches before they were joined on 2026-12-08 did not change.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 The `integration` branch joins two lines of work that were built apart: `chat-mode` (account switching, chat mode, the responsiveness work and Shut down) and `windows-native` (the native Windows host). This file records how they were joined, what was run on the joined branch and what was not tested. Each line's own record stays where it was: `chat-mode.md`, `account-switching.md`, `responsiveness.md`, `shutdown.md` and `windows-native.md`.
 
 ## How the two were joined
@@ -3406,6 +3408,13 @@ The design is `docs/roadmap/fork-protocol-counter.md`. It is built in the commit
 | Linux in WSL | Typecheck and lint | 1 | Exit 0 |
 
 - On Windows, desktop `windows/lifecycle/window-lifecycle.test.ts` fails 24 of 26 tests and CLI `installation/component-versions.test.ts` 2 of 4, the same counts with this commit's sources put back to `06dd3891`. Neither is on a Windows gate list, and both pass on Linux with the change.
+
+### Commits 5 and 6: the harness case and the records (2027-01-02)
+
+- Commit `f93b4fa0` adds the harness case of the design's 5.7 to `packages/cli/e2e/windows-upgrade.test.ts`. After the launch of release A and after the upgrade to B it checks that `/api/version` reports `SELF_PROTOCOL` (28.46, fork 121), that `puddle --version` shows both counters on the CLI's row and the daemon's row, and that the ledger entry of a release it names (A keeps the CLI's 0.6.4, at 28.46) agrees with the tree. It typechecks and lints. It has not run: it needs two Windows development zips of this tree, and none was built in this step. Its assertions follow the inventory and version tests of commits 3 and 4, which were seen failing first.
+- Commit 6 gives each record under `docs/acceptance` and `docs/roadmap` that names a fork number a dated line near its top, per D11: 9 acceptance records and 10 roadmap documents. Their text is otherwise unchanged. The design's header now says it is built, and its deviations 17 to 19 record these two commits.
+- The commit 4 entry above is commit `3e1b08a4`.
+- Not run for the counter as a whole: the harness case above, the whole Windows daemon gate list, the whole CLI gate lists, the whole Linux run, the UI preview and browser checks converted in commit 3, the smoke line of `scripts/test-host-tarball.mjs`, and the manual checks of the design's section 8 on the kept test home.
 
 ## Not tested
 

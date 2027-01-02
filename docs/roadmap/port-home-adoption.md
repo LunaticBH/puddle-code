@@ -1,5 +1,8 @@
 # Adopting a home made by the earlier Windows port
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`),
+application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status: design only. Nothing here is implemented. This document resolves open question 24 in
 `windows-native.md` (decision D55: adopt in place instead of refusing). Two adversarial reviews
 checked the first draft. Section 11 lists their findings and how this version resolves them.

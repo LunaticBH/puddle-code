@@ -1,8 +1,10 @@
 # Design: a second protocol counter for fork features
 
 Written 2027-01-01 and revised the same day after two adversarial reviews (see the last section).
-Nothing here is built yet. Every file:line below was read at integration `dbf73f32` unless another
-commit is named. Claims marked "inferred" were not read in code.
+Built on 2027-01-02 in the six commits of section 7. Where the build differs from this text is in
+"Deviations while building" at the end, and the runs are in `docs/acceptance/integration.md`,
+section "Fork protocol counter". Every file:line below was read at integration `dbf73f32` unless
+another commit is named. Claims marked "inferred" were not read in code.
 
 ## 1. Summary
 
@@ -1045,3 +1047,17 @@ Commit 4, the display:
 16. Commit 4 also updates `docs/spec/clients/bootstrap.md`, `docs/spec/clients/cli.md`,
     `fork-api.md` and the acceptance record, where the About line and the inventory are described.
     The plan said CHANGELOG only.
+
+Commits 5 and 6, the harness case and the records:
+
+17. The harness case is in `packages/cli/e2e/windows-upgrade.test.ts`, whose zips A and B are both
+    development builds of this tree, A at 0.6.4 and B at 0.6.1000, not an official 0.6.4 archive.
+    After each step it checks `/api/version` and the CLI and daemon rows of `puddle --version`,
+    and that the ledger entry of a release it names agrees with the tree. It has not run, because it
+    needs two zips of this tree and this step builds no archive. The zips left in `dist-release`
+    are older builds.
+18. This design gets no D11 dated line, since section 1 defines the reading. Its header says it is
+    built instead.
+19. In each record the dated line follows the note of the 2026-12-30 renumbering where there is one.
+    It does not say what a named build reported, because builds named before 2026-12-30 reported
+    ten lower and builds after the switch report 28.46.

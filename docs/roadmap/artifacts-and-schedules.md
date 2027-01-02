@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status: design, 2026-12-14, nothing built. This is phase 4 of the continuity work. Phase 3 is `docs/roadmap/memory-and-history.md`. Both phases are built later, after other work, in an order not yet settled. A0 lands this design with an empty `docs/acceptance/artifacts-and-schedules.md` before any code.
 
 Branch: `integration`, which joins `chat-mode` and `windows-native` (`docs/acceptance/integration.md`). An earlier plan put A0 to A16 on `chat-mode` and A17 to A22 (the Windows huddle owner) on `windows-native`. Both lines now meet on `integration`, so scheduled chats work on Windows once A17 to A22 have landed there. The baseline is application protocol 28.86 (`packages/shared/src/protocol.ts:456`, `PROTOCOL_VERSION`), runtime protocol 1.3 (`packages/shared/src/runtime/protocol.ts:18`, `RUNTIME_PROTOCOL_VERSION`) and migration 058 (`packages/daemon/src/db/migrations/058-auto-continue-redecisions.ts`). The protocol minors, runtime capabilities and migrations this design plans carry no number here. Each takes the next free one when its package lands.

@@ -2,6 +2,8 @@
 
 Renumbered on 2026-12-30: the fork application minors 37 to 109 became 47 to 119 (`docs/roadmap/upstream-merge.md` 2.1). Numbers written before that date were rewritten in place, so a build named in an earlier entry reported the old number, ten lower.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`), application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 Status: P1, P4 and P5 built (2026-12-08). The action is offered on local and SSH frontends whose host runs systemd or launchd, an SSH-attached daemon or a nohup daemon, and on a local Windows host with application 28.74 or later. No real host has been shut down through it yet: the manual scripts below are still to be run. Design: [`docs/roadmap/shutdown.md`](../../roadmap/shutdown.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each part updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour.

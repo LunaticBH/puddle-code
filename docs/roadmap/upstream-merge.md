@@ -2,6 +2,9 @@
 
 Written 2026-12-30. Nothing in this plan is built yet.
 
+Read again from 2027-01-02: since the fork protocol counter (`docs/roadmap/fork-protocol-counter.md`),
+application 28.n for n from 47 to 120 reads as fork n. The text below keeps its numbers.
+
 The fork carries a native Windows port, chat mode, account switching, Shut down, memory and history,
 artifacts and peer agents on top of the official repository as it stood on 2026-12-06. This batch
 joins the two in four merges. The owner's first rule: continuing his chats exactly where they left
