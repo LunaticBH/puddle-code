@@ -12,6 +12,7 @@ import {
   type FrontendShutdownProgress,
 } from '@puddle/shared';
 import { ipcPath } from '@puddle/shared/node';
+import { buildForkCapabilities } from '../../daemon/src/db/fork/compare.js';
 import { acquireHostClaim, HostClaimBusy } from '../../daemon/src/security/claims.js';
 import { buildHostUpdateEntry } from '../../daemon/test/helpers/host-update-entry.js';
 import { ensureDaemon } from '../src/lib/connection/frontend.js';
@@ -82,6 +83,12 @@ async function installNohup(home: string) {
   writeFileSync(
     join(release, 'HOST_CAPABILITIES.json'),
     JSON.stringify({ ...hostReleaseCapabilities('0.4.0'), application: PROTOCOL_VERSION }),
+  );
+  // As the archive build writes it: the fork counter that offers Shut down lives here. Without
+  // it the release reads as official 28.46, which has no fork shutdown helper.
+  writeFileSync(
+    join(release, 'FORK_CAPABILITIES.json'),
+    JSON.stringify(buildForkCapabilities('0.4.0')),
   );
   // The selected daemon is the fixture daemon, exec'd so the recorded pid is its own.
   const daemon = resolve(root, 'packages/cli/e2e/fixtures/daemon.mjs');
