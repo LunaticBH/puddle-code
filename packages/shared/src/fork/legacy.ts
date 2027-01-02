@@ -12,7 +12,13 @@ export const FORK_LEGACY = {
    * 38 or above is a pre-merge fork build. It holds official features up to 36 and fork
    * features up to its reported minor, which reads each ten below its real level.
    */
-  preMerge: { release: /^0\.5\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/, from: 38, holds: 36 },
+  preMerge: { release: /^0\.5\.(\d+)(?:[-+][0-9A-Za-z.+-]*)?$/, from: 38, holds: 36 },
+  /**
+   * Official 0.5.0 to 0.5.11 reported 28.36 or below, and official first reported 28.37 in the
+   * 0.5.12 tree. So a 0.5.x peer at exactly 37 whose release is 0.5.11 or older is a pre-merge
+   * fork build too (two of them reported 37 with their own feature), read the same way.
+   */
+  earlyPreMerge: { minor: 37, lastRelease: 11 },
   /** Every 28.119 build lacks some of official 37 to 46. Its fork features read as none. */
   firstMerge: { minor: 119, holds: 36 },
   /** A 28.120 build holds official 37 to 46 and nothing above. Its fork features read as none. */
@@ -35,10 +41,13 @@ export function legacyPeerProtocol(
   reported: { major: number; minor: number },
 ): { major: number; minor: number; fork: number } {
   const { major, minor } = reported;
-  const { preMerge, firstMerge, secondMerge } = FORK_LEGACY;
+  const { preMerge, earlyPreMerge, firstMerge, secondMerge } = FORK_LEGACY;
   if (major !== FORK_LEGACY.major) return { major, minor, fork: 0 };
-  if (version !== undefined && preMerge.release.test(version) && minor >= preMerge.from)
-    return { major, minor: preMerge.holds, fork: minor };
+  const release = version === undefined ? null : preMerge.release.exec(version);
+  if (release !== null) {
+    const early = minor === earlyPreMerge.minor && Number(release[1]) <= earlyPreMerge.lastRelease;
+    if (minor >= preMerge.from || early) return { major, minor: preMerge.holds, fork: minor };
+  }
   if (minor === firstMerge.minor) return { major, minor: firstMerge.holds, fork: 0 };
   if (minor === secondMerge.minor) return { major, minor: secondMerge.holds, fork: 0 };
   return { major, minor, fork: 0 };

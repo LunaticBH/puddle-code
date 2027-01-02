@@ -18,6 +18,7 @@ const read = (minor: number, fork: number) => ({ major: 28, minor, fork });
 const ROWS: readonly Row[] = [
   ['official 0.4.9', '0.4.9', { major: 26, minor: 3 }, { major: 26, minor: 3, fork: 0 }],
   ['official 0.5.0', '0.5.0', { major: 26, minor: 22 }, { major: 26, minor: 22, fork: 0 }],
+  ['official 0.5.12 development tree', '0.5.12', at(37), read(37, 0)],
   ['official 0.5.13', '0.5.13', at(37), read(37, 0)],
   ['official 0.6.4', '0.6.4', at(46), read(46, 0)],
   ['future official 0.6.9', '0.6.9', at(50), read(50, 0)],
@@ -29,6 +30,8 @@ const ROWS: readonly Row[] = [
   ['pre-merge 0.5.12', '0.5.12', at(68), read(36, 68)],
   ['pre-merge 0.5.29', '0.5.29', at(109), read(36, 109)],
   ['early pre-merge 0.5.14', '0.5.14', at(40), read(36, 40)],
+  ['early pre-merge 0.5.10 at 37', '0.5.10', at(37), read(36, 37)],
+  ['early pre-merge 0.5.11 at 37', '0.5.11', at(37), read(36, 37)],
   ['first merge M119', '0.6.2', at(119), read(36, 0)],
   ['second merge M120', '0.6.4', at(120), read(46, 0)],
   ['second merge M120 test build', '0.6.1000', at(120), read(46, 0)],
@@ -54,6 +57,8 @@ describe('the legacy reading of a peer without a fork counter', () => {
 
   it('keeps an official 0.5.x build at 37 or below as reported', () => {
     expect(legacyPeerProtocol('0.5.13', at(37))).toEqual(read(37, 0));
+    expect(legacyPeerProtocol('0.5.11', at(36))).toEqual(read(36, 0));
+    expect(legacyPeerProtocol('0.5.12-dev.1', at(37))).toEqual(read(37, 0));
     expect(legacyPeerProtocol('0.5.5', at(30))).toEqual(read(30, 0));
   });
 
@@ -128,6 +133,12 @@ describe('official gates against legacy peers', () => {
         expect(supportsApplicationFeature(row(name), at(floor), nPrime), `${name} ${floor}`).toBe(
           false,
         );
+  });
+
+  it('refuses official 37 to the early pre-merge builds that reported 28.37', () => {
+    for (const name of ['early pre-merge 0.5.10 at 37', 'early pre-merge 0.5.11 at 37'])
+      expect(supportsApplicationFeature(row(name), at(37)), name).toBe(false);
+    expect(supportsApplicationFeature(row('official 0.5.12 development tree'), at(37))).toBe(true);
   });
 
   it('refuses official 37 to 46 to a pre-merge peer and grants them to M120', () => {

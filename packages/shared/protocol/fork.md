@@ -20,8 +20,8 @@ with fork 121 names everything 28.120 named, and nothing orders builds by applic
 `FORK_CAPABILITIES.json` adds the optional `protocol: { fork }` for offline readers. Fork
 gates compare it with `supportsForkFeature`, and every fork floor keeps its number as
 `{ fork: n }`. A peer that reports no fork counter is read by its release version
-(`shared/src/fork/legacy.ts`): a 0.5.x build at 28.38 or above is a pre-merge fork build
-(official 36, fork equal to its minor), 28.119 reads as official 36 with fork 0, 28.120 as
+(`shared/src/fork/legacy.ts`): a 0.5.x build at 28.38 or above, or one from 0.5.0 to 0.5.11 at
+28.37, is a pre-merge fork build (official 36, fork equal to its minor), 28.119 reads as official 36 with fork 0, 28.120 as
 official 46 with fork 0, and anything else as reported with fork 0. An official floor at 28.37
 or above is refused to a peer object that no reader normalised. The `PROTOCOL` file, the
 `--version` lines, stage receipts, update approval and the `frontend` of host update commands

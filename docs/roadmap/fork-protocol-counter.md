@@ -989,6 +989,16 @@ reading, reviewer B the one that led with fixtures.
 Still not verified in code: the strict PM launch refusal of `command_args`, how an official daemon
 treats a fork-track database, and that future official builds keep a major-only handshake.
 
+Two more reviews read the built change at `249ccf7f`, commits 1 to 6. Each finding was checked
+again in code and fixed in its own commit, numbered on from the first reviews.
+
+15. The legacy rule read two early pre-merge builds as official 28.37. Holds: `5929dd06c` (daemon
+    0.5.10) and `235d18702` (daemon 0.5.11) report 28.37 with a fork feature of their own, while
+    official 0.5.10 and 0.5.11 reported 28.36 and official first reported 28.37 in the 0.5.12 tree
+    (`79c1fcb23`). D5 caught only 38 and above, so an N client offered them official 28.37 account
+    command flags, and the D13 fail-safe would have refused them had they stayed raw. Fixed: a 0.5.x
+    peer at exactly 37 whose release is 0.5.11 or older reads as pre-merge too (deviation 20).
+
 ## Deviations while building
 
 Commit 3, the code half:
@@ -1061,3 +1071,10 @@ Commits 5 and 6, the harness case and the records:
 19. In each record the dated line follows the note of the 2026-12-30 renumbering where there is one.
     It does not say what a named build reported, because builds named before 2026-12-30 reported
     ten lower and builds after the switch report 28.46.
+
+Review of the build:
+
+20. D5 reads a 0.5.x peer at exactly 28.37 whose release is 0.5.0 to 0.5.11 as a pre-merge build,
+    official 36 with fork 37, as `FORK_LEGACY.earlyPreMerge`. D5 said official 0.5.x never passed
+    28.37 and took every 37 for official. The history shows two fork builds at 37 on releases whose
+    official build reported 36. Official 0.5.12 and later at 37 still read as official 37.
