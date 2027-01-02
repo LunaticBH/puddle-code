@@ -1,5 +1,5 @@
 /**
- * Past-chat links (application 28.90, memory and history M9b, SPEC §6
+ * Past-chat links (fork 90, memory and history M9b, SPEC §6
  * "History links"). Local and SSH only: the profile access middleware refuses
  * every history path for a remote lease, and the connector has no row for
  * either route.

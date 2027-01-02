@@ -13,7 +13,7 @@ import { profileAccessMiddleware } from '../../src/security/profile-access.js';
 import { ApiError } from '../../src/http/errors.js';
 
 /**
- * Attachments (protocol 28.62, roadmap chat-mode C26) stay local/SSH until the
+ * Attachments (fork protocol 62, roadmap chat-mode C26) stay local/SSH until the
  * reviewed remote package C33. The connector refuses a paste body naming a
  * destination, and the daemon's profile access refuses it again for a remote
  * lease, even for its own session, while the plain image paste still passes.

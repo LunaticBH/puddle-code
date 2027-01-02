@@ -4,36 +4,33 @@ import {
   continueTemplate,
   LAST_TURN_ENTRIES,
   lastTurnState,
-  supportsApplicationFeature,
   type LastTurnState,
   type Session,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { fetchTranscriptPage } from '../../../chat/queries';
 import { useProfileSettings } from '../../../../lib/queries/queries';
 
 /**
- * From 28.76 a switch by hand sends the profile's continue message when the
+ * From fork 76 a switch by hand sends the profile's continue message when the
  * session stopped mid-turn (SPEC §5, "Continue prompt"). An older host never
  * does, so the dialog says nothing about it there.
  */
-export const MANUAL_CONTINUE_FEATURE = { major: 28, minor: 76 } as const;
+export const MANUAL_CONTINUE_FEATURE = { fork: 76 } as const;
 
-export function manualContinueSupported(
-  protocol: { major: number; minor: number } | undefined,
-): boolean {
-  return supportsApplicationFeature(protocol, MANUAL_CONTINUE_FEATURE);
+export function manualContinueSupported(protocol: PeerProtocol | undefined): boolean {
+  return supportsForkFeature(protocol, MANUAL_CONTINUE_FEATURE);
 }
 
 /**
- * From 28.79 the switch also continues a running turn, and one whose newest
+ * From fork 79 the switch also continues a running turn, and one whose newest
  * record is a tool call with no result (K15). An older host sends nothing then.
  */
-export const RUNNING_CONTINUE_FEATURE = { major: 28, minor: 79 } as const;
+export const RUNNING_CONTINUE_FEATURE = { fork: 79 } as const;
 
-export function runningContinueSupported(
-  protocol: { major: number; minor: number } | undefined,
-): boolean {
-  return supportsApplicationFeature(protocol, RUNNING_CONTINUE_FEATURE);
+export function runningContinueSupported(protocol: PeerProtocol | undefined): boolean {
+  return supportsForkFeature(protocol, RUNNING_CONTINUE_FEATURE);
 }
 
 export interface ContinueLine {
@@ -46,7 +43,7 @@ const STOPPED = 'The running turn is stopped, so nothing is sent.';
 
 /**
  * The dialog's line, by the daemon's own rule (`manualContinuePrompt`). On a
- * 28.79 host the transcript decides when it can: an unanswered or in-flight
+ * fork 79 host the transcript decides when it can: an unanswered or in-flight
  * turn sends the message unless it is blank, a finished one sends nothing even
  * while the status reads running, and when the transcript cannot say a running
  * turn sends. An older host sends nothing for a running turn or a tool call

@@ -65,7 +65,7 @@ export interface AccountRouteDeps {
   /** Kept login answers (D4): a change to or removal of an account clears its own. */
   loginAnswers?: Pick<LoginAnswers, 'clear'>;
   /**
-   * The login watch and Settings' re-check (K21, 28.83). Absent → logins are
+   * The login watch and Settings' re-check (K21, fork 83). Absent → logins are
    * judged only when they end, and the close and verify routes answer from
    * the stored flags.
    */
@@ -108,7 +108,7 @@ function createFreshConfigDir(base: string, taken: ReadonlySet<string>): string 
  * case and drops trailing dots, so two labels the database tells apart can
  * name one directory, and one login. Refuse a label Windows cannot store
  * (`work.` would be `work` to every agent CLI) with 400 `invalid_name`
- * (application 28.70), and a case variant of another label for the same agent
+ * (fork 70), and a case variant of another label for the same agent
  * in the profile with the existing 409 `account_exists`. A directory already
  * at the label's path is settled by `clearAccountConfigDir`. POSIX keeps
  * byte-exact labels and is not checked here.
@@ -142,7 +142,7 @@ function accountExists(label: string): ApiError {
  * `account_exists`. One that no row names is a leftover, such as a deleted
  * account's directory that a just-killed login terminal still held when it
  * was removed: it is removed now, and while it still cannot be the answer is
- * 409 `path_busy` with its cause (application 28.71), never `account_exists`
+ * 409 `path_busy` with its cause (fork 71), never `account_exists`
  * for an account that does not exist. POSIX is not checked here. The create
  * route calls it only for a directory no row names: a new account whose
  * label names a renamed account's directory gets its own directory beside it
@@ -207,7 +207,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       return c.json(deps.accounts.list(profile));
     })
     .post('/verify', async (c) => {
-      // Settings, Accounts opened (28.83): it shows the stored flags at once
+      // Settings, Accounts opened (fork 83): it shows the stored flags at once
       // and takes changes from the account messages these checks send.
       const body = await parseBody(c, accountsVerifyRequestSchema);
       deps.profiles.get(body.profile_id); // 404 for an unknown profile
@@ -355,7 +355,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
           }
         }
       }
-      // Peer agents X7 (28.105): stored, validated by the shared schema above.
+      // Peer agents X7 (fork 105): stored, validated by the shared schema above.
       if (body.peer_access !== undefined || body.peer_note !== undefined) {
         const previousAccess = deps.accounts.get(id).peer_access;
         deps.accounts.setPeerSettings(id, {
@@ -444,7 +444,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       });
     })
     .post('/:id/login/close', async (c) => {
-      // The login dialog closed by its X, Escape or a click outside (28.83).
+      // The login dialog closed by its X, Escape or a click outside (fork 83).
       const id = idParam(c);
       const account = deps.accounts.get(id);
       if (deps.logins) return c.json<LoginCloseResponse>(await deps.logins.closeLogin(id));

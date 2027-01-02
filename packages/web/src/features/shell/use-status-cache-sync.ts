@@ -23,7 +23,7 @@ const REMEMBERED_STATUSES = 2048;
 /**
  * Whether a status event changes the status its session shows, remembering it.
  * The project catalogue is refreshed only then. During an account switch the
- * session keeps the status it showed at the decision (28.77, `shownStatus`),
+ * session keeps the status it showed at the decision (fork 77, `shownStatus`),
  * so the old owner's stop and the new one's start ask for no refresh, and the
  * dashboard's counts stay as they were until the switch's own
  * `sessions-changed`. The event that ends a switch refreshes too, even on the
@@ -76,7 +76,7 @@ export function useStatusCacheSync() {
     const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));
     const offPromptConnection = wsManager.onConnectionChange(sessionPromptsOnConnection(qc));
     const offMissed = wsManager.onConnectionChange(missedEventsOnConnection(qc));
-    // A verified login (15.1) or an ended background usage read (28.66).
+    // A verified login (15.1) or an ended background usage read (fork 66).
     const offAccount = wsManager.onAccount((event) => void applyAccountEvent(qc, event));
     const refreshes = sessionRefreshes(qc);
     const invalidateSessions = (projectIds: string[], switched = false) => {

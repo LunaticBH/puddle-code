@@ -45,7 +45,7 @@ export interface WorktreeDeps {
   repos: RepoStore;
   /** Present in the full daemon; narrow route tests may use the service fallback. */
   worktrees?: Pick<WorktreeManager, 'runGitMutation' | 'excludeUploadsDir'>;
-  /** Present in the full daemon: a chat project's attachments skip the git exclusion (28.65). */
+  /** Present in the full daemon: a chat project's attachments skip the git exclusion (fork 65). */
   projects?: Pick<ProjectStore, 'get'>;
   compilation?: Pick<CompilationService, 'fileChanged' | 'fileConflicted' | 'fileResolved'>;
 }
@@ -226,7 +226,7 @@ function containedWindowsPath(root: string, rel: string): string {
  * `containedPath` for a path about to be CREATED (a new file, a save, a rename,
  * copy or transfer destination, an upload): on Windows every segment must also
  * be a name Windows can store, or the request fails with 400 `invalid_name`
- * (application 28.70) before anything is written. Existing entries stay
+ * (fork 70) before anything is written. Existing entries stay
  * readable whatever their names. POSIX is exactly `containedPath`.
  */
 export function containedWritePath(

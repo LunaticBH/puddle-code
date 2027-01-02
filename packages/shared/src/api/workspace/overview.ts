@@ -12,7 +12,7 @@ const summary = sessionSchema.omit({
   parent_conversation_id: true,
   git_summary: true,
   cwd: true,
-  // Fork fields travel in their own `fork` list (28.120), so these columns stay upstream's.
+  // Fork fields travel in their own `fork` list (fork 120), so these columns stay upstream's.
   ...FORK_OVERVIEW_OMIT,
 });
 export const sessionOverviewSchema = z.object({

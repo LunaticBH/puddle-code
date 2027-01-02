@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 // account the session menu offers first, the working line static (no animation, with or without
 // reduced motion), the waiting banner after a launch that never settles, the permission banner,
 // the prompt card from a known `pending_prompt` (C23, C25), and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
-// dark at desktop and phone widths. A limit on one model (28.81, K19) says which and on which
+// dark at desktop and phone widths. A limit on one model (fork 81, K19) says which and on which
 // account, "Continue on" names only an account with capacity left for that model, and with none
 // the same line says so, with no new row.
 const browser = await chromium.launch({ headless: true });

@@ -48,9 +48,9 @@ export function latestMoveMarkers(events: readonly TranscriptEvent[]): Map<strin
 }
 
 /**
- * A move marker (28.117): both account labels, whether a continue stops this
+ * A move marker (fork 117): both account labels, whether a continue stops this
  * chat, and the move's state. A move that has stopped nothing yet has Cancel,
- * and its note opens below it, read only then (28.118). The account the chat
+ * and its note opens below it, read only then (fork 118). The account the chat
  * moves from is not in the marker: it is the chat's own account while that has
  * not changed since the marker, read from the accounts list the window already
  * holds, never asked for here. A done continue takes both labels from its own

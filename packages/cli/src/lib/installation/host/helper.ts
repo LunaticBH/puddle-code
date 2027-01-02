@@ -1,8 +1,10 @@
 import {
   hostReleaseCapabilitiesSchema,
   hostRemovalStatusSchema,
+  releasePeerProtocol,
   type HostReleaseCapabilities,
   type HostRemovalStatus,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
@@ -48,6 +50,37 @@ export async function selectedHostCapabilities(
   } catch {
     throw removalFailure();
   }
+}
+
+/**
+ * The selected release's protocol as two counters (docs/roadmap/fork-protocol-counter.md
+ * 5.1): `HOST_CAPABILITIES.json` read as above, then `FORK_CAPABILITIES.json` beside it.
+ * Null when no release is selected. A fork file that cannot be read reads as fork 0, so an
+ * offline gate never offers a fork feature on metadata it could not check.
+ */
+export async function selectedHostProtocol(transport: Transport): Promise<PeerProtocol | null> {
+  const capabilities = await selectedHostCapabilities(transport);
+  if (!capabilities) return null;
+  return releasePeerProtocol(capabilities, await selectedForkCapabilities(transport));
+}
+
+/** The selected release's `FORK_CAPABILITIES.json` text, null when it has none. */
+async function selectedForkCapabilities(transport: Transport): Promise<string | null> {
+  const unreadable = '';
+  const windows = windowsOps(transport);
+  if (windows)
+    return windows.readSelectedFile('FORK_CAPABILITIES.json', 32768).catch(() => unreadable);
+  const path = `${hostPaths.current}/FORK_CAPABILITIES.json`;
+  const result = await transport
+    .exec(
+      `if [ -f ${path} ] && [ ! -L ${path} ]; then head -c 32769 ${path}; ` +
+        `elif [ -e ${path} ] || [ -L ${path} ]; then exit 1; else exit 3; fi`,
+      { timeoutMs: 15_000, purpose: 'read the installed fork capabilities' },
+    )
+    .catch(() => null);
+  if (result?.code === 3) return null;
+  if (!result || result.code !== 0 || Buffer.byteLength(result.stdout) > 32768) return unreadable;
+  return result.stdout;
 }
 
 export async function inspectHostRemoval(transport: Transport): Promise<HostRemovalStatus> {

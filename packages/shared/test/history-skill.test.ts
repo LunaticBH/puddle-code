@@ -4,11 +4,12 @@ import {
   HISTORY_SKILL_REPORT_LIMITS,
   HISTORY_SKILL_REPORT_STATES,
   HISTORY_SKILL_SHARED_CHECKS,
-  PROTOCOL_VERSION,
   historySkillReportSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 const report = {
   enabled: true,
   shared: 'clear',
@@ -19,11 +20,11 @@ const report = {
   accounts_cut: false,
 };
 
-describe('history skill report schema (28.94)', () => {
+describe('history skill report schema (fork 94)', () => {
   it('names the minor the report route arrived in', () => {
-    expect(HISTORY_SKILL_FEATURE).toEqual({ major: 28, minor: 94 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_SKILL_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 93 }, HISTORY_SKILL_FEATURE)).toBe(false);
+    expect(HISTORY_SKILL_FEATURE).toEqual({ fork: 94 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_SKILL_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(93), HISTORY_SKILL_FEATURE)).toBe(false);
   });
 
   it('names the states and checks in order, and the account bound', () => {

@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import {
   promptAnswerChoiceSchema,
-  supportsApplicationFeature,
   type AgentPromptPreview,
   type PromptAnswerChoice,
   type SessionPrompt,
   type TranscriptEntry,
   type TranscriptTail,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { browserScope } from '../../../lib/transport/browser-transport';
 import { ApiError } from '../../../lib/transport/api';
@@ -19,7 +20,7 @@ import { mcpTool } from '../tool-summary';
  *
  * A known permission prompt (the session's `pending_prompt`, C23) shows as a
  * card above the composer with Approve, Deny and Answer in terminal. Approve
- * and Deny send the shown prompt's id once to the answer route (28.61, C24),
+ * and Deny send the shown prompt's id once to the answer route (fork 61, C24),
  * whose owner types the dialog's own key only when its screen check matches.
  * Nothing is ever sent again: a refusal turns the card into Answer in
  * terminal, a lost reply into Check the terminal, and a sent answer into a
@@ -33,11 +34,11 @@ import { mcpTool } from '../tool-summary';
  * card never shows.
  */
 
-/** The minor that answers a prompt from the chat (28.61). */
-export const PROMPT_ANSWER_FEATURE = { major: 28, minor: 61 } as const;
+/** The minor that answers a prompt from the chat (fork 61). */
+export const PROMPT_ANSWER_FEATURE = { fork: 61 } as const;
 
-export function promptAnswers(protocol: { major: number; minor: number } | null | undefined) {
-  return supportsApplicationFeature(protocol, PROMPT_ANSWER_FEATURE);
+export function promptAnswers(protocol: PeerProtocol | null | undefined) {
+  return supportsForkFeature(protocol, PROMPT_ANSWER_FEATURE);
 }
 
 /** Claude's tools whose dialogs are not plain permissions (unconfirmed, R11). */
@@ -171,7 +172,7 @@ export function promptCardView({
   outcome,
 }: {
   prompt: SessionPrompt;
-  /** The host answers prompts (28.61). */
+  /** The host answers prompts (fork 61). */
   answers: boolean;
   outcome: PromptOutcome | null;
 }): PromptCardView {

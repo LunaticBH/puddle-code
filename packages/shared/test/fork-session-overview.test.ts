@@ -10,7 +10,7 @@ import {
   type Session,
 } from '../src/index.js';
 
-// The fork's own session fields beside upstream's list overview (application 28.120).
+// The fork's own session fields beside upstream's list overview (fork 120).
 const base = sessionSchema.parse({
   id: '00000000-0000-4000-8000-000000000001',
   project_id: '0123456789',
@@ -66,7 +66,7 @@ const sessions: Session[] = [
   { ...base, id: '00000000-0000-4000-8000-000000000003', agent_session_ref: null },
 ];
 
-describe('fork session fields on the list overview (28.120)', () => {
+describe('fork session fields on the list overview (fork 120)', () => {
   it('keeps upstream columns exactly upstream, so an upstream client parses the reply', () => {
     const overview = compactSessions(sessions);
     for (const key of FORK_OVERVIEW_KEYS) expect(overview.columns).not.toContain(key);

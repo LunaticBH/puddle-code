@@ -1,4 +1,5 @@
 import {
+  SELF_PROTOCOL,
   HISTORY_CONTINUE_FEATURE,
   historyContinuedSchema,
   projectSchema,
@@ -17,7 +18,7 @@ import { previewSocketSend } from './socket';
  * The empty continued chat line in the UI preview (memory and history M17b).
  * Synthetic data only. A browser check turns it on before the page loads with
  * `sessionStorage['puddle-preview-continued-chat']`: `on` for the scenario,
- * `old-host` for the same with a host one minor below
+ * `old-host` for the same with a host one fork counter below
  * `HISTORY_CONTINUE_FEATURE`. Unset, the preview is unchanged.
  *
  * Seven chat projects, `00000000d1` to `00000000d7`, answer the continued
@@ -210,7 +211,7 @@ export function previewContinuedChatVersion(): Response | null {
   if (scenario() !== 'old-host') return null;
   return Response.json({
     ...version,
-    protocol: { major: HISTORY_CONTINUE_FEATURE.major, minor: HISTORY_CONTINUE_FEATURE.minor - 1 },
+    protocol: { ...SELF_PROTOCOL, fork: HISTORY_CONTINUE_FEATURE.fork - 1 },
   });
 }
 

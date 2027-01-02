@@ -88,13 +88,13 @@ export function sessionRoutes(deps: {
   service: SessionService;
   scanner: PortScanner;
   transcripts: Pick<TranscriptService, 'page'>;
-  /** The chats a chat started (28.108, peer agents X12). Absent: the route answers 404. */
+  /** The chats a chat started (fork 108, peer agents X12). Absent: the route answers 404. */
   peers?: Parameters<typeof ownerSessionPeers>[0] & { now?: () => number };
-  /** Stop chats this chat started (28.110, peer agents X14). Absent: the route answers 404. */
+  /** Stop chats this chat started (fork 110, peer agents X14). Absent: the route answers 404. */
   peerControl?: Pick<PeerControl, 'ownerStop'>;
   /**
-   * The owner's cancel of a chat's move (28.117, peer agents X16) and his read
-   * of its note (28.118, X22). Absent: both routes answer 404.
+   * The owner's cancel of a chat's move (fork 117, peer agents X16) and his read
+   * of its note (fork 118, X22). Absent: both routes answer 404.
    */
   peerMoves?: Pick<PeerMoves, 'cancel' | 'note'>;
 }): Hono {
@@ -158,7 +158,7 @@ export function sessionRoutes(deps: {
           }),
         ),
       )
-      // The stored model and effort (SPEC §5 and §6, 28.64). PUT stores them and
+      // The stored model and effort (SPEC §5 and §6, fork 64). PUT stores them and
       // never touches the agent: the next launch or resume passes them. Local/SSH
       // only: neither the connector nor profile access admits it.
       .get('/:id/agent-settings', (c) =>
@@ -168,13 +168,13 @@ export function sessionRoutes(deps: {
         const body = await parseBody(c, agentSettingsRequestSchema);
         return c.json<AgentSettings>(deps.service.updateAgentSettings(c.req.param('id'), body));
       })
-      // The chat's own peer switch (SPEC §6, 28.105, peer agents X7). Stored only.
+      // The chat's own peer switch (SPEC §6, fork 105, peer agents X7). Stored only.
       // Local/SSH only: neither the connector nor profile access admits it.
       .put('/:id/peer-control', async (c) => {
         const body = await parseBody(c, sessionPeerControlRequestSchema);
         return c.json<Session>(deps.service.setPeerControl(c.req.param('id'), body.peer_control));
       })
-      // The chats this chat started (SPEC §6, 28.108, peer agents X12), read
+      // The chats this chat started (SPEC §6, fork 108, peer agents X12), read
       // only when the owner opens the list. Local/SSH only: neither the
       // connector nor profile access admits it.
       .get('/:id/peers', (c) => {
@@ -184,7 +184,7 @@ export function sessionRoutes(deps: {
           ownerSessionPeers(peers, c.req.param('id'), (peers.now ?? Date.now)()),
         );
       })
-      // "Stop chats this chat started" (SPEC §6, 28.110, peer agents X14): one
+      // "Stop chats this chat started" (SPEC §6, fork 110, peer agents X14): one
       // exact stop per live chat below this one, `independent` ones included.
       // Local/SSH only, as above.
       .post('/:id/peers/stop', async (c) => {
@@ -196,7 +196,7 @@ export function sessionRoutes(deps: {
         return c.json<SessionPeersStopResponse>(await control.ownerStop(id, requestAuthority(c)));
       })
       // The owner cancels a chat's pending move, or its waiting source stop
-      // (SPEC §6, 28.117, peer agents X16). Local/SSH only, as above.
+      // (SPEC §6, fork 117, peer agents X16). Local/SSH only, as above.
       .post('/:id/peer/move/cancel', async (c) => {
         const moves = deps.peerMoves;
         if (!moves) throw new ApiError(404, 'not_found', 'Peer moves are not available here');
@@ -206,7 +206,7 @@ export function sessionRoutes(deps: {
         return c.json<PeerMoveCancelResponse>(moves.cancel(id, body.move_id));
       })
       // A move's note, read when the owner opens it under the move's marker
-      // (SPEC §6, 28.118, peer agents X22). Local/SSH only, as above.
+      // (SPEC §6, fork 118, peer agents X22). Local/SSH only, as above.
       .get('/:id/peer/move/:move/note', (c) => {
         const moves = deps.peerMoves;
         if (!moves) throw new ApiError(404, 'not_found', 'Peer moves are not available here');
@@ -215,7 +215,7 @@ export function sessionRoutes(deps: {
         return c.json<PeerMoveNoteResponse>(moves.note(id, c.req.param('move')));
       })
       // The owner hands a chat he took over back to the chat that started it
-      // (SPEC §6, 28.116, peer agents X17). Local/SSH only, as above.
+      // (SPEC §6, fork 116, peer agents X17). Local/SSH only, as above.
       .post('/:id/peer/hand-back', (c) =>
         c.json<Session>(deps.service.handBackPeer(c.req.param('id'))),
       )
@@ -229,8 +229,8 @@ export function sessionRoutes(deps: {
         );
       })
       .get('/:id/migrate/preflight', async (c) => {
-        // 28.80: a named target adds whether its agent asks to trust the folder.
-        // 28.86: with permissions=1 it adds whether the switch is refused for
+        // fork 80: a named target adds whether its agent asks to trust the folder.
+        // fork 86: with permissions=1 it adds whether the switch is refused for
         // turning skip-permissions off.
         const query = migrationPreflightQuerySchema.safeParse(c.req.query());
         if (!query.success)
@@ -280,8 +280,8 @@ export function sessionRoutes(deps: {
         const ports = await deps.scanner.scan(id);
         return c.json<SessionPortsResponse>({ ports, scanned_at: new Date().toISOString() });
       })
-      // Chat transcript pages (SPEC §5 and §6, 28.55), and a subagent's own
-      // conversation with `agent` (28.59). Local/SSH only: neither the
+      // Chat transcript pages (SPEC §5 and §6, fork 55), and a subagent's own
+      // conversation with `agent` (fork 59). Local/SSH only: neither the
       // connector nor profile access admits it.
       .get('/:id/transcript', async (c) => {
         const query = transcriptQuery(c.req.queries());
@@ -293,7 +293,7 @@ export function sessionRoutes(deps: {
           throw error instanceof TranscriptServiceError ? transcriptApiError(error) : error;
         }
       })
-      // Answer the open permission prompt (SPEC §5 and §6, 28.61). The runtime
+      // Answer the open permission prompt (SPEC §5 and §6, fork 61). The runtime
       // owner types the dialog's digit only after its own screen check. Local/SSH
       // only: neither the connector nor profile access admits it.
       .post('/:id/prompt/answer', async (c) => {

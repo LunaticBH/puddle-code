@@ -15,7 +15,7 @@ import { closeLogin, loginWatchSupported } from './login-watch';
  * leave that terminal running with nobody to see it. The wait is bounded, so a host that never
  * answers does not hold the dialog open.
  *
- * The host watches a running login for the sign-in (K21, 28.83) and reports how it ended with
+ * The host watches a running login for the sign-in (K21, fork 83) and reports how it ended with
  * the account change event: the dialog then says "Signed in" and closes by itself. Its X,
  * Escape or a click outside tell the host, which checks at once and keeps an unverified login
  * running for a few minutes, since the browser step may finish after the window closed.
@@ -41,7 +41,7 @@ export type LoginFlow =
       hint?: string;
       /** The login terminal's exit code, when it exited with anything but 0. */
       exitCode?: number;
-      /** How the host says the login ended (28.83). */
+      /** How the host says the login ended (fork 83). */
       outcome?: LoginState;
     }
   | { phase: 'failed'; id: number; accountId: number; label: string; message: string };

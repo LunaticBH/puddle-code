@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   HISTORY_IMPORT_FEATURE,
   supportsApplicationFeature,
+  supportsForkFeature,
   hostPurgeApplySchema,
   hostPurgeHistorySchema,
   hostPurgeReviewSchema,
@@ -10,7 +11,7 @@ import {
 } from '@puddle/shared';
 import type { Transport } from '../../transport/transport.js';
 import { CliError } from '../../types.js';
-import { selectedHostCapabilities, selectedHostHelper } from './helper.js';
+import { selectedHostCapabilities, selectedHostHelper, selectedHostProtocol } from './helper.js';
 
 function failure() {
   return new CliError(
@@ -43,7 +44,7 @@ export async function inspectHostPurge(transport: Transport): Promise<HostPurgeR
 }
 
 /**
- * The conversations a purge deletes, for its review (28.87): counts only.
+ * The conversations a purge deletes, for its review (fork 87): counts only.
  * Null from an older host, which has no such helper action, or when the
  * counts cannot be read. The purge never depends on them.
  */
@@ -51,8 +52,8 @@ export async function countHostPurgeHistory(
   transport: Transport,
 ): Promise<HostPurgeHistory | null> {
   try {
-    const capabilities = await selectedHostCapabilities(transport);
-    if (!supportsApplicationFeature(capabilities?.application, HISTORY_IMPORT_FEATURE)) return null;
+    if (!supportsForkFeature(await selectedHostProtocol(transport), HISTORY_IMPORT_FEATURE))
+      return null;
     const result = await transport.exec(`${selectedHostHelper} --count-purge-history`, {
       timeoutMs: 30_000,
     });

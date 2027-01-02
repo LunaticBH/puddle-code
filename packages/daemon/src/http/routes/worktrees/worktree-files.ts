@@ -174,7 +174,7 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
     .post('/:sid/upload', async (c) => {
       const destinations = c.req.queries('destination');
       if (destinations !== undefined) {
-        // 28.62: attachments, flat into the session's own uploads/ (chat mode C26).
+        // fork 62: attachments, flat into the session's own uploads/ (chat mode C26).
         if (destinations.length !== 1 || destinations[0] !== UPLOADS_DIR)
           throw ApiError.badRequest('invalid_destination', `'destination' must be 'uploads'`);
         const target = attachmentRoot(deps, c);

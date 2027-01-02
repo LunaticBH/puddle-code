@@ -30,6 +30,7 @@ import {
   type ApplyRecord,
 } from '../../../src/features/chat/header/agent-settings';
 
+import { forkPeer } from '../../../../shared/test/helpers/version';
 /**
  * The chat header's model and effort decisions (chat-mode C29, roadmap 3.12):
  * when the pickers show and change anything, when Apply is offered and what it
@@ -53,11 +54,11 @@ const settings = (patch: Partial<AgentSettings> = {}): AgentSettings => ({
 });
 
 describe('availability', () => {
-  it('needs 28.64 and a local or SSH transport', () => {
-    expect(chatAgentSettings({ major: 28, minor: 64 }, false)).toBe(true);
-    expect(chatAgentSettings({ major: 28, minor: 63 }, false)).toBe(false);
+  it('needs fork 64 and a local or SSH transport', () => {
+    expect(chatAgentSettings(forkPeer(64), false)).toBe(true);
+    expect(chatAgentSettings(forkPeer(63), false)).toBe(false);
     expect(chatAgentSettings(undefined, false)).toBe(false);
-    expect(chatAgentSettings({ major: 28, minor: 64 }, true)).toBe(false);
+    expect(chatAgentSettings(forkPeer(64), true)).toBe(false);
   });
 
   it('edits only with a catalogue on a capable release, and reads only on an older one', () => {

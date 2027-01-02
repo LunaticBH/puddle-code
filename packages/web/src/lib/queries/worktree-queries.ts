@@ -517,7 +517,7 @@ export async function uploadFiles(
 }
 
 /**
- * Chat attachments (28.62, chat-mode C27): one request, flat into the session
+ * Chat attachments (fork 62, chat-mode C27): one request, flat into the session
  * worktree's `uploads/` under names the daemon cleans and never reuses. The
  * caller checks the host's version and `ATTACHMENT_LIMITS` first, since an
  * older daemon ignores `destination` and writes into the worktree root.

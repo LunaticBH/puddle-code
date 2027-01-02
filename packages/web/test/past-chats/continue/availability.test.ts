@@ -2,7 +2,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import { HISTORY_CONTINUE_FEATURE, type Account, type AgentType } from '@puddle/shared';
+import {
+  HISTORY_CONTINUE_FEATURE,
+  SELF_PROTOCOL,
+  type Account,
+  type AgentType,
+  type PeerProtocol,
+} from '@puddle/shared';
+import { forkPeer, peerFixture, seedVersion } from '../../../../shared/test/helpers/version';
 
 // A remote transport for the hook's case below, switched per call.
 const transport = vi.hoisted(() => ({ remote: false }));
@@ -16,7 +23,10 @@ const { continueAccounts, continueOffered, matchImportAccount } =
 const { usePastChatsOffered } =
   await import('../../../src/features/past-chats/archive/use-availability');
 
-const at = HISTORY_CONTINUE_FEATURE;
+const at = forkPeer(HISTORY_CONTINUE_FEATURE.fork);
+const below = forkPeer(HISTORY_CONTINUE_FEATURE.fork - 1);
+const above = forkPeer(HISTORY_CONTINUE_FEATURE.fork + 1);
+const nextMajor = { ...at, major: SELF_PROTOCOL.major + 1, minor: 0 };
 
 const account = (id: number, label: string, agent_type = 'claude-code'): Account => ({
   id,
@@ -43,14 +53,14 @@ describe('continueOffered', () => {
   it('is false without a version, below the feature, on another major and remotely', () => {
     expect(continueOffered(null, false)).toBe(false);
     expect(continueOffered(undefined, false)).toBe(false);
-    expect(continueOffered({ major: at.major, minor: at.minor - 1 }, false)).toBe(false);
-    expect(continueOffered({ major: at.major + 1, minor: at.minor }, false)).toBe(false);
+    expect(continueOffered(below, false)).toBe(false);
+    expect(continueOffered(nextMajor, false)).toBe(false);
     expect(continueOffered(at, true)).toBe(false);
   });
 
   it('is true at the feature on a local or SSH transport', () => {
     expect(continueOffered(at, false)).toBe(true);
-    expect(continueOffered({ major: at.major, minor: at.minor + 1 }, false)).toBe(true);
+    expect(continueOffered(above, false)).toBe(true);
   });
 });
 
@@ -89,10 +99,10 @@ describe('matchImportAccount (contract C13)', () => {
 
 describe('usePastChatsOffered().continue (read by M17b)', () => {
   /** The hook's `continue` field for a host at `protocol`, rendered once with no effects. */
-  function offeredAt(protocol: { major: number; minor: number } | null, remote = false): boolean {
+  function offeredAt(protocol: PeerProtocol | null, remote = false): boolean {
     transport.remote = remote;
     const client = new QueryClient();
-    if (protocol) client.setQueryData(['version'], { version: '0.0.0', protocol });
+    if (protocol) seedVersion(client, peerFixture(protocol));
     let seen: boolean | undefined;
     const Probe = () => {
       seen = usePastChatsOffered().continue;
@@ -105,12 +115,12 @@ describe('usePastChatsOffered().continue (read by M17b)', () => {
   }
 
   it('follows continueOffered for every host and transport', () => {
-    const cases: Array<[{ major: number; minor: number } | null, boolean]> = [
+    const cases: Array<[PeerProtocol | null, boolean]> = [
       [null, false],
-      [{ major: at.major, minor: at.minor - 1 }, false],
+      [below, false],
       [at, false],
       [at, true],
-      [{ major: at.major, minor: at.minor + 1 }, false],
+      [above, false],
     ];
     for (const [protocol, remote] of cases) {
       expect(offeredAt(protocol, remote)).toBe(continueOffered(protocol, remote));

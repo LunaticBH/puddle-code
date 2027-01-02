@@ -166,7 +166,7 @@ export function secondaryLine(item: ChatItem, terminal = true): string {
       }
       return 'Marker';
     case 'error': {
-      // A limit on one model says which (28.81, K19).
+      // A limit on one model says which (fork 81, K19).
       if (item.entry.error === 'rate_limit')
         return item.entry.limit_model === undefined
           ? 'Usage limit reached'

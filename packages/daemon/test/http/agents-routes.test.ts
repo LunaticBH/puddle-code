@@ -7,7 +7,7 @@ import { geminiCli } from '../../src/agents/gemini-cli/index.js';
 import { agentRoutes } from '../../src/http/routes/agents.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
-/** `GET /api/agents` carries an adapter's model and effort catalogue (28.63, chat mode C28). */
+/** `GET /api/agents` carries an adapter's model and effort catalogue (fork 63, chat mode C28). */
 it('lists the launch options of an agent that declares them, and none otherwise', async () => {
   const routes = agentRoutes({ adapters: new AdapterRegistry([claudeCode, fakeAdapter()]) });
   const response = await routes.request('/');
@@ -21,7 +21,7 @@ it('lists the launch options of an agent that declares them, and none otherwise'
 });
 
 /**
- * K22 (28.84): only an agent whose accounts can be copied from an existing
+ * K22 (fork 84): only an agent whose accounts can be copied from an existing
  * folder offers that folder in the add dialog, with its own example. Gemini
  * CLI imports nothing, so it never shows Claude's `~/.claude`.
  */
@@ -39,7 +39,7 @@ it('names the import example of an agent that imports, and nothing for one that 
 });
 
 /**
- * K23 (28.85): an agent that keeps one sign-in for the computer user says so
+ * K23 (fork 85): an agent that keeps one sign-in for the computer user says so
  * before the owner names an account, in its adapter's own words. Agents that
  * take several accounts send nothing.
  */
@@ -57,7 +57,7 @@ it('names the one-account rule of an agent that has it, and nothing for one that
 });
 
 /**
- * K25 review (28.86): an agent whose adapter may refuse a resume or switch
+ * K25 review (fork 86): an agent whose adapter may refuse a resume or switch
  * that turns skip-permissions off says so, so the migration dialog waits for
  * the preflight's answer before saying that prompts return. Codex is one.
  */
@@ -78,7 +78,7 @@ it('marks an agent whose downgrade the host checks, and nothing for one it does 
 });
 
 /**
- * The continue preflight minor (28.95): an adapter that can seed a continued
+ * The continue preflight minor (fork 95): an adapter that can seed a continued
  * chat project is marked, and listing agents never calls the hook.
  */
 it('marks an agent that can continue an archived chat, without calling its seed', async () => {

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import {
+  FORK_PROTOCOL_VERSION,
   forkReleaseCapabilitiesSchema,
   hostReleaseCapabilities,
   type DatabaseSchema,
@@ -66,11 +67,15 @@ export function buildHostCapabilities(version: string): HostReleaseCapabilities 
   return hostReleaseCapabilities(version, Math.max(DATABASE_SCHEMA_VERSION, LEGACY_CEILING));
 }
 
-/** FORK_CAPABILITIES.json: the pair this release migrates to. */
+/**
+ * FORK_CAPABILITIES.json: the pair this release migrates to, and its fork protocol counter, so
+ * an offline gate reads the release as two counters (docs/roadmap/fork-protocol-counter.md D4).
+ */
 export function buildForkCapabilities(version: string): ForkReleaseCapabilities {
   return forkReleaseCapabilitiesSchema.parse({
     format: 1,
     version,
     database: { upstream: DATABASE_SCHEMA_VERSION, fork: FORK_SCHEMA_VERSION },
+    protocol: { fork: FORK_PROTOCOL_VERSION },
   });
 }

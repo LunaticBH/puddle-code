@@ -1,4 +1,4 @@
-import { HISTORY_LINKS_FEATURE, type TranscriptEntry } from '@puddle/shared';
+import { HISTORY_LINKS_FEATURE, SELF_PROTOCOL, type TranscriptEntry } from '@puddle/shared';
 import { chatEntry as e, lineCursor, previewConversation, previewTranscriptReply } from './chat';
 import { profile, version } from './data';
 
@@ -19,7 +19,7 @@ import { profile, version } from './data';
  *   `busy` answers 503 `history_busy`.
  *
  * `sessionStorage['puddle-preview-conversation']` set to `old-host` makes
- * `/api/version` answer the minor below the links feature, and set to
+ * `/api/version` answer the fork counter below the links feature, and set to
  * `version-fails` makes every version read fail with 500 while it stays set:
  * more than one part of the page reads the version, so a count of failures
  * would not say which read failed. A check clears it before Try again.
@@ -93,7 +93,7 @@ export function previewConversationVersion(): Response | null {
     case 'old-host':
       return Response.json({
         ...version,
-        protocol: { major: HISTORY_LINKS_FEATURE.major, minor: HISTORY_LINKS_FEATURE.minor - 1 },
+        protocol: { ...SELF_PROTOCOL, fork: HISTORY_LINKS_FEATURE.fork - 1 },
       });
     case 'version-fails':
       return errorReply(500, 'internal', 'The version read failed');

@@ -18,13 +18,13 @@ export const hostInfoSchema = z.object({
    */
   displayName: z.string().optional(),
   /**
-   * The daemon's `process.platform` (application 28.70), e.g. `win32`. Absent
+   * The daemon's `process.platform` (fork 70), e.g. `win32`. Absent
    * means a POSIX host running an older daemon.
    */
   platform: z.string().optional(),
   /**
    * The Windows build number (the third part of `os.release()`), present on
-   * Windows hosts (application 28.70). Terminals pass it to xterm so Windows 10
+   * Windows hosts (fork 70). Terminals pass it to xterm so Windows 10
    * ConPTY gets its wrapping workarounds.
    */
   osBuild: z.number().int().nonnegative().optional(),

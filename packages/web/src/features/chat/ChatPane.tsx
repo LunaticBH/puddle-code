@@ -51,7 +51,7 @@ import './chat.css';
  * the tab's Chat and Terminal toggle switches between the two.
  *
  * It reads the session's transcript through the chat store (C8) and renders
- * its turns read-only (C9). With `hints` (a 28.57 host) it follows the
+ * its turns read-only (C9). With `hints` (a fork 57 host) it follows the
  * transcript live over the WebSocket (C11). It sits in the pane's own island
  * on the default background, a centred column with no box of its own
  * (HUMANS.md).
@@ -75,15 +75,15 @@ export function ChatPane({
   session: Session;
   readOnly: boolean;
   hints?: TranscriptHintSource | null;
-  /** The host pages a subagent's own conversation (28.59, C18). */
+  /** The host pages a subagent's own conversation (fork 59, C18). */
   subagents?: boolean;
-  /** The host answers a known permission prompt from the chat (28.61, C25). */
+  /** The host answers a known permission prompt from the chat (fork 61, C25). */
   promptAnswers?: boolean;
-  /** The composer attaches files into `uploads/` (28.62, local transport, C27). */
+  /** The composer attaches files into `uploads/` (fork 62, local transport, C27). */
   attachments?: boolean;
-  /** The header reads and changes the model and effort (28.64, local transport, C29). */
+  /** The header reads and changes the model and effort (fork 64, local transport, C29). */
   agentSettings?: boolean;
-  /** What the chat shows of peer agents (28.108 to 28.118, local and SSH only, X22). */
+  /** What the chat shows of peer agents (fork 108 to fork 118, local and SSH only, X22). */
   peers?: ChatPeerFlags;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
@@ -169,7 +169,7 @@ export function ChatPane({
   const refusal = useLimitRefusal(session.id);
   const promptWaited = usePromptWaited(session.pending_prompt, session.status, sentPrompt);
   const now = Date.now();
-  // An account switch in progress (28.77) shows the status it was decided at.
+  // An account switch in progress (fork 77) shows the status it was decided at.
   const switching = session.account_switching !== undefined;
   const activityInput: ChatActivityInput = {
     status: shownStatus(session),

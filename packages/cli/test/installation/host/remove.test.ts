@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  FORK_PROTOCOL_VERSION,
   hostReleaseCapabilities,
   type HostRemovalFinish,
   type HostRemovalRuntimeReview,
@@ -55,7 +56,12 @@ function fixture(kind: 'local' | 'ssh' = 'local') {
     rejectPurge: false,
     purgeBatches: 0,
     nonzeroPurgeReply: false,
-    application: null as { major: number; minor: number } | null,
+    /** The selected release: its version, application protocol and fork counter (null: no fork file). */
+    release: {
+      version: '0.4.0',
+      application: null as { major: number; minor: number } | null,
+      fork: FORK_PROTOCOL_VERSION as number | null,
+    },
     purgeHistory: { profiles: 2, conversations: 0, archived_chats: 0, partial: false } as unknown,
   };
   const commands: string[] = [];
@@ -67,10 +73,18 @@ function fixture(kind: 'local' | 'ssh' = 'local') {
       let output: unknown = '';
       if (command.startsWith('if ') && command.includes('runtime-current'))
         return { code: 0, stdout: '', stderr: '' };
-      if (command.includes('HOST_CAPABILITIES')) {
-        const capabilities = hostReleaseCapabilities('0.4.0');
+      if (command.includes('FORK_CAPABILITIES')) {
+        if (state.release.fork === null) return { code: 3, stdout: '', stderr: '' };
+        output = {
+          format: 1,
+          version: state.release.version,
+          database: { upstream: 56, fork: 20 },
+          protocol: { fork: state.release.fork },
+        };
+      } else if (command.includes('HOST_CAPABILITIES')) {
+        const capabilities = hostReleaseCapabilities(state.release.version);
         if (state.old) capabilities.application = { major: 25, minor: 18 };
-        if (state.application) capabilities.application = state.application;
+        if (state.release.application) capabilities.application = state.release.application;
         output = capabilities;
       } else if (command.includes('--count-purge-history')) output = state.purgeHistory;
       else if (command.includes('--inspect-purge')) output = state.purge;
@@ -268,7 +282,7 @@ it.each(['local', 'ssh'] as const)(
   },
 );
 
-it('names the conversations a purge deletes from a 28.87 host, and nothing from an older one', async () => {
+it('names the conversations a purge deletes from a fork 87 host, and nothing from an older one', async () => {
   const f = fixture();
   f.state.rebooted = true;
   f.state.purgeHistory = { profiles: 2, conversations: 7, archived_chats: 1, partial: false };
@@ -282,10 +296,10 @@ it('names the conversations a purge deletes from a 28.87 host, and nothing from 
   );
   expect(f.commands.filter((command) => command.includes('--count-purge-history'))).toHaveLength(1);
 
-  // A host before 28.87 never receives the unknown helper action.
+  // A host before fork 87 never receives the unknown helper action.
   const older = fixture();
   older.state.rebooted = true;
-  older.state.application = { major: 28, minor: 86 };
+  older.state.release.fork = 86;
   await runRemove(
     { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
     older.logger,
@@ -305,6 +319,34 @@ it('names the conversations a purge deletes from a 28.87 host, and nothing from 
   expect(unreadable.logger.warn).not.toHaveBeenCalledWith(
     expect.stringContaining('Purge also deletes'),
   );
+});
+
+// Release trees by kind (docs/roadmap/fork-protocol-counter.md 5.3): the count is asked of a
+// pre-merge fork release by its old number and of this release by its fork counter, never of an
+// official or merged release at the same application minor, which states no fork counter.
+it.each([
+  [
+    'a pre-merge fork release',
+    { version: '0.5.29', application: { major: 28, minor: 109 }, fork: null },
+    true,
+  ],
+  ['this release', { version: '0.6.1000', application: null, fork: FORK_PROTOCOL_VERSION }, true],
+  ['an official release', { version: '0.6.4', application: null, fork: null }, false],
+  [
+    'a merged release',
+    { version: '0.6.4', application: { major: 28, minor: 120 }, fork: null },
+    false,
+  ],
+] as const)('asks %s for the purge counts only when it has them', async (_name, release, asked) => {
+  const f = fixture();
+  f.state.rebooted = true;
+  f.state.release = { ...release };
+  await runRemove(
+    { cmd: 'remove', what: 'daemon', yes: true, purge: true, stopRuntimes: true },
+    f.logger,
+  );
+  expect(f.state.purge?.phase).toBe('complete');
+  expect(f.commands.some((command) => command.includes('--count-purge-history'))).toBe(asked);
 });
 
 it('does not turn an old purge receipt into success after a rejected new attempt', async () => {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   HOST_SHUTDOWN_INTRODUCED,
   PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   controlRequestSchema,
   controlResponseSchema,
   launcherProvenSchema,
@@ -18,9 +19,10 @@ import {
   requestHostShutdown,
 } from '../../src/node/host-control.js';
 import { initialisePrivateHome, ipcPath, ipcProof } from '../../src/node/security.js';
+import { forkPeer, versionFixture } from '../helpers/version.js';
 
 /**
- * Application 28.72: a Windows client sends a challenge with `open` (and
+ * Fork 72: a Windows client sends a challenge with `open` (and
  * `shutdown`) and believes a host control server only once it answers with
  * the home's proof. These run on every OS with an injected platform and a
  * fake channel. POSIX frames stay byte for byte what they were.
@@ -56,7 +58,7 @@ function fakeChannel() {
   };
 }
 
-const version = { version: 'fixture', protocol: PROTOCOL_VERSION };
+const version = versionFixture({ version: 'fixture' });
 const authority = (extra: object = {}) => ({
   t: 'authority',
   generation: '00000000-0000-4000-8000-000000000000',
@@ -68,7 +70,7 @@ const authority = (extra: object = {}) => ({
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-describe('host control schemas at 28.72', () => {
+describe('host control schemas at fork 72', () => {
   it('accepts the challenge, shutdown, proof and launcher frames, and still reads older ones', () => {
     const challenge = 'c'.repeat(64);
     expect(controlRequestSchema.parse({ t: 'open', challenge })).toEqual({ t: 'open', challenge });
@@ -91,7 +93,7 @@ describe('host control schemas at 28.72', () => {
     expect(launcherRequestSchema.parse({ t: 'challenge', challenge }).t).toBe('challenge');
     expect(launcherProvenSchema.parse({ t: 'proven', proof: 'd'.repeat(64) }).t).toBe('proven');
     expect(launcherShutdownResponseSchema.parse({ t: 'stopping' })).toEqual({ t: 'stopping' });
-    expect(HOST_SHUTDOWN_INTRODUCED).toEqual({ major: 28, minor: 72 });
+    expect(HOST_SHUTDOWN_INTRODUCED).toEqual({ fork: 72 });
   });
 });
 
@@ -203,7 +205,7 @@ describe('HostControlClient with a server proof', () => {
 });
 
 describe('requestHostShutdown', () => {
-  it('sends nothing off Windows or to a peer below 28.72', async () => {
+  it('sends nothing off Windows, to a peer below fork 72 or to a peer nobody normalised', async () => {
     const at = home();
     let opened = 0;
     const connect = () => {
@@ -211,11 +213,13 @@ describe('requestHostShutdown', () => {
       return fakeChannel().channel;
     };
     for (const [platform, peer] of [
-      ['linux', PROTOCOL_VERSION],
-      ['darwin', PROTOCOL_VERSION],
-      ['win32', { major: 28, minor: 71 }],
-      ['win32', { major: 27, minor: 99 }],
+      ['linux', SELF_PROTOCOL],
+      ['darwin', SELF_PROTOCOL],
+      ['win32', forkPeer(71)],
+      ['win32', { major: 27, minor: 99, fork: 200 }],
       ['win32', null],
+      // The application number alone has no fork counter, so it never reads as fork 72.
+      ['win32', PROTOCOL_VERSION as unknown as typeof SELF_PROTOCOL],
     ] as const) {
       await expect(requestHostShutdown(at, { platform, peer, connect })).resolves.toBe(
         'unsupported',
@@ -230,7 +234,7 @@ describe('requestHostShutdown', () => {
     const fake = fakeChannel();
     const pending = requestHostShutdown(at, {
       platform: 'win32',
-      peer: PROTOCOL_VERSION,
+      peer: SELF_PROTOCOL,
       connect: () => fake.channel,
       timeoutMs: 200,
     });

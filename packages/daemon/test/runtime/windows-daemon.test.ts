@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import WebSocket from 'ws';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
-  PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   runtimeLaunchSchema,
   runtimeSupervisorSchema,
   sessionSchema,
@@ -483,7 +483,8 @@ describe.skipIf(process.platform !== 'win32')('Windows owners through the real d
     try {
       await client.establish();
       expect(client.state).toBe('ready');
-      expect(client.version?.protocol).toEqual(PROTOCOL_VERSION);
+      expect(client.version?.protocol).toEqual(SELF_PROTOCOL);
+      expect(client.peer).toEqual(SELF_PROTOCOL);
     } finally {
       client.close();
     }
@@ -517,11 +518,11 @@ describe.skipIf(process.platform !== 'win32')('Windows owners through the real d
 
     // The requested stop exits 0 and leaves the owner and its terminal running.
     const exited = once(daemon.child, 'exit');
-    await expect(requestHostShutdown(f.home, { peer: PROTOCOL_VERSION })).resolves.toBe('stopping');
+    await expect(requestHostShutdown(f.home, { peer: SELF_PROTOCOL })).resolves.toBe('stopping');
     const [code] = (await exited) as [number | null];
     expect(code, daemon.errors()).toBe(0);
     expect(isPidAlive(pid)).toBe(true);
-    await expect(requestHostShutdown(f.home, { peer: PROTOCOL_VERSION })).resolves.toBe('absent');
+    await expect(requestHostShutdown(f.home, { peer: SELF_PROTOCOL })).resolves.toBe('absent');
 
     // The next daemon adopts the owner.
     const next = await startDaemon(f.home);

@@ -13,6 +13,7 @@ import {
 import type { HostPipeState } from '../../src/lib/installation/windows/pipes.js';
 import { CliError } from '../../src/lib/types.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 /**
  * The quiescent Windows daemon upgrade's decisions (stage 4 plan, S4-12),
  * on every OS with injected steps: nothing here touches a file, a pipe or a
@@ -64,7 +65,7 @@ function inspection(version: string, liveSessions = 0): HostInspection {
   return {
     t: 'inspection',
     port: 7434,
-    version: { version, protocol: { major: 28, minor: 72 } },
+    version: versionFixture({ version }),
     liveSessions,
   } as HostInspection;
 }

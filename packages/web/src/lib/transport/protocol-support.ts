@@ -1,4 +1,4 @@
-import { supportsApplicationFeature, type VersionResponse } from '@puddle/shared';
+import { supportsApplicationFeature, supportsForkFeature, type PeerProtocol } from '@puddle/shared';
 
 /**
  * Feature gates against the DAEMON's protocol version (PROTOCOL.md rule 3: a
@@ -10,20 +10,23 @@ import { supportsApplicationFeature, type VersionResponse } from '@puddle/shared
  * the same stance every gate in the app has taken: skew is rare, the request
  * fails honestly if it turns out to be unsupported, and gating optimistically
  * keeps the UI from flickering its fallbacks on every load.
+ *
+ * The protocol is a normalised peer (docs/roadmap/fork-protocol-counter.md 5.1): `minor` is
+ * its official minor and `fork` its fork counter.
  */
-export type Protocol = VersionResponse['protocol'] | undefined;
+export type Protocol = PeerProtocol | undefined;
 
 /** Placement-scoped runtime inspection/restart requires a compatible, confirmed host (25.15). */
 export const runtimeInspectionSupported = (p: Protocol): boolean =>
   supportsApplicationFeature(p, { major: 25, minor: 15 });
 
 /**
- * The migration preflight and `expected_preflight` on migrate (28.52). Unknown reads as
+ * The migration preflight and `expected_preflight` on migrate (fork 52). Unknown reads as
  * unsupported, like runtime inspection: an older host strips the fingerprint and switches
  * without the review the dialog showed.
  */
 export const migrationPreflightSupported = (p: Protocol): boolean =>
-  supportsApplicationFeature(p, { major: 28, minor: 52 });
+  supportsForkFeature(p, { fork: 52 });
 
 /** `protocol` is at least `major.minor` (or unknown — see above). */
 export function atLeast(protocol: Protocol, major: number, minor: number): boolean {

@@ -28,7 +28,7 @@ import { chatProjectRequest, chatProjectsRoot } from './chat-projects';
 
 /**
  * "New chat project" (chat-mode C32): Puddle makes a fresh folder for
- * conversations under the profile's chat folder and registers it (28.65). The
+ * conversations under the profile's chat folder and registers it (fork 65). The
  * folder field shows the folder the host will really use, never an empty field
  * that stands for a default. Editing it names an existing parent folder.
  */

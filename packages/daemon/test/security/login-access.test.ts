@@ -12,7 +12,7 @@ import { bearerAuth } from '../../src/security/middleware.js';
 import { ProfileAccess, profileAccessMiddleware } from '../../src/security/profile-access.js';
 
 /**
- * The login watch's routes (protocol 28.83, K21) are local/SSH only, like the
+ * The login watch's routes (fork protocol 83, K21) are local/SSH only, like the
  * login itself: a remote lease of the account's own profile cannot close a
  * login or start Settings' re-check, and receives no login ending.
  */

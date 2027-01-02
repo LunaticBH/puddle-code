@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+
 import type { Transport } from '../../src/lib/transport/transport.js';
 
 /**
@@ -52,6 +52,7 @@ import { upgradeHostComponent } from '../../src/lib/installation/host/upgrade.js
 import { runUpdates } from '../../src/cli/management/updates.js';
 import { pinnedDaemonVersion } from '../../src/lib/version.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 afterEach(() => vi.resetAllMocks());
 
 function transport(platform: NodeJS.Platform, kind: 'local' | 'ssh' = 'local'): Transport {
@@ -117,7 +118,7 @@ describe('upgradeDaemon', () => {
       t: 'inspection',
       port: 7434,
       liveSessions: 0,
-      version: { version: '0.4.0', protocol: PROTOCOL_VERSION },
+      version: versionFixture({ version: '0.4.0' }),
     });
     // The coordinator's authority is lost: the shared transaction fails there.
     mock.acquire.mockRejectedValue(new Error('Reply lost'));

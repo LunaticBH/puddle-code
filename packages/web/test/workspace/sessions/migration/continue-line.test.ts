@@ -5,6 +5,7 @@ import {
   runningContinueSupported,
 } from '../../../../src/features/workspace/sessions/migration/continue-line';
 
+import { forkPeer } from '../../../../../shared/test/helpers/version';
 /**
  * The Continue on dialog's quiet line (K1): whether the switch will continue
  * the interrupted turn, by the daemon's own rule (SPEC §5, "Continue prompt").
@@ -12,9 +13,9 @@ import {
 describe('the continue line of the Continue on dialog', () => {
   const base = { busy: false, turn: 'unknown' as const, template: 'Continue.' };
 
-  it('needs a host on 28.76 or later', () => {
-    expect(manualContinueSupported({ major: 28, minor: 76 })).toBe(true);
-    expect(manualContinueSupported({ major: 28, minor: 75 })).toBe(false);
+  it('needs a host on fork 76 or later', () => {
+    expect(manualContinueSupported(forkPeer(76))).toBe(true);
+    expect(manualContinueSupported(forkPeer(75))).toBe(false);
     expect(manualContinueSupported(undefined)).toBe(false);
   });
 
@@ -62,7 +63,7 @@ describe('the continue line of the Continue on dialog', () => {
   });
 
   it('says on an older host that a running tool call is stopped with nothing sent (K15)', () => {
-    // A host before 28.79 reads a call with no result as finished.
+    // A host before fork 79 reads a call with no result as finished.
     expect(continueLine({ ...base, turn: 'in_flight' })).toEqual({
       state: 'waits',
       text: 'The running turn is stopped, so nothing is sent.',
@@ -80,11 +81,11 @@ describe('the continue line of the Continue on dialog', () => {
 });
 
 /**
- * K15: from 28.79 a switch by hand also continues a running turn, and one whose
+ * K15: from fork 79 a switch by hand also continues a running turn, and one whose
  * newest record is a tool call with no result, on the other account. The line
  * says so in plain words before the owner confirms.
  */
-describe('the continue line on a host that continues a running turn (28.79)', () => {
+describe('the continue line on a host that continues a running turn (fork 79)', () => {
   const base = {
     busy: false,
     turn: 'unknown' as const,
@@ -94,9 +95,9 @@ describe('the continue line on a host that continues a running turn (28.79)', ()
   };
   const continued = 'The running turn is stopped, then continued on a by sending “Continue.”';
 
-  it('needs a host on 28.79 or later', () => {
-    expect(runningContinueSupported({ major: 28, minor: 79 })).toBe(true);
-    expect(runningContinueSupported({ major: 28, minor: 78 })).toBe(false);
+  it('needs a host on fork 79 or later', () => {
+    expect(runningContinueSupported(forkPeer(79))).toBe(true);
+    expect(runningContinueSupported(forkPeer(78))).toBe(false);
     expect(runningContinueSupported(undefined)).toBe(false);
   });
 

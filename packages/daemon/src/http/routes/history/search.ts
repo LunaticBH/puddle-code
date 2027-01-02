@@ -1,5 +1,5 @@
 /**
- * Past-chat search (application 28.89, memory and history M9a, SPEC §6
+ * Past-chat search (fork 89, memory and history M9a, SPEC §6
  * "History search"). Local and SSH only: the profile access middleware
  * refuses every history path for a remote lease, and the connector has no
  * row for it.

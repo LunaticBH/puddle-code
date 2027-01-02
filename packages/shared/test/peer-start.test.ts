@@ -2,31 +2,31 @@ import { describe, expect, it } from 'vitest';
 import {
   PEER_ROUTE_ERRORS,
   PEER_START_FEATURE,
-  PROTOCOL_VERSION,
   peerChatSchema,
   peerStartRequestSchema,
   peerStartResponseSchema,
   sessionPeerSchema,
   sessionPeersResponseSchema,
   sessionSchema,
-  supportsApplicationFeature,
   transcriptEventSchema,
   transcriptPageQuerySchema,
   historyConversationPageQuerySchema,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
 /**
- * The start shapes of the agent peer routes (application 28.108, peer agents
+ * The start shapes of the agent peer routes (fork 108, peer agents
  * X12). A start body is strict and carries no permission field: the skip
  * choice is the target account's own, never the caller's (roadmap 3.7, D4).
  */
 const chat = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 
-describe('agent peer start shapes (28.108)', () => {
-  it('arrives in application 28.108', () => {
-    expect(PEER_START_FEATURE).toEqual({ major: 28, minor: 108 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_START_FEATURE)).toBe(true);
+describe('agent peer start shapes (fork 108)', () => {
+  it('arrives in fork 108', () => {
+    expect(PEER_START_FEATURE).toEqual({ fork: 108 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_START_FEATURE)).toBe(true);
   });
 
   it('fills the defaults of a start body', () => {

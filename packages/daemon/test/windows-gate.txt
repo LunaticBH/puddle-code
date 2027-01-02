@@ -654,6 +654,7 @@ packages/daemon/test/supervision/windows/main.test.ts
 packages/daemon/test/supervision/windows/owners.test.ts
 packages/daemon/test/supervision/windows/puddle-hidden.test.ts
 packages/daemon/test/supervision/windows/service.test.ts
+packages/daemon/test/supervision/windows/shutdown-peer.test.ts
 packages/daemon/test/supervision/windows/supervised-daemon-windows.test.ts
 packages/daemon/test/supervision/windows/supervisor-v2.test.ts
 packages/daemon/test/supervision/windows/supervisor-windows.test.ts

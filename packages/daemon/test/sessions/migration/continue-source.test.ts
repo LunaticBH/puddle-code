@@ -17,7 +17,7 @@ import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/r
  * first (SPEC §5, "Auto-continue"; K13): the session is stopped if its agent
  * still runs, then resumed on the account it was on with the continue
  * message. No account changes, so no account switch marker is recorded: the
- * chat shows the Resume marker, which folds the message (28.78).
+ * chat shows the Resume marker, which folds the message (fork 78).
  */
 
 const ASKED_AT_MS = 1_700_000_000_000;

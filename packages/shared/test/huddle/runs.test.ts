@@ -2,16 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   HUDDLE_RUNS_FEATURE,
-  PROTOCOL_VERSION,
   huddleRunsSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../../src/index.js';
 
-describe('latest huddle run read (28.103)', () => {
+import { forkPeer } from '../helpers/version.js';
+describe('latest huddle run read (fork 103)', () => {
   it('declares the application minor that adds the route', () => {
-    expect(HUDDLE_RUNS_FEATURE).toEqual({ major: 28, minor: 103 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_RUNS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 102 }, HUDDLE_RUNS_FEATURE)).toBe(false);
+    expect(HUDDLE_RUNS_FEATURE).toEqual({ fork: 103 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HUDDLE_RUNS_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(102), HUDDLE_RUNS_FEATURE)).toBe(false);
   });
 
   it('reads the latest run chat or null', () => {

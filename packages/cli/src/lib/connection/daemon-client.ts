@@ -1,6 +1,7 @@
 import {
   hostInfoSchema,
   profileSchema,
+  readPeerVersion,
   sessionSchema,
   versionResponseSchema,
   type HostInfo,
@@ -54,7 +55,9 @@ export class DaemonClient {
   }
 
   version(): Promise<VersionResponse> {
-    return this.get('/api/version').then((body) => versionResponseSchema.parse(body));
+    return this.get('/api/version').then((body) =>
+      readPeerVersion(versionResponseSchema.parse(body)),
+    );
   }
 
   host(): Promise<HostInfo> {

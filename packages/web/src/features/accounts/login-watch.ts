@@ -1,26 +1,27 @@
 import {
   accountsVerifyResponseSchema,
   loginCloseResponseSchema,
-  supportsApplicationFeature,
   type LoginCloseResponse,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { api } from '../../lib/transport/api';
 
 /**
- * The login watch's browser side (K21, protocol 28.83): telling the host that
+ * The login watch's browser side (K21, fork protocol 83): telling the host that
  * the login dialog closed, and asking it to check the shown accounts again when
  * Settings, Accounts opens. Both routes are local/SSH only.
  */
-export const LOGIN_WATCH_FEATURE = { major: 28, minor: 83 } as const;
+export const LOGIN_WATCH_FEATURE = { fork: 83 } as const;
 
 /** Settings asks for the re-check at most this often per profile; the host limits it too. */
 export const VERIFY_INTERVAL_MS = 60_000;
 
 export function loginWatchSupported(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, LOGIN_WATCH_FEATURE);
+  return !remote && supportsForkFeature(protocol, LOGIN_WATCH_FEATURE);
 }
 
 /** Whether a re-check for `profileId` is due, recording it when it is. */

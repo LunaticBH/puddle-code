@@ -9,14 +9,15 @@ import {
 import { profileDeletionSettled } from '../../src/lib/queries/queries';
 import { ApiError } from '../../src/lib/transport/api';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 /**
- * The profile deletion dialog's two states (memory and history M5, 28.87): a
+ * The profile deletion dialog's two states (memory and history M5, fork 87): a
  * plain refusal or an older host keeps today's behaviour, and only a
- * `profile_has_history` refusal from a 28.87 host turns the same dialog into
+ * `profile_has_history` refusal from a fork 87 host turns the same dialog into
  * its history state, with one plain line naming both counts.
  */
-const current = { major: 28, minor: 87 };
-const older = { major: 28, minor: 86 };
+const current = forkPeer(87);
+const older = forkPeer(86);
 const refusal = (details: unknown) =>
   new ApiError(409, 'profile_has_history', 'This profile holds conversations', details as never);
 

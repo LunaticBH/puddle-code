@@ -5,14 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, vi } from 'vitest';
 import {
-  PROTOCOL_VERSION,
-  hostReleaseCapabilities,
   type HostShutdownAttempt,
   type HostShutdownCommand,
   type HostShutdownReply,
   type HostShutdownServicesResult,
 } from '@puddle/shared';
 import { ipcPath } from '@puddle/shared/node';
+import {
+  releaseFiles,
+  versionFixture,
+  type ReleaseFixture,
+} from '../../../shared/test/helpers/version.js';
 import {
   startHostControl,
   type HostShutdownControl,
@@ -205,9 +208,11 @@ type HelperAnswer = (attempt: string) => HostShutdownServicesResult | 'lost';
  */
 export async function frontendShutdownFixture(
   options: {
-    minor?: number;
+    /** The running daemon's fork counter: this build's unless set. */
+    fork?: number;
     marker?: string | null;
-    application?: { major: number; minor: number };
+    /** The selected release's metadata: this build's unless set. */
+    release?: ReleaseFixture;
     engine?: Partial<FrontendShutdownOptions>;
     /** The platform the transport reports for the host. */
     hostPlatform?: NodeJS.Platform;
@@ -234,10 +239,10 @@ export async function frontendShutdownFixture(
       }
       return {
         port: 7434,
-        version: {
+        version: versionFixture({
           version: '0.4.37',
-          protocol: { ...PROTOCOL_VERSION, minor: options.minor ?? PROTOCOL_VERSION.minor },
-        },
+          ...(options.fork === undefined ? {} : { fork: options.fork }),
+        }),
       };
     },
     undefined,
@@ -273,10 +278,7 @@ export async function frontendShutdownFixture(
   }> = [];
   /** Every channel the engine opened, for a review, an abandon or an attempt. */
   const connections: HostConnection[] = [];
-  const capabilities = {
-    ...hostReleaseCapabilities('0.4.37'),
-    application: options.application ?? PROTOCOL_VERSION,
-  };
+  const release = releaseFiles(options.release);
   const answerHelper = (flag: string, attempt: string) => {
     const verb: HelperVerb =
       flag === 'stop-services' ? 'stop' : flag === 'withdraw-exit' ? 'withdraw' : 'inspect';
@@ -291,8 +293,13 @@ export async function frontendShutdownFixture(
     return { code: 0, stdout: JSON.stringify(answer), stderr: '' };
   };
   const exec = vi.fn(async (command: string) => {
-    if (command.includes('HOST_CAPABILITIES.json'))
-      return { code: 0, stdout: JSON.stringify(capabilities), stderr: '' };
+    for (const name of ['HOST_CAPABILITIES.json', 'FORK_CAPABILITIES.json'] as const)
+      if (command.includes(name)) {
+        const text = release[name];
+        return text === null
+          ? { code: 3, stdout: '', stderr: '' }
+          : { code: 0, stdout: text, stderr: '' };
+      }
     const match =
       /--(inspect-shutdown|stop-services|withdraw-exit) --attempt ([0-9a-f-]{36})$/.exec(command);
     if (!match) throw new Error(`Unexpected host command: ${command}`);
@@ -308,7 +315,7 @@ export async function frontendShutdownFixture(
       return marker === 'task' || marker === 'detached' ? marker : null;
     }),
     readSelectedFile: vi.fn(async (name: string) =>
-      name === 'HOST_CAPABILITIES.json' ? JSON.stringify(capabilities) : null,
+      name === 'HOST_CAPABILITIES.json' || name === 'FORK_CAPABILITIES.json' ? release[name] : null,
     ),
     runSelectedHelper: vi.fn(async (args: readonly string[], _timeoutMs: number) => {
       const [flag, attemptFlag, attempt] = args;

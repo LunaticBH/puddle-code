@@ -12,7 +12,7 @@ export type { AuthorityState, ConnectionAuthority } from '@puddle/shared/node/ho
 
 /**
  * What a client of `transport`'s host pipe must see before it believes the
- * server (28.72). A local transport connects to this machine's pipe itself,
+ * server (fork 72). A local transport connects to this machine's pipe itself,
  * which on Windows any local user could be serving. Over SSH the helper on
  * the host connects, and checks the proof there.
  */

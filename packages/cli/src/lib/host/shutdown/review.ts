@@ -76,7 +76,7 @@ function connectorShown(checked: HostShutdownServicesResult): FrontendShutdownRe
 /**
  * On Windows a connector that another process serves reads `running` too, but only one the
  * supervisor parents has a stop planned. The other keeps running, and the dialog says so
- * (28.75), as it does for a connector a nohup host's owner started.
+ * (fork 75), as it does for a connector a nohup host's owner started.
  */
 function windowsConnectorKept(
   daemonStop: FrontendDaemonStop,

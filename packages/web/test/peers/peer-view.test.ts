@@ -44,6 +44,7 @@ import {
 import { moveNoteQuery, sessionPeersQuery } from '../../src/features/peers/peer-api';
 import { passiveProfileSettingsQuery, passiveSessionsQuery } from '../../src/lib/queries/queries';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 const CALLER = '0f4e1d1c-1b9a-4c51-8a3e-7d3a1c1e0a01';
 const CHILD = '0f4e1d1c-1b9a-4c51-8a3e-7d3a1c1e0a02';
 const GRANDCHILD = '0f4e1d1c-1b9a-4c51-8a3e-7d3a1c1e0a03';
@@ -387,7 +388,7 @@ describe('the session menu', () => {
       peer: peer(),
     }),
   ];
-  const v = (minor: number) => ({ major: 28, minor });
+  const v = (fork: number) => forkPeer(fork);
 
   it('counts the live chats below a chat and lists its own children', () => {
     expect(liveDescendants(list(), CALLER)).toBe(2);
@@ -461,7 +462,7 @@ describe('the session menu', () => {
       expect(result.peerSwitch).toBeNull();
       expect(result.stop).toBeNull();
     }
-    // The stop needs 28.110, the list 28.108, the switch 28.105.
+    // The stop needs fork 110, the list fork 108, the switch fork 105.
     const old = peerMenu({
       session: session(CALLER),
       sessions: list(),
@@ -475,10 +476,10 @@ describe('the session menu', () => {
   });
 
   it('hides every owner control on a remote lease and below its minor', () => {
-    expect(peerOwnerOffered(v(118), false, { major: 28, minor: 118 })).toBe(true);
-    expect(peerOwnerOffered(v(117), false, { major: 28, minor: 118 })).toBe(false);
-    expect(peerOwnerOffered(v(118), true, { major: 28, minor: 105 })).toBe(false);
-    expect(peerOwnerOffered(undefined, false, { major: 28, minor: 105 })).toBe(false);
+    expect(peerOwnerOffered(v(118), false, { fork: 118 })).toBe(true);
+    expect(peerOwnerOffered(v(117), false, { fork: 118 })).toBe(false);
+    expect(peerOwnerOffered(v(118), true, { fork: 105 })).toBe(false);
+    expect(peerOwnerOffered(undefined, false, { fork: 105 })).toBe(false);
   });
 });
 

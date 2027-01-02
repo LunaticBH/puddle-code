@@ -1066,7 +1066,7 @@ const PAGE_EVENTS = 50;
  * A page that reaches the end carries the placement's newest events with no
  * lower bound (C12), so it lists every account switch marker from its oldest
  * event on. One shown before and missing now was withdrawn: its switch ended
- * with the session back on its account (28.77). Only account switch markers
+ * with the session back on its account (fork 77). Only account switch markers
  * are dropped, so nothing else a page left out is lost.
  */
 function withoutWithdrawn(

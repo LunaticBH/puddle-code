@@ -15,7 +15,7 @@ list's sweep of staging a crash left is held as one of the profile's reads, so p
 waits for it, and no sweep removes the folder of an import that exists when it comes to it. Every folder is mode 0700 and a link
 at any level is refused.
 
-- **Imports (28.87).** Local and SSH only, through the routes in §6. An import writes its manifest
+- **Imports (fork 87).** Local and SSH only, through the routes in §6. An import writes its manifest
   every 1,000 changed chats or 256 MiB written, and names each chat in `manifest.pending` before it
   commits the chat's file, so an import that ends early loses at most one batch from the manifest
   and the next list or import reads those chats again. A chat whose line cannot be appended is
@@ -63,7 +63,7 @@ at any level is refused.
   Shutdown starts closing imports and every history worker as it closes request admission, and
   waits for them only just before admission drains: the runtime launcher has closed by then, and
   application writers are released after.
-- **Reading (28.88).** Local and SSH only, through the archive routes in §6. The chat list and an
+- **Reading (fork 88).** Local and SSH only, through the archive routes in §6. The chat list and an
   offsets rebuild run in the profile's history worker. A read waits at most two seconds for a
   worker an import holds, then answers `history_busy` and is withdrawn. Page, block and artifact
   reads run on the daemon's thread through one guarded text reader
@@ -118,7 +118,7 @@ at any level is refused.
   read the pause awaits) and end, which closes the file, so no index file is open through the
   pause. The drain's deadline bounds that wait, and the release starts nothing. Release collection's pause leaves a build running. Shutdown begins ending every
   window beside the imports' close, and waits for it just before admission drains.
-- **Past-chat search (M9a, application 28.89).** `GET /api/profiles/:id/history/search` (§6) is
+- **Past-chat search (M9a, fork 89).** `GET /api/profiles/:id/history/search` (§6) is
   local/SSH only, like the archive. A search first asks for a window. With none open and none
   possible (paused, closing, the profile being deleted) it answers 503 `history_busy` and the
   worker is never asked, so the index is never opened outside a window. Every index statement and
@@ -142,7 +142,7 @@ at any level is refused.
   and always when a window ends. A host update pause refuses new searches, answers waiting ones
   503 and drains running ones before the index's own pause. Shutdown closes searches beside the
   index's windows.
-- **Past-chat links (M9b, application 28.90).** `GET /api/profiles/:id/history/resolve` and
+- **Past-chat links (M9b, fork 90).** `GET /api/profiles/:id/history/resolve` and
   `GET /api/profiles/:id/history/conversations/:agent/:ref/transcript` (§6) are local/SSH only, like
   search. A resolve reads its own database on the daemon's thread and reads the index only through
   the worker's `history-index-lookup`, inside a demand window. It never sends index slices of its
@@ -157,7 +157,7 @@ at any level is refused.
   checks, on the daemon's thread with asynchronous calls only, and needs no worker. Both join the
   search service's pause, close and profile deletion: a deleted profile's resolves end with
   `host_maintenance`, a pause's with `history_busy`.
-- **Agent past-chat search (M12b, application 28.93).** The two `/agent-history` routes (§6)
+- **Agent past-chat search (M12b, fork 93).** The two `/agent-history` routes (§6)
   run in the search service's agent lane (`history/agent/`), so an agent never slows the owner.
   Each agent operation (a search, or a whole context call) holds one agent slot per profile, one
   running and three waiting (`AGENT_LANE`), never a slot of the owner's search or resolve. Agent
@@ -209,7 +209,7 @@ at any level is refused.
   junction, a folder not given at its real path, or `path_too_long`), `history_archive_changed` (the chat or its artifacts folder
   changed or is malformed), `history_archive_newer` and `history_unavailable` with reason `io`. No
   error carries a path, a title or chat text, and the builder logs nothing.
-- **Continue preflight (M16b, application 28.95).** `GET .../archive/:uuid/continue/preflight`
+- **Continue preflight (M16b, fork 95).** `GET .../archive/:uuid/continue/preflight`
   (§6) refuses only for the profile, the chat id, the query, the account (unknown, or of another
   profile), an agent without a continue seed and a chat it cannot read. Every later field is read,
   or `{ state: 'unknown', reason }`: a check that failed, timed out or was stopped is never `ok`,
@@ -228,8 +228,8 @@ at any level is refused.
   refuse (a refused setting, or a root inside the Puddle home, an account folder or a `.claude`
   folder, the same place rule chat project creation applies) answers room and folder trust
   `unknown` `root_invalid`. No timer, no write.
-  `running` is true while a continue of the profile is reserved or running (28.96).
-- **Continue operation (M16c and M16d, application 28.96).** `POST .../archive/:uuid/continue`
+  `running` is true while a continue of the profile is reserved or running (fork 96).
+- **Continue operation (M16c and M16d, fork 96).** `POST .../archive/:uuid/continue`
   checks the profile, the chat, the account, the name, the root, the room, the launch and the
   exclusion with imports, with no write, and answers 202. The work then runs in the daemon in the
   steps `checking`, `building`, `registering`, `recording`, `starting` and `removing`. Registering
@@ -285,14 +285,14 @@ bytes_total, parts}`. A folder the operation could not remove is `folder_left`, 
   so a healthy manifest is never set aside as corrupt and rebuilt.
 - **Purging a host.** The purge review names how many agent conversations and archived Claude app
   chats the purge deletes, counted from the profile folders' files without opening the database.
-  Only a 28.87 host is asked. The counts say "at least" when more than 256 profile folders were
+  Only a fork 87 host is asked. The counts say "at least" when more than 256 profile folders were
   there or a profile's walk stopped at its bound. A profile deletion's leftover folder is counted
   too, never as a profile. The deletion itself is the purge's existing deletion of `profiles/`.
 - **Browser (M7).** Code in `web/features/past-chats/archive/`. On a local or SSH host with
-  application 28.88 the dashboard's Projects header shows a "Claude app chats" action that opens `/archive`, and
+  fork 88 the dashboard's Projects header shows a "Claude app chats" action that opens `/archive`, and
   `/archive/:uuid` opens one chat read-only. Both routes are lazy, live inside the shell and are
   hidden on a remote transport. The import entry is the archive page's Import button, which also
-  needs 28.87. The list shows the daemon's order and pages of 200 rows and is never sorted again in
+  needs fork 87. The list shows the daemon's order and pages of 200 rows and is never sorted again in
   the browser. At most three pages are held, so the DOM stays bounded at any length. The title
   filter is sent as `q` 250 ms after typing stops, an earlier request is aborted, and the line says
   how many chats match beside the total. A rebuilt manifest is said in one line. The list reloads
@@ -343,7 +343,7 @@ bytes_total, parts}`. A folder the operation could not remove is `folder_left`, 
   An app restart opens the dashboard, because the desktop's persisted route format knows
   only `/`, projects and settings.
 - **Search (M11).** Code in `web/features/past-chats/search/`. On a local or SSH host with
-  application 28.89 the archive page's field gains a Titles and Messages choice (M11a). It is
+  fork 89 the archive page's field gains a Titles and Messages choice (M11a). It is
   hidden on a remote transport and on an older host, where the page is M7's. Titles is M7's title
   filter, unchanged. Messages searches the archive's messages (`scope=archive`) and asks the
   list nothing: the header counts the archive's chats only, a `history-changed` is kept for the
@@ -363,7 +363,7 @@ bytes_total, parts}`. A folder the operation could not remove is `folder_left`, 
   drops, the coverage line adds that it may be out of date until the owner types or clicks
   Retry. Snippets are text and `<mark>` only. Arrow keys move an active hit, Enter opens it,
   Escape clears it. A session hit opens its chat at the entry (M10a), an archive hit opens the
-  archived chat at its message, and a conversation hit needs 28.90 (M10b), else it says the
+  archived chat at its message, and a conversation hit needs fork 90 (M10b), else it says the
   host needs a newer Puddle. Opening a hit keeps the search text on the archive page's own
   history entry, so Back returns to the same search (never a title filter, as in M7). On the
   same hosts the chat project home's field (M11b) keeps its title filter in the keystroke's own

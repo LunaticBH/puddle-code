@@ -4,7 +4,6 @@ import {
   PEER_LIMIT_KEYS,
   PEER_NOTE_MAX_CHARS,
   PEER_SETTINGS_FEATURE,
-  PROTOCOL_VERSION,
   accountSchema,
   mergePeerLimits,
   mergeProfileSettingsPatch,
@@ -16,19 +15,20 @@ import {
   profileSettingsSchema,
   sessionPeerControlRequestSchema,
   sessionSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
 /**
- * The owner settings of peer agents (application 28.105, roadmap X7): the
+ * The owner settings of peer agents (fork 105, roadmap X7): the
  * profile's `peerControl` and `peerLimits`, the account's `peer_access` and
  * `peer_note`, and the chat's own `peer_control`. Puddle sets no default limit
  * (roadmap D25): every limit starts unset, which means no limit.
  */
-describe('peer settings (28.105)', () => {
-  it('is a feature of 28.105 this build serves', () => {
-    expect(PEER_SETTINGS_FEATURE).toEqual({ major: 28, minor: 105 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_SETTINGS_FEATURE)).toBe(true);
+describe('peer settings (fork 105)', () => {
+  it('is a feature of fork 105 this build serves', () => {
+    expect(PEER_SETTINGS_FEATURE).toEqual({ fork: 105 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_SETTINGS_FEATURE)).toBe(true);
   });
 
   it('starts with peer control off, every limit unset and neverSkip false', () => {

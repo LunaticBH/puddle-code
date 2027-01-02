@@ -1,12 +1,13 @@
 import {
   HISTORY_CONTINUE_FEATURE,
-  supportsApplicationFeature,
   type Account,
   type AgentType,
   type HistoryArchiveHeader,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 
-type Protocol = { major: number; minor: number } | null | undefined;
+type Protocol = PeerProtocol | null | undefined;
 
 /**
  * Whether this window offers "Continue this chat" (memory and history M17a).
@@ -14,7 +15,7 @@ type Protocol = { major: number; minor: number } | null | undefined;
  * offers it, and a host below `HISTORY_CONTINUE_FEATURE` cannot run one.
  */
 export function continueOffered(protocol: Protocol, remote: boolean): boolean {
-  return !remote && supportsApplicationFeature(protocol, HISTORY_CONTINUE_FEATURE);
+  return !remote && supportsForkFeature(protocol, HISTORY_CONTINUE_FEATURE);
 }
 
 /** The profile's accounts whose agent can continue a chat (`history_continue: true`). */

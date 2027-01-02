@@ -1,7 +1,7 @@
 import type { AgentType } from '@puddle/shared';
 
 /**
- * An agent whose one sign-in belongs to the computer user (K23, 28.85), such
+ * An agent whose one sign-in belongs to the computer user (K23, fork 85), such
  * as Antigravity: the host names it with its own note. The add dialog shows
  * the note before the account is named, and the Add button rests once this
  * profile holds that agent's account. Another profile's account is not visible

@@ -77,12 +77,12 @@ export const uploadResponseSchema = z.object({
       size: z.number().int().nonnegative(),
     }),
   ),
-  /** Only with `?destination=uploads` (28.62), as on `pasteImageResponseSchema`. */
+  /** Only with `?destination=uploads` (fork 62), as on `pasteImageResponseSchema`. */
   uploads_tracked: z.boolean().optional(),
 });
 
 /**
- * `POST /api/worktrees/:sid/upload?destination=uploads` (28.62, chat
+ * `POST /api/worktrees/:sid/upload?destination=uploads` (fork 62, chat
  * attachments): the files land flat in the worktree's `uploads/` under
  * sanitised names of at most `nameBytes` bytes and never overwrite anything
  * (`report-2.pdf`). The mode is refused with `dir` or `root`, needs a session,

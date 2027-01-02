@@ -7,7 +7,7 @@ import {
   projectSchema,
   repoWithOrphansSchema,
   uiStateSnapshotSchema,
-  PROTOCOL_VERSION,
+  daemonVersionResponse,
 } from '@puddle/shared';
 
 export const profile = profileSchema.parse({
@@ -79,7 +79,8 @@ export const chatSession = sessionSchema.parse({
 });
 export const settings = profileSettingsSchema.parse({});
 export const config = daemonConfigSchema.parse({ displayName: 'UI preview' });
-export const version = { version: '0.4.1', protocol: PROTOCOL_VERSION };
+/** The preview's daemon: this build, reporting both counters. */
+export const version = daemonVersionResponse('0.4.1');
 export const state = {
   updated_at: profile.created_at,
   ui_state: uiStateSnapshotSchema.parse({ sidebar_mode: 'files', sidebar_collapsed: false }),

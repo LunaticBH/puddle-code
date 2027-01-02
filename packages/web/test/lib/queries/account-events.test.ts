@@ -1,6 +1,6 @@
 /**
  * The account change event (protocol 15.1) also says that a background usage read for the
- * account has ended (28.66, roadmap responsiveness L2). The browser then reads that account's
+ * account has ended (fork 66, roadmap responsiveness L2). The browser then reads that account's
  * usage again, and only an open view reads: a closed popover reads nothing. The hooks need a
  * React renderer, which this package's tests do not have, so the handler is tested directly.
  */
@@ -56,7 +56,7 @@ describe('applyAccountEvent', () => {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
-  it('only patches the flag for a login ending, which follows its own flag change (28.83)', async () => {
+  it('only patches the flag for a login ending, which follows its own flag change (fork 83)', async () => {
     const { client } = seeded();
     await applyAccountEvent(client, {
       account_id: 2,

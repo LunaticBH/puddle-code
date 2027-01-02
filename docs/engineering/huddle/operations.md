@@ -37,7 +37,7 @@ unknown cleanup visible and rearming blocked; do not stop a replacement runtime.
 Honor each execution's captured cleanup policy: `stop-owned` requests exact stops;
 `retain-owned` releases the reservation and leaves consumed agents running. Never
 read the current activation's policy for an earlier execution. Released cleanup
-cannot grant new dispatch or replay. Application 28.101 and `completedCleanup: 1` add
+cannot grant new dispatch or replay. Fork 101 and `completedCleanup: 1` add
 `stop-completed`: only completion requests cleanup, in the completion transaction.
 The host (`spawns/completed.ts`) waits at most 30 s for the attention claim, then
 releases a taken-over or auto-continue-held chat with no await before the stop.

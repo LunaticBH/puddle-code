@@ -3,6 +3,9 @@ import { Duplex } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   PROTOCOL_VERSION,
+  SELF_PROTOCOL,
+  daemonVersionResponse,
+  hostUpdateCommandSchema,
   type ControlRequest,
   type VersionResponse,
   type HostUpdateReply,
@@ -155,6 +158,43 @@ it('observes only the exact staged replacement after one apply and never returns
   f.setVersion(outgoing);
   await expect(f.client.establish()).rejects.toThrow('identity changed');
 });
+// The fork counter (docs/roadmap/fork-protocol-counter.md 5.3, D9): identity is the release
+// version and application protocol, so a replacement that also reports `fork` is still the
+// exact staged release, and `frontend` carries the application protocol alone.
+it('adopts a staged replacement that also reports the fork counter', async () => {
+  const replacement = daemonVersionResponse('0.4.0');
+  expect(replacement.protocol).toEqual({ major: 28, minor: 46, fork: 121 });
+  const f = fixture();
+  await f.client.establish();
+  const reference = { id: f.review.operation.id, revision: f.review.operation.revision };
+  await f.client.hostUpdate({ action: 'begin', targets: f.review.operation.targets });
+  await f.client.hostUpdate({
+    action: 'apply',
+    reference,
+    frontend: PROTOCOL_VERSION,
+    fingerprint: 'a'.repeat(64),
+    interruption_approval: 'a'.repeat(64),
+  });
+  f.client.setTransportAvailable(false);
+  f.setVersion(replacement);
+  await f.client.establish();
+  expect(f.client.version).toEqual(replacement);
+  expect(f.client.peer).toEqual(SELF_PROTOCOL);
+});
+
+it('sends the application protocol alone as frontend, which older strict schemas accept', () => {
+  const command = {
+    action: 'apply',
+    reference: { id: randomUUID(), revision: 1 },
+    fingerprint: 'a'.repeat(64),
+  };
+  expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
+  expect(hostUpdateCommandSchema.parse({ ...command, frontend: PROTOCOL_VERSION })).toMatchObject({
+    frontend: { major: 28, minor: 46 },
+  });
+  expect(() => hostUpdateCommandSchema.parse({ ...command, frontend: SELF_PROTOCOL })).toThrow();
+});
+
 it.each(['early', 'version', 'minor'] as const)(
   'refuses an %s replacement outside verified activation',
   async (kind) => {

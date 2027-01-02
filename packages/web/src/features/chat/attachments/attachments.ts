@@ -1,22 +1,27 @@
-import { ATTACHMENT_LIMITS, supportsApplicationFeature, UPLOADS_DIR } from '@puddle/shared';
+import {
+  ATTACHMENT_LIMITS,
+  UPLOADS_DIR,
+  supportsForkFeature,
+  type PeerProtocol,
+} from '@puddle/shared';
 
 /**
  * The minor that writes attachments into the worktree's own `uploads/`
- * (28.62, chat-mode C26). An older daemon ignores `destination` and would
+ * (fork 62, chat-mode C26). An older daemon ignores `destination` and would
  * write into the worktree root, overwriting a file of the same name, so the
  * chat offers no attachments there.
  */
-export const ATTACHMENTS_FEATURE = { major: 28, minor: 62 } as const;
+export const ATTACHMENTS_FEATURE = { fork: 62 } as const;
 
 /**
  * Whether the chat offers attachments. Remote leases may not name a
  * destination until the remote review (C33), so a remote transport gets none.
  */
 export function chatAttachments(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, ATTACHMENTS_FEATURE);
+  return !remote && supportsForkFeature(protocol, ATTACHMENTS_FEATURE);
 }
 
 const MiB = 1024 * 1024;

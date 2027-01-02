@@ -47,7 +47,7 @@ export interface ShutdownServiceOptions extends ShutdownTargetOptions {
   bootIdentity?: () => Promise<string | null>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  /** A native Windows home (28.74): what its Shut down reaches. Tests replace each. */
+  /** A native Windows home (fork 74): what its Shut down reaches. Tests replace each. */
   windows?: WindowsShutdownSeams;
 }
 

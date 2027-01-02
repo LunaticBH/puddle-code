@@ -21,7 +21,7 @@ function aborted(error: unknown, signal?: AbortSignal): boolean {
 
 /**
  * Pages of one past conversation through the history route (application
- * 28.90, memory and history M10b). Only the keys the query sets are sent,
+ * fork 90, memory and history M10b). Only the keys the query sets are sent,
  * never `agent`. The last failure is kept for the view's wording, an abort
  * records nothing and a success clears it.
  */

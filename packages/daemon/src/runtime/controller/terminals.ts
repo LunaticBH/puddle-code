@@ -234,7 +234,7 @@ export class RuntimeTerminalView {
 
   /**
    * Replay the terminal, then size the PTY to this viewer. Without `cols` and
-   * `rows` the viewer only observes (28.56): its replay reports the PTY's size
+   * `rows` the viewer only observes (fork 56): its replay reports the PTY's size
    * and no resize is sent, so a hidden viewer never claims the geometry.
    */
   async start(cols?: number, rows?: number): Promise<void> {
@@ -245,7 +245,7 @@ export class RuntimeTerminalView {
     if (this.started) return;
     this.started = true;
     const observe = cols === undefined || rows === undefined;
-    // An observer (28.56) claims no grid, so it neither takes nor parks a continuation.
+    // An observer (fork 56) claims no grid, so it neither takes nor parks a continuation.
     if (cols !== undefined && rows !== undefined) {
       this.cols = cols;
       this.rows = rows;

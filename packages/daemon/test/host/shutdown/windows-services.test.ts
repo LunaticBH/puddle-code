@@ -9,7 +9,7 @@ import { hostShutdownServicesResultSchema } from '@puddle/shared';
 import type { SupervisorServiceAnswer } from '@puddle/shared/node/platform';
 
 /**
- * Shut down on a native Windows home (28.74), on any OS. The supervisor, its pipes, the
+ * Shut down on a native Windows home (fork 74), on any OS. The supervisor, its pipes, the
  * process table, the controller claim and the clock are stand-ins over one scripted state;
  * the marker and the journal are real files in a temporary home. Nothing is started,
  * stopped or killed.

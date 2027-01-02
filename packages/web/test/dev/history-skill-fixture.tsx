@@ -7,7 +7,7 @@ import {
   onlineManager,
 } from '@tanstack/react-query';
 import {
-  PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   accountSchema,
   profileSettingsSchema,
   type HistorySkillReport,
@@ -24,11 +24,11 @@ import { config, profile, version } from '../../src/dev/preview/data';
 import '../../src/styles/app.css';
 
 /**
- * Synthetic data only: Settings → Sessions with the history skill line (28.94,
+ * Synthetic data only: Settings → Sessions with the history skill line (fork 94,
  * memory and history M14b). Two Claude Code accounts, `work` (1) and
  * `personal` (2), whose report states come from `state.scenario`, read at each
  * report request (`?scenario=` sets it at load, default `quiet`).
- * `?protocol=28.N` serves that protocol. `?remote=1` mounts the row alone with
+ * `?fork=N` serves a host at that fork counter. `?remote=1` mounts the row alone with
  * `remote`, since the preview is never remote. `state.hold` holds report
  * replies until `release()`. `state.failPatch` answers the next settings PATCH
  * 500 and stores nothing. Report and settings GETs are counted, PATCH bodies
@@ -72,8 +72,8 @@ export function mountHistorySkillFixture() {
   const params = new URLSearchParams(window.location.search);
   const scenario = params.get('scenario') ?? 'quiet';
   if (!(scenario in SCENARIOS)) throw new Error(`No history skill scenario ${scenario}`);
-  const [major, minor] = (params.get('protocol') ?? '').split('.').map(Number);
-  const protocol = major && minor !== undefined ? { major, minor } : PROTOCOL_VERSION;
+  const fork = Number(params.get('fork'));
+  const protocol = fork ? { ...SELF_PROTOCOL, fork } : SELF_PROTOCOL;
   const remote = params.get('remote') === '1';
 
   const state = { scenario, hold: false, failPatch: false };

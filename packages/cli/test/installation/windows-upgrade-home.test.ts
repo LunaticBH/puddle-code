@@ -28,6 +28,7 @@ import {
 import { CliError, silentLogger } from '../../src/lib/types.js';
 import { fakeWindowsSmoke, noWindowsTasks, windowsArchive } from '../helpers/windows-archive.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 /**
  * The quiescent Windows daemon upgrade (stage 4 plan, S4-12) with its real
  * steps in temporary homes: the S4-9 installer puts release 1.0.0 in place,
@@ -112,7 +113,7 @@ function seams(world: World): WindowsUpgradeSeams {
         ? ({
             t: 'inspection',
             port: 7434,
-            version: { version: world.version, protocol: { major: 28, minor: 72 } },
+            version: versionFixture({ version: world.version }),
             liveSessions: world.liveSessions,
           } as HostInspection)
         : null,

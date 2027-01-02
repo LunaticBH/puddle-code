@@ -3,11 +3,11 @@ import { agentEffortSchema, agentModelSchema } from '../agents/launch-options.js
 import { peerRequestIdSchema } from './start.js';
 
 /**
- * Changing and stopping a running peer (application 28.110, peer agents X14,
+ * Changing and stopping a running peer (fork 110, peer agents X14,
  * roadmap 3.10 and 3.11). The helper sends fixed bodies (helper 1), so every
  * body is strict. Neither route carries a permission field.
  */
-export const PEER_CONTROL_FEATURE = { major: 28, minor: 110 } as const;
+export const PEER_CONTROL_FEATURE = { fork: 110 } as const;
 
 /**
  * `PUT /agent-peer/chats/:id/settings`. A model or effort left out keeps the

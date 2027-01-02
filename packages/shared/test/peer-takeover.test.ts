@@ -2,25 +2,24 @@ import { describe, expect, it } from 'vitest';
 import {
   PEER_HAND_BACK_FEATURE,
   PEER_HAND_BACK_REFUSAL,
-  PROTOCOL_VERSION,
   peerHandBackResponseSchema,
   sessionSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 /**
- * Owner takeover and hand back (application 28.116, peer agents X17). The
+ * Owner takeover and hand back (fork 116, peer agents X17). The
  * owner's `POST /api/sessions/:id/peer/hand-back` takes no body and answers
  * the chat as a `Session`, whose `peer.owner_took_over` reads false again.
  */
-describe('hand back (28.116, peer agents X17)', () => {
-  it('arrives in application 28.116', () => {
-    expect(PEER_HAND_BACK_FEATURE).toEqual({ major: 28, minor: 116 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_HAND_BACK_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 115 }, PEER_HAND_BACK_FEATURE)).toBe(
-      false,
-    );
+describe('hand back (fork 116, peer agents X17)', () => {
+  it('arrives in fork 116', () => {
+    expect(PEER_HAND_BACK_FEATURE).toEqual({ fork: 116 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_HAND_BACK_FEATURE)).toBe(true);
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_HAND_BACK_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(115), PEER_HAND_BACK_FEATURE)).toBe(false);
   });
 
   it('answers the chat as a session', () => {

@@ -4,7 +4,7 @@ import type { SessionOverview } from '../api/workspace/overview.js';
 
 /**
  * The session fields the fork's views read that upstream's list overview (28.43) leaves out
- * (application 28.120, docs/roadmap/upstream-merge.md). Chat, the switch and the peer view need
+ * (fork 120, docs/roadmap/upstream-merge.md). Chat, the switch and the peer view need
  * them on every listed session, and must never read them one session at a time.
  */
 export const FORK_OVERVIEW_KEYS = [
@@ -64,7 +64,7 @@ export function withForkColumns<T extends SessionOverview>(
 }
 
 /**
- * Puts the fork fields back on sessions expanded from an overview. A host without 28.120 sends
+ * Puts the fork fields back on sessions expanded from an overview. A host without fork 120 sends
  * no `fork`, and a list whose length does not match is ignored, so the sessions stay as
  * upstream's expansion made them.
  */

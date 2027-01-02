@@ -81,11 +81,11 @@ export const repoWorktreesResponseSchema = z.object({
 });
 export type RepoWorktreesResponse = z.infer<typeof repoWorktreesResponseSchema>;
 
-/** 28.73: `GET /api/repos/:id/worktrees?view=list` asks for the lean list only. */
-export const REPO_WORKTREE_LIST_FEATURE = { major: 28, minor: 73 } as const;
+/** fork 73: `GET /api/repos/:id/worktrees?view=list` asks for the lean list only. */
+export const REPO_WORKTREE_LIST_FEATURE = { fork: 73 } as const;
 
 /**
- * The query of `GET /api/repos/:id/worktrees`. `view=list` (28.73, local/SSH only) skips
+ * The query of `GET /api/repos/:id/worktrees`. `view=list` (fork 73, local/SSH only) skips
  * the per-worktree status and the orphan branches, which start a git process each, for a
  * caller that shows only the checked-out list (the new-session dialogue).
  */

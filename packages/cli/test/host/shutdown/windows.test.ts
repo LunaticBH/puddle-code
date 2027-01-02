@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import {
-  PROTOCOL_VERSION,
   frontendShutdownReviewSchema,
   type FrontendShutdownReview,
   type HostShutdownServicesResult,
@@ -10,6 +9,7 @@ import { FrontendShutdown } from '../../../src/lib/host/shutdown/engine.js';
 import type { Transport } from '../../../src/lib/transport/transport.js';
 import { frontendShutdownFixture, servicesResult } from '../../helpers/frontend-shutdown.js';
 
+import { versionFixture } from '../../../../shared/test/helpers/version.js';
 /**
  * Shut down on a local Windows home (P5b), on every OS: the real private host control in a
  * temporary home with the daemon half faked, and the home's operations a stand-in that
@@ -137,19 +137,21 @@ it('says a detached home starts again only when Puddle is opened', async () => {
 // One fixture per test: each runs a real host control in a temporary home, which takes
 // several seconds on Windows, so a loop of them would not fit one test's timeout.
 it.each([
-  ['an older daemon', { minor: 66 }],
+  ['an older daemon', { fork: 66 }],
   ['no marker', { windowsMarker: null }],
   ['a none marker', { windowsMarker: 'none' }],
   ['a nohup marker', { windowsMarker: 'nohup' }],
   // The selected release predates the Windows helper verbs.
-  ['an older release', { application: { major: 28, minor: 73 } }],
+  ['an older release', { release: { fork: 73 } }],
+  // An official release at the same application minor has no fork counter.
+  ['an official release', { release: { version: '0.6.4', fork: null } }],
 ])('refuses %s', async (_name, options: Parameters<typeof windowsFixture>[0] & {}) => {
   const f = await windowsFixture(options);
   expect(await f.engine.status(false)).toEqual({
     stopped_on_request: false,
     daemon_stop: 'unsupported',
   });
-  if (options.minor === undefined) {
+  if (options.fork === undefined) {
     const review = await f.engine.review(allowed, live());
     expect(review.daemon_stop).toBe('unsupported');
     expect(review).not.toHaveProperty('windows_start');
@@ -234,7 +236,7 @@ it.each(['started', 'planned'] as const)(
     // The daemon is gone: there is nothing to withdraw, and this frontend knows it stopped.
     expect(f.daemon.sent('abandon')).toEqual([]);
     expect(pause).toHaveBeenCalledOnce();
-    // Every window reads this, not only the one whose dialog followed the attempt (28.75).
+    // Every window reads this, not only the one whose dialog followed the attempt (fork 75).
     expect(await f.engine.status(false)).toEqual({
       stopped_on_request: true,
       supervisor_left: true,
@@ -413,7 +415,8 @@ function readyAuthority() {
   return {
     state: 'ready' as const,
     generation: 'generation-1',
-    version: { version: '0.4.37', protocol: PROTOCOL_VERSION },
+    version: versionFixture({ version: '0.4.37' }),
+    peer: versionFixture({ version: '0.4.37' }).protocol,
     onChange: () => () => {},
     establish: async () => {},
     pause: () => {},

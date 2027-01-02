@@ -1,91 +1,116 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { FORK_FLOORS } from '../src/fork/floors.js';
+import { FORK_LEGACY } from '../src/fork/legacy.js';
+import { FORK_PROTOCOL_VERSION } from '../src/fork/protocol.js';
 import { PROTOCOL_VERSION } from '../src/protocol.js';
 
-// A copy of the table in docs/roadmap/upstream-merge.md 2.1: the fork's application minors
-// 37..109 moved to 47..119 in their old order. `key` is a phrase of that minor's comment line
-// in protocol.ts, so a number that kept its old meaning, or moved twice, is caught.
-const FORK: ReadonlyArray<readonly [old: number, next: number, key: string]> = [
-  [37, 47, 'transcriptRetentionDays'],
-  [38, 48, 'sharedAgentConfig'],
-  [39, 49, 'shared config apply, adopt and reset'],
-  [40, 50, 'shared config item digests'],
-  [41, 51, 'limit_reached_at'],
-  [42, 52, 'migration preflight route'],
-  [43, 53, 'autoContinue'],
-  [44, 54, 'profile parity route'],
-  [45, 55, 'session transcript route'],
-  [46, 56, 'optional terminal tab view'],
-  [47, 57, 'WS transcript subscriptions'],
-  [48, 58, 'cut flags'],
-  [49, 59, 'a subagent'],
-  [50, 60, 'pending_prompt'],
-  [51, 61, 'prompt answer route'],
-  [52, 62, 'attachments into uploads/'],
-  [53, 63, 'session model and effort'],
-  [54, 64, 'agent settings route'],
-  [55, 65, 'chat project creation'],
-  [56, 66, 'account usage answers from the last reading'],
-  [57, 67, 'private host-control Shut down'],
-  [58, 68, 'first prompt too long'],
-  [59, 69, '`unsafe_repository`'],
-  [60, 70, 'optional `platform`'],
-  [61, 71, '`source_stranded`'],
-  [62, 72, 'proven host control on Windows'],
-  [63, 73, 'view=list'],
-  [64, 74, 'Shut down on a native Windows host'],
-  [65, 75, '`supervisor_left`'],
-  [66, 76, "sends the profile's continue message"],
-  [67, 77, '`account_switching`'],
-  [68, 78, '`resumed` marker'],
-  [69, 79, 'also continues a running turn'],
-  [70, 80, '`folder_trust`'],
-  [71, 81, '`limit_model`'],
-  [72, 82, '`agent_usage` counts only'],
-  [73, 83, 'the login watch'],
-  [74, 84, '`account_import`'],
-  [75, 85, '`single_account`'],
-  [76, 86, '`skip_downgrade_check`'],
-  [77, 87, 'Claude app export imports'],
-  [78, 88, 'reads of the Claude app archive'],
-  [79, 89, 'past-chat search'],
-  [80, 90, 'past-chat links'],
-  [81, 91, '`reveal`'],
-  [82, 92, '`historySkill`'],
-  [83, 93, 'local agent history routes'],
-  [84, 94, 'history skill report'],
-  [85, 95, 'continue preflight'],
-  [86, 96, 'continue operation'],
-  [87, 97, 'project memory'],
-  [88, 98, 'artifact chats'],
-  [89, 99, '`huddle_folder_trust_required`'],
-  [90, 100, 'huddle parameter editor `permissions`'],
-  [91, 101, '`stop-completed`'],
-  [92, 102, '`quietPaging: 1`'],
-  [93, 103, 'latest run read'],
-  [94, 104, '`effort_unsupported`'],
-  [95, 105, 'owner settings of peer agents'],
-  [96, 106, 'local agent peer routes'],
-  [97, 107, '`model` and `effort` on puddlang spawn options'],
-  [98, 108, 'start, `POST /agent-peer/chats`'],
-  [99, 109, 'asks, `POST /agent-peer/chats/:id/asks`'],
-  [100, 110, '`PUT /agent-peer/chats/:id/settings`'],
-  [101, 111, '`POST /agent-peer/relays`'],
-  [102, 112, 'nullable `reason` on a peer ask record'],
-  [103, 113, 'the efforts `ultra` and `persistent`'],
-  [104, 114, '`peer_prompt_unsent`'],
-  [105, 115, '`permission_needed`'],
-  [106, 116, '/peer/hand-back'],
-  [107, 117, '`POST /agent-peer/move`'],
-  [108, 118, '/peer/move/:move_id/note'],
-  [109, 119, 'transcript entry kind `recap`'],
+// The floor check of docs/roadmap/fork-protocol-counter.md 5.7. Fork features follow the fork
+// counter and official features the application minor, so no fork floor may sit on the
+// application axis, and every reader that feeds a gate normalises the peer (D13). It reads the
+// tree itself, because a regex over one line misses objects split over lines.
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const read = (path: string) => readFileSync(join(root, path), 'utf8');
+
+const PACKAGES = [
+  'shared',
+  'web',
+  'cli',
+  'daemon',
+  'connector',
+  'desktop',
+  'remote',
+  'remote-transport',
+];
+const CODE = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
+const SKIP = new Set(['node_modules', 'dist', 'coverage', '.vite', 'dist-release']);
+
+function files(dir: string): string[] {
+  const absolute = join(root, dir);
+  if (!existsSync(absolute)) return [];
+  return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return SKIP.has(entry.name) ? [] : files(path);
+    return CODE.test(entry.name) && !entry.name.endsWith('.d.ts') ? [path] : [];
+  });
+}
+
+/** Product source: every package's `src`. */
+const productSource = PACKAGES.flatMap((name) => files(`packages/${name}/src`));
+/** Tests, browser fixtures and end-to-end tests. */
+const testSource = PACKAGES.flatMap((name) => [
+  ...files(`packages/${name}/test`),
+  ...files(`packages/${name}/e2e`),
+]);
+/** Everything the text check reads. */
+const allSource = [
+  ...productSource,
+  ...testSource,
+  ...files('packages/web/plugins'),
+  ...files('scripts'),
 ];
 
-// Upstream's own minors 37..46 (the plan's 2.1). Each may be in the tree only with upstream's
-// comment line, which the merges bring.
-const UPSTREAM: ReadonlyArray<readonly [minor: number, key: string]> = [
+const lineOf = (text: string, index: number) => text.slice(0, index).split('\n').length;
+
+interface Site {
+  file: string;
+  line: number;
+  text: string;
+}
+
+function sites(paths: readonly string[], pattern: RegExp): Site[] {
+  return paths.flatMap((file) => {
+    const text = read(file);
+    return [...text.matchAll(pattern)].map((match) => ({
+      file,
+      line: lineOf(text, match.index),
+      text: match[0].replace(/\s+/g, ' '),
+    }));
+  });
+}
+
+const where = (site: Site) => `${site.file}:${site.line} ${site.text}`;
+
+// A fork number on the application axis, as text: 28.47 to 28.120. Built from parts so this
+// file does not match itself.
+const forkText = new RegExp(`(?<![\\w.])${28}\\.(4[7-9]|[5-9]\\d|1[01]\\d|120)(?!\\d)`, 'g');
+
+/** Files whose fork numbers name what a legacy peer reports, never a floor (D5). */
+const LEGACY_TEXT = [
+  'packages/shared/src/fork/legacy.ts',
+  'packages/shared/test/fork/',
+  'packages/shared/test/fork-protocol-floors.test.ts',
+];
+const legacy = (file: string) => LEGACY_TEXT.some((allowed) => file.startsWith(allowed));
+
+const protocolSource = read('packages/shared/src/protocol.ts');
+
+/** The text of each protocol comment entry (`// 28.n:` or `// fork n:`), continuations joined. */
+function entries(kind: 'application' | 'fork'): Map<number, string> {
+  const found = new Map<number, string>();
+  const head = kind === 'application' ? /^\/\/ 28\.(\d+): ?(.*)$/ : /^\/\/ fork (\d+): ?(.*)$/;
+  const anyHead = /^\/\/ (?:\d+\.\d+|fork \d+):/;
+  let current: number | null = null;
+  for (const line of protocolSource.split('\n')) {
+    const start = head.exec(line);
+    if (start) {
+      current = Number(start[1]);
+      expect(found.has(current), `two ${kind} entries for ${current}`).toBe(false);
+      found.set(current, start[2]!);
+    } else if (current !== null && line.startsWith('// ') && !anyHead.test(line)) {
+      found.set(current, `${found.get(current)!} ${line.slice(3)}`);
+    } else {
+      current = null;
+    }
+  }
+  return found;
+}
+
+// Official minors 37 to 46, each with official's comment line when present.
+const OFFICIAL: ReadonlyArray<readonly [minor: number, key: string]> = [
   [37, 'command flags'],
   [38, 'last observed prompt timestamp'],
   [39, 'terminal history pages'],
@@ -98,88 +123,221 @@ const UPSTREAM: ReadonlyArray<readonly [minor: number, key: string]> = [
   [46, 'SSH bulk forwards'],
 ];
 
-// Fork minors added after the move, each with its comment line (the plan's 2.3).
-const LATER: ReadonlyArray<readonly [minor: number, key: string]> = [[120, 'upstream 0.6.4']];
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const protocolSource = readFileSync(join(root, 'packages/shared/src/protocol.ts'), 'utf8');
-
-/** The text of each `// 28.n:` comment entry, its continuation lines joined. */
-function entries(): Map<number, string> {
-  const found = new Map<number, string>();
-  let current: number | null = null;
-  for (const line of protocolSource.split('\n')) {
-    const start = /^\/\/ 28\.(\d+): ?(.*)$/.exec(line);
-    if (start) {
-      current = Number(start[1]);
-      expect(found.has(current), `two entries for 28.${current}`).toBe(false);
-      found.set(current, start[2]!);
-    } else if (current !== null && line.startsWith('// ') && !/^\/\/ \d+\.\d+/.test(line)) {
-      found.set(current, `${found.get(current)!} ${line.slice(3)}`);
-    } else {
-      current = null;
-    }
-  }
-  return found;
-}
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sourceFiles(path);
-    return /\.(ts|tsx|mts|mjs)$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [path] : [];
-  });
-}
-
-/** Every `{ major: 28, minor: n }` in product source, split over lines or not. */
-function floors(): Array<{ file: string; minor: number }> {
-  const packages = ['shared', 'web', 'cli', 'daemon', 'connector', 'desktop'];
-  return packages.flatMap((name) =>
-    sourceFiles(join(root, 'packages', name, 'src')).flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(/major:\s*28,\s*minor:\s*(\d+)\b/g)].map((match) => ({
-        file: relative(root, file).replaceAll('\\', '/'),
-        minor: Number(match[1]),
-      })),
-    ),
-  );
-}
-
-describe('fork application minors above upstream', () => {
-  it('keeps the copied table in its old order, ten above', () => {
-    expect(FORK.map(([old]) => old)).toEqual(Array.from({ length: 73 }, (_, i) => 37 + i));
-    for (const [old, next] of FORK) expect(next).toBe(old + 10);
-    expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(119);
+describe('the fork protocol counter', () => {
+  it('reports official features on the application minor and fork features on the counter', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
+    expect(FORK_PROTOCOL_VERSION).toBe(Math.max(...FORK_FLOORS.map(({ fork }) => fork)));
   });
 
-  it('gives each fork minor its comment line at its new number', () => {
-    const lines = entries();
-    for (const [old, next, key] of FORK) {
-      expect(lines.get(next), `28.${next} (was 28.${old})`).toContain(key);
-    }
+  it('keeps the 28.119 rule only while official stays below 119', () => {
+    // Tripwire (D5): the merge that brings official 28.119 removes `firstMerge`.
+    if ('firstMerge' in FORK_LEGACY)
+      expect(PROTOCOL_VERSION.minor, 'remove FORK_LEGACY.firstMerge').toBeLessThan(
+        FORK_LEGACY.firstMerge.minor,
+      );
   });
 
-  it('holds upstream text alone at 37 to 46', () => {
-    const lines = entries();
-    for (const [minor, key] of UPSTREAM) {
-      const text = lines.get(minor);
+  it('keeps the 28.120 rule only while official stays below 120', () => {
+    // Tripwire (D5): the merge that brings official 28.120 removes `secondMerge`.
+    if ('secondMerge' in FORK_LEGACY)
+      expect(PROTOCOL_VERSION.minor, 'remove FORK_LEGACY.secondMerge').toBeLessThan(
+        FORK_LEGACY.secondMerge.minor,
+      );
+  });
+
+  it('gives each table number its comment line on the fork axis', () => {
+    const fork = entries('fork');
+    for (const { fork: n, phrase } of FORK_FLOORS)
+      expect(fork.get(n), `fork ${n}`).toContain(phrase);
+    expect([...fork.keys()].filter((n) => !FORK_FLOORS.some((f) => f.fork === n))).toEqual([]);
+  });
+
+  it('holds official text alone on the application axis', () => {
+    const application = entries('application');
+    for (const minor of application.keys())
+      expect(minor, `28.${minor} above PROTOCOL_VERSION`).toBeLessThanOrEqual(
+        PROTOCOL_VERSION.minor,
+      );
+    for (const [minor, key] of OFFICIAL) {
+      const text = application.get(minor);
       if (text !== undefined) expect(text, `28.${minor}`).toContain(key);
     }
   });
 
-  it('names a known minor in every feature floor', () => {
-    const lines = entries();
-    const fork = new Set(FORK.map(([, next]) => next));
-    const upstream = new Map([...UPSTREAM, ...LATER]);
-    const found = floors();
-    expect(found.length).toBeGreaterThan(40);
-    const wrong = found.filter(({ minor }) => {
-      if (minor > PROTOCOL_VERSION.minor) return true;
-      if (minor < 37) return false;
-      if (fork.has(minor)) return false;
-      const key = upstream.get(minor);
-      return key === undefined || !lines.get(minor)?.includes(key);
+  it('records every table number in fork.md', () => {
+    const record = read('packages/shared/protocol/fork.md');
+    const missing = FORK_FLOORS.filter(({ fork, application }) => {
+      const mark = application
+        ? new RegExp(`Application \\*\\*28\\.${application.minor}\\b`)
+        : new RegExp(`Fork protocol \\*\\*${fork}\\b`);
+      return !mark.test(record);
+    }).map(({ fork }) => fork);
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('floors in product source', () => {
+  const application = sites(productSource, /major:\s*28,\s*minor:\s*(\d+)\b/g);
+  const fork = sites(productSource, /\{\s*fork:\s*(\d+)\s*\}/g);
+  const gates = sites(productSource, /supports(?:Application|Fork)Feature\([^;]*?\)/g);
+
+  it('lists every floor and gate call', () => {
+    console.info(
+      [
+        `application floors (${application.length}):`,
+        ...application.map(where),
+        `fork floors (${fork.length}):`,
+        ...fork.map(where),
+        `gate calls (${gates.length}):`,
+        ...gates.map(where),
+      ].join('\n'),
+    );
+    expect(fork.length).toBeGreaterThan(50);
+    expect(gates.filter((g) => g.text.startsWith('supportsForkFeature')).length).toBeGreaterThan(
+      35,
+    );
+  });
+
+  it('names no application minor above PROTOCOL_VERSION', () => {
+    const wrong = application.filter(
+      ({ text }) => Number(/(\d+)$/.exec(text)![1]) > PROTOCOL_VERSION.minor,
+    );
+    expect(wrong.map(where)).toEqual([]);
+  });
+
+  it('names only fork numbers of the mapping table', () => {
+    const known = new Set(FORK_FLOORS.map(({ fork: n }) => n));
+    const wrong = fork.filter(({ text }) => !known.has(Number(/(\d+)/.exec(text)![1])));
+    expect(wrong.map(where)).toEqual([]);
+  });
+});
+
+describe('fork numbers as text', () => {
+  it('writes no fork number as an application minor outside the legacy rule', () => {
+    const wrong = sites(
+      allSource.filter((file) => !legacy(file)),
+      forkText,
+    );
+    expect(wrong.map(where)).toEqual([]);
+  });
+
+  it('builds no protocol from a minor constant or template in tests', () => {
+    const wrong = sites(
+      testSource.filter((file) => !legacy(file)),
+      new RegExp(`_MINOR\\s*=|${28}\\.\\$\\{`, 'g'),
+    );
+    expect(wrong.map(where)).toEqual([]);
+  });
+});
+
+/**
+ * Readers that stay raw (5.1): identity checks, the connector relay and host inspection, whose
+ * result feeds majors and identity only.
+ */
+const RAW_READERS = new Map<string, string>([
+  ['packages/shared/src/node/control/update-authority.ts', 'exact identity of an update'],
+  ['packages/daemon/src/updates/verification/adoption.ts', 'exact identity of an adoption'],
+  ['packages/connector/src/upstream.ts', 'relays its own daemon, floors 22.4 and 28.35 only'],
+  ['packages/cli/src/lib/auth/host-inspection.ts', 'majors and identity, the 25.7 floor'],
+]);
+
+/** Parses of the schemas that embed the version response, and what each does with it. */
+const EMBEDDED_READERS = new Map<string, string>([
+  ['packages/shared/src/node/host-control.ts', 'keeps `version` raw, normalises `peer`'],
+  ['packages/shared/src/node/control/shutdown.ts', 'reads no version'],
+  ['packages/cli/src/lib/auth/control-channel.ts', 'host inspection'],
+  ['packages/cli/src/lib/auth/host-control-relay.ts', 'relays without reading'],
+  ['packages/cli/src/lib/auth/host-inspection.ts', 'host inspection'],
+]);
+
+describe('version readers', () => {
+  it('normalises every reader that feeds a gate', () => {
+    const wrong = productSource.flatMap((file) => {
+      const text = read(file);
+      return [
+        ...text.matchAll(/versionResponseSchema\.(?:safe)?[pP]arse\(|api<VersionResponse>\(/g),
+      ]
+        .filter(
+          (match) =>
+            !text.slice(Math.max(0, match.index - 80), match.index).includes('readPeerVersion('),
+        )
+        .filter(() => !RAW_READERS.has(file))
+        .map((match) => `${file}:${lineOf(text, match.index)}`);
     });
     expect(wrong).toEqual([]);
+  });
+
+  it('reviews every parse of a schema that embeds the version response', () => {
+    const embedding = ['controlResponseSchema', 'hostInspectionSchema'];
+    const found = productSource.filter(
+      (file) =>
+        !file.startsWith('packages/shared/src/api/') &&
+        embedding.some((name) => new RegExp(`${name}\\.(?:safe)?[pP]arse\\(`).test(read(file))),
+    );
+    expect(found.filter((file) => !EMBEDDED_READERS.has(file))).toEqual([]);
+  });
+
+  it('compares no raw minor with an official floor of 37 or above', () => {
+    const exempt = (file: string) =>
+      file === 'packages/shared/src/protocol.ts' || file.startsWith('packages/shared/src/fork/');
+    const wrong = [
+      ...sites(
+        productSource.filter((file) => !exempt(file)),
+        /\bminor\s*>=?\s*(\d+)/g,
+      ),
+      ...sites(productSource, /atLeast\([^,()]+,\s*28,\s*(\d+)\)/g),
+    ].filter(({ text }) => Number(/(\d+)\)?$/.exec(text)![1]) >= FORK_LEGACY.failSafeFrom);
+    expect(wrong.map(where)).toEqual([]);
+  });
+});
+
+/**
+ * Version producers allowed to use `PROTOCOL_VERSION` directly: identity checks and displays,
+ * and official tests whose version feeds majors or identity only (Appendix C).
+ */
+const PRODUCERS = new Map<string, string>([
+  ['packages/cli/src/lib/installation/component-versions.ts', 'inventory display (commit 4)'],
+  ['packages/daemon/src/updates/checkpoints/adoption.ts', 'exact identity of an adoption'],
+  ['packages/desktop/src/main.ts', 'About panel (commit 4)'],
+  ['packages/shared/test/control/update-authority.test.ts', 'identity'],
+  ['packages/shared/test/helpers/host-update.ts', 'identity'],
+  ['packages/daemon/test/updates/checkpoints/adoption.test.ts', 'identity'],
+  ['packages/shared/test/helpers/version.ts', 'the helper'],
+  // Official tests, byte-identical to upstream, whose version feeds majors, identity, official
+  // floors of 26 or below, or a normalising reader.
+  ['packages/cli/test/cli/updates.test.ts', 'majors and 25.x floors'],
+  ['packages/cli/test/cli/puddlang-connection.test.ts', 'minor 0, a major check'],
+  ['packages/cli/test/installation/host/purge.test.ts', 'the 25.20 floor'],
+  ['packages/cli/test/installation/host/restore.test.ts', 'the 25.18 floor'],
+  ['packages/connector/test/maintenance/bridge.test.ts', 'majors and maintenance floors'],
+  ['packages/connector/test/participation.test.ts', 'identity'],
+  ['packages/daemon/test/host/removal/cli-process.test.ts', 'the 25.19 floor'],
+  ['packages/daemon/test/host/removal/purge-cli-process.test.ts', 'the 25.20 floor'],
+  ['packages/daemon/test/security/host-control.test.ts', 'identity'],
+  ['packages/daemon/test/security/remote/maintenance.test.ts', 'majors and maintenance floors'],
+  ['packages/daemon/test/updates/continuity/historical-first-upgrade.test.ts', 'identity'],
+  ['packages/daemon/test/updates/maintenance/daemon.test.ts', 'identity'],
+  ['packages/daemon/test/updates/worker/daemon/execute.test.ts', 'identity'],
+  ['packages/shared/test/host-maintenance.test.ts', 'majors and maintenance floors'],
+  ['packages/web/e2e/mobile-settings.test.ts', 'read through readPeerVersion'],
+  ['packages/web/e2e/notification-navigation.test.ts', 'read through readPeerVersion'],
+  ['packages/web/test/remote/push-notifications.test.ts', 'read through readPeerVersion'],
+  ['packages/web/test/terminal/parked-view-entry.tsx', 'a major 26 host, below every floor'],
+]);
+
+describe('version producers', () => {
+  it('builds no peer from PROTOCOL_VERSION or a bare minor outside the helper', () => {
+    const producers = [
+      ...testSource,
+      ...productSource.filter(
+        (file) => file.startsWith('packages/web/src/dev/') || PRODUCERS.has(file),
+      ),
+      ...productSource.filter((file) => /\/(?:http\/routes\/version|daemon)\.ts$/.test(file)),
+    ];
+    const wrong = sites(
+      producers.filter((file) => !PRODUCERS.has(file) && !legacy(file)),
+      /protocol:[^,;\n]*\bPROTOCOL_VERSION\b(?!\.)|\.\.\.PROTOCOL_VERSION\b|major:\s*PROTOCOL_VERSION\.major,\s*minor:\s*\d+|setQueryData\(\s*\[\s*['"]version['"]/g,
+    );
+    expect(wrong.map(where)).toEqual([]);
   });
 });

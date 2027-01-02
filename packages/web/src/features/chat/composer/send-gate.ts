@@ -58,7 +58,7 @@ export interface ChatSendGateInput {
    */
   waitingInTerminal: boolean;
   /**
-   * An account switch runs (28.77). Send waits, and the draft stays in the
+   * An account switch runs (fork 77). Send waits, and the draft stays in the
    * field, whatever the old owner's stop or the new one's start reports.
    * Absent reads as false.
    */

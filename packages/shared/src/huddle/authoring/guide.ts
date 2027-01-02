@@ -111,15 +111,15 @@ Secret-worker logs and failure/health diagnostics are redacted. Never emit secre
 as outputs, receipts, cursors or prompts. Existing workers retain original values;
 Interrupt/Resume or Stop/Start is needed to refresh them after rotation/revocation.
 The kit includes no actual credentials. Custom code retains trusted OS authority.
-On host 28.100 with spawnOptions:1, a boolean parameter with editor permissions lets
+On fork protocol 100 with spawnOptions:1, a boolean parameter with editor permissions lets
 the node's spawns skip permission questions. Bind an account in the same node and
 pass skip_permissions: bindings.NAME === 'true' to puddlang.spawn. Start/Apply refuse
 huddle_skip_unavailable unless the agent, profile setting and account allow it.
-On host 28.101 with completedCleanup:1, execution.cleanup stop-completed stops the
+On fork protocol 101 with completedCleanup:1, execution.cleanup stop-completed stops the
 agents a run spawned once the run completes. A failed, timed out, interrupted or
 stopped run leaves them live, as does a chat the owner took over or one at a limit
 that automatic continue has yet to continue.
-On host 28.107 with spawnOptions:2, string parameters with editor model and effort
+On fork protocol 107 with spawnOptions:2, string parameters with editor model and effort
 choose the model and effort of the node's spawns. Bind an account in the same node
 and pass model: bindings.NAME and effort: bindings.NAME to puddlang.spawn, as the
 Spawn agent template does. Start/Apply refuse an effort the agent does not take

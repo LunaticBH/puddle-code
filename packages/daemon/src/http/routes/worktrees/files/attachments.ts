@@ -10,7 +10,7 @@ function invalidDestination(): ApiError {
 }
 
 /**
- * The worktree an attachment lands in (protocol 28.62, chat mode C26): a real
+ * The worktree an attachment lands in (fork protocol 62, chat mode C26): a real
  * session's own worktree, never a directory target or a browse override, so
  * `uploads/` is always the conversation's own folder.
  */
@@ -24,13 +24,13 @@ export function attachmentRoot(deps: WorktreeDeps, c: Context): AttachmentTarget
 
 export interface AttachmentTarget {
   root: string;
-  /** In a chat project (28.65), whose attachments stay visible to git. */
+  /** In a chat project (fork 65), whose attachments stay visible to git. */
   chat: boolean;
 }
 
 /**
  * Keep `uploads/` out of `git status` before the first file is written. A
- * chat project (28.65) skips this: its attachments stay visible and
+ * chat project (fork 65) skips this: its attachments stay visible and
  * searchable, and the reply then carries no `uploads_tracked`, so the composer
  * shows no tracking note. A failure never blocks the attachment, it only
  * leaves the answer unknown, and logs the error's name only.

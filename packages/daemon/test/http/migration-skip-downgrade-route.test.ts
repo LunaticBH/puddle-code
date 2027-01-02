@@ -11,11 +11,11 @@ import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
  * `GET /api/sessions/:id/migrate/preflight?account_id=<target>&permissions=1`
- * (28.86, K25 review): the reply says whether the switch would be refused
+ * (fork 86, K25 review): the reply says whether the switch would be refused
  * because it turns the session's skip-permissions off for an agent that cannot
  * put the prompts back, the check migrate makes before it stops anything. Only
  * a request that asks gets the field, since the reply schema is strict and a
- * 28.80 browser names a target without asking. No agent is started: the
+ * fork 80 browser names a target without asking. No agent is started: the
  * session rows are written directly and the adapter's hook is a fake.
  */
 const fixtures: ReturnType<typeof fixture>[] = [];
@@ -111,14 +111,14 @@ describe('the migration preflight’s refused downgrade', () => {
     expect(s.refusal).toHaveBeenCalledWith(expect.objectContaining({ id: s.asks.id }));
   });
 
-  it('sends nothing to a request that does not ask, as a 28.80 browser does', async () => {
+  it('sends nothing to a request that does not ask, as a fork 80 browser does', async () => {
     const s = setup();
     const id = s.session();
     for (const query of [`?account_id=${s.asks.id}`, '?permissions=1', '']) {
       const { status, body } = await s.preflight(id, query);
       expect(status).toBe(200);
       expect(body).not.toHaveProperty('skip_downgrade_refused');
-      // A 28.80 browser's strict schema still reads the reply.
+      // A fork 80 browser's strict schema still reads the reply.
       expect(() => migrationPreflightSchema.parse(body)).not.toThrow();
     }
     expect(s.refusal).not.toHaveBeenCalled();

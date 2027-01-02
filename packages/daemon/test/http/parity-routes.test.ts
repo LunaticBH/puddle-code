@@ -34,7 +34,7 @@ import { ensureHome, resolvePaths, type PuddlePaths } from '../../src/paths.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
 /**
- * The profile parity routes (SPEC §6, protocol 28.54). The real Claude adapter
+ * The profile parity routes (SPEC §6, fork protocol 54). The real Claude adapter
  * runs against a fake `claude` on a PATH that holds nothing else, so the real
  * binary can never run. The shim uses shell builtins only, records whether an
  * API key reached it, and answers from a script in each account's directory.

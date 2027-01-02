@@ -24,7 +24,7 @@ import { checkParts, formatBytes, settledSentence } from './import-text';
 import { useImport } from './use-import';
 
 /**
- * Import a Claude app data export (application 28.87, memory and history
+ * Import a Claude app data export (fork 87, memory and history
  * M7). The dialog opens at once: the account list loads inside it. One
  * multipart upload sends the chosen account first, then the parts in the
  * order shown, streamed from disk. Closing the dialog never cancels the

@@ -33,7 +33,7 @@ import { applyRetentionFloorLogged } from './retention.js';
 import type { ProfileSharedConfig } from './shared-config.js';
 
 /**
- * Profile parity (SPEC §5, "Profile parity"; protocol 28.54): how the accounts
+ * Profile parity (SPEC §5, "Profile parity"; fork protocol 54): how the accounts
  * of one (profile, agent) compare, for the parity panel and the move dialog.
  *
  * Every account is answered on its own. A check that throws fails closed for

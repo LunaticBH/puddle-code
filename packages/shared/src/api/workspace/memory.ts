@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Project memory (application 28.97, memory and history M18a, SPEC §5
+ * Project memory (fork 97, memory and history M18a, SPEC §5
  * "Project memory" and §6). Local and SSH only: the profile access middleware
  * refuses these paths for a remote lease, and the connector has no row for
  * them.
@@ -14,7 +14,7 @@ import { z } from 'zod';
  * strict. Reply schemas are plain objects, so a later additive field does not
  * break an older parser.
  */
-export const PROJECT_MEMORY_FEATURE = { major: 28, minor: 97 } as const;
+export const PROJECT_MEMORY_FEATURE = { fork: 97 } as const;
 
 /** `files`: the most regular files one place lists. `readBytes`: the most bytes read or written. */
 export const PROJECT_MEMORY_LIMITS = Object.freeze({ files: 256, readBytes: 262_144 });

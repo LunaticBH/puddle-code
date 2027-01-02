@@ -18,7 +18,7 @@ import { buildVersion } from './lib/build-version.mjs';
  *   ├── CONNECTOR_PROTOCOL # remote protocol, display-only in the component inventory
  *   ├── RUNTIME_PROTOCOL   # private daemon/runtime major.minor
  *   ├── HOST_CAPABILITIES.json # passive protocol compatibility declaration
- *   ├── FORK_CAPABILITIES.json # the fork's database pair (upstream, fork), beside the strict file
+ *   ├── FORK_CAPABILITIES.json # the fork's database pair and fork protocol counter, beside the strict file
  *   ├── DAEMON_RUNTIME_CAPABILITIES.json # explicit daemon adoption support for additional roles
  *   ├── RUNTIME_CAPABILITIES.json # optional runtime roles and their complete contracts
  *   ├── RUNTIME_AGENT_CAPABILITIES.json # agent launch support (model and effort, new conversation ids, account environment), open schema

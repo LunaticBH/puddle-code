@@ -3,13 +3,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Server, Socket } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+
 import { initialisePrivateHome, ipcPath, jsonLines, listenPrivate } from '@puddle/shared/node';
 import { RemoteMaintenance } from '../src/updates/maintenance.js';
 
+import { versionFixture } from '../../shared/test/helpers/version.js';
 /**
  * The connector's host control clients require the home's proof on Windows
- * (application 28.72): a squatter on the host pipe receives the `open` with
+ * (fork 72): a squatter on the host pipe receives the `open` with
  * its challenge and nothing more. Windows only, since the pipe is real; the
  * home lies under the run's profile, as the private home check requires.
  */
@@ -42,7 +43,7 @@ it.runIf(process.platform === 'win32')(
               token: `cn_${'a'.repeat(64)}`,
               validForMs: 45_000,
               port: 1,
-              version: { version: 'squatter', protocol: PROTOCOL_VERSION },
+              version: versionFixture({ version: 'squatter' }),
             }) + '\n',
           );
         },

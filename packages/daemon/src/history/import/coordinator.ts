@@ -1,7 +1,7 @@
 /**
  * The import side of history on the daemon's thread (memory and history M5,
  * roadmap D9 and section 4.2). It owns M4's import service and the uploads in
- * flight, turns their states into the public shapes and events of 28.87, and
+ * flight, turns their states into the public shapes and events of fork 87, and
  * takes part in host maintenance, shutdown and profile deletion.
  *
  * - An upload is one request: admission, then the multipart body streamed into

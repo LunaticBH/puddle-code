@@ -2,7 +2,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { HISTORY_CONTINUE_FEATURE, sessionSchema, type Session } from '@puddle/shared';
+import {
+  HISTORY_CONTINUE_FEATURE,
+  sessionSchema,
+  type PeerProtocol,
+  type Session,
+} from '@puddle/shared';
+import { forkPeer, peerFixture, seedVersion } from '../../../../shared/test/helpers/version';
 import {
   EMPTY_CHAT_SNAPSHOT,
   type ChatStoreSnapshot,
@@ -54,7 +60,7 @@ describe('EmptyContinuedChatLine (M17b)', () => {
 
 describe('EmptyContinuedChat, the chat pane wrapper (M17b)', () => {
   const PROJECT = '00000000d1';
-  const AT = HISTORY_CONTINUE_FEATURE;
+  const AT = forkPeer(HISTORY_CONTINUE_FEATURE.fork);
   const chat = sessionSchema.parse({
     id: '00000000-0000-4000-8000-0000000d1a01',
     project_id: PROJECT,
@@ -88,12 +94,12 @@ describe('EmptyContinuedChat, the chat pane wrapper (M17b)', () => {
       snapshot?: ChatStoreSnapshot;
       readOnly?: boolean;
       continued?: unknown;
-      protocol?: { major: number; minor: number } | null;
+      protocol?: PeerProtocol | null;
     } = {},
   ): string {
     const client = new QueryClient();
     const protocol = options.protocol === undefined ? AT : options.protocol;
-    if (protocol) client.setQueryData(['version'], { version: '0.0.0', protocol });
+    if (protocol) seedVersion(client, peerFixture(protocol));
     if (options.continued !== undefined)
       client.setQueryData(projectContinuedKey(PROJECT), options.continued);
     const html = renderToStaticMarkup(
@@ -121,7 +127,9 @@ describe('EmptyContinuedChat, the chat pane wrapper (M17b)', () => {
   });
 
   it('shows nothing on an older host, without a version, read-only or in a busy chat', () => {
-    expect(pane({ continued: whole, protocol: { major: AT.major, minor: AT.minor - 1 } })).toBe('');
+    expect(pane({ continued: whole, protocol: forkPeer(HISTORY_CONTINUE_FEATURE.fork - 1) })).toBe(
+      '',
+    );
     expect(pane({ continued: whole, protocol: null })).toBe('');
     expect(pane({ continued: whole, readOnly: true })).toBe('');
     expect(pane({ continued: whole, session: { ...chat, status: 'running' } })).toBe('');

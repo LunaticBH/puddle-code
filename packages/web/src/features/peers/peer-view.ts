@@ -5,7 +5,7 @@
  *
  * Every owner control is local/SSH only: the owner routes are refused to a
  * remote lease by the profile access default deny, so a remote frontend and a
- * host older than a control's minor show none of them.
+ * host older than a control's fork counter show none of them.
  */
 import {
   PEER_CONTROL_FEATURE,
@@ -17,8 +17,9 @@ import {
   PEER_SETTINGS_FEATURE,
   PEER_START_FEATURE,
   peerNoteSchema,
-  supportsApplicationFeature,
   type Account,
+  type ForkFeature,
+  type PeerProtocol,
   type PeerAccess,
   type PeerLimitKey,
   type PeerLimits,
@@ -28,11 +29,12 @@ import {
   type Session,
   type SessionPeer,
   type TranscriptEvent,
+  supportsForkFeature,
 } from '@puddle/shared';
 import { browserTransport } from '../../lib/transport/browser-transport';
 
-type Protocol = { major: number; minor: number } | null | undefined;
-type Feature = { major: number; minor: number };
+type Protocol = PeerProtocol | null | undefined;
+type Feature = ForkFeature;
 
 /** True on a remote (connector) frontend. The UI preview is never remote. */
 export function peerRemote(): boolean {
@@ -41,13 +43,13 @@ export function peerRemote(): boolean {
 
 /** An owner control shows only on a local or SSH frontend whose host has its route. */
 export function peerOwnerOffered(protocol: Protocol, remote: boolean, feature: Feature): boolean {
-  return !remote && supportsApplicationFeature(protocol, feature);
+  return !remote && supportsForkFeature(protocol, feature);
 }
 
 /**
  * What a chat view may show of peers on this host. `transcript` is the
- * `peers` level its transcript pages ask for: `2` adds moves (28.117), `1`
- * peer starts (28.108). Every flag is off on a remote lease.
+ * `peers` level its transcript pages ask for: `2` adds moves (fork 117), `1`
+ * peer starts (fork 108). Every flag is off on a remote lease.
  */
 export interface ChatPeerFlags {
   transcript: '1' | '2' | null;
@@ -499,7 +501,7 @@ export const TAKEOVER_COPY = {
 /**
  * The line above a peer chat's input, or null. Only a chat another chat
  * started has one: hand back answers 409 `peer_no_caller` for any other.
- * `handBack` needs a 28.116 host. `typing` is false for a view with no chat
+ * `handBack` needs a fork 116 host. `typing` is false for a view with no chat
  * box, such as a headless child's, so the line promises no typing there.
  */
 export function takeoverLine(

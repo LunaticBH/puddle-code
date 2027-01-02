@@ -14,7 +14,7 @@ import { ProfileAccess, profileAccessMiddleware } from '../../src/security/profi
 import { grantWorld } from '../helpers/history-grants.js';
 
 /**
- * History imports (application 28.87, memory and history M5) are local/SSH
+ * History imports (fork 87, memory and history M5) are local/SSH
  * only: a remote lease, even of the profile's own, reaches no import route in
  * any method and receives neither history event. A remote scope review comes
  * later (memory and history roadmap section 8).
@@ -85,7 +85,7 @@ it('denies every import route in every method to a remote lease of the same prof
 });
 
 it('denies the history skill report in every method to a remote lease of the same profile', async () => {
-  // The report (application 28.94, memory and history M14b) is local/SSH only.
+  // The report (fork 94, memory and history M14b) is local/SSH only.
   // It passes before the route exists: every path outside the GET list is refused.
   const f = fixture();
   const remote = f.authority.create(f.profile.id).token;
@@ -99,7 +99,7 @@ it('denies the history skill report in every method to a remote lease of the sam
 });
 
 it('denies every archive read route in every method to a remote lease of the same profile', async () => {
-  // Archive reads (application 28.88, memory and history M6) stay local/SSH too.
+  // Archive reads (fork 88, memory and history M6) stay local/SSH too.
   const f = fixture();
   const remote = f.authority.create(f.profile.id).token;
   const chat = '00000000-0000-4000-8000-000000000001';
@@ -111,7 +111,7 @@ it('denies every archive read route in every method to a remote lease of the sam
     `${base}/${chat}?from=40`,
     `${base}/${chat}/block?offset=0&length=10`,
     `${base}/${chat}/artifacts/1`,
-    // The continue preflight (application 28.95, M16b) stays local/SSH too.
+    // The continue preflight (fork 95, M16b) stays local/SSH too.
     `${base}/${chat}/continue/preflight?account_id=3`,
   ];
   for (const path of paths)
@@ -146,7 +146,7 @@ it('sends a remote lease neither history event, even for its own profile', () =>
 });
 
 it('denies the search route in every method and drops the coverage event for a remote lease (M9a)', async () => {
-  // Past-chat search (application 28.89) stays local/SSH like the archive it reads.
+  // Past-chat search (fork 89) stays local/SSH like the archive it reads.
   const f = fixture();
   const remote = f.authority.create(f.profile.id).token;
   const base = `/api/profiles/${f.profile.id}/history/search`;
@@ -165,7 +165,7 @@ it('denies the search route in every method and drops the coverage event for a r
 });
 
 it('denies the link resolve and conversation page routes in every method for a remote lease (M9b)', async () => {
-  // Past-chat links (application 28.90) stay local/SSH like the search they open.
+  // Past-chat links (fork 90) stay local/SSH like the search they open.
   const f = fixture();
   const remote = f.authority.create(f.profile.id).token;
   const link = encodeURIComponent(
@@ -188,7 +188,7 @@ it('denies the link resolve and conversation page routes in every method for a r
 });
 
 it('refuses lease and connection tokens on the agent history routes, past every profile check (M12b)', async () => {
-  // The agent history routes (application 28.93) read history grant tokens
+  // The agent history routes (fork 93) read history grant tokens
   // only. A remote lease or a local connection token is the same fixed 401,
   // and no profile access check runs for these paths.
   const f = fixture();
@@ -245,7 +245,7 @@ it('refuses lease and connection tokens on the agent history routes, past every 
 });
 
 it('denies the continue operation and the continued read in every method to a remote lease (M16d)', async () => {
-  // The continue operation (application 28.96) is local/SSH only. It passes
+  // The continue operation (fork 96) is local/SSH only. It passes
   // before the routes exist: every path outside the GET list is refused.
   const f = fixture();
   const reachedRead: string[] = [];

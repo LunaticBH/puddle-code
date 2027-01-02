@@ -14,14 +14,14 @@ import { useSteadyHeight } from './use-steady-height';
  * menu would offer first (`migration/targets.ts`). The action opens the same
  * `MigrateDialog` as the menu: the same placement continues on the other
  * account, so the chat keeps its history. Without a signed-in target the
- * banner names no action. While an account switch runs (28.77) it says the
+ * banner names no action. While an account switch runs (fork 77) it says the
  * chat is moving to another account and names no action either: Puddle is
  * already doing it. Unconfirmed (R15): the whole continue path on a real
  * session, the owner's first priority.
  *
  * A limit on one model says which, and on which account when it is known to
  * be the current account's and no switch runs ("Fable limit reached on b.",
- * K19 and its review, `limitText`). On a host that can say (28.81), "Continue on" names
+ * K19 and its review, `limitText`). On a host that can say (fork 81), "Continue on" names
  * only an account with capacity left for the session's model
  * (`limit-offer.ts`), and when every other signed-in account is known to be
  * spent the same line says so. Both are words in the one line: no new row.

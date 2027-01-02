@@ -25,7 +25,7 @@ export interface HostControlRelayOptions {
  * The SSH host-control helper's relay: the client's frames on `input` go to
  * the home's host pipe and its answers to `output`, one JSON line each.
  *
- * On Windows (28.72) the helper is the process that connects to the pipe,
+ * On Windows (fork 72) the helper is the process that connects to the pipe,
  * which any local user could be serving, and the only one that can check the
  * server against the home: it adds a challenge to the client's first `open`
  * (keeping one the client sent) and forwards nothing in either direction

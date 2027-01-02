@@ -8,6 +8,7 @@ import {
   preflightTerminalLabel,
 } from '../../../src/features/workspace/sessions/migration/preflight';
 
+import { forkPeer } from '../../../../shared/test/helpers/version';
 const fingerprint = 'a'.repeat(64);
 const preflight = (value: Partial<MigrationPreflight>): MigrationPreflight =>
   migrationPreflightSchema.parse({
@@ -88,21 +89,19 @@ describe('migration preflight review', () => {
   });
 
   it('sends nothing until the host version is read, and never skips the review after a failure', () => {
-    const v42 = { major: 28, minor: 52 };
+    const v42 = forkPeer(52);
     expect(migrationHost({ data: undefined, isError: false })).toBe('checking');
     expect(migrationHost({ data: undefined, isError: true })).toBe('unknown');
     expect(migrationHost({ data: { protocol: v42 }, isError: false })).toBe('preflight');
-    expect(migrationHost({ data: { protocol: { major: 28, minor: 51 } }, isError: false })).toBe(
-      'legacy',
-    );
+    expect(migrationHost({ data: { protocol: forkPeer(51) }, isError: false })).toBe('legacy');
     // A failed refetch keeps the version read earlier, which still decides.
     expect(migrationHost({ data: { protocol: v42 }, isError: true })).toBe('preflight');
   });
 
-  it('is offered only by hosts on application 28.52 or later', () => {
+  it('is offered only by hosts on fork 52 or later', () => {
     expect(migrationPreflightSupported(undefined)).toBe(false);
-    expect(migrationPreflightSupported({ major: 28, minor: 51 })).toBe(false);
-    expect(migrationPreflightSupported({ major: 28, minor: 52 })).toBe(true);
-    expect(migrationPreflightSupported({ major: 28, minor: 60 })).toBe(true);
+    expect(migrationPreflightSupported(forkPeer(51))).toBe(false);
+    expect(migrationPreflightSupported(forkPeer(52))).toBe(true);
+    expect(migrationPreflightSupported(forkPeer(60))).toBe(true);
   });
 });

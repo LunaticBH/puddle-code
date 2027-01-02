@@ -8,7 +8,7 @@ import {
 } from '../src/index.js';
 
 /**
- * Chat projects (protocol 28.65, roadmap chat-mode C30): an ordinary project
+ * Chat projects (fork protocol 65, roadmap chat-mode C30): an ordinary project
  * whose folder Puddle creates, marked `kind: 'chat'`.
  */
 const project = {

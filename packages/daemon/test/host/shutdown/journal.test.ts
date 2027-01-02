@@ -66,7 +66,7 @@ function windows(attempt = randomUUID()) {
   };
 }
 
-describe('the shut down journal formats (28.74)', () => {
+describe('the shut down journal formats (fork 74)', () => {
   it('still parses a format 1 journal and reads it as a POSIX attempt', () => {
     const at = home();
     const journal = posix();

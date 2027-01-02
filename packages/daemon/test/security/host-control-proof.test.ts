@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, controlResponseSchema } from '@puddle/shared';
+import { controlResponseSchema } from '@puddle/shared';
 import {
   initialisePrivateHome,
   ipcChallenge,
@@ -20,8 +20,9 @@ import {
 } from '../../src/security/control.js';
 import { LeaseRegistry } from '../../src/security/leases.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 /**
- * Application 28.72 on the daemon's side of host control, on every OS with an
+ * Fork 72 on the daemon's side of host control, on every OS with an
  * injected platform: a challenged request is answered with the home's proof,
  * an unchallenged one exactly as before, and only a Windows daemon given a
  * handler accepts `shutdown`.
@@ -42,7 +43,7 @@ async function fixture(options: HostControlOptions, ready = true) {
   const registry = new LeaseRegistry();
   cleanup.push(() => registry.dispose());
   const info = () =>
-    ready ? { port: 7434, version: { version: 'fixture', protocol: PROTOCOL_VERSION } } : null;
+    ready ? { port: 7434, version: versionFixture({ version: 'fixture' }) } : null;
   cleanup.push(
     await startHostControl(home, registry, info, undefined, undefined, undefined, options),
   );

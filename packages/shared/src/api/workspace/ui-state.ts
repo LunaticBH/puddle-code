@@ -52,7 +52,7 @@ export const editorTabRefSchema = z.object({
 export type EditorTabRef = z.infer<typeof editorTabRefSchema>;
 
 /**
- * How a session tab shows its agent (protocol 28.56): the chat read from the
+ * How a session tab shows its agent (fork protocol 56): the chat read from the
  * agent's transcript, or the terminal. Absent means the client's
  * `agentSessionView` setting. It is not part of tab identity.
  */
@@ -63,7 +63,7 @@ export type TerminalTabView = z.infer<typeof terminalTabViewSchema>;
  * A tab in the tiling layout (SPEC §8): either an editor tab (the same
  * `editorTabRefSchema` the flat `editor_tabs` list uses) or a terminal bound to
  * a session. The discriminant `type` keeps the two apart in one array. A peer
- * older than 28.56 strips a terminal tab's `view`, so the tab reopens in the
+ * older than fork 56 strips a terminal tab's `view`, so the tab reopens in the
  * client's default view.
  */
 export const tabRefSchema = z.discriminatedUnion('type', [

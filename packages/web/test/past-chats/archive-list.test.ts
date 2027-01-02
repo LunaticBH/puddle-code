@@ -12,6 +12,7 @@ import {
   rebuiltNotice,
 } from '../../src/features/past-chats/archive/list-controller';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 const PROFILE = 'a1b2c3d4e5';
 
 function chat(n: number, title = `Chat ${n}`): HistoryArchiveChat {
@@ -67,15 +68,15 @@ function reply(
 }
 
 describe('archive availability', () => {
-  it('hides the archive below 28.88 and the import below 28.87, and both remotely', () => {
-    expect(archiveOffered({ major: 28, minor: 87 }, false)).toBe(false);
-    expect(archiveOffered({ major: 28, minor: 88 }, false)).toBe(true);
-    expect(archiveOffered({ major: 28, minor: 89 }, false)).toBe(true);
-    expect(archiveOffered({ major: 28, minor: 88 }, true)).toBe(false);
+  it('hides the archive below fork 88 and the import below fork 87, and both remotely', () => {
+    expect(archiveOffered(forkPeer(87), false)).toBe(false);
+    expect(archiveOffered(forkPeer(88), false)).toBe(true);
+    expect(archiveOffered(forkPeer(89), false)).toBe(true);
+    expect(archiveOffered(forkPeer(88), true)).toBe(false);
     expect(archiveOffered(undefined, false)).toBe(false);
-    expect(importOffered({ major: 28, minor: 86 }, false)).toBe(false);
-    expect(importOffered({ major: 28, minor: 87 }, false)).toBe(true);
-    expect(importOffered({ major: 28, minor: 87 }, true)).toBe(false);
+    expect(importOffered(forkPeer(86), false)).toBe(false);
+    expect(importOffered(forkPeer(87), false)).toBe(true);
+    expect(importOffered(forkPeer(87), true)).toBe(false);
     expect(importOffered(null, false)).toBe(false);
   });
 });

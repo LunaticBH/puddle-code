@@ -3,7 +3,7 @@ import type { ChatStore } from './chat-store';
 
 export type { TranscriptHintHandlers };
 
-/** Where a chat's live hints come from: `wsManager` on a 28.57 host, a fixture in tests. */
+/** Where a chat's live hints come from: `wsManager` on a fork 57 host, a fixture in tests. */
 export interface TranscriptHintSource {
   subscribeTranscript(session: string, handlers: TranscriptHintHandlers): () => void;
 }

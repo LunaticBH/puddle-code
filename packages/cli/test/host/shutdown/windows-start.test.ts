@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, type FrontendShutdownReview } from '@puddle/shared';
+import { type FrontendShutdownReview } from '@puddle/shared';
 import { startHostControl } from '../../../../daemon/src/security/control.js';
 import type { Transport } from '../../../src/lib/transport/transport.js';
 import { frontendShutdownFixture, servicesResult } from '../../helpers/frontend-shutdown.js';
@@ -44,6 +44,7 @@ vi.mock('../../../src/lib/host/windows/ops.js', async (importOriginal) => {
 
 import { ensureDaemon } from '../../../src/lib/connection/frontend.js';
 
+import { versionFixture } from '../../../../shared/test/helpers/version.js';
 afterEach(() => {
   ops.starts = 0;
   ops.start = null;
@@ -114,7 +115,7 @@ it('starts a stopped Windows home once through its selected helper, after Shut d
     f.cleanup(
       await startHostControl(f.home, f.registry, () => ({
         port,
-        version: { version: '0.4.37', protocol: PROTOCOL_VERSION },
+        version: versionFixture({ version: '0.4.37' }),
       })),
     );
   };

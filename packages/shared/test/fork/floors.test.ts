@@ -11,16 +11,20 @@ import { FORK_PROTOCOL_VERSION } from '../../src/fork/protocol.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const protocolSource = readFileSync(join(root, 'packages/shared/src/protocol.ts'), 'utf8');
 
-/** The text of each `// 28.n:` comment entry of protocol.ts, its continuation lines joined. */
+/** The text of each `// fork n:` comment entry of protocol.ts, its continuation lines joined. */
 function entries(): Map<number, string> {
   const found = new Map<number, string>();
   let current: number | null = null;
   for (const line of protocolSource.split('\n')) {
-    const start = /^\/\/ 28\.(\d+): ?(.*)$/.exec(line);
+    const start = /^\/\/ fork (\d+): ?(.*)$/.exec(line);
     if (start) {
       current = Number(start[1]);
       found.set(current, start[2]!);
-    } else if (current !== null && line.startsWith('// ') && !/^\/\/ \d+\.\d+/.test(line)) {
+    } else if (
+      current !== null &&
+      line.startsWith('// ') &&
+      !/^\/\/ (\d+\.\d+|fork \d+:)/.test(line)
+    ) {
       found.set(current, `${found.get(current)!} ${line.slice(3)}`);
     } else {
       current = null;
@@ -47,7 +51,7 @@ describe('the fork floor mapping table', () => {
     expect(last.application).toBeNull();
   });
 
-  it('names a phrase of the application comment line of each mapped entry', () => {
+  it('names a phrase of the comment line of each mapped entry', () => {
     const lines = entries();
     for (const { fork, application, phrase } of FORK_FLOORS) {
       expect(phrase.length, `fork ${fork}`).toBeGreaterThan(3);

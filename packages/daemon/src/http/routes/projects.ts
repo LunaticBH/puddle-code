@@ -66,7 +66,7 @@ export function projectRoutes(deps: ProjectRouteDeps): Hono {
       ) {
         return c.json<WorkspaceOverview>({
           project,
-          // The fork fields ride on the overview when asked for (28.120).
+          // The fork fields ride on the overview when asked for (fork 120).
           overview: withForkColumns(
             compactSessions(sessions),
             sessions,

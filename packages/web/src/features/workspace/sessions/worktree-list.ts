@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   REPO_WORKTREE_LIST_FEATURE,
   repoWorktreeListResponseSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { useDaemonVersion, worktreeListKey } from '../../../lib/queries/queries';
 import { api } from '../../../lib/transport/api';
@@ -12,16 +13,16 @@ import { browserTransport } from '../../../lib/transport/browser-transport';
 export const WORKTREE_LIST_STALE_MS = 10_000;
 
 /**
- * The lean view (28.73) skips a git status and a local-only read per worktree and the
+ * The lean view (fork 73) skips a git status and a local-only read per worktree and the
  * orphan branches, none of which the new-session dialogue shows. It is local/SSH only: the
  * remote connector refuses the parameter, and an older or unknown host gets the full read.
  */
 export function worktreeListPath(
   repoId: number,
-  protocol: { major: number; minor: number } | undefined,
+  protocol: PeerProtocol | undefined,
   local: boolean,
 ): string {
-  const lean = local && supportsApplicationFeature(protocol, REPO_WORKTREE_LIST_FEATURE);
+  const lean = local && supportsForkFeature(protocol, REPO_WORKTREE_LIST_FEATURE);
   return `/api/repos/${repoId}/worktrees${lean ? '?view=list' : ''}`;
 }
 

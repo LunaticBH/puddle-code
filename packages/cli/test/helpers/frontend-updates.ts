@@ -12,6 +12,7 @@ import { HostConnection } from '../../src/lib/auth/connection-authority.js';
 import { FrontendHostUpdates } from '../../src/lib/host/updates/frontend.js';
 import type { Transport } from '../../src/lib/transport/transport.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
@@ -103,7 +104,7 @@ export async function frontendUpdatesFixture(
       registry,
       () => ({
         port: 7434,
-        version: { version: '0.4.37', protocol: { ...PROTOCOL_VERSION, minor } },
+        version: versionFixture({ version: '0.4.37', official: minor }),
       }),
       (command, authorised) => {
         commands.push(command);

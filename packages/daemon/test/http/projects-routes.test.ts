@@ -185,7 +185,7 @@ it('bundles profile navigation and settings once and leaves ordinary project det
   expect(await (await app.request(url)).json()).toHaveProperty('sessions');
 });
 
-it('adds the fork fields beside the overview only when asked (28.120)', async () => {
+it('adds the fork fields beside the overview only when asked (fork 120)', async () => {
   const { expandSessions, mergeForkColumns, workspaceOverviewSchema } =
     await import('@puddle/shared');
   const url = '/api/projects/' + fx.ids.project;

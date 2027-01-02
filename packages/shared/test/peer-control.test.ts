@@ -2,28 +2,29 @@ import { describe, expect, it } from 'vitest';
 import {
   PEER_CONTROL_FEATURE,
   PEER_STOP_OUTCOMES,
-  PROTOCOL_VERSION,
   peerObserveResponseSchema,
   peerSetRequestSchema,
   peerSetResponseSchema,
   peerStopRequestSchema,
   peerStopResponseSchema,
   sessionPeersStopResponseSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 /**
- * The set and stop shapes of the agent peer routes (application 28.110, peer
+ * The set and stop shapes of the agent peer routes (fork 110, peer
  * agents X14). The helper sends fixed bodies (helper 1), so every body is
  * strict.
  */
 const chat = '00000000-0000-4000-8000-000000000002';
 
-describe('agent peer set and stop shapes (28.110)', () => {
-  it('arrives in application 28.110', () => {
-    expect(PEER_CONTROL_FEATURE).toEqual({ major: 28, minor: 110 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_CONTROL_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 109 }, PEER_CONTROL_FEATURE)).toBe(false);
+describe('agent peer set and stop shapes (fork 110)', () => {
+  it('arrives in fork 110', () => {
+    expect(PEER_CONTROL_FEATURE).toEqual({ fork: 110 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_CONTROL_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(109), PEER_CONTROL_FEATURE)).toBe(false);
   });
 
   it('reads the helper’s set body and defaults apply to now', () => {

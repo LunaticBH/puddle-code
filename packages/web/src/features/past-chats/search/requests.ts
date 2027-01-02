@@ -8,7 +8,7 @@ import { api } from '../../../lib/transport/api';
 import { search } from '../query-string';
 
 /**
- * One past-chat search (application 28.89, memory and history M11a), local
+ * One past-chat search (fork 89, memory and history M11a), local
  * and SSH only. The reply is parsed with the shared strict schema as it is: a
  * body that does not parse is a failure, never a partial render. A later field
  * added to the reply must be asked for by the caller, so this page never meets

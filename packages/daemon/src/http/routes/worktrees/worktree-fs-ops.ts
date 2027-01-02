@@ -240,7 +240,7 @@ function lexists(path: string): boolean {
  * created a new entry under the original name meanwhile (renaming a file back
  * would silently overwrite it), or should the rename back keep failing for
  * about ten seconds, the entry is left under its probe name and the answer is
- * 409 `source_stranded` (application 28.71), naming that path in its message
+ * 409 `source_stranded` (fork 71), naming that path in its message
  * and `details.probe` so the user can find it. Nothing has been copied.
  */
 async function assertMovable(

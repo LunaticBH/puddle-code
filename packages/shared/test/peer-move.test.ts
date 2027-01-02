@@ -2,18 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   PEER_MOVE_FEATURE,
   PEER_ROUTE_ERRORS,
-  PROTOCOL_VERSION,
   peerMoveCancelRequestSchema,
   peerMoveRequestSchema,
   peerMoveResponseSchema,
   peerObserveResponseSchema,
-  supportsApplicationFeature,
   transcriptEventSchema,
   transcriptPageQuerySchema,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
-/** Move (application 28.117, peer agents X16, roadmap 3.16). */
-describe('move (28.117, peer agents X16)', () => {
+import { forkPeer } from './helpers/version.js';
+/** Move (fork 117, peer agents X16, roadmap 3.16). */
+describe('move (fork 117, peer agents X16)', () => {
   const id = '9a0c3a52-6d7b-4b55-9f1e-6f2f0f6c2a10';
   const response = {
     scheduled: id,
@@ -31,10 +32,10 @@ describe('move (28.117, peer agents X16)', () => {
     error: null,
   } as const;
 
-  it('arrives in application 28.117', () => {
-    expect(PEER_MOVE_FEATURE).toEqual({ major: 28, minor: 117 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_MOVE_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 116 }, PEER_MOVE_FEATURE)).toBe(false);
+  it('arrives in fork 117', () => {
+    expect(PEER_MOVE_FEATURE).toEqual({ fork: 117 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_MOVE_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(116), PEER_MOVE_FEATURE)).toBe(false);
   });
 
   it('takes the helper body and nothing else, with no permission field', () => {

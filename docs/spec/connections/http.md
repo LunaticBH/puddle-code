@@ -68,8 +68,8 @@ Signal     POST /agent-signal {nonce, state} | {nonce,event,agent_session_ref?,c
                 # status, lifecycle, bounded turn or prompt side-channel (§4), OUTSIDE /api: no bearer;
                 # per-runtime nonce is auth (held by every agent process, not only hooks),
                 # 404 on unknown/stale; never proxied by frontends
-History    GET  /agent-history/search?q=&limit=            # 28.93, local only: an agent's past-chat search
-           GET  /agent-history/context?link=&before=&after= # 28.93: the text around a link's message
+History    GET  /agent-history/search?q=&limit=            # fork 93, local only: an agent's past-chat search
+           GET  /agent-history/context?link=&before=&after= # fork 93: the text around a link's message
                 # OUTSIDE /api, read with a history grant's token only (§2 Local security). One handler
                 # checks, in order: 1. Host is localhost, 127.0.0.1 or [::1] with the daemon's port, else
                 # 403 forbidden_host. 2. No Origin header at all, `null` and empty included, else 403
@@ -87,35 +87,35 @@ History    GET  /agent-history/search?q=&limit=            # 28.93, local only: 
                 # statuses are in `api/history/agent.ts`, fixed under reply version `v: 1`. Every reply is
                 # JSON with `cache-control: no-store`, at most 64 KiB. A request whose client left before
                 # the work settled is written no body and no reply key
-Peers      GET  /agent-peer                                 # 28.106, local only: the probe, {helpers: [1, 2, 3, 4, 5]} since helper 5 (X47)
+Peers      GET  /agent-peer                                 # fork 106, local only: the probe, {helpers: [1, 2, 3, 4, 5]} since helper 5 (X47)
            GET  /agent-peer/whoami                          # the calling chat, its scope and the owner's limits
            GET  /agent-peer/guide                           # X27: {guide}, the caller guide with its live part
                                                             # X47: its --mode lines say what a headless peer cannot do
            GET  /agent-peer/peers?provider=&all=1           # the helper's `list`: the profile's accounts
            GET  /agent-peer/chats                           # the caller's children, newest first, at most 100
            POST /agent-peer/chats {request_id, account, model?, effort?, effort_optional?, mode?, title?,
-                access?, lifetime?, pattern?}                # 28.108 (X12): start a child → 201 the chat
-           GET  /agent-peer/chats/:id                       # 28.108 (X12): one of the caller's children, as chats lists it
-                                                            # 28.111 (X15): with its last report, when it sent one
-                                                            # 28.114 (X46): chats and this read carry unsent_prompt: true
+                access?, lifetime?, pattern?}                # fork 108 (X12): start a child → 201 the chat
+           GET  /agent-peer/chats/:id                       # fork 108 (X12): one of the caller's children, as chats lists it
+                                                            # fork 111 (X15): with its last report, when it sent one
+                                                            # fork 114 (X46): chats and this read carry unsent_prompt: true
                                                             # while the chat holds a prompt it never sent
-           POST /agent-peer/chats/:id/asks {request_id, prompt, deadline_seconds?}  # 28.109 (X13): one exact ask → 202 the ask
-           GET  /agent-peer/asks?open=1                     # 28.109 (X13): the caller's asks, newest first, at most 50
-           GET  /agent-peer/asks/:id?wait=N                 # 28.109 (X13): one ask, with the reply when completed; wait is a long poll
-                                                            # 28.112 (X38): a failed or interrupted ask's record carries `reason`
+           POST /agent-peer/chats/:id/asks {request_id, prompt, deadline_seconds?}  # fork 109 (X13): one exact ask → 202 the ask
+           GET  /agent-peer/asks?open=1                     # fork 109 (X13): the caller's asks, newest first, at most 50
+           GET  /agent-peer/asks/:id?wait=N                 # fork 109 (X13): one ask, with the reply when completed; wait is a long poll
+                                                            # fork 112 (X38): a failed or interrupted ask's record carries `reason`
                                                             # helper 3 (X39) prints an action line for it, the guide's "When an ask fails"
-                                                            # 28.115 (X47): the reason permission_needed, from helper 5 with its line
-           POST /agent-peer/asks/:id/cancel {request_id}    # 28.109 (X13): at most one cancel → {ask_id, outcome}
-           POST /agent-peer/asks/:id/ack {}                 # 28.109 (X13): a printed reply is consumed → {ask_id, acknowledged}
-           GET  /agent-peer/requests/:id                    # 28.109 (X13): what a request id did: a start, an ask or a cancel
-                                                            # 28.110 (X14): or a set or a stop, while the daemon runs
-                                                            # 28.111 (X15): or a report, while the daemon runs
-           PUT  /agent-peer/chats/:id/settings {request_id, model?, effort?, effort_optional?, apply?}  # 28.110 (X14): store the pair
-           POST /agent-peer/chats/:id/stop {request_id}     # 28.110 (X14): stop one child and its caller-lifetime chats below
-           POST /agent-peer/chats/stop {request_id}         # 28.110 (X14): stop all of the caller's children
-           POST /agent-peer/relays {request_id, ask_id, chat_id, instruction, deadline_seconds?}  # 28.111 (X15): one reply → 202 a new ask
-           POST /agent-peer/report {request_id, text}       # 28.111 (X15): a chat a peer started notes → {chat_id, reported, report_bytes, reported_at}
-           POST /agent-peer/move {request_id, chat?, account, model?, effort?, effort_optional?, note, take_children?, stop_source?}  # 28.117 (X16): schedule a move of the calling chat after its turn → {scheduled, chat_id, kind, account, account_id, provider, model, effort, take_children, stops_source, status, new_chat_id, error}. Caller scope. Refusals: 409 move_pending, same_chat, stop_source_unsupported, and the start refusals, and for a continue whose note cannot be the chat's first message 413 prompt_too_large or 400 invalid_request (X51). A chat other than the caller answers 404 unknown_chat until X32
+                                                            # fork 115 (X47): the reason permission_needed, from helper 5 with its line
+           POST /agent-peer/asks/:id/cancel {request_id}    # fork 109 (X13): at most one cancel → {ask_id, outcome}
+           POST /agent-peer/asks/:id/ack {}                 # fork 109 (X13): a printed reply is consumed → {ask_id, acknowledged}
+           GET  /agent-peer/requests/:id                    # fork 109 (X13): what a request id did: a start, an ask or a cancel
+                                                            # fork 110 (X14): or a set or a stop, while the daemon runs
+                                                            # fork 111 (X15): or a report, while the daemon runs
+           PUT  /agent-peer/chats/:id/settings {request_id, model?, effort?, effort_optional?, apply?}  # fork 110 (X14): store the pair
+           POST /agent-peer/chats/:id/stop {request_id}     # fork 110 (X14): stop one child and its caller-lifetime chats below
+           POST /agent-peer/chats/stop {request_id}         # fork 110 (X14): stop all of the caller's children
+           POST /agent-peer/relays {request_id, ask_id, chat_id, instruction, deadline_seconds?}  # fork 111 (X15): one reply → 202 a new ask
+           POST /agent-peer/report {request_id, text}       # fork 111 (X15): a chat a peer started notes → {chat_id, reported, report_bytes, reported_at}
+           POST /agent-peer/move {request_id, chat?, account, model?, effort?, effort_optional?, note, take_children?, stop_source?}  # fork 117 (X16): schedule a move of the calling chat after its turn → {scheduled, chat_id, kind, account, account_id, provider, model, effort, take_children, stops_source, status, new_chat_id, error}. Caller scope. Refusals: 409 move_pending, same_chat, stop_source_unsupported, and the start refusals, and for a continue whose note cannot be the chat's first message 413 prompt_too_large or 400 invalid_request (X51). A chat other than the caller answers 404 unknown_chat until X32
                 # OUTSIDE /api, read with a peer grant's token only (§2 Local security, peer agents X11).
                 # One guard runs a route table (`http/routes/agent-peer/guard.ts`), in order: 1. Host is
                 # loopback with the daemon's port, else 403 forbidden_host. 2. No Origin header at all,
@@ -144,8 +144,8 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # depth), `maxChildren` and `maxLive` (live peer chats, starting, running or waiting for
                 # input, of this caller and of the profile), `maxStartsPerDay` and `maxMovesPerDay`
                 # (the root's last 24 hours) and `maxStartsPer10Min` (the chat's own starts in the last ten
-                # minutes, from the stored rows, as a start counts them, 28.108), `maxOpenAsks` (the caller's open
-                # asks) and `maxAsksPerDay` (the root's asks in 24 h, 28.109). It never sends
+                # minutes, from the stored rows, as a start counts them, fork 108), `maxOpenAsks` (the caller's open
+                # asks) and `maxAsksPerDay` (the root's asks in 24 h, fork 109). It never sends
                 # `left: null`, which the helper would print as "none". `open_asks` counts the caller's open asks (X13). `peers` lists the
                 # profile's accounts with `logged_in`, `startable` and its reason, `askable`, modes, the
                 # adapter's models (or `any` when it lists none) and efforts, the limit state (a live chat's limit mark, else the fullest
@@ -169,7 +169,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # error codes and gives one piece of advice per `PEER_ASK_REASONS` code, and says again
                 # never to send the same request twice. Shapes, bounds and codes are in
                 # `api/peers/read.ts`. A request whose client left is written no body and no reply key.
-                # Start (28.108, peer agents X12, `peers/start.ts`, shapes in `api/peers/start.ts`), a caller
+                # Start (fork 108, peer agents X12, `peers/start.ts`, shapes in `api/peers/start.ts`), a caller
                 # grant only. The body is strict and holds no permission field, so `skip_permissions` is 400
                 # invalid_request. The checks run before any write, in this order. The profile switch, else
                 # 409 peer_control_off. A repeated request id returns the first chat when its body digest
@@ -227,7 +227,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # task. A chat's status answers only
                 # the caller's own children. Any other chat, a sibling's child, a grandchild, the owner's
                 # own, another project's or profile's, or an unknown id, gets the same 404 unknown_chat
-                # Asks (28.109, peer agents X13, `peers/asks.ts`, `peers/turn-caller.ts`, shapes in `api/peers/asks.ts`),
+                # Asks (fork 109, peer agents X13, `peers/asks.ts`, `peers/turn-caller.ts`, shapes in `api/peers/asks.ts`),
                 # a caller grant only. An ask checks, before any write: the profile switch (409 peer_control_off), the
                 # prompt (a leading BOM dropped, CRLF and CR made LF, any other control character but tab 400
                 # prompt_control_bytes, over 60 KiB of UTF-8 413 prompt_too_large), a repeated request id (the first ask
@@ -235,7 +235,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # a start or a cancel), the chat (only the caller's own child, else the same 404 unknown_chat), 409
                 # owner_took_over, 409 account_peer_off unless the chat's account is full or start_only, 409 peer_off when
                 # the chat's peer_control is off, 409 peer_not_askable without exact turns, 409 peer_prompt_unsent
-                # (28.114, X46) when the latest sent ask on the chat's current runtime failed not_acknowledged and that
+                # (fork 114, X46) when the latest sent ask on the chat's current runtime failed not_acknowledged and that
                 # runtime still publishes control_ready false with status waiting_input (a runtime not running, not
                 # reconciled, with no published state or running a native turn, as when the held text was submitted
                 # late, is not refused, and Puddle never writes a key to clear the prompt), the deadline (default 30 min,
@@ -265,9 +265,9 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # owner_took_over when the chat's takeover mark is set, else interrupted with reason input_interrupted
                 # (X50 review: a bare cursor key ends the turn but marks nothing). A failed ask, and an interrupted one,
                 # carries a reason
-                # (28.112, peer agents X38, `peers/failure-reason.ts`) beside its error code, one of prompt_replaced,
+                # (fork 112, peer agents X38, `peers/failure-reason.ts`) beside its error code, one of prompt_replaced,
                 # input_interrupted, not_acknowledged, agent_ended, conversation_changed, control_lost, no_reply,
-                # reply_too_large, capacity, not_ready, agent_failed, cancelled, permission_needed (28.115, X47) and
+                # reply_too_large, capacity, not_ready, agent_failed, cancelled, permission_needed (fork 115, X47) and
                 # other. It is read only from Puddle's
                 # own end texts, by exact equality with the shared texts of `agents/turn-errors.ts`, then with the child's
                 # adapter's `turnFailureReasons` (Codex and Claude Code declare their own: Claude Code maps the text its
@@ -279,7 +279,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # event leave `reason` out. The reason is
                 # stored on the row, so it outlives the reclaim of the runtime result. A failed ask's error code is
                 # turn_failed, or effort_unsupported or model_refused when the child's adapter's `launchRefusal`
-                # recognises its provider's refusal of the chosen effort or model in the end text (28.113, peer agents
+                # recognises its provider's refusal of the chosen effort or model in the end text (fork 113, peer agents
                 # X4, Codex only), with or without the shared turn head. The code is carried, never the text, and
                 # such an ask carries no reason, as limited carries none. `waiting_owner` (probable) is reported while the child has an open prompt its adapter
                 # reports, or reads waiting_input after it was seen running. Anything that could write (the deadline, the
@@ -314,7 +314,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # caller marks every unread result of its asks consumed, running ones included (the result upsert
                 # keeps the mark), and the result of each of its open asks when that ask settles in this daemon. Only
                 # consumed results that have settled are reclaimed.
-                # Set and stop (28.110, peer agents X14, `peers/control.ts`, `peers/subtree.ts`, shapes in
+                # Set and stop (fork 110, peer agents X14, `peers/control.ts`, `peers/subtree.ts`, shapes in
                 # `api/peers/control.ts`), a caller grant only, every check before any write. Set checks the profile
                 # switch, the request id, then the chat as an ask does (unknown_chat, owner_took_over, account_peer_off,
                 # peer_off). A model or effort left out keeps the stored one, effort_optional drops an effort the
@@ -353,7 +353,7 @@ Peers      GET  /agent-peer                                 # 28.106, local only
                 # archive answers without waiting for these stops. They check its request's lease again at their
                 # dispatch, and shutdown waits for them. Kills inside the daemon (a migration, a puddlang stop, a
                 # profile's end) do not apply it.
-                # Relay and report (28.111, peer agents X15, `peers/relay.ts`, `peers/report.ts`, shapes in
+                # Relay and report (fork 111, peer agents X15, `peers/relay.ts`, `peers/report.ts`, shapes in
                 # `api/peers/relay.ts` and `api/peers/report.ts`). A relay, caller grant only, sends the reply of one
                 # of the caller's own completed asks to one of its own children as a new exact ask, admitted through
                 # every check of an ask (`PeerAsks.admit`), so the reply never passes through the caller. Order: the
@@ -388,18 +388,18 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
-Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.70: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
+Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (fork 70: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
                                              # plus `binary` and `available` (is that executable on the daemon's PATH)
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
-                # 28.105 (peer agents X7): optional peer_access (full | call_only | start_only | off) and peer_note
+                # fork 105 (peer agents X7): optional peer_access (full | call_only | start_only | off) and peer_note
                 # (at most 280 characters, no control characters; null or '' clears it). Stored only. Local/SSH only
-                # Windows daemons (28.70): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
+                # Windows daemons (fork 70): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
                 # of the same agent and profile only in case → 409 account_exists.
                 # Every host: a new account whose label names a renamed account's kept folder gets a fresh suffixed folder of
                 # its own (`<label>-2`, and so on), so two accounts never share a config directory.
-                # 28.71: a leftover folder no account row names (a deleted account's, still held when it was removed) is removed on
+                # fork 71: a leftover folder no account row names (a deleted account's, still held when it was removed) is removed on
                 # create, and one that still cannot be removed → 409 path_busy {details.cause}
            DELETE /api/accounts/:id                  # 409 while any of its sessions is non-archived; removes the config dir (logs the account out);
                 # Windows retries a held dir asynchronously, then logs and leaves it (the next create of that label removes it)
@@ -411,24 +411,24 @@ Repos      GET  /api/fs/dirs?prefix=…        # directory autocomplete for repo
            POST  /api/repos/:id/fetch         # manual fetch now; path must be an existing git repo (validated on POST; ~ expands on the host; re-registering a known path returns it)
            GET   /api/repos/:id/branches      # local + fetched remote heads, deduped, default base first; entries are {name, is_session, session_title} so pickers can label puddle-owned branches
            GET   /api/repos/:id/worktrees     # {worktrees:[{path,branch,is_primary,dirty,local_only}], orphan_branches:[{name,local_only}]}; feeds the worktree manager (§8)
-           GET   /api/repos/:id/worktrees?view=list  # 28.73, local/SSH only: {worktrees:[{path,branch,is_primary}]} from one `git worktree list`; feeds the join picker (§4), kept 10 s
+           GET   /api/repos/:id/worktrees?view=list  # fork 73, local/SSH only: {worktrees:[{path,branch,is_primary}]} from one `git worktree list`; feeds the join picker (§4), kept 10 s
            DELETE /api/repos/:id/worktrees?path=            # prune a worktree dir (branch kept); refuses clone/dirty/live-session (§8)
            DELETE /api/repos/:id/branches?name=&confirm=    # delete an orphaned branch (no worktree); refuses branch_in_use; confirm required when local-only (§8)
-Projects   GET  /api/projects?profile=…      POST /api/projects {profile_id, repo_id, name}   # ids are 10-hex handles (/project/:id); 28.65: rows carry kind `code` or `chat`
-           POST /api/projects/chat {profile_id, name, parent?, abbrev?, colour?}   # 28.65, local/SSH only: creates and registers a chat folder (§11 Chat projects)
+Projects   GET  /api/projects?profile=…      POST /api/projects {profile_id, repo_id, name}   # ids are 10-hex handles (/project/:id); fork 65: rows carry kind `code` or `chat`
+           POST /api/projects/chat {profile_id, name, parent?, abbrev?, colour?}   # fork 65, local/SSH only: creates and registers a chat folder (§11 Chat projects)
                 # 201 with the project; 400 invalid_parent, parent_missing, chat_folder_forbidden; 409 project_exists, chat_folder_exists; all before any write
            PATCH /api/projects/:id {name?, archived?}   # rename (UNIQUE(profile,name) → 409) and/or archive (reversible hide, §11)
            GET  /api/projects/:id            # detail incl. sessions with status
            POST /api/projects/:id/archive
            POST /api/projects/:id/conversations/refresh # 204 immediately; coalesced activation-driven native scan
 Sessions   GET  /api/sessions?project=…&status=…
-                # 28.43, local/SSH: ?overview=list returns {columns, rows}; 28.120: fork_columns=1 adds fork, as above
+                # 28.43, local/SSH: ?overview=list returns {columns, rows}; fork 120: fork_columns=1 adds fork, as above
            POST /api/sessions {project_id, account_id?, kind?, base_branch?, branch?, separate_branch?, cwd?, title?, prompt?, skip_permissions?, model?, effort?}
-                # 28.63: model/effort are stored as agent_model/agent_effort (§5 Model and effort); 400
+                # fork 63: model/effort are stored as agent_model/agent_effort (§5 Model and effort); 400
                 # launch_options_unsupported for a terminal or an agent without a catalogue, 409 when the
                 # selected runtime release does not name the agent (X3: launchOptionAgents, or launchOptions: 1
                 # for claude-code and antigravity), before anything is created; refused remotely
-                # 28.104: 400 effort_unsupported {details: {efforts}} for an effort the agent does not take with that model
+                # fork 104: 400 effort_unsupported {details: {efforts}} for an effort the agent does not take with that model
                 # kind defaults 'agent' (needs account_id); kind:'terminal' spawns a plain shell with
                 # no account/agent and defaults separate_branch to false (§4 Terminal sessions)
                 # agents whose CLIs mint conversation ids return immediately with agent_session_ref:null;
@@ -445,32 +445,32 @@ Sessions   GET  /api/sessions?project=…&status=…
            GET  /api/sessions/:id            # detail incl. git summary and optional conversation_id,
                 # parent_conversation_id, conversation_missing, branch_owner, native_sync,
                 # limit_reached_at (also on list rows, §5 Limit detection),
-                # pending_prompt (28.60, also on list rows, local/SSH only, §5 Pending prompt on sessions);
+                # pending_prompt (fork 60, also on list rows, local/SSH only, §5 Pending prompt on sessions);
                 # agent_session_ref/agent_title remain public join fields, not placement columns
            PATCH /api/sessions/:id {title?}   # rename (does not rename the git branch)
            POST /api/sessions/:id/resume | /kill                # lifecycle
            POST /api/sessions/:id/archive | /unarchive          # reversible hide, no body (§4): archive kills a live
                 # session first, keeps the worktree/branch/conversation, and is idempotent on an archived one;
                 # unarchive → exited (resume disabled if worktree gone)
-           GET  /api/sessions/:id/migrate/preflight      # what a migration would interrupt (§5, 28.52):
+           GET  /api/sessions/:id/migrate/preflight      # what a migration would interrupt (§5, fork 52):
                 # {busy, processes: [{pid, term, command, kind: mcp|process, elapsed_seconds}] | null, omitted,
                 # reason: unsupported_platform | runtime_unavailable | inspection_failed | null, fingerprint}.
                 # Commands have credential-like values redacted, MCP entries name only the executable.
-                # ?account_id=<target> (28.80) adds folder_trust: trusted | carried | asks when the agent
+                # ?account_id=<target> (fork 80) adds folder_trust: trusted | carried | asks when the agent
                 # has a folder trust question (§5, "Folder trust"), not part of the fingerprint.
-                # With a target, &permissions=1 (28.86) adds skip_downgrade_refused: whether migrate would
+                # With a target, &permissions=1 (fork 86) adds skip_downgrade_refused: whether migrate would
                 # answer 409 skip_downgrade_unsupported (§11), not part of the fingerprint either.
                 # 400 not_migratable for a non-agent session, 400 invalid_query. Local/SSH only
-           GET  /api/sessions/:id/continue-capacity     # (28.81, §5 "The model of a limit", K19) for the chat's
+           GET  /api/sessions/:id/continue-capacity     # (fork 81, §5 "The model of a limit", K19) for the chat's
                 # limit banner: {model: "Haiku" | null, accounts: [{account_id, remaining_percentage | null}]},
                 # every other account of the session's profile and agent, counted over the windows that apply
                 # to its stored model from what the host holds (no login check, no wait for /usage).
                 # ?limit_model=<the limit the chat shows> (optional, plain name). 400 invalid_query,
                 # 404 for an unknown session. Local/SSH only
            POST /api/sessions/:id/migrate {account_id, expected_preflight?}    # tier-1: same agent, resume on another account (§5) — IMPLEMENTED
-                # expected_preflight (28.52): recomputed inside the stop review, 409 migration_review_changed,
+                # expected_preflight (fork 52): recomputed inside the stop review, 409 migration_review_changed,
                 # nothing stopped, when it differs
-                # 28.76: sends the profile's continue message over an unanswered last turn, or at a
+                # fork 76: sends the profile's continue message over an unanswered last turn, or at a
                 # hook or status-row limit the transcript cannot settle, never while a turn runs
                 # (§5 Continue prompt), refused before the stop like automatic continue's
                 # validations in order: target exists (404) → same profile (400 cross_profile_account) →
@@ -490,12 +490,12 @@ Sessions   GET  /api/sessions?project=…&status=…
                 # are linked by `handed_off_to` / `handed_off_from` events. A Windows daemon composes the
                 # briefing to fit its first-prompt budget (§5), so 400 prompt_too_long only follows a
                 # concurrency note too long to leave room for it.
-           GET  /api/sessions/:id/transcript?agent=&before=|after=&limit=&peers=1|2   # one chat transcript page (§5, 28.55):
+           GET  /api/sessions/:id/transcript?agent=&before=|after=&limit=&peers=1|2   # one chat transcript page (§5, fork 55):
                 # transcriptPageSchema, newest page without a cursor, limit 1 to 200 (default 50), reply at most
-                # 256 KiB. agent (28.59, 1 to 64 lowercase hex) pages that subagent's own conversation, with no
-                # events or conflict copies. peers=1 (28.108) adds the markers peer_started (the child's title,
+                # 256 KiB. agent (fork 59, 1 to 64 lowercase hex) pages that subagent's own conversation, with no
+                # events or conflict copies. peers=1 (fork 108) adds the markers peer_started (the child's title,
                 # provider and account label, read when the page is built) and peer_started_by (the caller's
-                # title), never an id. peers=2 (28.117, X16) adds those and peer_move: one marker when a move
+                # title), never an id. peers=2 (fork 117, X16) adds those and peer_move: one marker when a move
                 # is scheduled (status pending) and one when it ends, with move_id, move_kind, status,
                 # stops_source, the target account's label, the error code and the new chat's title, never a
                 # chat id. Any other or repeated query key is 400 transcript_invalid_request. 404 transcript_unsupported
@@ -540,7 +540,7 @@ Files      GET  /api/worktrees/:sid/tree?path=…      # + optional absolute `ro
                 # no longer exists → 409 `stale_file`; omit it to overwrite unconditionally)
            GET  /api/worktrees/:sid/resolve?path=…&line=…&root=… # validates terminal/palette path targets; root supports a directory target
            POST /api/worktrees/:sid/paste {mime, data, destination?}  # base64 clipboard image → .puddle/pastes/; returns {path} relative to the worktree (§7)
-                # 28.62: destination `uploads` writes uploads/image-<stamp>-<rand>.<ext> instead (chat attachments, see below), adds `uploads_tracked`; `pastes` is the default
+                # fork 62: destination `uploads` writes uploads/image-<stamp>-<rand>.<ext> instead (chat attachments, see below), adds `uploads_tracked`; `pastes` is the default
            POST /api/worktrees/:sid/upload?dir=…            # multipart file upload into a worktree directory, path-contained (drag-in transfer — §8);
                 # a multipart filename may carry a dir-relative path (folder drops) — intermediate directories are created, `..`/`.` segments dropped, never resolved;
                 # 512 MiB actual-byte per-request cap (413 `upload_too_large`), enforced while streaming into private disk staging; up to 10,000 files / 8 MiB of relative filenames per request — the web batches big drops into ~64 MiB requests; a same-name file already there is overwritten silently

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// The add-account dialog's existing folder (K22, protocol 28.84), on the login fixture: Claude
-// Code offers it with its own example, Gemini CLI offers none, and a host from before 28.84
-// keeps the field without an example. Antigravity (K23, 28.85) offers no folder, says before the
+// The add-account dialog's existing folder (K22, fork protocol 84), on the login fixture: Claude
+// Code offers it with its own example, Gemini CLI offers none, and a host from before fork 84
+// keeps the field without an example. Antigravity (K23, fork 85) offers no folder, says before the
 // account is named that it keeps one sign-in for the computer user, shows the host's refusal of a
 // second account, and rests its Add button once this profile holds its one. Each dialog opens at
 // its final height. Both themes. Set SCREENSHOT_DIR to keep one picture per dialog and theme.
@@ -131,10 +131,10 @@ try {
     await context.close();
   }
 
-  // A host from before 28.84 says neither: the field stays, without an example.
+  // A host from before fork 84 says neither: the field stays, without an example.
   const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
-  const { page, errors } = await mount(context, '?protocol=28.83');
-  // A host from before 28.85 knows no Antigravity.
+  const { page, errors } = await mount(context, '?fork=83');
+  // A host from before fork 85 knows no Antigravity.
   assert.equal(await page.getByRole('button', { name: 'Add account' }).count(), 2);
   for (const [index, name] of [
     [0, 'Claude Code'],
@@ -146,7 +146,7 @@ try {
       copiedIn: 1,
     });
   assert.deepEqual(errors, []);
-  console.log('28.83: both agents keep the field without an example');
+  console.log('fork 83: both agents keep the field without an example');
   await context.close();
 } finally {
   await browser.close();

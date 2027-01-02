@@ -479,7 +479,7 @@ export interface SharedConfigReport {
 }
 
 /**
- * The digests an owner reviewed before an adopt or reset (protocol 28.50).
+ * The digests an owner reviewed before an adopt or reset (fork protocol 50).
  * null means that side had no file. A side left undefined is not checked.
  */
 export interface SharedItemExpectation {
@@ -1010,7 +1010,7 @@ export interface AgentAdapter {
   importConfigDir?(sourceDir: string, configDir: string): Promise<void>;
   /**
    * The folder this agent usually keeps its config in, shown as the add
-   * dialog's example of an existing folder to import (K22, 28.84). Sent only
+   * dialog's example of an existing folder to import (K22, fork 84). Sent only
    * with importConfigDir: an agent that imports nothing offers no folder.
    */
   importExample?: string;
@@ -1021,7 +1021,7 @@ export interface AgentAdapter {
    * account of this agent across every profile: `POST /api/accounts` refuses
    * another with 409 `single_account` and this note, and `GET /api/agents`
    * sends the note so the add dialog says it before the owner names one
-   * (28.85). One line of plain words, no control characters.
+   * (fork 85). One line of plain words, no control characters.
    */
   singleAccountPerHost?: { readonly note: string };
   /**
@@ -1320,7 +1320,7 @@ export interface AgentAdapter {
    */
   loginFolder?: { readonly name: string; readonly env?: Readonly<Record<string, string>> };
   /**
-   * Files the agent writes when a sign-in completes (K21, protocol 28.83).
+   * Files the agent writes when a sign-in completes (K21, fork protocol 83).
    * While a login PTY runs, the login watch compares their size, modification
    * time and inode only, never their content, and asks `checkLoggedIn` again
    * only after one of them changed. Absent → the watch has no file evidence

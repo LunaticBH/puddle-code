@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import {
   agentModelSchema,
-  supportsApplicationFeature,
   TRANSCRIPT_LIMITS,
   type AgentEffort,
   type AgentLaunchOptions,
@@ -9,6 +8,8 @@ import {
   type AgentSettings,
   type SessionStatus,
   type TranscriptEntry,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
 import { browserScope } from '../../../lib/transport/browser-transport';
@@ -17,21 +18,21 @@ import type { TuiDraft } from '../../terminal/ripple/tui-draft';
 /**
  * The chat header's model and effort (chat-mode C29, roadmap 3.12). The
  * pickers store a choice through `PUT /api/sessions/:id/agent-settings`
- * (28.64), which never touches Claude. The choice reaches Claude on its next
+ * (fork 64), which never touches Claude. The choice reaches Claude on its next
  * launch: Apply restarts it through the existing runtime inspection and
  * restart, and a stopped session takes it when it resumes. After an Apply the
  * first new assistant record's `model` is compared with the choice.
  */
 
 /** The minor that reads and stores a session's model and effort. */
-export const AGENT_SETTINGS_FEATURE = { major: 28, minor: 64 } as const;
+export const AGENT_SETTINGS_FEATURE = { fork: 64 } as const;
 
 /** Remote leases may not read or change the choice until the remote review (C33). */
 export function chatAgentSettings(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, AGENT_SETTINGS_FEATURE);
+  return !remote && supportsForkFeature(protocol, AGENT_SETTINGS_FEATURE);
 }
 
 /** Fixed wording. An error's own message never reaches the owner. */
@@ -73,7 +74,7 @@ const EFFORT_LABELS: Record<AgentEffort, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
-  // Codex levels (28.113). The picker offers only the levels a catalogue lists.
+  // Codex levels (fork 113). The picker offers only the levels a catalogue lists.
   ultra: 'Ultra',
   persistent: 'Persistent',
 };

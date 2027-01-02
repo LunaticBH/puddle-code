@@ -134,7 +134,7 @@ describe('profile-bound host authority', () => {
   it('denies the session transcript to remote profile leases, even for an owned session', async () => {
     const f = fixture();
     // Chat reads stay local/SSH until the reviewed remote package (roadmap chat-mode C33).
-    // A subagent's own conversation (28.59) is denied the same way.
+    // A subagent's own conversation (fork 59) is denied the same way.
     for (const query of [
       '',
       '?limit=5',
@@ -150,7 +150,7 @@ describe('profile-bound host authority', () => {
   });
   it('denies prompt answers to remote profile leases, even for an owned session', async () => {
     const f = fixture();
-    // Answering types into the agent's terminal (28.61, roadmap chat-mode C24).
+    // Answering types into the agent's terminal (fork 61, roadmap chat-mode C24).
     // It stays local/SSH until the reviewed remote package (C33).
     const body = { prompt_id: randomUUID(), choice: 'approve' };
     for (const session of [f.one.session.id, f.two.session.id]) {
@@ -161,7 +161,7 @@ describe('profile-bound host authority', () => {
     }
     expect(f.dispatch).not.toHaveBeenCalled();
   });
-  it('denies the continue capacity read (28.81) to remote profile leases, even for an owned session', async () => {
+  it('denies the continue capacity read (fork 81) to remote profile leases, even for an owned session', async () => {
     const f = fixture();
     for (const session of [f.one.session.id, f.two.session.id])
       expect(
@@ -177,7 +177,7 @@ describe('profile-bound host authority', () => {
   });
   it('has no shut down route for remote profile leases to reach', async () => {
     const f = fixture();
-    // Shut down (28.67) runs over private host control only, never an /api route.
+    // Shut down (fork 67) runs over private host control only, never an /api route.
     for (const method of ['GET', 'POST'] as const)
       expect((await f.req('/api/host/shutdown', method)).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
@@ -233,7 +233,7 @@ describe('profile-bound host authority', () => {
       expect((await f.req(path!, method)).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
   });
-  it('denies the lean worktree list (28.73) to remote profile leases, even for an owned repo', async () => {
+  it('denies the lean worktree list (fork 73) to remote profile leases, even for an owned repo', async () => {
     const f = fixture();
     expect((await f.req(`/api/repos/${f.one.repo.id}/worktrees?view=list`)).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
@@ -293,7 +293,7 @@ describe('profile-bound host authority', () => {
     ).toBe(200);
   });
 
-  it('never delivers another profile’s transcript hints (28.57)', () => {
+  it('never delivers another profile’s transcript hints (fork 57)', () => {
     // Remote leases cannot subscribe until C33, but the hints carry `session`,
     // so the existing scope already holds them to the owning profile.
     const f = fixture();
@@ -386,7 +386,7 @@ describe('profile-bound host authority', () => {
     expect(ptys.write).not.toHaveBeenCalled();
     expect(ptys.snapshot).not.toHaveBeenCalled();
     expect(service.spawnShell).not.toHaveBeenCalled();
-    // Live transcripts (28.57) stay local/SSH until C33: not even an owned session.
+    // Live transcripts (fork 57) stay local/SSH until C33: not even an owned session.
     for (const session of [f.one.session.id, f.two.session.id, 'home'])
       receive({ t: 'subscribe-transcript', session });
     expect(transcripts.acquire).not.toHaveBeenCalled();
@@ -422,7 +422,7 @@ describe('profile-bound host authority', () => {
       JSON.stringify({ t: 'host-updates-changed' }),
     );
     expect(send).not.toHaveBeenCalled();
-    // Shut down's notices (28.67) are host-wide too: local/SSH only, never a profile lease.
+    // Shut down's notices (fork 67) are host-wide too: local/SSH only, never a profile lease.
     localSend.mockClear();
     const attempt_id = randomUUID();
     gateway.hostStopping(attempt_id);

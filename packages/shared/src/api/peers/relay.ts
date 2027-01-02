@@ -3,7 +3,7 @@ import { PEER_ASK_LIMITS } from './asks.js';
 import { peerRequestIdSchema } from './start.js';
 
 /**
- * Relay (application 28.111, peer agents X15, roadmap 3.11 and D18):
+ * Relay (fork 111, peer agents X15, roadmap 3.11 and D18):
  * `POST /agent-peer/relays` sends the reply of one of the caller's asks to one
  * of its children as a new ask, so the text never passes through the caller.
  * The body is exactly what helper 1 already sends, and strict. The answer is
@@ -11,7 +11,7 @@ import { peerRequestIdSchema } from './start.js';
  */
 
 /** The application minor relay and report arrived in. */
-export const PEER_RELAY_FEATURE = { major: 28, minor: 111 } as const;
+export const PEER_RELAY_FEATURE = { fork: 111 } as const;
 
 export const PEER_RELAY_LIMITS = {
   /** UTF-8 bytes of the relayed reply and the instruction together (roadmap 3.11). */

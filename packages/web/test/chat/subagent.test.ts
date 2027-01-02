@@ -13,6 +13,7 @@ import {
   subagentTranscripts,
 } from '../../src/features/chat/subagent';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 /** The tools of the one activity group the entries build. */
 const toolsOf = (...entries: Parameters<typeof buildTurns>[0]): ChatTool[] => {
   const item = buildTurns(entries).at(-1)!.items.at(-1)!;
@@ -24,10 +25,10 @@ const call = (name = 'Agent') =>
   e.toolCall('c1', 1, 'tool-1', name, 'Look around', 'm1', { subagent: { agent_id: null } });
 
 describe("a subagent's own conversation (chat-mode C18)", () => {
-  it('needs a 28.59 host', () => {
-    expect(subagentTranscripts({ major: 28, minor: 59 })).toBe(true);
-    expect(subagentTranscripts({ major: 28, minor: 58 })).toBe(false);
-    expect(subagentTranscripts({ major: 28, minor: 70 })).toBe(true);
+  it('needs a fork 59 host', () => {
+    expect(subagentTranscripts(forkPeer(59))).toBe(true);
+    expect(subagentTranscripts(forkPeer(58))).toBe(false);
+    expect(subagentTranscripts(forkPeer(70))).toBe(true);
     // Another major is not compatible with this client at all.
     expect(subagentTranscripts({ major: 29, minor: 0 })).toBe(false);
     expect(subagentTranscripts(null)).toBe(false);

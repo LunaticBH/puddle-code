@@ -29,7 +29,7 @@ export interface HostMaintenanceControl {
 }
 
 /**
- * Shut down (28.67). Host-wide local/SSH authority only. `channel` identifies the
+ * Shut down (fork 67). Host-wide local/SSH authority only. `channel` identifies the
  * carrying socket, and `release` is called with it when that socket closes.
  */
 export interface HostShutdownControl {
@@ -45,7 +45,7 @@ export interface HostControlOptions {
   /** Injected for tests; this machine's platform by default. */
   platform?: NodeJS.Platform;
   /**
-   * Accepts the `shutdown` request (28.72) on Windows, which has no service
+   * Accepts the `shutdown` request (fork 72) on Windows, which has no service
    * manager or signal to stop another process gracefully: called once the
    * request is acknowledged. Whoever can open this channel may already mint
    * leases, so it may also stop the daemon. Without it, and on every other
@@ -65,13 +65,13 @@ export class HostControlServedError extends Error {
 /**
  * Socket directory ownership is the bootstrap authority; HTTP tokens cannot enter here.
  *
- * A request carrying a `challenge` (Windows clients, 28.72) is answered with
+ * A request carrying a `challenge` (Windows clients, fork 72) is answered with
  * `proof`, `ipcProof(home, 'host', challenge)`, showing that this server can
  * read the home. Requests without one are answered exactly as before.
  *
  * Two shutdown paths share this channel and stay separate: chat-mode's
- * `host-shutdown` attempts (28.67) through `shutdown`, and the Windows proven
- * `shutdown` request (28.72) through `options.onShutdown`.
+ * `host-shutdown` attempts (fork 67) through `shutdown`, and the Windows proven
+ * `shutdown` request (fork 72) through `options.onShutdown`.
  */
 export async function startHostControl(
   home: string,

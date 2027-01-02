@@ -1,4 +1,5 @@
 import {
+  SELF_PROTOCOL,
   PROJECT_MEMORY_FEATURE,
   projectMemoryReadOnlyReasonSchema,
   projectMemoryWriteRequestSchema,
@@ -26,7 +27,7 @@ export { PREVIEW_MEMORY_SCENARIOS } from './project-memory-template';
  * `sessionStorage['puddle-preview-memory']` names the scenario, read on every
  * request: `empty`, `empty-place`, `no-agents`, `unavailable-<reason>`, `cut`,
  * `shared-off`, `two-agents` and `old-host` change the list (`old-host` also
- * answers `/api/version` one minor below the feature), and `list-unavailable`,
+ * answers `/api/version` one fork counter below the feature), and `list-unavailable`,
  * `list-gateway`, `list-offline`, `list-missing`, `list-refused` and
  * `list-broken` make the list read fail. Unset, the default template answers.
  *
@@ -321,7 +322,7 @@ export function previewMemoryVersion(): Response | null {
   if (scenario() !== 'old-host') return null;
   return Response.json({
     ...version,
-    protocol: { major: PROJECT_MEMORY_FEATURE.major, minor: PROJECT_MEMORY_FEATURE.minor - 1 },
+    protocol: { ...SELF_PROTOCOL, fork: PROJECT_MEMORY_FEATURE.fork - 1 },
   });
 }
 

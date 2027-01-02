@@ -7,7 +7,7 @@ const agent = {
   capabilities: { resume: true, skip_permissions: true },
 };
 
-describe('account import on the agent list (K22, 28.84)', () => {
+describe('account import on the agent list (K22, fork 84)', () => {
   it('names an importing agent and its example folder, and keeps older replies readable', () => {
     expect(agentTypeSchema.parse(agent)).not.toHaveProperty('account_import');
     expect(
@@ -23,7 +23,7 @@ describe('account import on the agent list (K22, 28.84)', () => {
   });
 });
 
-describe('the checked downgrade on the agent list (K25 review, 28.86)', () => {
+describe('the checked downgrade on the agent list (K25 review, fork 86)', () => {
   it('marks an agent whose switch the host may refuse, and keeps older replies readable', () => {
     expect(agentTypeSchema.parse(agent)).not.toHaveProperty('skip_downgrade_check');
     expect(
@@ -35,7 +35,7 @@ describe('the checked downgrade on the agent list (K25 review, 28.86)', () => {
   });
 });
 
-describe('the one-account rule on the agent list (K23, 28.85)', () => {
+describe('the one-account rule on the agent list (K23, fork 85)', () => {
   it('carries the adapter note, and keeps older replies readable', () => {
     expect(agentTypeSchema.parse(agent)).not.toHaveProperty('single_account');
     const note = 'One sign-in for this computer user.';

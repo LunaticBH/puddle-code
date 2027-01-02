@@ -89,7 +89,7 @@ no prompt takes peer, puddlang and huddle asks only from a settled composer. A l
 with a prompt is held by its launch turn as before. The Claude job reattachment passes
 no rules and keeps the blind Enter. The adapter declares the rules as `composerScreen`.
 
-Since application 28.107 (peer agents X6) `spawn` takes optional `model` and `effort`.
+Since fork 107 (peer agents X6) `spawn` takes optional `model` and `effort`.
 A standalone programme passes them to `SessionService.create`, which checks them as a
 start does (§5, Model and effort) before any row exists and stores them with the chat.
 The launch and every resume reuse them. Omitting both sends what a spawn always sent.
@@ -98,7 +98,7 @@ In a huddle they must match a node binding (Model and effort on huddle spawns, a
 After `DELETE /api/profiles/:id                  # 409 while sessions are non`:
 
 ```text
-                                             # 28.87: then 409 profile_has_history {details: {conversations, archived_chats}} while the profile holds
+                                             # fork 87: then 409 profile_has_history {details: {conversations, archived_chats}} while the profile holds
                                              # agent conversations or archived Claude app chats, unless `?history=delete` (strict query, else 400
                                              # invalid_query). The message names both counts and says confirming needs a newer Puddle. With the
                                              # query: its history import is cancelled and awaited, then its history worker drained, then rows and
@@ -117,15 +117,15 @@ After `DELETE /api/profiles/:id                  # 409 while sessions are non`:
 After `GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON —`:
 
 ```text
-           # PATCH refuses an invalid merged result with 400 invalid_request (28.47); a changed transcriptRetentionDays is applied to every account of the profile (§5)
-           # turning sharedAgentConfig on (28.48) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
-           # historySkill (28.92, default true, synced): the past-chat search skill's switch, refused with 400 when it is not a boolean. A change revokes or re-checks the profile's history grants, then installs or removes the skill's copies in the profile's Claude Code accounts, before the reply (§2 Local security, §5 "History skill"). The UI has no control for it yet (§11 Settings)
-           # autoContinue and autoContinueTemplate (28.53, §5 Auto-continue): a sent autoContinueTemplate whose first non-blank character is "-" is refused with 400 invalid_continue_prompt
+           # PATCH refuses an invalid merged result with 400 invalid_request (fork 47); a changed transcriptRetentionDays is applied to every account of the profile (§5)
+           # turning sharedAgentConfig on (fork 48) seeds profiles/<id>/shared/<agent>/ and copies it into every account before the reply (§5)
+           # historySkill (fork 92, default true, synced): the past-chat search skill's switch, refused with 400 when it is not a boolean. A change revokes or re-checks the profile's history grants, then installs or removes the skill's copies in the profile's Claude Code accounts, before the reply (§2 Local security, §5 "History skill"). The UI has no control for it yet (§11 Settings)
+           # autoContinue and autoContinueTemplate (fork 53, §5 Auto-continue): a sent autoContinueTemplate whose first non-blank character is "-" is refused with 400 invalid_continue_prompt
            # On a Windows host one the launch would refuse (a line break, %, ! or " for an agent that starts through cmd.exe, or past the prompt budget) is refused with the same code and a message naming the reason
-           POST /api/profiles/:id/shared-config/apply                              # (28.49) apply the shared folder to every account now → {accounts: [{account_id, agent_type, items: [{category, name, state, changed, account_sha256?, shared_sha256?}], error}]}
+           POST /api/profiles/:id/shared-config/apply                              # (fork 49) apply the shared folder to every account now → {accounts: [{account_id, agent_type, items: [{category, name, state, changed, account_sha256?, shared_sha256?}], error}]}
            POST /api/profiles/:id/shared-config/adopt {account_id, category, name} # "Make this the shared version": copy that account's item into the shared folder, then apply → same reply, every account
            POST /api/profiles/:id/shared-config/reset {account_id, category, name} # "Use shared": overwrite that account's item with the shared version → same reply, that account only
-           # (28.50) adopt and reset also take optional expected_account_sha256 / expected_shared_sha256, the digests the owner reviewed (null: that side had no file);
+           # (fork 50) adopt and reset also take optional expected_account_sha256 / expected_shared_sha256, the digests the owner reviewed (null: that side had no file);
            # a side that no longer holds its digest is 409 shared_item_changed and nothing is written. Items carry each side's digest after the pass (null: no file, left out: not read)
            # names, states and digests only, never content. 409 shared_config_off while the setting is off. 404 for an account of another profile or an item the agent does not manage.
            # claude-code mcp_servers items (shared MCP servers): adopt copies one server into shared mcp.json, reset answers 404
@@ -134,18 +134,18 @@ After `GET  /api/profiles/:id/settings   PATCH (profile-scope settings JSON —`
            # A ledger write that fails after a file was replaced is logged, not refused: the reply reports the write, and the next apply records it. Local/SSH only, not on the remote allowlist (§5)
            # apply answers 400 invalid_shared_config, writing nothing, when the shared folder holds an overlay Puddle refuses (claude-code: a settings.json that is not a JSON object,
            # a symlink, or a key among hooks, statusLine, cleanupPeriodDays, __proto__, or a value a known Claude rule refuses). The message names the key, never its value
-           GET  /api/profiles/:id/parity?agent=<id>             # (28.54, §5 Profile parity) per account of that agent: {account_id, label, logged_in, login_check, retention_days, usage, config, connectors}
+           GET  /api/profiles/:id/parity?agent=<id>             # (fork 54, §5 Profile parity) per account of that agent: {account_id, label, logged_in, login_check, retention_days, usage, config, connectors}
            # live scrubbed login check after the retention floor (a check that times out, exits non-zero or prints no readable answer is login_check failed, never logged out);
            # usage windows, live report and remaining capacity; every shared config category, names, states and digests only
-           POST /api/profiles/:id/parity/connectors?agent=<id>  # (28.54) on request only: connector names per logged-in account and what each lacks → {agent_type, connectors_url, accounts: [{account_id, connectors}]}
+           POST /api/profiles/:id/parity/connectors?agent=<id>  # (fork 54) on request only: connector names per logged-in account and what each lacks → {agent_type, connectors_url, accounts: [{account_id, connectors}]}
            # 400 without agent, 404 for an unknown profile or agent. Local and SSH only.
-           GET  /api/profiles/:id/history-skill  # (28.94, §5 History skill report) per Claude account the skill's state → {enabled, shared, accounts: [{account_id, label, state}], accounts_cut}. Computed on each read, it writes nothing. 400 for any query, 404 unknown profile, 503 host_maintenance while the profile is being deleted. Local and SSH only.
+           GET  /api/profiles/:id/history-skill  # (fork 94, §5 History skill report) per Claude account the skill's state → {enabled, shared, accounts: [{account_id, label, state}], accounts_cut}. Computed on each read, it writes nothing. 400 for any query, 404 unknown profile, 503 host_maintenance while the profile is being deleted. Local and SSH only.
 ```
 
 After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
 
 ```text
-           POST /api/profiles/:id/history/imports         # 28.87, local/SSH: a Claude app export upload → 202 HistoryImport {id, profile_id, account_id,
+           POST /api/profiles/:id/history/imports         # fork 87, local/SSH: a Claude app export upload → 202 HistoryImport {id, profile_id, account_id,
                                              # state, phase, done, total, bytes, error}. Multipart: one `account_id` field, an account of this
                                              # profile (else 400 invalid_account / account_required), then 1 to 8 file parts, streamed into the
                                              # import's staging as part-<n>.zip (mode 0600, the browser's name never read). Storage admission
@@ -172,10 +172,10 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # daemon, a local process with a credential can keep one request's body slow for as long as it
                                              # likes. On the frontend gateway and Vite, which run on the client machine, any local process can,
                                              # with or without a credential.
-           GET  /api/profiles/:id/history/imports         # 28.87, local/SSH: {running, last}, this daemon's running import and the last that ended.
+           GET  /api/profiles/:id/history/imports         # fork 87, local/SSH: {running, last}, this daemon's running import and the last that ended.
                                              # An import that ended with a worker reply takes its final `done` from that reply's counts,
                                              # never from the last progress event, which may be dropped. A report read after a restart counts the same way.
-           GET  /api/profiles/:id/history/imports/:import # 28.87, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
+           GET  /api/profiles/:id/history/imports/:import # fork 87, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while
                                              # running. Its `members` says what the reader met: conversations read in all, members cut part-way
                                              # with the items read, members of the wrong shape (1000 rows shared, the rest counted) and members
@@ -183,8 +183,8 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # memories.json. An entry whose bytes fail its CRC-32 counts as cut at its end. An import that read
                                              # no conversation and found no whole conversations.json fails with history_import_unreadable. A
                                              # whole, empty one completes. 400 invalid_import, 404 not_found
-           DELETE /api/profiles/:id/history/imports/:import # 28.87, local/SSH: cancel at the next message or write, or the upload at once → 204, idempotent
-           GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # 28.88, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
+           DELETE /api/profiles/:id/history/imports/:import # fork 87, local/SSH: cancel at the next message or write, or the upload at once → 204, idempotent
+           GET  /api/profiles/:id/history/archive?cursor=&q=&limit= # fork 88, local/SSH: {chats, total, matched, next, rebuilt}. Read in the history
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
                                              # case-insensitive plain substring of the title, matched here. Each chat lists at most 50 continued
                                              # projects, `continued_cut` saying when there were more. The daemon then keeps
@@ -199,7 +199,7 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # write stays busy still answers, and the next list writes it. 409 history_archive_newer, 400
                                              # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import, or when
                                              # a rebuilt manifest cannot be written.
-           GET  /api/profiles/:id/history/archive/:uuid?from=&before=&part=&limit= # 28.88, local/SSH: {chat (header), total, first, last,
+           GET  /api/profiles/:id/history/archive/:uuid?from=&before=&part=&limit= # fork 88, local/SSH: {chat (header), total, first, last,
                                              # messages}. At most 100 messages and 256 KiB, forward from `from` or backward ending at `before - 1`
                                              # (exclusive). Each message is typed parts (prose, thinking, tool-call, tool-result, attachment,
                                              # unknown) with offset, length and shown, and its `first_part` index. Fences over 64 KiB are cut. At
@@ -210,18 +210,18 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # type, 503 history_archive_changed when the file changed while read, history_busy, and on every
                                              # archive route host_maintenance while the profile is being deleted. The manifest is not read
                                              # here, so a newer archive format is refused by the list only (409 history_archive_newer).
-                                             # The header's optional `account_id` (28.95) is the import account's id when the manifest records it
+                                             # The header's optional `account_id` (fork 95) is the import account's id when the manifest records it
                                              # for this version of the chat, else null. Only this route fills it: the reader does not.
-           GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.88, local/SSH: at most 256 KiB inside one part,
+           GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # fork 88, local/SSH: at most 256 KiB inside one part,
                                              # application/octet-stream, as a download with nosniff, `x-puddle-part` naming the part's type.
                                              # A fence's bytes come raw. Prose comes with the escape removed from each line starting inside the
                                              # range, so it can be shorter than length: the next range still starts at offset + length. 400
                                              # invalid_range otherwise.
-           GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # 28.88, local/SSH: recovered artifact n as text/plain, at most 16 MiB
+           GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # fork 88, local/SSH: recovered artifact n as text/plain, at most 16 MiB
                                              # (413 artifact_too_large), attachment, nosniff, a sandboxing CSP, no-store.
                                              # 400 invalid_artifact for a number that is not positive decimal, 404 when it has no file.
                                              # 409 artifacts_held when the folder belongs to another version of the chat.
-           GET  /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=<n> # 28.95, local/SSH: what a continue of
+           GET  /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=<n> # fork 95, local/SSH: what a continue of
                                              # this chat with this account would meet, changing nothing: `historyContinuePreflightSchema`. Each
                                              # field is read, or `unknown` with a reason. The cost is counted in the history worker within 2 s and
                                              # kept in memory by chat, source digest and chat file identity. A search of the same profile during
@@ -229,25 +229,25 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # `foreign_account`, `unknown_agent_type`, 404 `not_found` (profile, account or chat), 409
                                              # `continue_unsupported` and `history_path_unsafe` (reading the chat), 503
                                              # `history_archive_changed`, `host_maintenance` and `history_unavailable`.
-           POST /api/profiles/:id/history/archive/:uuid/continue # 28.96, local/SSH: {name, account_id}, at most 4 KiB (413
+           POST /api/profiles/:id/history/archive/:uuid/continue # fork 96, local/SSH: {name, account_id}, at most 4 KiB (413
                                              # request_too_large). Checks with no write and answers 202 with `historyContinueSchema`, the
                                              # work running after it. Refusals are the keys of `HISTORY_CONTINUE_REFUSALS` with their statuses.
                                              # Any other refusal code, or a listed one with another status, becomes 409 agent_launch_failed.
-           GET  /api/profiles/:id/history/continues # 28.96, local/SSH: {running, last}, in memory only.
-           DELETE /api/profiles/:id/history/continues/:continue # 28.96, local/SSH: cancel, 204 (also once ended). 400 invalid_continue,
+           GET  /api/profiles/:id/history/continues # fork 96, local/SSH: {running, last}, in memory only.
+           DELETE /api/profiles/:id/history/continues/:continue # fork 96, local/SSH: cancel, 204 (also once ended). 400 invalid_continue,
                                              # 404 not_found, 409 history_continue_committed once the project is registered.
-           GET  /api/projects/:id/continued # 28.96, local/SSH: {continued: {uuid, built_at} | null} from the chat project's own
+           GET  /api/projects/:id/continued # fork 96, local/SSH: {continued: {uuid, built_at} | null} from the chat project's own
                                              # history/source.json. Null for a code project, a removed or part-way source.
-           GET  /api/projects/:id/memory    # 28.97, local/SSH: every memory place of the project, {project_id, shared_config,
+           GET  /api/projects/:id/memory    # fork 97, local/SSH: every memory place of the project, {project_id, shared_config,
                                              # agents: [{agent_type, state, reason, places, refused}]} (§5 "Project memory").
-           GET  /api/projects/:id/memory/:place/:name # 28.97, local/SSH: one file, {place, name, size, mtime_ms, text,
+           GET  /api/projects/:id/memory/:place/:name # fork 97, local/SSH: one file, {place, name, size, mtime_ms, text,
                                              # shown_bytes, sha256, read_only, editable}. The name is matched byte for byte.
-           PUT  /api/projects/:id/memory/:place/:name {text, expected_sha256} # 28.97, local/SSH: replace an existing editable
+           PUT  /api/projects/:id/memory/:place/:name {text, expected_sha256} # fork 97, local/SSH: replace an existing editable
                                              # file, {size, mtime_ms, sha256}. 400 invalid_id, invalid_request. 413 invalid_request
                                              # past the body limit. 404 not_found (details.cut past 4,096 entries). 409
                                              # memory_changed, memory_busy (details.cause live or file_in_use), memory_read_only
                                              # (details.reasons). 503 memory_unavailable. 507 storage_full. 403 for a remote lease.
-           POST /api/projects/:id/artifacts/chats {mode, worktree, file, account_id, title, link?} # 28.98, local/SSH:
+           POST /api/projects/:id/artifacts/chats {mode, worktree, file, account_id, title, link?} # fork 98, local/SSH:
                                              # one artifact chat (§11 "Chat projects", "Artifact chats"), 201 {session}. mode is
                                              # publish, republish, update or save-live. 400 invalid_request, invalid_id,
                                              # unknown_worktree, invalid_artifact_file (details.reason outside, link, missing,
@@ -256,7 +256,7 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # artifact_prompt_unsafe (Windows, agent through cmd.exe) and the create refusals.
                                              # 409 account_logged_out (details.login), agent_launch_failed, folder_trust_required
                                              # (details.reason no_source or busy). 413 past 64 KiB. 403 for a remote lease.
-           GET  /api/profiles/:id/history/search?q=&scope=&project=&limit=&client= # 28.89, local/SSH: past-chat search,
+           GET  /api/profiles/:id/history/search?q=&scope=&project=&limit=&client= # fork 89, local/SSH: past-chat search,
                                              # {conversations, coverage, cut, partial, project_cut}. q is 2 to 200 characters after every
                                              # control character becomes a space and the ends are trimmed. scope all|chats|archive (default
                                              # all), project a project id of this profile, limit 1 to 20 (default 20), client a key of at
@@ -285,7 +285,7 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # another, 409 history_superseded for an older search of the same client, 503 history_slow past
                                              # its two seconds in the worker, 503 history_unavailable when the index cannot be opened, and
                                              # host_maintenance while the profile is being deleted. The query is never logged.
-           GET  /api/profiles/:id/history/resolve?link=<link> # 28.90, local/SSH: where a past-chat link opens,
+           GET  /api/profiles/:id/history/resolve?link=<link> # fork 90, local/SSH: where a past-chat link opens,
                                              # {result:'target', target} with a search hit's target, or {result:'moved'}. One `link` key, a
                                              # puddle://chat or puddle://archive link of at most 512 characters, anything else 400 invalid_query.
                                              # A link naming another profile is 404 as an unknown profile is. A chat link opens the
@@ -300,7 +300,7 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
                                              # seconds for its slot or its lookup, one with no index window, or a source not caught up in
                                              # time. 503 history_unavailable when the transcript cannot be read now (a passing fault, a
                                              # missing file, a deferred catch-up). Never moved for a passing fault. The link is never logged.
-           GET  /api/profiles/:id/history/conversations/:agent/:ref/transcript?before=&after=&limit= # 28.90,
+           GET  /api/profiles/:id/history/conversations/:agent/:ref/transcript?before=&after=&limit= # fork 90,
                                              # local/SSH: a page of a conversation in the session transcript route's page shape, with no
                                              # events. The query is that route's, without the subagent `agent` field (400
                                              # transcript_invalid_request with it). A bad :agent or a :ref over 128 characters is 400
@@ -315,40 +315,40 @@ After `GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # `:
 After `# plus `binary` and `available` (is that executable on the daemon's PA`:
 
 ```text
-                                             # 28.63: optional `launch_options` {models: [{value, label}], efforts} (§5 Model and effort)
-                                             # 28.104: a model entry may carry its own `efforts` (§5 Model and effort)
-                                             # 28.113: Codex carries one too, and efforts include ultra and persistent
-                                             # 28.84: optional `account_import` {example?}, only for an agent whose accounts can import a config dir
-                                             # 28.85: optional `single_account` {note}, for an agent with one sign-in per computer user
-                                             # 28.86: optional `skip_downgrade_check: true`, for an agent whose resume or switch that turns skip-permissions off the host may refuse (§11)
+                                             # fork 63: optional `launch_options` {models: [{value, label}], efforts} (§5 Model and effort)
+                                             # fork 104: a model entry may carry its own `efforts` (§5 Model and effort)
+                                             # fork 113: Codex carries one too, and efforts include ultra and persistent
+                                             # fork 84: optional `account_import` {example?}, only for an agent whose accounts can import a config dir
+                                             # fork 85: optional `single_account` {note}, for an agent with one sign-in per computer user
+                                             # fork 86: optional `skip_downgrade_check: true`, for an agent whose resume or switch that turns skip-permissions off the host may refuse (§11)
 ```
 
 After `Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profi`:
 
 ```text
-                # 28.85: a second account of an agent with `single_account`, in any profile → 409 single_account (§5)
+                # fork 85: a second account of an agent with `single_account`, in any profile → 409 single_account (§5)
 ```
 
 After `POST /api/accounts/:id/login      # spawns interactive login PTY; UI a`:
 
 ```text
-                                             # 28.83: the login watch starts, or checks at once when the PTY was already running
-           POST /api/accounts/:id/login/close  # 28.83, local/SSH: the login dialog closed. Checks the sign-in now → {logged_in, login_state, running}.
+                                             # fork 83: the login watch starts, or checks at once when the PTY was already running
+           POST /api/accounts/:id/login/close  # fork 83, local/SSH: the login dialog closed. Checks the sign-in now → {logged_in, login_state, running}.
                                              # A new sign-in ends the agent (login_state signed_in). Otherwise it keeps running, watched, for LOGIN_KEEP_OPEN_MS without a viewer
-           POST /api/accounts/verify {profile_id}  # 28.83, local/SSH: 202 {checking}. Background re-check of the profile's accounts, at most once a minute each
+           POST /api/accounts/verify {profile_id}  # fork 83, local/SSH: 202 {checking}. Background re-check of the profile's accounts, at most once a minute each
 ```
 
 After `GET  /api/accounts/:id/usage      # session counts + last activity (pu`:
 
 ```text
-                                             # 28.66: answers at once from the last reading and never waits for the agent. agent_usage_at, subscription.captured_at and subscription_state (current | refreshing | unavailable) say how old it is. current only while the windows are fresh, so stale windows no read could replace are unavailable. A stale value starts one background read per account, and the WS `account` message follows when it ends. Local/SSH only
-                                             # 28.82: agent_usage counts only the turns this account answered. Optional agent_usage_shared counts the turns it or another account of the profile answered, where Puddle cannot tell which ("Account usage attribution")
+                                             # fork 66: answers at once from the last reading and never waits for the agent. agent_usage_at, subscription.captured_at and subscription_state (current | refreshing | unavailable) say how old it is. current only while the windows are fresh, so stale windows no read could replace are unavailable. A stale value starts one background read per account, and the WS `account` message follows when it ends. Local/SSH only
+                                             # fork 82: agent_usage counts only the turns this account answered. Optional agent_usage_shared counts the turns it or another account of the profile answered, where Puddle cannot tell which ("Account usage attribution")
 ```
 
 After `POST  /api/repos/:id/fetch         # manual fetch now; path must be an`:
 
 ```text
-                # Windows daemons (28.69): POST /api/repos answers 400 unsafe_repository, with git's own message, when git's
+                # Windows daemons (fork 69): POST /api/repos answers 400 unsafe_repository, with git's own message, when git's
                 # safe.directory ownership check refuses the repository; a repository is registered under its canonical native
                 # spelling, so another case or separator re-registers the same one. Only this manual fetch may prompt through
                 # Git Credential Manager; project-open, periodic and create-time fetches run with prompts switched off.
@@ -357,14 +357,14 @@ After `POST  /api/repos/:id/fetch         # manual fetch now; path must be an`:
 After `DELETE /api/repos/:id/worktrees?path=            # prune a worktree di`:
 
 ```text
-                # Windows daemons (28.69): 409 worktree_busy with details.cause 'open_handle' while another programme holds the tree open
+                # Windows daemons (fork 69): 409 worktree_busy with details.cause 'open_handle' while another programme holds the tree open
 ```
 
 After `GET  /api/projects/:id            # detail incl. sessions with status`:
 
 ```text
                 # 28.43, local/SSH: ?overview=open|list returns {project, overview: {columns, rows}} instead of
-                # sessions (open adds settings and projects). 28.120: with fork_columns=1 the overview also
+                # sessions (open adds settings and projects). Fork 120: with fork_columns=1 the overview also
                 # carries fork, one object per row holding the fork fields upstream leaves out
                 # (agent_session_ref, agent_model, agent_effort, peer_control, peer, limit_reached_at,
                 # pending_prompt, account_switching). Upstream columns stay upstream's, and an absent
@@ -374,7 +374,7 @@ After `GET  /api/projects/:id            # detail incl. sessions with status`:
 After `# otherwise the request is rejected (400) — enforced server-side, no C`:
 
 ```text
-                # Windows daemons only (28.68): an interactive agent's first prompt, after the launch text
+                # Windows daemons only (fork 68): an interactive agent's first prompt, after the launch text
                 # it may get (onboarding preamble or concurrency note), must fit 24,000 characters as quoted
                 # on a command line (Windows caps one at 32,767), else 400 prompt_too_long before any
                 # worktree, session row or launch intent exists (headless prompts go on stdin and are not measured)
@@ -383,42 +383,42 @@ After `# otherwise the request is rejected (400) — enforced server-side, no C`
 After `POST /api/sessions/:id/resume | /kill                # lifecycle`:
 
 ```text
-                # 28.110 (peer agents X14): kill, like archive, then stops the `caller`-lifetime chats this chat
+                # fork 110 (peer agents X14): kill, like archive, then stops the `caller`-lifetime chats this chat
                 # started, at every depth (the caller-end rule, D17, Agent peer routes above)
-           POST /api/sessions/:id/prompt/answer {prompt_id, choice: approve|deny}   # 28.61 → {sent: true}
+           POST /api/sessions/:id/prompt/answer {prompt_id, choice: approve|deny}   # fork 61 → {sent: true}
                 # once the owner typed the dialog's digit after its screen check (§5 Answer with a screen check).
                 # 409 prompt_changed | prompt_not_on_screen | prompt_unchecked | prompt_unsupported typed nothing.
                 # 502 prompt_uncertain: not sent again. Never retried. Local/SSH only
-           GET  /api/sessions/:id/agent-settings   # 28.64 → {model, effort, choose, launch_options?}
-           PUT  /api/sessions/:id/agent-settings {model: string|null, effort: string|null}   # 28.64, same reply
+           GET  /api/sessions/:id/agent-settings   # fork 64 → {model, effort, choose, launch_options?}
+           PUT  /api/sessions/:id/agent-settings {model: string|null, effort: string|null}   # fork 64, same reply
                 # stores the whole choice and never touches the agent (§5 Model and effort). choose:
                 # available | agent_unsupported | runtime_outdated. 400 launch_options_unsupported for a
                 # terminal, huddle or an agent without a catalogue, 409 when the selected runtime release
                 # does not name the agent, as create (clearing both stays allowed). Local/SSH only
-                # 28.104: 400 effort_unsupported {details: {efforts}}, as create
+                # fork 104: 400 effort_unsupported {details: {efforts}}, as create
                 # create, resume, runtime restart and migrate answer 409 retention_unconfirmed when the pre-launch step (§5)
                 # cannot confirm the transcript retention floor in the launching account; nothing changes
-           PUT  /api/sessions/:id/peer-control {peer_control: boolean|null}   # 28.105 (peer agents X7) → Session
+           PUT  /api/sessions/:id/peer-control {peer_control: boolean|null}   # fork 105 (peer agents X7) → Session
                 # the chat's own peer switch, null to follow the profile's peerControl (§11). Stored only, never
                 # touches the agent. 400 peer_control_agent_only for a terminal or huddle. Local/SSH only
-           GET  /api/sessions/:id/peers      # 28.108 (peer agents X12) → {chats, more}: the chats this chat
+           GET  /api/sessions/:id/peers      # fork 108 (peer agents X12) → {chats, more}: the chats this chat
                 # started, continued or adopted in its profile, live or archived within 24 h, newest first, at
-                # most 100, each as the caller's `chats` lists it, unsent_prompt included (28.114). Read only when
+                # most 100, each as the caller's `chats` lists it, unsent_prompt included (fork 114). Read only when
                 # the owner opens the list.
                 # Local/SSH only: profile access has no rule for it, so a remote lease gets its default deny
-           POST /api/sessions/:id/peers/stop   # 28.110 (peer agents X14) → {chats: [{chat_id, outcome}]}: "Stop
+           POST /api/sessions/:id/peers/stop   # fork 110 (peer agents X14) → {chats: [{chat_id, outcome}]}: "Stop
                 # chats this chat started". One exact stop for every chat below this one, `independent` ones
                 # included, taken-over ones too, as the caller's stop sends it (by owner), and each open ask ends
                 # once. Each stop checks the request's lease again at its dispatch. Not gated on the peer switch. 404
                 # when the chat is unknown. Local/SSH only, as above
-           POST /api/sessions/:id/peer/move/cancel {move_id}   # 28.117 (peer agents X16) → {move_id, cancelled,
+           POST /api/sessions/:id/peer/move/cancel {move_id}   # fork 117 (peer agents X16) → {move_id, cancelled,
                 # status}: the owner cancels the chat's pending move, or a hand over still waiting to stop its
                 # source, which keeps the source. 404 move_not_found for another chat's move. Local/SSH only, as above
-           GET  /api/sessions/:id/peer/move/:move_id/note   # 28.118 (peer agents X22) → {move_id, note}: the
+           GET  /api/sessions/:id/peer/move/:move_id/note   # fork 118 (peer agents X22) → {move_id, note}: the
                 # note a move of this chat carries, read only when the owner opens it under the move's marker.
                 # Writes nothing. The note is in no event or marker. 404 move_not_found for another chat's move.
                 # Local/SSH only, as above
-           POST /api/sessions/:id/peer/hand-back   # 28.116 (peer agents X17) → Session: the owner hands a chat
+           POST /api/sessions/:id/peer/hand-back   # fork 116 (peer agents X17) → Session: the owner hands a chat
                 # he took over back to the chat that started it. It clears `peer.owner_took_over` and rotates the
                 # chat's grant, so it is scoped again. A chat not taken over changes nothing. 404 when the chat is
                 # unknown, 409 peer_no_caller when no other chat started it. Local/SSH only, as above
@@ -427,7 +427,7 @@ After `POST /api/sessions/:id/resume | /kill                # lifecycle`:
 After `# 512 MiB actual-byte per-request cap (413 `upload_too_large`), enforc`:
 
 ```text
-           POST /api/worktrees/:sid/upload?destination=uploads  # 28.62, local/SSH only: chat attachments (chat mode C26) → {files, uploads_tracked?}
+           POST /api/worktrees/:sid/upload?destination=uploads  # fork 62, local/SSH only: chat attachments (chat mode C26) → {files, uploads_tracked?}
                 # needs a session and takes no `dir` or `root` (400 `invalid_destination`, as is any other destination value); files land flat in the worktree's own uploads/,
                 # created on first use; a link or file named `uploads` is 409 `uploads_not_a_directory`, checked before the body is read, again after the git exclusion
                 # (which may wait for the Git lock) and around every exclusive create; a request that fails partway removes the files it already wrote;
@@ -437,19 +437,19 @@ After `# 512 MiB actual-byte per-request cap (413 `upload_too_large`), enforc`:
                 # before the first file is written, `/uploads/` joins `<git common dir>/info/exclude` once, anchored to the root, unless this worktree's index tracks a
                 # file under uploads/: the tracked check runs in the calling worktree on every attachment, and `uploads_tracked: true` reports it; the exclude file is
                 # shared by all worktrees, so a line another worktree wrote stays and still hides new untracked files beside the tracked ones; a failure leaves it absent
-                # 28.65: in a chat project nothing is excluded, so attachments stay visible and searchable, and the reply carries no `uploads_tracked`
+                # fork 65: in a chat project nothing is excluded, so attachments stay visible and searchable, and the reply carries no `uploads_tracked`
 ```
 
 After `POST /api/worktrees/:sid/delete {path}           # recursive remove — `:
 
 ```text
-                # Windows daemons (28.70): absolute paths answered canonical and native (C:\x, stored case), relative ones with /.
+                # Windows daemons (fork 70): absolute paths answered canonical and native (C:\x, stored case), relative ones with /.
                 # Either separator and ~\ are accepted, and a bare C: root browses the drive root. resolve 404s UNC/device paths
                 # outside the target without opening them. A drive root lists held-open system files (pagefile.sys) with size null,
                 # and a directory zip leaves them out. create/PUT/rename/copy/transfer destinations and uploads refuse names Windows
                 # cannot store with 400 invalid_name before writing. rename/delete/move held open or denied → 409 path_busy
                 # {details.cause: EBUSY|EPERM|EACCES}. A cross-volume move first proves its source can go, and answers 409
-                # source_not_removed {details.cause} when the copy succeeded but the source could not be removed. 28.71: should the
+                # source_not_removed {details.cause} when the copy succeeded but the source could not be removed. Fork 71: should the
                 # probe rename back fail (for about ten seconds, or because a new entry took the original name, never replaced), it
                 # answers 409 source_stranded {details.cause, details.probe} naming the absolute probe path, having copied nothing.
                 # Delete and move retries wait asynchronously. A case-only rename of one entry is allowed. POSIX daemons are unchanged
@@ -458,7 +458,7 @@ After `POST /api/worktrees/:sid/delete {path}           # recursive remove — `
 After `POST /api/worktrees/:sid/git-push                  # {repository, set_`:
 
 ```text
-                # git failures answer 409 git_failed with git's stderr; Windows daemons (28.69) answer 400 unsafe_repository instead
+                # git failures answer 409 git_failed with git's stderr; Windows daemons (fork 69) answer 400 unsafe_repository instead
                 # for git's safe.directory refusal. On Windows, pathspec lists and commit messages reach git on stdin, clear of the
                 # 32,767-character command line, and every git call runs git.exe from PATH with core.longpaths enabled
 ```
@@ -466,42 +466,42 @@ After `POST /api/worktrees/:sid/git-push                  # {repository, set_`:
 After `{t:'subscribe-status'}                       # sidebar live updates`:
 
 ```text
-  {t:'subscribe-transcript', session}          # 28.57: follow a session's transcript (local/SSH, at most 16)
-  {t:'unsubscribe-transcript', session}        # 28.57: stop following it
+  {t:'subscribe-transcript', session}          # fork 57: follow a session's transcript (local/SSH, at most 16)
+  {t:'unsubscribe-transcript', session}        # fork 57: stop following it
 ```
 
 After `{t:'replay',  session, term, data, before?, checkpoint?, continued?}  `:
 
 ```text
-                                               # (28.56: an observe attach's replay adds cols, rows when known)
+                                               # (fork 56: an observe attach's replay adds cols, rows when known)
 ```
 
 After `{t:'renamed', session, title}                # title changed (UI renam`:
 
 ```text
-  {t:'agent-prompt', session, pending_prompt?} # 28.60: the session's pending_prompt changed (absent: unknown,
+  {t:'agent-prompt', session, pending_prompt?} # fork 60: the session's pending_prompt changed (absent: unknown,
                                                # null: none open), local/SSH only until chat-mode C33
 ```
 
 After `{t:'sessions-changed', project_ids}          # catalogue-created/recov`:
 
 ```text
-  {t:'transcript-changed', session}            # 28.57: a followed transcript grew, pull after=<newer>
-  {t:'transcript-reset', session, reason}      # 28.57: truncated, replaced or missing, reload the newest page
-  {t:'transcript-subscribed', session}         # 28.57: the one reply to a subscription that is followed now
-  {t:'transcript-unavailable', session, reason} # 28.57: the one reply to a refused subscription, busy or refused
-  {t:'history-import', profile_id, import}    # 28.87: an import's state, at most four a second per import, the final state always sent
-  {t:'history-changed', profile_id}            # 28.87: an import that ended changed the profile's archive, once at its end
-  {t:'history-index', profile_id, coverage}    # 28.89: the search index's coverage {known, caught_up, parked, building,
+  {t:'transcript-changed', session}            # fork 57: a followed transcript grew, pull after=<newer>
+  {t:'transcript-reset', session, reason}      # fork 57: truncated, replaced or missing, reload the newest page
+  {t:'transcript-subscribed', session}         # fork 57: the one reply to a subscription that is followed now
+  {t:'transcript-unavailable', session, reason} # fork 57: the one reply to a refused subscription, busy or refused
+  {t:'history-import', profile_id, import}    # fork 87: an import's state, at most four a second per import, the final state always sent
+  {t:'history-changed', profile_id}            # fork 87: an import that ended changed the profile's archive, once at its end
+  {t:'history-index', profile_id, coverage}    # fork 89: the search index's coverage {known, caught_up, parked, building,
                                                # stopped}, at most once a second while it builds, always when a window ends
                                                # (all three to every local/SSH status subscriber, dropped for remote leases and by the connector)
-  {t:'history-continue', profile_id, id, state, step, progress} # 28.96: a continue's state, at most four a second while it
+  {t:'history-continue', profile_id, id, state, step, progress} # fork 96: a continue's state, at most four a second while it
                                                # runs, the final state always sent (local/SSH only, dropped like the three above)
 ```
 
-**Live transcript hints** (28.57, chat mode C11): `subscribe-transcript` follows one session's transcript through the daemon's shared followers (§5, "Chat transcript projection"). Hints only, never entries: the browser pulls pages from `GET /api/sessions/:id/transcript`. Hints are held for 100 ms and sent as one per session per connection, a reset winning over changes, so a burst of writes costs one pull. A connection holds at most 16 subscriptions, a repeated one is kept as it is, and closing the socket releases them all. Each subscription gets exactly one reply, in order: `transcript-subscribed` when the session is followed (a repeat included), or `transcript-unavailable` with `reason` `busy` for a seventeenth subscription or a host already following 64 sessions, and `refused` for an unknown session, a host without followers and a remote profile lease (also refused by the connector until roadmap chat-mode C33). A refusal names its session and never uses the generic `error` message. Following holds no writers, so maintenance does not refuse subscribing or unsubscribing. Every message here carries `session`, so profile scope would hold it to the owning profile.
+**Live transcript hints** (fork 57, chat mode C11): `subscribe-transcript` follows one session's transcript through the daemon's shared followers (§5, "Chat transcript projection"). Hints only, never entries: the browser pulls pages from `GET /api/sessions/:id/transcript`. Hints are held for 100 ms and sent as one per session per connection, a reset winning over changes, so a burst of writes costs one pull. A connection holds at most 16 subscriptions, a repeated one is kept as it is, and closing the socket releases them all. Each subscription gets exactly one reply, in order: `transcript-subscribed` when the session is followed (a repeat included), or `transcript-unavailable` with `reason` `busy` for a seventeenth subscription or a host already following 64 sessions, and `refused` for an unknown session, a host without followers and a remote profile lease (also refused by the connector until roadmap chat-mode C33). A refusal names its session and never uses the generic `error` message. Following holds no writers, so maintenance does not refuse subscribing or unsubscribing. Every message here carries `session`, so profile scope would hold it to the owning profile.
 
-**Observe attaches and warm terminals** (28.56, chat mode C6): an `attach` either claims the PTY's size with `cols` and `rows`, or observes with `observe: true` and no size. An observer gets the replay and live output and may type, but the daemon never resizes the PTY for it, on the legacy PTY path or through an independent owner, and it answers device queries only when no sized viewer is attached. Its replay carries the PTY's `cols` and `rows` when the daemon knows them: for an independent owner, the size its live state reports when the daemon inspects it just after the snapshot. Without a connected owner, or when that inspection fails, the replay carries no size and the browser keeps its own grid. A web terminal whose container has no size (a hidden pane) attaches as an observer on a 28.56 host, shows the replay at the PTY's own grid, and claims the size only at its first real fit. Hidden again, it yields the size, so a later re-attach observes again. A session tab shown as a chat keeps its terminal warm: the pane's active chat tab stays attached and unpaused in the hidden parking area with its input encoder registered, while background tabs still pause. Whether a warm observer follows a resize another viewer makes later was not checked: no message tells viewers about a resize. Remote leases may observe as well, since observing is narrower than a sized attach.
+**Observe attaches and warm terminals** (fork 56, chat mode C6): an `attach` either claims the PTY's size with `cols` and `rows`, or observes with `observe: true` and no size. An observer gets the replay and live output and may type, but the daemon never resizes the PTY for it, on the legacy PTY path or through an independent owner, and it answers device queries only when no sized viewer is attached. Its replay carries the PTY's `cols` and `rows` when the daemon knows them: for an independent owner, the size its live state reports when the daemon inspects it just after the snapshot. Without a connected owner, or when that inspection fails, the replay carries no size and the browser keeps its own grid. A web terminal whose container has no size (a hidden pane) attaches as an observer on a fork 56 host, shows the replay at the PTY's own grid, and claims the size only at its first real fit. Hidden again, it yields the size, so a later re-attach observes again. A session tab shown as a chat keeps its terminal warm: the pane's active chat tab stays attached and unpaused in the hidden parking area with its input encoder registered, while background tabs still pause. Whether a warm observer follows a resize another viewer makes later was not checked: no message tells viewers about a resize. Remote leases may observe as well, since observing is narrower than a sized attach.
 
 A chat's transcript pages and the move dialog's review queue with the session
 lists, ahead of sidebar polls. Session, switch and peer events arrive on the
@@ -531,11 +531,11 @@ window held offline because Puddle is stopped is left alone.
 
 Extends SPEC §6.
 
-History grant tokens (memory and history M12a, application 28.93) are a separate audience. They open only `/agent-history/search` and `/agent-history/context`, read from `Authorization` alone, and never a lease, a WebSocket or an `/api` route. Connection tokens, remote lease tokens, browser credentials and agent signal nonces are refused there with the same fixed 401 as an unknown token, and the routes are outside `/api`, so `bearerAuth` and the profile access check never run for them.
+History grant tokens (memory and history M12a, fork 93) are a separate audience. They open only `/agent-history/search` and `/agent-history/context`, read from `Authorization` alone, and never a lease, a WebSocket or an `/api` route. Connection tokens, remote lease tokens, browser credentials and agent signal nonces are refused there with the same fixed 401 as an unknown token, and the routes are outside `/api`, so `bearerAuth` and the profile access check never run for them.
 
-Peer grant tokens (peer agents X10 and X11, application 28.106) are a fifth audience. They open only `/agent-peer` and the paths under it, read from `Authorization` alone. Connection tokens, remote lease tokens, browser credentials, agent signal nonces and history grant tokens are refused there with the same fixed 401 as an unknown token, and a peer token gets the history routes' fixed 401. Under `/api` a peer token is an unknown bearer: the prompt answer and agent settings routes give it the ordinary 401, and `/agent-signal` refuses it as any unknown nonce. The connector forwards no `/agent-peer` path. The same-user ceiling (§2 Local security) applies in both forms: a chat that reads another runtime's route file acts with that runtime's grant, and a chat that opens host control is not limited by any grant.
+Peer grant tokens (peer agents X10 and X11, fork 106) are a fifth audience. They open only `/agent-peer` and the paths under it, read from `Authorization` alone. Connection tokens, remote lease tokens, browser credentials, agent signal nonces and history grant tokens are refused there with the same fixed 401 as an unknown token, and a peer token gets the history routes' fixed 401. Under `/api` a peer token is an unknown bearer: the prompt answer and agent settings routes give it the ordinary 401, and `/agent-signal` refuses it as any unknown nonce. The connector forwards no `/agent-peer` path. The same-user ceiling (§2 Local security) applies in both forms: a chat that reads another runtime's route file acts with that runtime's grant, and a chat that opens host control is not limited by any grant.
 
-## Host Shut down (protocol 28.67)
+## Host Shut down (fork 67)
 
 Shut down stops every session, the daemon and remote access on a host after showing what is running. The design is `docs/roadmap/shutdown.md`. Closing a tab or window, Ctrl+C, `puddle kill` and `puddle refresh` do not change. The daemon half, the host helper, the frontend route and the dialog are built (§10 and §12 describe the browser's side).
 
@@ -556,10 +556,10 @@ The services step runs outside the daemon, through the selected host helper (`ho
 - `--inspect-shutdown --attempt <id>` is read-only. It takes the update coordinator and execution claims and the installation lock without waiting and releases them. It refuses with `busy` (a held coordinator claim or installer), `update_in_progress` (a held execution claim, a dispatched update that is not finished, or an update or recovery worker that has not ended), `removal_in_progress` (a removal or purge record), `unsupported_supervision` (a `none` marker, or no matching service manager), `service_unknown` (the daemon's service, matched to the PID in `runtime.json`, or the connector cannot be identified exactly, or on a `nohup` host `puddled.pid` and `runtime.json` do not name one daemon that still holds its controller claim) and `attempt_exists`. A staged or approved update that was never dispatched does not refuse. This is startup's criterion, not removal's stricter one. When the attempt's journal exists it reports the journal and probes the services instead, and never sends a stop.
 - `--stop-services --attempt <id>` holds the same exclusion, repeats every check and records the attempt in `~/.puddle/shutdown/attempts/<id>.json` (mode 0600, at most 16 KiB) before anything is stopped: the kernel boot identity, the exact connector and daemon services and the actions `stop-connector`, `stop-daemon` and `restore-connector`. The connector actions are left out when no connector runs. It then names the attempt in `latest.json` and keeps the eight newest journals. Each stop is marked started in the journal before its one `systemctl --user stop` or `launchctl bootout`, and is never sent again, even after a lost reply. A stop that its own definition and service checks refuse before the command is recorded as `skipped`, so it never reads as a stop that was sent. The connector counts as stopped when its service is stopped and its socket no longer answers. The daemon counts as stopped when its service is stopped and its daemon-controller claim can be taken, which proves it drained and exited. Each proof is awaited for up to 15 s. If the connector is not proven stopped, the daemon is not stopped. When the helper ends with the daemon stop never sent and the connector proven stopped, it starts the connector again at once, with the same checks and journal as the restore below, because no explicit start will follow while the daemon runs. When a new attempt finds the connector stopped and the latest attempt, in the same boot, stopped it and never restored it, the new journal carries that connector and its restore. Nothing is disabled: both services stay installed and enabled.
 - On a `nohup` host (P4) no command is run and no process is signalled. The first `--stop-services` records a journal with `daemon` null, the reviewed pid as `detached_pid` and one action, `stop-daemon`, marked started before the engine sends `exit-daemon`. A second call sends nothing. It waits up to 15 s for the daemon-controller claim to be free, read under the same exclusion, and only that proof marks `stop-daemon` finished. Otherwise the daemon is `unconfirmed` and the journal stays started. `--withdraw-exit --attempt <id>` records that the engine never sent that exit, because the first reply was lost or the daemon refused it: under the same exclusion, a detached journal whose `stop-daemon` is started and whose controller claim is still held marks it skipped, so observation reports the daemon as running. It sends nothing, and on any other journal it only observes. A connector there was started outside Puddle, through `puddle remote run` under the user's own supervisor, so it is reported from its socket and left running, with no stop or restore planned.
-- The output is a private JSON line for the CLI, with the action states and the connector and daemon states. It never carries paths, PIDs or service definitions, and errors print one fixed line. Application 28.74 adds the supervisor values `windows_task` and `windows_detached`, the action `stop-supervisor` and a bound of four actions, for a native Windows home. The daemon's own review is unchanged and still reports a Windows home's supervisor as `unknown`, because CLIs from 28.67 parse it strictly. The frontend's `daemon_stop` gains `windows` and its review an optional `windows_start` (`sign_in` or `launch`).
-- On a native Windows home (28.74) the helper's verbs take the same update claims with `bin\.install-lock`, read the selected release through its junction and accept only the `task` and `detached` markers. `--inspect-shutdown` asks the resident supervisor `daemon` once and requires a proven contract 2 answer that is neither stopping nor contained, with its creation time, a running daemon whose pid and creation time match `daemon-process.json`, and a host pipe answering with the home's proof. A connector the supervisor runs is stopped. One another process serves is reported `running` and left alone, and with nothing serving the remote pipe it is `absent`. Any other answer refuses with `unsupported_supervision` or `service_unknown`. Inspection lists the actions a stop would plan, with no journal. `--stop-services` reviews again under the same exclusion and writes a format 2 journal (the marker, the supervisor's and the daemon's pid and creation time, and whether the connector is supervised) before anything is sent. `stop-connector`, `stop-daemon` and the supervisor's own `shutdown` (the action `stop-supervisor`) are each recorded as started, then sent once to the same reviewed supervisor. Proof is the supervisor's stopped state and an absent remote pipe for the connector, its stopped daemon with an absent host pipe and a free daemon-controller claim for the daemon, and both pipes absent with the reviewed supervisor gone from the process table for the supervisor itself. `accepted` is never read as a graceful exit. A lost reply is observed for 15 s (60 s for the supervisor) and never sent again. A survivor stops the sequence, and a supervisor that does not exit leaves `stop-supervisor` started with the daemon reported stopped. A supervisor that cannot be asked before that send (it no longer answers as reviewed, or the host state changed) leaves `stop-supervisor` planned, never skipped. A stop proven by observation stays proven when the journal's own recheck before it records `finished` fails (a transient selector or update ledger read): the daemon or connector reads as stopped, its action stays started, and nothing further is sent, so `stop-supervisor` stays planned. A supervisor exit proven when that recheck fails is reported as a finished `stop-supervisor`, while its journal action stays started. Observation of a recorded attempt writes nothing, but under the exclusion it reports `stop-supervisor` finished when the reviewed supervisor is proven gone with both pipes absent: a started one always, a planned one only when the daemon is proven stopped too. The result has no supervisor field, so `stop-supervisor` in any state but `finished` means the supervisor is not proven gone and the stop is incomplete. Nothing is killed. `--withdraw-exit` only observes there, and the connector has no restore: the supervisor starts it again from its marker when it next starts. While the supervisor stays resident after a finished `stop-connector`, Start Puddle sends only `start-daemon`, so remote access stays off until the supervisor next starts.
-- The CLI (P5b) answers `daemon_stop: windows` only for a local transport to a Windows host, a daemon of 28.67 or later, a selected release of 28.74 or later (its `HOST_CAPABILITIES.json`), and a `task` or `detached` marker read with the Windows rules from this machine's home, never through the transport. Every other Windows case answers `unsupported`. Over SSH the frontend reads the daemon's `GET /api/host` platform before the marker, once the tunnel exists, and a `win32` host is never offered a stop or sent a POSIX read. A failed platform read answers `unsupported` with no marker read, and is asked again at the next read. The helper's verbs run as argv to the selected release's `node.exe`, hidden and with no shell, with the same timeouts and 4096-byte output bound as on other hosts, and never below 28.74. The review carries `windows_start` from the helper's `windows_task` (`sign_in`) or `windows_detached` (`launch`). A helper that refuses, cannot be read or reads no Windows marker turns the review's `daemon_stop` into `unsupported`. The Remote access step shows only when the helper planned `stop-connector`. A daemon proven stopped whose `stop-supervisor` did not finish ends `incomplete` with the daemon in `stopped` and nothing more in `not_stopped`, because the progress items have no supervisor. That frontend then counts the daemon as stopped, and sends no `abandon`. A daemon not proven stopped sends `abandon` once, as on other hosts. A lost helper is observed through `--inspect-shutdown`, never stopped again. Start Puddle reaches `--start-daemon` through the ordinary launch, which starts the supervisor once and refuses while a supervisor still answers `stopping`. A connector the helper reads as `running` but planned no `stop-connector` for, because another process serves the remote pipe, reaches the review as `running` with `connector_kept: true` (28.75), so the dialog shows no step for it and says it keeps running.
-- The web (P5c) offers the `windows` kind from a daemon of 28.74 or later. §12 describes its wording.
+- The output is a private JSON line for the CLI, with the action states and the connector and daemon states. It never carries paths, PIDs or service definitions, and errors print one fixed line. Fork 74 adds the supervisor values `windows_task` and `windows_detached`, the action `stop-supervisor` and a bound of four actions, for a native Windows home. The daemon's own review is unchanged and still reports a Windows home's supervisor as `unknown`, because CLIs from fork 67 parse it strictly. The frontend's `daemon_stop` gains `windows` and its review an optional `windows_start` (`sign_in` or `launch`).
+- On a native Windows home (fork 74) the helper's verbs take the same update claims with `bin\.install-lock`, read the selected release through its junction and accept only the `task` and `detached` markers. `--inspect-shutdown` asks the resident supervisor `daemon` once and requires a proven contract 2 answer that is neither stopping nor contained, with its creation time, a running daemon whose pid and creation time match `daemon-process.json`, and a host pipe answering with the home's proof. A connector the supervisor runs is stopped. One another process serves is reported `running` and left alone, and with nothing serving the remote pipe it is `absent`. Any other answer refuses with `unsupported_supervision` or `service_unknown`. Inspection lists the actions a stop would plan, with no journal. `--stop-services` reviews again under the same exclusion and writes a format 2 journal (the marker, the supervisor's and the daemon's pid and creation time, and whether the connector is supervised) before anything is sent. `stop-connector`, `stop-daemon` and the supervisor's own `shutdown` (the action `stop-supervisor`) are each recorded as started, then sent once to the same reviewed supervisor. Proof is the supervisor's stopped state and an absent remote pipe for the connector, its stopped daemon with an absent host pipe and a free daemon-controller claim for the daemon, and both pipes absent with the reviewed supervisor gone from the process table for the supervisor itself. `accepted` is never read as a graceful exit. A lost reply is observed for 15 s (60 s for the supervisor) and never sent again. A survivor stops the sequence, and a supervisor that does not exit leaves `stop-supervisor` started with the daemon reported stopped. A supervisor that cannot be asked before that send (it no longer answers as reviewed, or the host state changed) leaves `stop-supervisor` planned, never skipped. A stop proven by observation stays proven when the journal's own recheck before it records `finished` fails (a transient selector or update ledger read): the daemon or connector reads as stopped, its action stays started, and nothing further is sent, so `stop-supervisor` stays planned. A supervisor exit proven when that recheck fails is reported as a finished `stop-supervisor`, while its journal action stays started. Observation of a recorded attempt writes nothing, but under the exclusion it reports `stop-supervisor` finished when the reviewed supervisor is proven gone with both pipes absent: a started one always, a planned one only when the daemon is proven stopped too. The result has no supervisor field, so `stop-supervisor` in any state but `finished` means the supervisor is not proven gone and the stop is incomplete. Nothing is killed. `--withdraw-exit` only observes there, and the connector has no restore: the supervisor starts it again from its marker when it next starts. While the supervisor stays resident after a finished `stop-connector`, Start Puddle sends only `start-daemon`, so remote access stays off until the supervisor next starts.
+- The CLI (P5b) answers `daemon_stop: windows` only for a local transport to a Windows host, a daemon of fork 67 or later, a selected release of fork 74 or later (its `HOST_CAPABILITIES.json`), and a `task` or `detached` marker read with the Windows rules from this machine's home, never through the transport. Every other Windows case answers `unsupported`. Over SSH the frontend reads the daemon's `GET /api/host` platform before the marker, once the tunnel exists, and a `win32` host is never offered a stop or sent a POSIX read. A failed platform read answers `unsupported` with no marker read, and is asked again at the next read. The helper's verbs run as argv to the selected release's `node.exe`, hidden and with no shell, with the same timeouts and 4096-byte output bound as on other hosts, and never below fork 74. The review carries `windows_start` from the helper's `windows_task` (`sign_in`) or `windows_detached` (`launch`). A helper that refuses, cannot be read or reads no Windows marker turns the review's `daemon_stop` into `unsupported`. The Remote access step shows only when the helper planned `stop-connector`. A daemon proven stopped whose `stop-supervisor` did not finish ends `incomplete` with the daemon in `stopped` and nothing more in `not_stopped`, because the progress items have no supervisor. That frontend then counts the daemon as stopped, and sends no `abandon`. A daemon not proven stopped sends `abandon` once, as on other hosts. A lost helper is observed through `--inspect-shutdown`, never stopped again. Start Puddle reaches `--start-daemon` through the ordinary launch, which starts the supervisor once and refuses while a supervisor still answers `stopping`. A connector the helper reads as `running` but planned no `stop-connector` for, because another process serves the remote pipe, reaches the review as `running` with `connector_kept: true` (fork 75), so the dialog shows no step for it and says it keeps running.
+- The web (P5c) offers the `windows` kind from a daemon of fork 74 or later. §12 describes its wording.
 
 The next explicit start (`--start-daemon`) starts the connector the latest shut down stopped, once, after the daemon's start command and inside the same exclusion. It skips the restore and records it as `skipped` when the kernel boot identity changed or is unknown (boot or login started the enabled connector), when the connector already runs, or when its definition changed. A restore whose reply was lost is not tried again. A failed restore never fails the start. An unreadable `latest.json` or attempt journal is read as nothing to restore. `--start-daemon` now prints `{connector_restore}`: `none`, `restored`, `not_needed` or `failed`. The CLI reads at most 1 KiB of it and ignores anything it cannot parse. Launch, upgrade, `puddle install daemon` and Start log `restored` as remote access started again, and `failed` as a warning that remote access may still be stopped until the next boot or login. The frontend a start launched also reports `restored` or `failed` on `/frontend/status` as `connector_restore`, until its next accepted shut down.
 
@@ -572,7 +572,7 @@ The frontend runs the whole action through `/frontend/shutdown`, beside `/fronte
 - After acceptance the engine reads the attempt's status once a second for five minutes, then every 30 s, on that same channel. When every session stopped it sends `services-stopping`, then runs `--stop-services` once. On an SSH-attached host it suspends the attached daemon and stops it through its own SSH command instead. On a `nohup` host it runs `--stop-services` to record the stop, sends `exit-daemon` once on the attempt's channel, then runs `--stop-services` again only to prove the exit. A lost first reply sends no exit. After its observation the daemon is reported as left running with `changed`, unless the helper had refused first, which keeps the refusal's reason. A refused exit ends the attempt as `changed` too, with nothing proved or resent. In both cases the engine runs `--withdraw-exit` once, so the journal never shows a stop that was not sent. A lost exit reply is still followed by the proof, since the daemon may have accepted before closing. Its steps never include Remote access. The channel stays open until the services step has ended, because its closing lifts the daemon's launch fence. A rejected `services-stopping` ends the attempt with nothing more run, and so does a channel lost with its reply, since the daemon then lifted its fence. The helper is given six minutes, more than its own bounded commands and proofs take. Over SSH a timeout ends only the local client, so a lost helper reply is observed with `--inspect-shutdown`, at most six times 10 s apart until its journal has settled, and never followed by another stop. A helper refused before it runs any command, because the selected release cannot be read or has no Shut down verbs, recorded nothing: the daemon is reported left running with `changed`, with no observation and no withdrawal. When the daemon is not proven stopped, the engine sends `abandon` once on that channel. If the connector it stopped is then still stopped with its restore planned, the progress carries `connector_restore: 'pending'`: nothing starts it again while the daemon runs, so remote access stays off until Puddle is next started after a shut down, or the host restarts.
 - `GET ?attempt=<id>` answers the progress from memory and reaches no host. It is 404 `shutdown_unknown` for an attempt this frontend never started, and 503 `shutdown_unavailable` without detail when the daemon was lost mid-attempt, since what stopped is then unknown. The engine keeps its last eight attempts.
 - `POST {abandon}` withdraws an earlier attempt. It answers 409 `shutdown_services_started` when this frontend saw that attempt's services step begin. Any other rejection, for example an attempt the daemon no longer knows after a restart, is 409 `shutdown_changed`.
-- `/frontend/status` gains `daemon_stop` (`service` for systemd and launchd, `attached` for an SSH-attached daemon, `detached` for a `nohup` marker, `unsupported` for any other host or a daemon older than 28.67) and `stopped_on_request`. Once the daemon is proven stopped the frontend pauses its own host-control client, so it opens no channel. `?probe=1` makes one connection attempt when stopped, and a ready connection resumes the client and clears `stopped_on_request`. Application 28.75 adds an optional `supervisor_left: true`, set beside `stopped_on_request` when this frontend's last Shut down proved a Windows daemon stopped but not the exit of the home's supervisor, and cleared with it. The status object is not strict, so an older page drops the field. The supervisor marker behind `daemon_stop` is read once per host connection, when it becomes ready, and a failed read is not kept. On SSH, while `stopped_on_request` is set or the attached daemon is suspended, a reconnected forward is ready once its local listener accepts: it never probes or restarts a daemon stopped on purpose. A probe or restart that throws counts as a forward that is not ready.
+- `/frontend/status` gains `daemon_stop` (`service` for systemd and launchd, `attached` for an SSH-attached daemon, `detached` for a `nohup` marker, `unsupported` for any other host or a daemon older than fork 67) and `stopped_on_request`. Once the daemon is proven stopped the frontend pauses its own host-control client, so it opens no channel. `?probe=1` makes one connection attempt when stopped, and a ready connection resumes the client and clears `stopped_on_request`. Fork 75 adds an optional `supervisor_left: true`, set beside `stopped_on_request` when this frontend's last Shut down proved a Windows daemon stopped but not the exit of the home's supervisor, and cleared with it. The status object is not strict, so an older page drops the field. The supervisor marker behind `daemon_stop` is read once per host connection, when it becomes ready, and a failed read is not kept. On SSH, while `stopped_on_request` is set or the attached daemon is suspended, a reconnected forward is ready once its local listener accepts: it never probes or restarts a daemon stopped on purpose. A probe or restart that throws counts as a forward that is not ready.
 - Errors carry only the route's own code. Helper and SSH output never reach the browser. The Vite development gateway does not offer the route.
 
 The browser (`web/src/features/host-shutdown/`) reads `/frontend/status` once and again only after its socket reconnects, never on a timer. The dialog makes one `GET /frontend/shutdown` per opening, with no cache and no retry, and reads `?attempt=<id>` once a second only while it shows an attempt that has not ended. Mutations are never retried or queued for a reconnect. The socket's `host-stopping` and `host-stopping-cancelled` notices reach the stopped store through `wsManager.onHostStopping`. A window that dropped after the notice, or whose drop outlasted the banner's grace, makes one status read of its own frontend: `stopped_on_request`, or a notice with upstream not ready, means stopped, and `supervisor_left` from that same read marks a Windows supervisor that did not exit, so every window and every reload knows it, not only the one whose dialog followed the attempt. A ready upstream forgets the notice. A stopped window calls `wsManager.suspend()` and holds React Query offline, so it makes no request at all until Start or the visible probe (§10).
@@ -581,4 +581,10 @@ The browser (`web/src/features/host-shutdown/`) reads `/frontend/status` once an
 
 Extends SPEC §6.
 
-**Fork minors above upstream's** (2026-12-30, application 28.119). Upstream's application minors 28.37 to 28.46 keep upstream's meaning. The fork's own minors, 28.37 to 28.109 before that date, are 28.47 to 28.119 in their old order, and every number in this document is the new one. No wire shape changed. A pre-merge fork build reports a minor from 28.47 to 28.118 and gave 37 to 46 other meanings, so `supportsApplicationFeature` never counts such a peer as holding a floor from 28.37 to 28.46 (`packages/shared/src/fork/application-gap.ts`). Every other floor compares as before. The plan is `docs/roadmap/upstream-merge.md` 2.1 to 2.3.
+**Fork protocol counter** (fork 121, 2027-01-01, `docs/roadmap/fork-protocol-counter.md`). The application minor means official features only. It equals the highest official minor merged, 28.46 today, and a merge takes official's minors unchanged. Fork features follow a separate monotonic counter, `FORK_PROTOCOL_VERSION` in `packages/shared/src/fork/protocol.ts`, 121 today. Fork n is what application 28.n meant for n from 47 to 120, so every fork number in this document names the feature it named before. Fork numbers 1 to 46 are never used.
+
+- Wire. `GET /api/version` and the host control `inspection` and `authority` replies report `protocol: { major, minor, fork }` through `daemonVersionResponse`. `fork` is optional in `versionResponseSchema`, a non-negative safe integer, and the protocol object is not strict, so official and older readers strip it. The connector relays it unchanged. The `PROTOCOL` file, the `puddled --version` and connector `--version` lines, stage receipts, update approval, identity checks and the `frontend` of host update commands stay application only.
+- Reading a peer. Every reader that feeds a gate normalises the reply once, where it parses it, with `readPeerVersion`: the one fetcher of the web `['version']` query (`fetchDaemonVersion`), `DaemonClient.version()`, the `peer` of host control, and the remote app and host update reads. Identity checks, the connector relay and host inspection read it raw. Fork gates call `supportsForkFeature(peer, { fork: n })`, which needs the client's application major and `peer.fork >= n`. Official gates keep `supportsApplicationFeature`, which refuses an official floor at 28.37 or above to a peer object with no `fork` key, since no reader normalised it. That hides a feature and never claims one.
+- Legacy reading (`packages/shared/src/fork/legacy.ts`). A peer that reports no fork counter is read by its release version. Another major reads as reported with fork 0. A 0.5.x release at 28.38 or above is a pre-merge fork build, read as official 36 with fork equal to its reported minor, since official 0.5.x never passed 28.37. At major 28, minor 119 reads as official 36 with fork 0 and minor 120 as official 46 with fork 0: these are the merged test builds from before the counter. Anything else, official builds old and future, reads as reported with fork 0. Each merged rule goes once official reaches its number, which a test enforces.
+- Release metadata. Offline gates (Windows Shut down, the selected helper's Shut down verbs and the purge history count) read the selected release's `HOST_CAPABILITIES.json` and the `FORK_CAPABILITIES.json` beside it through `releasePeerProtocol` (`packages/shared/src/fork/release.ts`). Its optional `protocol.fork` is the counter. A release without the file, or a file without the field, is read by the legacy rule. A file that cannot be read, or that names another release, reads as fork 0. The Windows supervisor asks its own daemon to stop as `SELF_PROTOCOL`.
+- Compatibility. Nothing orders builds by application minor, so the minor's drop from 120 to 46 offers no update in either direction. An official client reads 28.46 and asks for no fork route. This build reads an official daemon as fork 0 and asks it for no fork feature. A pre-merge daemon still reports one number to an official client at 28.37 or above, which may then ask it for official features it lacks. Only updating that host fixes it.

@@ -6,17 +6,18 @@ import {
   PEER_REPORT_LIMITS,
   PEER_ROUTE_ERRORS,
   PEER_SERVED_HELPERS,
-  PROTOCOL_VERSION,
   peerChatStatusResponseSchema,
   peerObserveResponseSchema,
   peerRelayRequestSchema,
   peerReportRequestSchema,
   peerReportResponseSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 /**
- * The relay and report shapes of the agent peer routes (application 28.111,
+ * The relay and report shapes of the agent peer routes (fork 111,
  * peer agents X15). Helper 1 already sends both bodies, so the shapes are
  * exactly what it sends, and strict.
  */
@@ -39,12 +40,12 @@ const status = {
   owner_took_over: false,
 };
 
-describe('agent peer relay and report shapes (28.111)', () => {
-  it('arrives in application 28.111 and serves helpers 1 and 2', () => {
-    expect(PEER_RELAY_FEATURE).toEqual({ major: 28, minor: 111 });
-    expect(supportsApplicationFeature({ major: 28, minor: 112 }, PEER_RELAY_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_RELAY_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 110 }, PEER_RELAY_FEATURE)).toBe(false);
+describe('agent peer relay and report shapes (fork 111)', () => {
+  it('arrives in fork 111 and serves helpers 1 and 2', () => {
+    expect(PEER_RELAY_FEATURE).toEqual({ fork: 111 });
+    expect(supportsForkFeature(forkPeer(112), PEER_RELAY_FEATURE)).toBe(true);
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_RELAY_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(110), PEER_RELAY_FEATURE)).toBe(false);
     // Helper 2 is X15's. A later helper (X39's 3) keeps 1 and 2 served: a
     // chat that pinned either keeps working until it restarts.
     expect(PEER_HELPER_VERSION).toBeGreaterThanOrEqual(2);

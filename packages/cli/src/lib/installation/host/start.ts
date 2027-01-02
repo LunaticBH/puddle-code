@@ -87,7 +87,7 @@ async function startSelectedDaemon<T>(
 }
 
 /**
- * Since 28.67 the start also restores the connector a Shut down stopped. Older helpers
+ * Since fork 67 the start also restores the connector a Shut down stopped. Older helpers
  * print nothing. Only the strict, bounded result is read, and it never fails the start.
  */
 function readConnectorRestore(stdout: string): ConnectorRestore | null {

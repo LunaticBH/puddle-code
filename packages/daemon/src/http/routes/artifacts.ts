@@ -5,7 +5,7 @@ import { startArtifactChat, type ArtifactChatDeps } from '../../sessions/artifac
 import { hexIdParam, parseBody } from '../validate.js';
 
 /**
- * Artifact chats (application 28.98, artifacts and schedules A3, SPEC §6).
+ * Artifact chats (fork 98, artifacts and schedules A3, SPEC §6).
  * Local and SSH only: `security/profile-access.ts` refuses the path to a
  * remote lease, since no rule there names it, and the connector has no row.
  */

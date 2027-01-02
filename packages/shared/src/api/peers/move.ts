@@ -12,7 +12,7 @@ export {
 } from './move-status.js';
 
 /**
- * Move (application 28.117, peer agents X16, roadmap 3.16, SPEC §6 "Agent
+ * Move (fork 117, peer agents X16, roadmap 3.16, SPEC §6 "Agent
  * peer routes"): `POST /agent-peer/move` schedules one move of the calling
  * chat to another account. It runs once, after the chat's current turn ends.
  *
@@ -29,7 +29,7 @@ export {
  */
 
 /** The application minor move arrived in. */
-export const PEER_MOVE_FEATURE = { major: 28, minor: 117 } as const;
+export const PEER_MOVE_FEATURE = { fork: 117 } as const;
 
 export const PEER_MOVE_LIMITS = Object.freeze({
   /** The longest note, in UTF-8 bytes, after normalisation. */
@@ -93,12 +93,12 @@ export const peerMoveCancelResponseSchema = z.strictObject({
 export type PeerMoveCancelResponse = z.infer<typeof peerMoveCancelResponseSchema>;
 
 /**
- * `GET /api/sessions/:id/peer/move/:move_id/note` (application 28.118, peer
+ * `GET /api/sessions/:id/peer/move/:move_id/note` (fork 118, peer
  * agents X22), local and SSH only: the note a move of this chat carries, read
  * when the owner opens it under the move's marker. The note never enters an
  * event or a transcript marker. Any other move answers 404 `move_not_found`.
  */
-export const PEER_MOVE_NOTE_FEATURE = { major: 28, minor: 118 } as const;
+export const PEER_MOVE_NOTE_FEATURE = { fork: 118 } as const;
 
 export const peerMoveNoteResponseSchema = z.strictObject({
   move_id: z.uuid(),

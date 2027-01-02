@@ -26,6 +26,14 @@ describe('GET /api/version', () => {
     expect(res.status).toBe(200);
     expect(versionResponseSchema.parse(await res.json()).version).toBe('0.0.1');
   });
+
+  it('reports the application minor of upstream and the fork counter beside it (fork 121)', async () => {
+    const res = await get('/api/version', { authorization: `Bearer ${TOKEN}` });
+    expect(await res.json()).toEqual({
+      version: '0.0.1',
+      protocol: { major: 28, minor: 46, fork: 121 },
+    });
+  });
 });
 
 describe('local security middleware', () => {
@@ -137,7 +145,7 @@ describe('GET /api/host', () => {
     };
   }
 
-  it('reports the platform, and the Windows build only on Windows (application 28.70)', async () => {
+  it('reports the platform, and the Windows build only on Windows (fork 70)', async () => {
     const { home, route } = host();
     try {
       const info = hostInfoSchema.parse(await (await route.request('/')).json());

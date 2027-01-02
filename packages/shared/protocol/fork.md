@@ -4,9 +4,28 @@ This file records the protocol changes this fork makes beside the official repos
 
 ## Numbering
 
-- Application minors 28.37 to 28.46 are upstream's. The fork's run from 28.47 (they were 28.37 to 28.109 before 2026-12-30), and the next fork minor follows `PROTOCOL_VERSION`. `shared/src/fork/application-gap.ts` keeps a pre-merge fork peer (28.47 to 28.118) from counting as holding upstream's floors. `shared/test/fork-protocol-floors.test.ts` holds a copy of the mapping in `docs/roadmap/upstream-merge.md` 2.1.
+- Two counters name a build's features (`docs/roadmap/fork-protocol-counter.md`). The application minor of `PROTOCOL_VERSION` means official features only and equals the highest official minor merged, 28.46 today. A merge takes official's minors unchanged. Fork features follow `FORK_PROTOCOL_VERSION` in `shared/src/fork/protocol.ts`, a monotonic counter that never resets and is never below 47.
+- Fork n is what application 28.n meant for n from 47 to 120. The entries below from before fork 121 keep their "Application 28.n" headings: read each 28.n from 47 to 120 there as fork n. Earlier still, before 2026-12-30, the fork's minors were 28.37 to 28.109, ten lower, and pre-merge test builds report those old numbers.
+- The next fork wire change bumps `FORK_PROTOCOL_VERSION` and adds a "Fork protocol **n**" entry here. It never bumps `PROTOCOL_VERSION`. `shared/src/fork/floors.ts` maps every fork number to its feature, and `shared/test/fork-protocol-floors.test.ts` checks that each has an entry.
+- `FORK_CAPABILITIES.json` fields are additive from fork 121 on: readers drop unknown keys outside `database`, which stays strict. A breaking change to that file needs `format: 2`.
 
 ## Changes, newest first
+
+Fork protocol **121** introduces the fork protocol counter (2027-01-01,
+`docs/roadmap/fork-protocol-counter.md`). The application minor returns to upstream's 28.46 and
+means official features only. This is the one time a minor drops without a major bump: 28.46
+with fork 121 names everything 28.120 named, and nothing orders builds by application minor.
+`GET /api/version` and the host control `inspection` and `authority` replies add the optional
+`protocol.fork`, a non-negative safe integer that official and older readers strip.
+`FORK_CAPABILITIES.json` adds the optional `protocol: { fork }` for offline readers. Fork
+gates compare it with `supportsForkFeature`, and every fork floor keeps its number as
+`{ fork: n }`. A peer that reports no fork counter is read by its release version
+(`shared/src/fork/legacy.ts`): a 0.5.x build at 28.38 or above is a pre-merge fork build
+(official 36, fork equal to its minor), 28.119 reads as official 36 with fork 0, 28.120 as
+official 46 with fork 0, and anything else as reported with fork 0. An official floor at 28.37
+or above is refused to a peer object that no reader normalised. The `PROTOCOL` file, the
+`--version` lines, stage receipts, update approval and the `frontend` of host update commands
+stay application only. No runtime, database or remote-framing version changes.
 
 Private agent/terminal runtime protocol **1.4** joins upstream's runtime 1.3 and the fork's
 runtime 1.3 (2026-12-30, `docs/roadmap/upstream-merge.md` 2.4). Upstream's 1.3 added the

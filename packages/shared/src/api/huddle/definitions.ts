@@ -87,12 +87,12 @@ export const huddleDefinitionSchema = z.strictObject({
 export type HuddleDefinition = z.infer<typeof huddleDefinitionSchema>;
 
 /**
- * The `stop-completed` cleanup policy (application 28.101, artifacts and
+ * The `stop-completed` cleanup policy (fork 101, artifacts and
  * schedules A8): a finished run stops the agents it spawned, and a failed,
  * timed out, interrupted or stopped run leaves them live. A client offers it
  * only to hosts at this floor. Owners need runtime `completedCleanup: 1`.
  */
-export const HUDDLE_COMPLETED_CLEANUP_FEATURE = { major: 28, minor: 101 } as const;
+export const HUDDLE_COMPLETED_CLEANUP_FEATURE = { fork: 101 } as const;
 
 export const huddleLayoutSchema = z.strictObject({
   format: z.literal(1),

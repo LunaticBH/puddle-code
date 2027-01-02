@@ -10,7 +10,7 @@ import type { RuntimeConnections } from '../../../src/runtime/transport/connecti
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 
 /**
- * The daemon's half of a prompt answer (protocol 28.61, roadmap chat-mode C24):
+ * The daemon's half of a prompt answer (fork protocol 61, roadmap chat-mode C24):
  * it sends `answer-prompt` once, only to an owner that advertises it and only
  * for the prompt the session shows, and never sends it again after any reply.
  */

@@ -6,7 +6,7 @@ Fork additions to the [specification](../../../SPEC.md). Each part names the SPE
 
 Extends SPEC §10.
 
-Application 28.91 (memory and history M10d) adds an optional one-shot chat reveal,
+Fork 91 (memory and history M10d) adds an optional one-shot chat reveal,
 `reveal: {cursor}` with a cursor of 1 to 1,024 characters, to the project route request
 and its `navigate-project` command, and the preload capability `windows.chatReveal`.
 Main forwards the reveal unchanged in the `navigate-project` it sends to a project window

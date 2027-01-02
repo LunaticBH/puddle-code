@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Laptop } from 'lucide-react';
 import {
+  readPeerVersion,
   versionResponseSchema,
   supportsApplicationFeature,
   releaseNotesSchema,
@@ -67,7 +68,7 @@ export function HostProjects({
           return response.json() as Promise<unknown>;
         };
         if (capabilityGeneration !== generation) {
-          const version = versionResponseSchema.parse(await read('/api/version'));
+          const version = readPeerVersion(versionResponseSchema.parse(await read('/api/version')));
           if (!current()) return;
           compact =
             version.remote_project_catalogue === true &&

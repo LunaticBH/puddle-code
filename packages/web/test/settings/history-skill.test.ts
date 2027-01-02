@@ -1,5 +1,5 @@
 /**
- * The history skill line in Settings, Sessions (application 28.94, memory and
+ * The history skill line in Settings, Sessions (fork 94, memory and
  * history M14b): its gate, its copy and the pure rules that choose its lines.
  * DOM behaviour is proved by test/dev/history-skill.mjs in a browser.
  */
@@ -24,8 +24,9 @@ import {
   installBrowserTransport,
   type BrowserTransport,
 } from '../../src/lib/transport/browser-transport';
+import { forkPeer } from '../../../shared/test/helpers/version';
 
-const N = HISTORY_SKILL_FEATURE.minor;
+const N = HISTORY_SKILL_FEATURE.fork;
 
 afterEach(() => installBrowserTransport(null));
 
@@ -73,14 +74,14 @@ const report = (
 
 describe('historySkillOffered and historySkillRemote', () => {
   it('offers the line from the report minor on a local or SSH frontend only', () => {
-    expect(historySkillOffered({ major: 28, minor: N }, false)).toBe(true);
-    expect(historySkillOffered({ major: 28, minor: N + 1 }, false)).toBe(true);
-    expect(historySkillOffered({ major: 28, minor: N - 1 }, false)).toBe(false);
+    expect(historySkillOffered(forkPeer(N), false)).toBe(true);
+    expect(historySkillOffered(forkPeer(N + 1), false)).toBe(true);
+    expect(historySkillOffered(forkPeer(N - 1), false)).toBe(false);
     expect(historySkillOffered({ major: 27, minor: 99 }, false)).toBe(false);
     expect(historySkillOffered({ major: 29, minor: 0 }, false)).toBe(false);
     expect(historySkillOffered(null, false)).toBe(false);
     expect(historySkillOffered(undefined, false)).toBe(false);
-    expect(historySkillOffered({ major: 28, minor: N }, true)).toBe(false);
+    expect(historySkillOffered(forkPeer(N), true)).toBe(false);
   });
 
   it('is remote only with an installed browser transport', () => {

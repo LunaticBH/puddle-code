@@ -281,7 +281,7 @@ describe('bounded asynchronous file transfer', () => {
 
   // The quoted filename parameter escapes each backslash, so `..\\\\` arrives as `..\`.
   // Windows splits the name on `\` too and drops its `..` segments (application
-  // 28.70), so such a name stays inside the target instead of escaping it.
+  // fork 70), so such a name stays inside the target instead of escaping it.
   it.runIf(process.platform === 'win32').each(['..\\\\..\\\\evil.txt', '\\\\evil.txt'])(
     'keeps a Windows name %s inside the worktree',
     async (name) => {

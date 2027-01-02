@@ -465,7 +465,7 @@ Installing a newer runtime does not restart existing owners.
 
 ### Skip permission questions
 
-On application 28.100 a node may declare a parameter with the `permissions` editor,
+On fork 100 a node may declare a parameter with the `permissions` editor,
 a boolean. Set it to true when the agents the node spawns should skip permission
 questions, for example in an unattended run that writes files. The node must also
 bind an account. Start and Apply check every account the node binds, with the rule
@@ -491,7 +491,7 @@ programmes refuse `skip_permissions: true`.
 
 ### Model and effort
 
-On application 28.107 a node may declare a parameter with the `model` editor, a model
+On fork 107 a node may declare a parameter with the `model` editor, a model
 name, and one with the `effort` editor: `low`, `medium`, `high`, `xhigh` or `max`. They
 choose the model and effort of the agents the node spawns. The Spawn agent template has
 both as optional parameters. Leave them unset to keep each account's own defaults. The
@@ -524,7 +524,7 @@ An owner with `spawnOptions: 1` still runs graphs that only skip permission ques
 The check reads the editors a node's component declares, not the values it sets. An
 older owner cannot read either editor, so a graph with the Spawn agent template needs
 `spawnOptions: 2` even when Model and Effort are unset. A graph that holds a copy of the
-template from before 28.107 has neither editor and keeps running on an older runtime.
+template from before fork 107 has neither editor and keeps running on an older runtime.
 
 Custom downstream scripts in the same execution can call
 `puddlang.attach(inputs.agent.runtime_id)` with an explicit matching worktree
@@ -545,7 +545,7 @@ per execution, so Apply cannot change an earlier execution's policy. Retention
 does not restart interrupted node scripts or grant permission to replay an
 uncertain spawn. Attached existing agents retain their own lifecycle rules.
 
-Set `execution.cleanup: "stop-completed"` (host 28.101, runtime `completedCleanup: 1`)
+Set `execution.cleanup: "stop-completed"` (host fork 101, runtime `completedCleanup: 1`)
 to stop the agents a run spawned once the run completes. A failed, timed out,
 interrupted or stopped run leaves its agents live, so you can see where they got to.
 Before the stop, Puddle waits until the agent's idle notification has gone out, at

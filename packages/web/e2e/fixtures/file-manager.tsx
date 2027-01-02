@@ -2,13 +2,14 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
-import { PROTOCOL_VERSION, sessionSchema } from '@puddle/shared';
+import { sessionSchema } from '@puddle/shared';
 import { ExplorerProvider } from '../../src/features/explorer/explorer-context';
 import { FileExplorer } from '../../src/features/explorer/FileExplorer';
 import { FileTabContextMenu } from '../../src/features/explorer/FileTabContextMenu';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
 import '../../src/styles/app.css';
+import { seedVersion } from '../../../shared/test/helpers/version';
 
 const params = new URLSearchParams(location.search);
 const root = params.has('browse') ? '/outside/library' : undefined;
@@ -35,7 +36,7 @@ const query = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: Infinity } },
 });
 query.setQueryData(['host'], { hostname: 'local-host', home: '/home/example' });
-query.setQueryData(['version'], { protocol: PROTOCOL_VERSION, version: 'fixture' });
+seedVersion(query, { version: 'fixture' });
 query.setQueryData(root ? ['wt-tree', session.id, '', root] : ['wt-tree', session.id, ''], {
   entries: [
     { name: 'src', type: 'dir' },

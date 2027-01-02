@@ -11,6 +11,7 @@ import {
   supportsProfileParity,
 } from '../../src/features/settings/sections/parity/parity';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 const digest = (digit: string) => digit.repeat(64);
 const item = (fields: Partial<ParityConfigItem>): ParityConfigItem => ({
   name: 'CLAUDE.md',
@@ -21,14 +22,14 @@ const item = (fields: Partial<ParityConfigItem>): ParityConfigItem => ({
 });
 
 /**
- * The parity panel (SPEC §5, "Profile parity"; 28.54) reads the report and offers
+ * The parity panel (SPEC §5, "Profile parity"; fork 54) reads the report and offers
  * only the owner actions the daemon accepts for an item.
  */
 describe('profile parity support', () => {
-  it('is offered from application 28.54 only', () => {
-    expect(supportsProfileParity({ major: 28, minor: 54 })).toBe(true);
-    expect(supportsProfileParity({ major: 28, minor: 60 })).toBe(true);
-    expect(supportsProfileParity({ major: 28, minor: 53 })).toBe(false);
+  it('is offered from fork 54 only', () => {
+    expect(supportsProfileParity(forkPeer(54))).toBe(true);
+    expect(supportsProfileParity(forkPeer(60))).toBe(true);
+    expect(supportsProfileParity(forkPeer(53))).toBe(false);
     expect(supportsProfileParity(undefined)).toBe(false);
   });
 });

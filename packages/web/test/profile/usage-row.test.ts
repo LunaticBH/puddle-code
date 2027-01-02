@@ -135,7 +135,7 @@ describe('usage row layout', () => {
   });
 
   it('gives back the reserved lines when the reply shows the agent reports none of them', () => {
-    // An agent with no history, live signal or windows, or a host from before 28.66.
+    // An agent with no history, live signal or windows, or a host from before fork 66.
     const bare = usageRowLayout(
       { logged_in: true },
       reply({ agent_usage_at: undefined, subscription_state: undefined }),
@@ -161,7 +161,7 @@ describe('usage row layout', () => {
   });
 });
 
-describe('usage shared between accounts (28.82, K18)', () => {
+describe('usage shared between accounts (fork 82, K18)', () => {
   const totals = (input: number, output: number, cached: number, messages: number) => ({
     input_tokens: input,
     output_tokens: output,

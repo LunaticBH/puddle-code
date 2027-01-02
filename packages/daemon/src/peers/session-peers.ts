@@ -68,7 +68,7 @@ export function peerChatEntry(
     open_ask: deps.asks?.openOn(session.id) ?? null,
     last_report_at: link.report_at,
     owner_took_over: link.owner_took_over_at !== null,
-    // Only when true (28.114, X46): older helpers print every key they get.
+    // Only when true (fork 114, X46): older helpers print every key they get.
     ...(deps.asks?.unsentPrompt?.(session.id) === true ? { unsent_prompt: true as const } : {}),
   };
 }

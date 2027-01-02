@@ -1,4 +1,5 @@
 import {
+  SELF_PROTOCOL,
   HISTORY_CONTINUE_FEATURE,
   HISTORY_CONTINUE_REFUSALS,
   historyContinueListSchema,
@@ -127,7 +128,7 @@ export function previewContinueVersion(): Response | null {
   if (scenario() !== 'old-host') return null;
   return json({
     ...version,
-    protocol: { major: HISTORY_CONTINUE_FEATURE.major, minor: HISTORY_CONTINUE_FEATURE.minor - 1 },
+    protocol: { ...SELF_PROTOCOL, fork: HISTORY_CONTINUE_FEATURE.fork - 1 },
   });
 }
 

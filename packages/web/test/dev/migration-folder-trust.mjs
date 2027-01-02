@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// The Continue on dialog's folder trust line (28.80, SPEC §5, "Folder trust"): whether Claude
+// The Continue on dialog's folder trust line (fork 80, SPEC §5, "Folder trust"): whether Claude
 // Code on the target asks to trust the session's folder. The words come with the preflight the
 // dialog already reads, which names the target, so the line holds its room from the first frame
-// and the dialog keeps its height when the review answers. A host before 28.80 shows no line.
+// and the dialog keeps its height when the review answers. A host before fork 80 shows no line.
 // Set SCREENSHOT_DIR to keep one picture per theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -165,8 +165,8 @@ try {
     });
   await close(dialog);
 
-  // A host before 28.80: no line at all.
-  await page.goto(fixture('?protocol=28.79'));
+  // A host before fork 80: no line at all.
+  await page.goto(fixture('?fork=79'));
   await rows.nth(3).waitFor();
   dialog = await openDialog(rows.nth(1));
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();

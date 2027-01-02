@@ -9,7 +9,6 @@ import {
   PEER_PROMPT_UNSENT_FEATURE,
   PEER_ROUTE_ERROR_CODES,
   PEER_ROUTE_ERRORS,
-  PROTOCOL_VERSION,
   peerChatSchema,
   peerChatsResponseSchema,
   peerChatStatusResponseSchema,
@@ -25,11 +24,13 @@ import {
   peerCancelRequestSchema,
   peerCancelResponseSchema,
   peerObserveResponseSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 /**
- * The ask shapes of the agent peer routes (application 28.109, peer agents
+ * The ask shapes of the agent peer routes (fork 109, peer agents
  * X13). The helper sends fixed bodies (helper 1), so every body here is
  * strict and the ack body is empty.
  */
@@ -51,10 +52,10 @@ const record = {
   reply_bytes: null,
 };
 
-describe('agent peer ask shapes (28.109)', () => {
-  it('arrives in application 28.109', () => {
-    expect(PEER_ASKS_FEATURE).toEqual({ major: 28, minor: 109 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASKS_FEATURE)).toBe(true);
+describe('agent peer ask shapes (fork 109)', () => {
+  it('arrives in fork 109', () => {
+    expect(PEER_ASKS_FEATURE).toEqual({ fork: 109 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_ASKS_FEATURE)).toBe(true);
   });
 
   it('names every status of roadmap 3.11', () => {
@@ -173,14 +174,12 @@ describe('agent peer ask shapes (28.109)', () => {
   });
 });
 
-describe('a reason with every failed ask (28.112, peer agents X38)', () => {
-  it('arrives in application 28.112', () => {
-    expect(PEER_ASK_REASONS_FEATURE).toEqual({ major: 28, minor: 112 });
+describe('a reason with every failed ask (fork 112, peer agents X38)', () => {
+  it('arrives in fork 112', () => {
+    expect(PEER_ASK_REASONS_FEATURE).toEqual({ fork: 112 });
     // The exact current number is pinned once, in api.test.ts.
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_ASK_REASONS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 111 }, PEER_ASK_REASONS_FEATURE)).toBe(
-      false,
-    );
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_ASK_REASONS_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(111), PEER_ASK_REASONS_FEATURE)).toBe(false);
   });
 
   it('names the closed list of D31, with permission_needed from X47', () => {
@@ -232,7 +231,7 @@ describe('a reason with every failed ask (28.112, peer agents X38)', () => {
   });
 });
 
-describe('a child that holds an unsent prompt (28.114, peer agents X46)', () => {
+describe('a child that holds an unsent prompt (fork 114, peer agents X46)', () => {
   const chatRecord = {
     chat_id: chat,
     title: 'Review',
@@ -249,13 +248,11 @@ describe('a child that holds an unsent prompt (28.114, peer agents X46)', () => 
     owner_took_over: false,
   };
 
-  it('arrives in application 28.114', () => {
-    expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ major: 28, minor: 114 });
+  it('arrives in fork 114', () => {
+    expect(PEER_PROMPT_UNSENT_FEATURE).toEqual({ fork: 114 });
     // The exact current number is pinned in the newest feature's test and in api.test.ts.
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PROMPT_UNSENT_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 113 }, PEER_PROMPT_UNSENT_FEATURE)).toBe(
-      false,
-    );
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_PROMPT_UNSENT_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(113), PEER_PROMPT_UNSENT_FEATURE)).toBe(false);
   });
 
   it('names the refusal peer_prompt_unsent, a 409', () => {
@@ -283,13 +280,11 @@ describe('a child that holds an unsent prompt (28.114, peer agents X46)', () => 
   });
 });
 
-describe('a headless permission refusal (28.115, peer agents X47)', () => {
-  it('arrives in application 28.115', () => {
-    expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ major: 28, minor: 115 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PEER_PERMISSION_NEEDED_FEATURE)).toBe(true);
-    expect(
-      supportsApplicationFeature({ major: 28, minor: 114 }, PEER_PERMISSION_NEEDED_FEATURE),
-    ).toBe(false);
+describe('a headless permission refusal (fork 115, peer agents X47)', () => {
+  it('arrives in fork 115', () => {
+    expect(PEER_PERMISSION_NEEDED_FEATURE).toEqual({ fork: 115 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PEER_PERMISSION_NEEDED_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(114), PEER_PERMISSION_NEEDED_FEATURE)).toBe(false);
   });
 
   it('reads permission_needed as a reason on a failed record', () => {

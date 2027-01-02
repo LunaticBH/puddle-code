@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { digest } from '@puddle/shared/node';
-import type { HostUpdateCommand } from '@puddle/shared';
+import { PROTOCOL_VERSION, type HostUpdateCommand } from '@puddle/shared';
 import { HostUpdateCoordinator } from '../../src/updates/coordinator.js';
 import { HostUpdateOperations } from '../../src/updates/operations/store.js';
 import { acquireHostClaim } from '../../src/security/claims.js';
@@ -54,7 +54,8 @@ it('answers every coordinator mutation unsupported on Windows, writing nothing',
   });
   const reference = { id: randomUUID(), revision: 1 };
   const fingerprint = digest('reviewed');
-  const frontend = { major: 28, minor: 72 };
+  // `frontend` is the application protocol alone: an older daemon's strict schema refuses more.
+  const frontend = PROTOCOL_VERSION;
   const commands: HostUpdateCommand[] = [
     { action: 'begin', targets: [{ component: 'daemon', version: '0.4.0' }] },
     { action: 'cancel', reference, reason: 'cancelled' },

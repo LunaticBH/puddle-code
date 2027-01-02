@@ -60,7 +60,9 @@ import {
   hostShutdownCommandSchema,
   type HostShutdownCommand,
   type HostShutdownReply,
-  supportsApplicationFeature,
+  peerProtocol,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '../index.js';
 import { checkIpcProof, ipcChallenge, jsonLines, secret } from './security.js';
 import { HostUpdateRequests } from './control/updates.js';
@@ -79,7 +81,7 @@ export {
 } from './control/shutdown.js';
 
 /**
- * How a client checks that a host control server can read the home (28.72).
+ * How a client checks that a host control server can read the home (fork 72).
  * Each channel's `open` carries a fresh challenge, and its first answer is
  * believed only when it is an `authority` with a valid proof.
  */
@@ -126,7 +128,12 @@ export class HostControlClient implements ConnectionAuthority {
   }
   generation: string | null = null;
   port = 0;
+  /** The daemon's version response as it reported it, for identity and update approval. */
   version: VersionResponse | null = null;
+  /** Its protocol as two counters (docs/roadmap/fork-protocol-counter.md 5.1): the gates read this. */
+  get peer(): PeerProtocol | null {
+    return this.version ? peerProtocol(this.version.version, this.version.protocol) : null;
+  }
   private token: string | null = null;
   private until = 0;
   private channel: Duplex | null = null;
@@ -159,7 +166,7 @@ export class HostControlClient implements ConnectionAuthority {
     private readonly profile?: string,
     private readonly maintenance?: RemoteMaintenanceClaim,
     updateScope?: HostUpdateConnectionScope,
-    /** Windows (28.72): the server must prove it can read the home; see homeHostProof. */
+    /** Windows (fork 72): the server must prove it can read the home; see homeHostProof. */
     private readonly serverProof?: ServerProof,
   ) {
     if (updateScope && (profile || maintenance))
@@ -183,7 +190,7 @@ export class HostControlClient implements ConnectionAuthority {
     if (available && !this.stopped && !this.paused) void this.establish().catch(() => {});
   }
   /**
-   * After a Shut down on request (28.67): stop re-establishing by itself. An explicit
+   * After a Shut down on request (fork 67): stop re-establishing by itself. An explicit
    * establish() still makes one attempt. Nothing resumes on a timer.
    */
   pause(): void {
@@ -274,13 +281,9 @@ export class HostControlClient implements ConnectionAuthority {
       return Promise.reject(new Error('Host control is unavailable'));
     return this.maintenanceRequests.request(command);
   }
-  /** Host-wide Shut down (28.67) over this channel; never on a profile or update-only channel. */
+  /** Host-wide Shut down (fork 67) over this channel; never on a profile or update-only channel. */
   hostShutdown(command: HostShutdownCommand): Promise<HostShutdownReply> {
-    if (
-      this.profile ||
-      this.updateOnly ||
-      !supportsApplicationFeature(this.version?.protocol, HOST_SHUTDOWN_FEATURE)
-    )
+    if (this.profile || this.updateOnly || !supportsForkFeature(this.peer, HOST_SHUTDOWN_FEATURE))
       return Promise.reject(new Error('Host shut down is unavailable on this connection'));
     if (this.state !== 'ready' || !this.shutdownRequests)
       return Promise.reject(new Error('Host control is unavailable'));

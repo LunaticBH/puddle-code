@@ -5,6 +5,7 @@ import {
   PEER_SETTINGS_FEATURE,
   type PeerLimitKey,
   type PeerLimits,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { Disclosure } from '../../../components/ui/disclosure';
 import { Input } from '../../../components/ui/input';
@@ -33,7 +34,7 @@ import {
  * limit, D25), "Never skip permission questions in chats a peer started" and
  * "Stop all peer chats". It shows from the settings the section already
  * reads and sends nothing until the owner changes something. Local and SSH
- * only, on a 28.105 host.
+ * only, on a fork 105 host.
  */
 export function PeerControlRow({
   profileId,
@@ -41,7 +42,7 @@ export function PeerControlRow({
   remote,
 }: {
   profileId: string | undefined;
-  protocol: { major: number; minor: number } | null | undefined;
+  protocol: PeerProtocol | null | undefined;
   remote: boolean;
 }) {
   const offered = peerOwnerOffered(protocol, remote, PEER_SETTINGS_FEATURE);
@@ -168,7 +169,7 @@ function LimitField({
 /**
  * "Stop all peer chats": one owner stop at the root of each tree that holds a
  * live peer chat, from the session list the window already holds. The stop
- * reaches every chat below each root (28.110). Absent when none runs.
+ * reaches every chat below each root (fork 110). Absent when none runs.
  */
 function StopAllPeers() {
   const qc = useQueryClient();

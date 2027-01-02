@@ -100,7 +100,7 @@ export class EventStore {
    *
    * `withdrawn` leaves out rows of type `type` whose id a later row of type
    * `by` names in its payload field `field` (an account switch marker taken
-   * back, 28.77), before the limit applies, so a page still holds `limit`
+   * back, fork 77), before the limit applies, so a page still holds `limit`
    * shown rows when there are that many.
    */
   listTypes(

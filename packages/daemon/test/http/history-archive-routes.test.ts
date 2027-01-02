@@ -42,7 +42,7 @@ import { untilCancelledContract } from '../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../helpers/loop-delay.js';
 
 /**
- * The archive read routes (application 28.88, memory and history M6) over an
+ * The archive read routes (fork 88, memory and history M6) over an
  * archive M4's real import wrote, with the chat list and offsets rebuilds run
  * in a real history worker. No reply and no log line may carry a title, a
  * message's text or a host path: every chat here has marker words in both.

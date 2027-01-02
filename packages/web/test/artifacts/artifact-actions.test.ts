@@ -13,12 +13,13 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ARTIFACT_CHAT_LIMITS,
-  PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   artifactChatSchema,
   type Account,
   type Session,
 } from '@puddle/shared';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 const api = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>();
 vi.mock('../../src/lib/transport/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -373,10 +374,10 @@ describe('sending', () => {
 });
 
 describe('where the actions show', () => {
-  it('hides the actions on a remote transport and on a host below 28.98', () => {
-    expect(artifactActionsOffered(PROTOCOL_VERSION, false)).toBe(true);
-    expect(artifactActionsOffered(PROTOCOL_VERSION, true)).toBe(false);
-    expect(artifactActionsOffered({ major: 28, minor: 97 }, false)).toBe(false);
+  it('hides the actions on a remote transport and on a host below fork 98', () => {
+    expect(artifactActionsOffered(SELF_PROTOCOL, false)).toBe(true);
+    expect(artifactActionsOffered(SELF_PROTOCOL, true)).toBe(false);
+    expect(artifactActionsOffered(forkPeer(97), false)).toBe(false);
     expect(artifactActionsOffered(undefined, false)).toBe(false);
   });
 });

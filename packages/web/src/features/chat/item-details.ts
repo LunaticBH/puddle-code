@@ -67,7 +67,7 @@ export function noticeDetails(entry: EntryOf<'notice'>): string | null {
 const encoder = new TextEncoder();
 
 /**
- * Whether a text the daemon cut to `maxBytes` is only a head. A 28.58 host
+ * Whether a text the daemon cut to `maxBytes` is only a head. A fork 58 host
  * says so. An older one sends no flag, and its cut stops within three bytes of
  * the bound, so a text that fills the bound reads as cut. That can call a
  * whole text of exactly that size cut, never a cut one whole.

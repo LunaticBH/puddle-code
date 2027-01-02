@@ -16,13 +16,14 @@ import {
   HISTORY_CONTINUE_REFUSALS,
   historyContinueSchema,
   historyContinueStartRequestSchema,
-  PROTOCOL_VERSION,
-  supportsApplicationFeature,
   wsServerMessageSchema,
   type HistoryContinue,
   type HistoryContinuePreflight,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 
 function full(): HistoryContinuePreflight {
@@ -79,15 +80,11 @@ const UNIONS = [
   'continued',
 ] as const;
 
-describe('the continue preflight schemas (28.95)', () => {
+describe('the continue preflight schemas (fork 95)', () => {
   it('names the minor the preflight arrived in', () => {
-    expect(HISTORY_CONTINUE_PREFLIGHT_FEATURE).toEqual({ major: 28, minor: 95 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_CONTINUE_PREFLIGHT_FEATURE)).toBe(
-      true,
-    );
-    expect(
-      supportsApplicationFeature({ major: 28, minor: 94 }, HISTORY_CONTINUE_PREFLIGHT_FEATURE),
-    ).toBe(false);
+    expect(HISTORY_CONTINUE_PREFLIGHT_FEATURE).toEqual({ fork: 95 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_CONTINUE_PREFLIGHT_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(94), HISTORY_CONTINUE_PREFLIGHT_FEATURE)).toBe(false);
   });
 
   it('accepts a reply with every field read, and one with every field unknown', () => {
@@ -366,13 +363,10 @@ const valid = (value: unknown) => historyContinueSchema.safeParse(value).success
 
 describe('the continue operation shapes (M16d)', () => {
   it('names the minor the operation arrived in', () => {
-    expect(HISTORY_CONTINUE_FEATURE).toEqual({ major: 28, minor: 96 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_CONTINUE_FEATURE)).toBe(true);
+    expect(HISTORY_CONTINUE_FEATURE).toEqual({ fork: 96 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_CONTINUE_FEATURE)).toBe(true);
     expect(
-      supportsApplicationFeature(
-        { major: HISTORY_CONTINUE_FEATURE.major, minor: HISTORY_CONTINUE_FEATURE.minor - 1 },
-        HISTORY_CONTINUE_FEATURE,
-      ),
+      supportsForkFeature(forkPeer(HISTORY_CONTINUE_FEATURE.fork - 1), HISTORY_CONTINUE_FEATURE),
     ).toBe(false);
   });
 

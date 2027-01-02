@@ -6,7 +6,7 @@ import { api } from '../transport/api';
 export const historySkillReportKey = (profileId: string) => ['history-skill', profileId] as const;
 
 /**
- * The history skill report (28.94). Read when the Sessions section mounts (each opening), after
+ * The history skill report (fork 94). Read when the Sessions section mounts (each opening), after
  * a settings change in any window that alters it, and after a failed toggle in this window.
  * Never on a timer, on focus or as a retry. Its own reconnect read is off. Like every open query, it is read once
  * more when a stopped host resumes, and after an outage when its last read failed.

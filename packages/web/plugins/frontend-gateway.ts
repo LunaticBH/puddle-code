@@ -19,7 +19,7 @@ export function frontendGateway(): Plugin {
       let gateway: UiServer | undefined;
       let ready: Promise<void>;
       // Vite pipes /api bodies to the gateway: an export upload may arrive for
-      // longer than Node's five-minute request timeout (28.87).
+      // longer than Node's five-minute request timeout (fork 87).
       const listener = vite.httpServer;
       if (listener && 'requestTimeout' in listener) listener.requestTimeout = 0;
       vite.httpServer!.once('listening', () => {

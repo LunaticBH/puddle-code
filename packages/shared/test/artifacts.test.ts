@@ -9,8 +9,9 @@ import {
   artifactLinksIn,
 } from '../src/api/artifacts.js';
 import * as shared from '../src/index.js';
-import { PROTOCOL_VERSION, supportsApplicationFeature } from '../src/protocol.js';
+import { SELF_PROTOCOL, supportsForkFeature } from '../src/fork/protocol.js';
 
+import { forkPeer } from './helpers/version.js';
 const UUID = '0f8e2c3a-5b1d-4e7f-9a6b-2c4d8e0f1a3b';
 
 describe('artifact links (chat-mode C19, fact R23 unconfirmed)', () => {
@@ -94,7 +95,7 @@ describe('artifact links in the shared package (memory and history M2)', () => {
   });
 });
 
-describe('the artifact chat request (artifacts and schedules A3, 28.98)', () => {
+describe('the artifact chat request (artifacts and schedules A3, fork 98)', () => {
   const body = {
     mode: 'republish',
     worktree: '/home/u/chat',
@@ -104,10 +105,10 @@ describe('the artifact chat request (artifacts and schedules A3, 28.98)', () => 
     link: `https://claude.ai/code/artifact/${UUID}`,
   };
 
-  it('arrives in 28.98 and is exported from the package', () => {
-    expect(ARTIFACT_CHAT_FEATURE).toEqual({ major: 28, minor: 98 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, ARTIFACT_CHAT_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 97 }, ARTIFACT_CHAT_FEATURE)).toBe(false);
+  it('arrives in fork 98 and is exported from the package', () => {
+    expect(ARTIFACT_CHAT_FEATURE).toEqual({ fork: 98 });
+    expect(supportsForkFeature(SELF_PROTOCOL, ARTIFACT_CHAT_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(97), ARTIFACT_CHAT_FEATURE)).toBe(false);
     expect(shared.artifactChatSchema).toBe(artifactChatSchema);
   });
 

@@ -1,5 +1,5 @@
 /**
- * The history skill report (application 28.94, SPEC §6), mounted under
+ * The history skill report (fork 94, SPEC §6), mounted under
  * /api/profiles. Computed on each read from the installer's inspection, which
  * only reads. Local and SSH only: it is in neither the remote allowlist nor
  * the profile-access GET list.

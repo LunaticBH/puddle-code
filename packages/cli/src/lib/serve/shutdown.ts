@@ -4,7 +4,7 @@ import { ShutdownRouteError, type FrontendShutdown } from '../host/shutdown/engi
 import { fail, json, readJson } from './http-auth.js';
 
 /**
- * /frontend/shutdown behind exact frontend Host/Origin and browser authority (28.67).
+ * /frontend/shutdown behind exact frontend Host/Origin and browser authority (fork 67).
  * One mutation at a time. Progress is answered from memory, so polling it reaches no host.
  */
 export function shutdownHandler(control: FrontendShutdown | undefined) {

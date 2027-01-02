@@ -17,11 +17,12 @@ import {
   ARTIFACT_CHAT_FEATURE,
   ARTIFACT_CHAT_LIMITS,
   hasArtifactChatControl,
-  supportsApplicationFeature,
   type Account,
   type ArtifactChatMode,
   type ArtifactChatRequest,
   type Session,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { CHAT_AGENT } from '../chat/availability';
 import { chatList } from '../chat/projects/chat-projects';
@@ -235,8 +236,8 @@ export function earlierLinks(artifact: Artifact): ArtifactRow[] {
  * and a host below its application minor has none.
  */
 export function artifactActionsOffered(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, ARTIFACT_CHAT_FEATURE);
+  return !remote && supportsForkFeature(protocol, ARTIFACT_CHAT_FEATURE);
 }

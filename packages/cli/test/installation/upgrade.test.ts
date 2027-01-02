@@ -7,6 +7,7 @@ import type { Transport } from '../../src/lib/transport/transport.js';
 import { upgradeDaemon } from '../../src/lib/installation/upgrade.js';
 import { LocalTransport } from '../../src/lib/transport/local.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 const mock = vi.hoisted(() => ({
   installed: vi.fn(),
   install: vi.fn(),
@@ -92,7 +93,7 @@ it('starts the selected stopped daemon before staging an explicitly requested up
     t: 'inspection',
     port: 7434,
     liveSessions: 3,
-    version: { version: '0.4.0', protocol: PROTOCOL_VERSION },
+    version: versionFixture({ version: '0.4.0' }),
   });
   f.exec.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
   const result = await upgradeDaemon(f.transport, { version: '0.4.1' });

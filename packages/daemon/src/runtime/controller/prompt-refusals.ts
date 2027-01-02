@@ -1,7 +1,7 @@
 import type { PromptAnswerErrorCode } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 
-/** Fixed wording for every prompt answer refusal (28.61): never owner or screen text. */
+/** Fixed wording for every prompt answer refusal (fork 61): never owner or screen text. */
 const PROMPT_REFUSALS: Record<PromptAnswerErrorCode, string> = {
   prompt_changed: 'The prompt changed. Nothing was typed. Answer in the terminal.',
   prompt_not_on_screen: 'The prompt is no longer on screen. Nothing was typed.',

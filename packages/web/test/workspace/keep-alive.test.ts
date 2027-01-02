@@ -49,7 +49,7 @@ describe('attach geometry', () => {
 
   it('claims the size from a fitted container and from older hosts', () => {
     expect(attachGeometry(true, shown)).toEqual({ observe: false });
-    // A host older than 28.56 refuses an attach without a size.
+    // A host older than fork 56 refuses an attach without a size.
     expect(attachGeometry(false, hidden)).toEqual({ observe: false });
   });
 

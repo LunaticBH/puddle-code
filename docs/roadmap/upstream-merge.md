@@ -341,6 +341,8 @@ needs a hand repair. Rules:
 
 ### 2.1 Application protocol
 
+Superseded for new work by [the fork protocol counter](fork-protocol-counter.md) (fork 121): the application minor is upstream's again, and fork features follow their own counter.
+
 Upstream's minors 37 to 46 keep upstream's meaning exactly. Our 37 to 109 move to 47 to 119 in their
 old order, in the preparatory commit P2 before step 1 (4.0). After step 4 the merged tree is 28.119 and the next fork minor is
 120.
@@ -430,6 +432,8 @@ Ours, old to new:
 
 ### 2.2 Where the numbers are written
 
+Superseded for new work by [the fork protocol counter](fork-protocol-counter.md) (fork 121): the application minor is upstream's again, and fork features follow their own counter.
+
 `git grep` at ff0b330d finds the pattern `28.37` to `28.109` on 2,087 lines in 438 files outside the
 archived changelogs (this count includes some unrelated numbers), and `minor: 37` to `minor: 109`
 objects in 114 files. Most are in `web/src` (89 files), `web/test` (69), `daemon/src` (65),
@@ -467,6 +471,8 @@ gains one dated line near its top. The line says that fork application minors 37
 named in an earlier entry reported the old number, ten lower. Archived changelogs are not touched.
 
 ### 2.3 What each side sees
+
+Superseded for new work by [the fork protocol counter](fork-protocol-counter.md) (fork 121): the application minor is upstream's again, and fork features follow their own counter.
 
 - An official client (floors 28.37 to 28.46) against a merged daemon (28.119) sees upstream's features
   present, which they are after step 4. It never asks for fork features. Correct.
@@ -512,7 +518,7 @@ upstream runtime minor will collide with 1.4 and is reviewed at that merge.
 
 ### 2.5 A second counter for fork features
 
-Designed on 2027-01-01 in [the fork protocol counter](fork-protocol-counter.md), not yet built.
+Designed on 2027-01-01 in [the fork protocol counter](fork-protocol-counter.md) and built as fork 121.
 Decision: the application minor returns to the merged upstream minor (28.46), later merges take
 upstream's minors unchanged, and fork features move to a separate fork counter reported as
 `protocol.fork` and in `FORK_CAPABILITIES.json`. Fork feature n keeps its number (28.86 becomes fork

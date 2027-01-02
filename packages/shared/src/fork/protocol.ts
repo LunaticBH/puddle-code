@@ -54,6 +54,12 @@ export function readPeerVersion<
   return { ...response, protocol: peerProtocol(response.version, response.protocol) };
 }
 
+/** A version response as a normalising reader returns it. */
+export type PeerVersionResponse<T extends { version: string } = { version: string }> = Omit<
+  T,
+  'protocol'
+> & { protocol: PeerProtocol };
+
 /** A fork floor needs the client's application major and a fork counter at or above it (D6). */
 export function supportsForkFeature(
   peer: PeerProtocol | null | undefined,

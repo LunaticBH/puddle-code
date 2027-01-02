@@ -36,7 +36,7 @@ const posixJournalSchema = z
     actions: z
       .array(
         z.strictObject({
-          // `stop-supervisor` (28.74) belongs to Windows journals only.
+          // `stop-supervisor` (fork 74) belongs to Windows journals only.
           action: hostShutdownServiceActionSchema.exclude(['stop-supervisor']),
           state: z.enum(['planned', 'started', 'finished', 'skipped']),
         }),
@@ -59,7 +59,7 @@ const windowsProcess = z.strictObject({
 });
 
 /**
- * Format 2 (28.74): a native Windows home. Its services are the resident supervisor's
+ * Format 2 (fork 74): a native Windows home. Its services are the resident supervisor's
  * children, so no service definition is recorded and the connector has no restore: the
  * supervisor brings it back from its marker when it starts. The block holds what the
  * review proved, by pid and creation time, and nothing in it is ever signalled.

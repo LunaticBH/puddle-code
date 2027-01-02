@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect, type Socket } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, controlResponseSchema, type HostShutdownReply } from '@puddle/shared';
+import { controlResponseSchema, type HostShutdownReply } from '@puddle/shared';
 import { HostControlClient } from '@puddle/shared/node/host-control';
 import { ipcPath, jsonLines } from '@puddle/shared/node';
 import { LeaseRegistry } from '../../src/security/leases.js';
 import { startHostControl, type HostShutdownControl } from '../../src/security/control.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
@@ -34,7 +35,7 @@ async function fixture(execute?: HostShutdownControl['execute'], withControl = t
     await startHostControl(
       home,
       registry,
-      () => ({ port: 7434, version: { version: 'fixture', protocol: PROTOCOL_VERSION } }),
+      () => ({ port: 7434, version: versionFixture({ version: 'fixture' }) }),
       undefined,
       undefined,
       withControl ? control : undefined,

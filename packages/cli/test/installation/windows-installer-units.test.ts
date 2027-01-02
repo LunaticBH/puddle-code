@@ -123,7 +123,7 @@ describe('extraction', () => {
 describe('smoke test', () => {
   function tree(): string {
     const root = temp();
-    writeFileSync(join(root, 'PROTOCOL'), '28.72\n');
+    writeFileSync(join(root, 'PROTOCOL'), '28.46\n');
     writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
     return root;
   }
@@ -144,11 +144,11 @@ describe('smoke test', () => {
     ]);
     const wrong = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
       error: null,
-      stdout: 'puddled 1.2.3 (protocol 28.71)\n',
+      stdout: 'puddled 1.2.3 (protocol 28.45)\n',
       stderr: '',
     }));
     expect(wrong.ok).toBe(false);
-    expect(wrong.detail).toContain('expected: puddled 1.2.3 (protocol 28.72)');
+    expect(wrong.detail).toContain('expected: puddled 1.2.3 (protocol 28.46)');
   });
 
   it('wants the tree’s build label when it has a valid one, as install.sh does', async () => {
@@ -156,13 +156,13 @@ describe('smoke test', () => {
     writeFileSync(join(root, 'BUILD_VERSION'), '1.2.3+abc1234.dirty\n');
     const labelled = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
       error: null,
-      stdout: 'puddled 1.2.3+abc1234.dirty (protocol 28.72)\n',
+      stdout: 'puddled 1.2.3+abc1234.dirty (protocol 28.46)\n',
       stderr: '',
     }));
     expect(labelled).toEqual({ ok: true, detail: '' });
     const bare = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
       error: null,
-      stdout: 'puddled 1.2.3 (protocol 28.72)\n',
+      stdout: 'puddled 1.2.3 (protocol 28.46)\n',
       stderr: '',
     }));
     expect(bare.ok).toBe(false);
@@ -170,7 +170,7 @@ describe('smoke test', () => {
     writeFileSync(join(root, 'BUILD_VERSION'), 'not a version\n');
     const ignored = await smokeWindowsTree(root, 'puddled', '1.2.3', async () => ({
       error: null,
-      stdout: 'puddled 1.2.3 (protocol 28.72)\n',
+      stdout: 'puddled 1.2.3 (protocol 28.46)\n',
       stderr: '',
     }));
     expect(ignored).toEqual({ ok: true, detail: '' });

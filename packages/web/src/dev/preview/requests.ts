@@ -114,7 +114,7 @@ export async function previewRequest(
     return json(profile);
   }
   // The profile holds synthetic conversations, so a plain deletion is refused as a
-  // 28.87 host refuses it. The confirmed deletion answers as a host whose removal left
+  // fork 87 host refuses it. The confirmed deletion answers as a host whose removal left
   // files behind (X3), so the dialog's last state can be seen. The preview keeps its profile.
   if (route === `/api/profiles/${profile.id}` && method === 'DELETE') {
     if (url.searchParams.get('history') === 'delete') return json({ files_left: true });
@@ -136,7 +136,7 @@ export async function previewRequest(
     if (method === 'PATCH') Object.assign(settings, patch);
     return json(settings);
   }
-  // The history skill report (28.94). The preview lists no accounts, so no account line is true.
+  // The history skill report (fork 94). The preview lists no accounts, so no account line is true.
   if (route === `/api/profiles/${profile.id}/history-skill` && method === 'GET')
     return json({
       enabled: settings.historySkill === true,

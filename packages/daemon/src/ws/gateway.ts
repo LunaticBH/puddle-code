@@ -49,7 +49,7 @@ export interface TranscriptHintSource {
   wake(sessionId: string): void;
 }
 
-/** Transcript hints are held this long and sent as one per session per connection (28.57). */
+/** Transcript hints are held this long and sent as one per session per connection (fork 57). */
 export const TRANSCRIPT_HINT_MS = 100;
 
 interface TranscriptSubscription {
@@ -70,7 +70,7 @@ export interface WsGatewayDeps {
   catalogue?: ConversationCatalogue;
   /** The last client-reported terminal colours (14.1) — see terminal-theme.ts. */
   theme: TerminalTheme;
-  /** Live transcript followers for `subscribe-transcript` (28.57). */
+  /** Live transcript followers for `subscribe-transcript` (fork 57). */
   transcripts?: TranscriptHintSource;
   /**
    * What a viewer sent to one of a session's terminals, before it is
@@ -118,7 +118,7 @@ export class WsGateway {
   hostUpdatesChanged(): void {
     this.hostNotice({ t: 'host-updates-changed' });
   }
-  /** Shut down's notices (28.67): host-wide, so the profile filter drops them for remote leases. */
+  /** Shut down's notices (fork 67): host-wide, so the profile filter drops them for remote leases. */
   hostStopping(attemptId: string): void {
     this.hostNotice({ t: 'host-stopping', attempt_id: attemptId });
   }
@@ -175,7 +175,7 @@ export class WsGateway {
     deps.service.on('status', (e: StatusEvent) => {
       // A session that starts running is polled at once, not after its idle interval.
       deps.transcripts?.wake(e.session);
-      // An account switch in progress (28.77) rides on every status meanwhile.
+      // An account switch in progress (fork 77) rides on every status meanwhile.
       const switching = deps.service.accountSwitching?.(e.session);
       for (const ws of this.statusSubs) {
         this.send(ws, {
@@ -187,7 +187,7 @@ export class WsGateway {
         });
       }
     });
-    // An account switch began or ended (28.77): a status message with the
+    // An account switch began or ended (fork 77): a status message with the
     // session's current status, without `account_switching` once it ended.
     deps.service.on('account-switch', (e: AccountSwitchEvent) => {
       for (const ws of this.statusSubs) {
@@ -200,7 +200,7 @@ export class WsGateway {
         });
       }
     });
-    // An open permission prompt (28.60). Profile access drops it for remote
+    // An open permission prompt (fork 60). Profile access drops it for remote
     // leases until chat-mode C33.
     deps.service.on('agent-prompt', (e: PromptEvent) => {
       for (const ws of this.statusSubs)
@@ -273,7 +273,7 @@ export class WsGateway {
         account_id: account.id,
         profile_id: account.profile_id,
         logged_in: account.logged_in,
-        // How a login ended (28.83): the login dialog says so and closes.
+        // How a login ended (fork 83): the login dialog says so and closes.
         ...(loginState ? { login_state: loginState } : {}),
       });
     }
@@ -281,8 +281,8 @@ export class WsGateway {
 
   /**
    * An import's progress, the end of an import that changed the archive
-   * (28.87), the search index's coverage (28.89) or a continue's change
-   * (28.96), to every status subscriber. Profile-scoped with no session:
+   * (fork 87), the search index's coverage (fork 89) or a continue's change
+   * (fork 96), to every status subscriber. Profile-scoped with no session:
    * `send` drops it for every remote lease, so only local/SSH connections,
    * which are host-wide, receive it.
    */
@@ -412,7 +412,7 @@ export class WsGateway {
             const paced = !!viewer && !!msg.pace;
             const send = (message: WsServerMessage) => {
               if (paged && message.t === 'replay' && !message.continued) {
-                // An observer (28.56) has no size of its own: page by the PTY's.
+                // An observer (fork 56) has no size of its own: page by the PTY's.
                 const rows = msg.rows ?? message.rows;
                 const history =
                   rows === undefined
@@ -624,7 +624,7 @@ export class WsGateway {
       } catch (e) {
         if (msg.t === 'subscribe-transcript') {
           // The one reply to a subscription names its session, so the client
-          // knows which one failed and whether to try again later (28.57).
+          // knows which one failed and whether to try again later (fork 57).
           const busy =
             e instanceof ApiError &&
             (e.code === 'transcript_busy' || e.code === 'transcript_subscriptions');
@@ -653,7 +653,7 @@ export class WsGateway {
   }
 
   /**
-   * Follow one session's transcript for this connection (28.57). Local and SSH
+   * Follow one session's transcript for this connection (fork 57). Local and SSH
    * leases only: remote devices get live transcripts in one reviewed package
    * (roadmap chat-mode C33). A repeated subscription is kept as it is. Each
    * subscription gets one reply, `transcript-subscribed` here or
@@ -868,7 +868,7 @@ export class WsGateway {
     send: (message: WsServerMessage) => void,
   ): Promise<void> {
     try {
-      // An observer (28.56) gets the screen as it is and never resizes the PTY.
+      // An observer (fork 56) gets the screen as it is and never resizes the PTY.
       const observe = cols === undefined || rows === undefined;
       const snapshot = await this.deps.ptys.snapshot(stream, term, cols, rows);
       if (this.pendingAttaches.get(key)?.get(ws) !== pending) return;

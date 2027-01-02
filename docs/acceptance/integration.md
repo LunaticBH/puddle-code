@@ -3361,6 +3361,34 @@ The design is `docs/roadmap/fork-protocol-counter.md`. It is built in the commit
 - `pnpm` does not run on this Windows machine (the pinned 11.13.0 is refused as a broken release), so the Windows typecheck ran `tsc -b` directly and the full `pnpm typecheck` and `pnpm lint` ran in WSL.
 - Not run: the whole Windows daemon gate list, the whole CLI gate list and the whole Linux run. The WSL load before the Linux runs was 2.27, with no other session's job running.
 
+### Commit 3: the switch to fork 121 (2027-01-02)
+
+- `PROTOCOL_VERSION` is 28.46 and `FORK_PROTOCOL_VERSION` 121. `GET /api/version` and the host control replies report `protocol.fork` through `daemonVersionResponse`, and `--fork-capabilities` writes `protocol: { fork: 121 }`. `supportsApplicationFeature` refuses official floors from 28.37 on to a peer object that no reader normalised. `application-gap.ts` and its test are gone.
+- Readers that feed gates normalise with `readPeerVersion`: the one web `['version']` fetcher, `DaemonClient.version()`, host control's new `peer` and the five remote and host update parses. Offline gates read release metadata through `releasePeerProtocol` and the CLI's `selectedHostProtocol`. The Windows supervisor passes `SELF_PROTOCOL`. All 53 fork floor constants are `{ fork: n }` behind `supportsForkFeature`.
+- Tests: `shared/test/helpers/version.ts` builds every version response of the design's Appendix C. New files are `shared/test/fork/release.test.ts`, `fork/wire.test.ts`, `connector/test/version-relay.test.ts`, `cli/test/connection/daemon-client-version.test.ts`, `web/test/lib/queries/daemon-version.test.ts` and `daemon/test/supervision/windows/shutdown-peer.test.ts`, which joins the Windows daemon gate list. The floor check gains the 119 and 120 tripwires, the reader and producer checks, and the fork.md record check.
+- Official files that differ from `ef870991` in this commit: the six readers of the design's 5.1, `api/connection/version.ts`, `routes/version.ts`, the tests `cli/test/connection/handshake.test.ts` and `shared/test/control/update-authority.test.ts`, and the web e2e fixtures `desktop-notifications.tsx` and `file-manager.tsx`.
+- Seen failing first: every source file of the commit was put back to `16193bdb` for one run and then restored, with the diff compared byte for byte before and after. Against the old code the shared project failed 52 tests (every new or changed protocol test among them), the 46 changed web files 45 tests, the 19 changed CLI files 33 tests, the connector relay test, and in the daemon `app.test`, `compare.test`, `shutdown-peer` and one `windows-daemon` case. Six floor-check tripwires that passed on the old code each failed once against an injected violation, which was removed afterwards.
+- The documents moved with the code: `PROTOCOL.md` has a section "This fork" with the merge rule for raw comparisons, `protocol/fork.md` a new Numbering section and the fork 121 entry, and `CLAUDE.md` the protocol line. Every fork 28.n in `docs/spec`, `docs/engineering`, `docs/guides` and the rolling `CHANGELOG.md` now reads fork n, and grep 3 of the design over those three folders finds nothing.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | The whole shared project | 1 | 996 passed, 1 failed |
+| Windows | The whole web project | 1 | 316 files, 2,947 passed |
+| Windows | The 19 changed CLI files | 1 | 295 passed, 5 failed |
+| Windows | The 13 changed connector files | 1 | 58 passed |
+| Windows | The 53 changed daemon gate files, `shutdown-peer` and `supervision/windows/daemon` | 1 | 54 files, 784 passed |
+| Windows | The floor check and `test/fork/` after the documents | 1 | 7 files, 88 passed |
+| Windows | `tsc -b` of every package, web and CLI e2e configurations, eslint and prettier on the changed files, the gate list check | 1 | Clean. Gate lists daemon 694, CLI 82, connector 15, CLI e2e 5 |
+| Linux in WSL | The 15 Linux-only changed daemon tests, huddle authoring `executable.test`, CLI `upgrade.test` and the process table test | 1 | 18 files, 171 passed |
+| Linux in WSL | The whole connector and CLI projects | 1 | 134 passed, and 916 passed with 1 failed |
+| Linux in WSL | The whole daemon project | 1 | 9,547 passed, 9 failed in 7 files |
+| Linux in WSL | Typecheck and lint with the documents | 1 | Exit 0 |
+
+- The Windows shared failure is `processes/windows-process-table.test.ts` again, which also fails on the old code. The 5 CLI failures are `installation/upgrade.test.ts`, which fail the same way on the old code and pass on Linux. The Linux CLI failure is `source/file.test.ts`, which needs a `zip` binary WSL lacks.
+- Of the 7 Linux daemon files, 5 pass when run alone. `huddle/operations/two-agents` and `updates/continuity/legacy-transition` also fail with this commit's sources put back to `16193bdb`.
+- The huddle testing kit bundles `PROTOCOL_VERSION` and was regenerated on Linux. A Windows regeneration writes backslash chunk keys.
+- Not run: the whole Windows daemon gate list, the whole CLI gate list, the whole Linux run, the UI preview and browser checks converted to the helper, and the smoke line of `scripts/test-host-tarball.mjs`, which needs a built archive. The five remote and host update readers are checked by the floor check's reader test, not by a behavioural test each.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered.

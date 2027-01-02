@@ -49,7 +49,7 @@ import { runtimeDatabase } from '../../../helpers/runtime-database.js';
 import { runtimeTestAdapter } from '../../../helpers/runtime-test-adapter.js';
 
 /**
- * Model and effort on huddle spawns (peer agents X6, application 28.107). A
+ * Model and effort on huddle spawns (peer agents X6, fork 107). A
  * node declares them with the `model` and `effort` parameter editors. Start
  * and Apply check them against every account the node binds with the checks
  * of a start (`checkLaunchOptions`: the catalogue, the agent's own effort list

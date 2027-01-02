@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { contrastRatio } from '../../scripts/contrast.mjs';
 
-// The migration dialog's preflight (SPEC §5, 28.52): the busy warning, the process list,
+// The migration dialog's preflight (SPEC §5, fork 52): the busy warning, the process list,
 // "Switch anyway" sending the reviewed fingerprint, "Wait" closing without a request, a
 // changed review shown again rather than sent, a host from before the preflight, and a
 // host whose version could not be read. Capacity shows only from a parity report already in
@@ -45,7 +45,7 @@ try {
   // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
   assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
   // The last turn is a Bash call with no result: Switch anyway stops the running turn and
-  // continues it on the other account with the continue message (28.79, K15).
+  // continues it on the other account with the continue message (fork 79, K15).
   const line = dialog.locator('[data-migration-continue="continues"]');
   assert.equal(
     (await line.innerText()).trim(),
@@ -66,7 +66,7 @@ try {
     await dialog.locator('[data-preflight-restarting]').innerText(),
     /MCP servers start again on personal: node/,
   );
-  // The target's remaining capacity from the profile parity report (28.54), rounded down.
+  // The target's remaining capacity from the profile parity report (fork 54), rounded down.
   assert.equal(
     (await dialog.locator('[data-migration-capacity]').innerText()).trim(),
     'personal has 62% left in its tightest usage window.',
@@ -364,7 +364,7 @@ try {
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'detached' });
 
-  // K25 review (28.86): Codex keeps running a conversation with the permissions it saved, so a
+  // K25 review (fork 86): Codex keeps running a conversation with the permissions it saved, so a
   // switch of the Codex session without prompts to `codex-personal`, which does not skip them,
   // is refused. The line waits for the review rather than promise prompts, then says so at the
   // same height, and the move is not offered.
@@ -438,7 +438,7 @@ try {
   const old = await browser.newPage({ viewport: { width: 900, height: 700 } });
   old.on('pageerror', (error) => errors.push(error.message));
   old.setDefaultTimeout(10000);
-  await old.goto(`${fixture}?protocol=28.51`);
+  await old.goto(`${fixture}?fork=51`);
   const oldRow = old.locator('[data-session-hover]').nth(1);
   await oldRow.hover();
   await oldRow.getByRole('button', { name: 'Session actions' }).click();
@@ -464,11 +464,11 @@ try {
     [{ account_id: 2 }],
   );
 
-  // A host from before 28.79 sends nothing for a running turn, and the line says so (K15).
+  // A host from before fork 79 sends nothing for a running turn, and the line says so (K15).
   const prior = await browser.newPage({ viewport: { width: 900, height: 700 } });
   prior.on('pageerror', (error) => errors.push(error.message));
   prior.setDefaultTimeout(10000);
-  await prior.goto(`${fixture}?protocol=28.78`);
+  await prior.goto(`${fixture}?fork=78`);
   const priorRow = prior.locator('[data-session-hover]').nth(0);
   await priorRow.hover();
   await priorRow.getByRole('button', { name: 'Session actions' }).click();

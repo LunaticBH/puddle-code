@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * Attachments (protocol 28.62, roadmap chat-mode C26) are local/SSH only until
+ * Attachments (fork protocol 62, roadmap chat-mode C26) are local/SSH only until
  * the reviewed remote package C33. The paste schema gained an optional
  * `destination`, so a strict parse alone would now accept it: the connector
  * refuses any remote paste body that carries the key, even with the default

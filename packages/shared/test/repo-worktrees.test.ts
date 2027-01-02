@@ -1,23 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PROTOCOL_VERSION,
   REPO_WORKTREE_LIST_FEATURE,
   repoWorktreeListResponseSchema,
   repoWorktreesQuerySchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
-describe('the lean worktree list (28.73)', () => {
-  it('declares the feature floor at 28.73, which the current protocol supports', () => {
+import { forkPeer } from './helpers/version.js';
+describe('the lean worktree list (fork 73)', () => {
+  it('declares the feature floor at fork 73, which the current protocol supports', () => {
     // The current number itself is pinned once, in api.test.ts, and moves with each bump.
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, REPO_WORKTREE_LIST_FEATURE)).toBe(true);
-    expect(REPO_WORKTREE_LIST_FEATURE).toEqual({ major: 28, minor: 73 });
-    expect(supportsApplicationFeature({ major: 28, minor: 67 }, REPO_WORKTREE_LIST_FEATURE)).toBe(
-      false,
-    );
-    expect(supportsApplicationFeature({ major: 28, minor: 73 }, REPO_WORKTREE_LIST_FEATURE)).toBe(
-      true,
-    );
+    expect(supportsForkFeature(SELF_PROTOCOL, REPO_WORKTREE_LIST_FEATURE)).toBe(true);
+    expect(REPO_WORKTREE_LIST_FEATURE).toEqual({ fork: 73 });
+    expect(supportsForkFeature(forkPeer(67), REPO_WORKTREE_LIST_FEATURE)).toBe(false);
+    expect(supportsForkFeature(forkPeer(73), REPO_WORKTREE_LIST_FEATURE)).toBe(true);
   });
 
   it('accepts only the list view, or no view at all', () => {

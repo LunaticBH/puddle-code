@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-// A quiet automatic switch (K3, protocol 28.77), on the chat fixture's `?switch` conversation: a
+// A quiet automatic switch (K3, fork protocol 77), on the chat fixture's `?switch` conversation: a
 // usage limit on "Work" with one message sent from the chat that Claude never received. While the
 // switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
 // draft kept, and the limit banner says the chat is moving with no button. After the switch the
@@ -12,7 +12,7 @@ import { chromium } from '@playwright/test';
 // drops its digest (K17 review). The message is folded into it (no bubble), and the pending
 // message is offered back at once. A refused switch's banner says why and offers Continue on. After a
 // failed switch, the Resume that sent the kept "Continue." folds it into its own marker (K5,
-// 28.78), and the owner's own "Continue." typed three minutes after a switch shows as his. A switch
+// fork 78), and the owner's own "Continue." typed three minutes after a switch shows as his. A switch
 // by hand that stopped a running command reads as one stopped call above the marker, with Claude
 // Code's own result for it on that line and its continue message folded (K20). Synthetic data
 // only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.

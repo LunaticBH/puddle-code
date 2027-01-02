@@ -2,7 +2,7 @@
 
 Fork conventions for artifacts and scheduled huddles.
 
-Application 28.102 and owner `quietPaging: 1` let the dispatcher page only unsettled
+Fork 102 and owner `quietPaging: 1` let the dispatcher page only unsettled
 operations (`runtime/huddle/operations/unsettled.ts`, ledger state index). Sweeps still
 start at cursor 0 because rows keep their ordinal when rewritten. Read the full ask lane
 on the first sweep after attach, maintenance release, a lost settlement and a failed

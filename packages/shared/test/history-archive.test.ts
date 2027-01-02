@@ -3,7 +3,6 @@ import {
   HISTORY_ARCHIVE_FEATURE,
   HISTORY_ARCHIVE_LIMITS,
   HISTORY_ARCHIVE_PART_HEADER,
-  PROTOCOL_VERSION,
   historyArchiveArtifactNumberSchema,
   historyArchiveBlockQuerySchema,
   historyArchiveListQuerySchema,
@@ -11,18 +10,18 @@ import {
   historyArchivePageQuerySchema,
   historyArchivePageSchema,
   historyArchiveUuidSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 
-describe('history archive schemas (28.88)', () => {
+describe('history archive schemas (fork 88)', () => {
   it('names the minor the archive routes arrived in', () => {
-    expect(HISTORY_ARCHIVE_FEATURE).toEqual({ major: 28, minor: 88 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_ARCHIVE_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 87 }, HISTORY_ARCHIVE_FEATURE)).toBe(
-      false,
-    );
+    expect(HISTORY_ARCHIVE_FEATURE).toEqual({ fork: 88 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_ARCHIVE_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(87), HISTORY_ARCHIVE_FEATURE)).toBe(false);
   });
 
   it('takes only lower-case uuids', () => {

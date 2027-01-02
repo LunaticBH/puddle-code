@@ -1,5 +1,6 @@
 import {
   onlineHostUpdateRequestSchema,
+  readPeerVersion,
   versionResponseSchema,
   supportsApplicationFeature,
   type FrontendHostUpdateRequest,
@@ -29,7 +30,9 @@ export function hostUpdateTransport(allowed: boolean) {
       const supported =
         !remote ||
         supportsApplicationFeature(
-          versionResponseSchema.parse(await api('GET', '/api/version', undefined, signal)).protocol,
+          readPeerVersion(
+            versionResponseSchema.parse(await api('GET', '/api/version', undefined, signal)),
+          ).protocol,
           { major: 26, minor: 2 },
         );
       if (supported) readPath += '?components=1';

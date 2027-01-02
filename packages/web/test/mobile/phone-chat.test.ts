@@ -17,6 +17,7 @@ import {
   CHAT_VIEW_FEATURE,
   chatAvailability,
 } from '../../src/features/chat/availability';
+import { forkPeer } from '../../../shared/test/helpers/version';
 
 /**
  * The chat in the local phone layout (chat-mode C20). The web unit project has
@@ -202,7 +203,7 @@ describe('the phone composer', () => {
     ] as const;
     for (const session of shapes)
       expect(phoneComposerSendsMessages(session)).toBe(
-        chatAvailability(session, CHAT_VIEW_FEATURE) === 'interactive',
+        chatAvailability(session, forkPeer(CHAT_VIEW_FEATURE.fork)) === 'interactive',
       );
   });
 });

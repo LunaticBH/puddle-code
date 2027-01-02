@@ -71,7 +71,7 @@ export async function inspectLegacyHost(home: string): Promise<HostInspection | 
   }
 }
 
-/** A Windows host pipe whose server did not prove it can read the home (28.72). */
+/** A Windows host pipe whose server did not prove it can read the home (fork 72). */
 export function notProven(): CliError {
   return new CliError(
     'daemon_unreachable',
@@ -82,7 +82,7 @@ export function notProven(): CliError {
 
 /**
  * Modern inspection also stays on the host; only validated summary data leaves it.
- * On Windows (28.72) the pipe's server must first prove it can read the home:
+ * On Windows (fork 72) the pipe's server must first prove it can read the home:
  * any local user could be serving a pipe name it saw. An answer without that
  * proof is refused before anything it says is used.
  */

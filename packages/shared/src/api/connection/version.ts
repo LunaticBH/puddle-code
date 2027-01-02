@@ -13,6 +13,11 @@ export const versionResponseSchema = z.object({
   protocol: z.object({
     major: z.number().int().nonnegative(),
     minor: z.number().int().nonnegative(),
+    /**
+     * The fork protocol counter (fork 121, docs/roadmap/fork-protocol-counter.md). Absent from
+     * official daemons and older fork builds, which readPeerVersion reads by release version.
+     */
+    fork: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   }),
 });
 export type VersionResponse = z.infer<typeof versionResponseSchema>;

@@ -48,7 +48,7 @@ export function MarkerTurn({ turn }: { turn: ChatTurn }) {
       {turn.items.map((item) => {
         const view = markerView(item);
         if (!view) return null;
-        // A move (28.117, peer agents X22) has its own line, with Cancel and its note.
+        // A move (fork 117, peer agents X22) has its own line, with Cancel and its note.
         if (item.kind === 'event' && item.event.marker === 'peer_move')
           return <PeerMoveMarker key={item.id} itemId={item.id} event={item.event} view={view} />;
         const Glyph = GLYPHS[view.glyph];

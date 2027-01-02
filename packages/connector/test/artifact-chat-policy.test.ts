@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { permittedRequest } from '../src/policy.js';
 
 /**
- * Artifact chats (application 28.98, artifacts and schedules A3) are local and
+ * Artifact chats (fork 98, artifacts and schedules A3) are local and
  * SSH only: the remote table has no row for the route, and this package adds
  * none. A guard test, passing before the route existed.
  */

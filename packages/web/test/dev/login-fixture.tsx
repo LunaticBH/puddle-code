@@ -2,8 +2,9 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   accountSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
   type LoginCloseResponse,
+  type PeerProtocol,
   type WsServerMessage,
 } from '@puddle/shared';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
@@ -19,14 +20,14 @@ import { profile, settings, version } from '../../src/dev/preview/data';
 import '../../src/styles/app.css';
 
 /**
- * Synthetic data only: the login watch in Settings, Accounts (K21, protocol 28.83). `work` is
+ * Synthetic data only: the login watch in Settings, Accounts (K21, fork protocol 83). `work` is
  * logged in and `personal` is not. Every non-GET request is recorded in `requests`.
  * `emit(message)` delivers a daemon message on every open socket, as the host's account event
  * would. `state.close` is the reply to the next close request. `hold()` keeps the next login
- * request unanswered until `release()`. `?protocol=28.82` serves a host from before the watch.
- * Claude Code imports an existing folder and Gemini CLI does not (K22, 28.84): a host from before
- * 28.84 says neither. Antigravity keeps one sign-in for the computer user (K23, 28.85): a host
- * from before 28.85 does not list it. Creating its account answers 409 `single_account`, as a
+ * request unanswered until `release()`. `?fork=82` serves a host from before the watch.
+ * Claude Code imports an existing folder and Gemini CLI does not (K22, fork 84): a host from before
+ * fork 84 says neither. Antigravity keeps one sign-in for the computer user (K23, fork 85): a host
+ * from before fork 85 does not list it. Creating its account answers 409 `single_account`, as a
  * host whose other profile holds it would, and `?antigravity=held` gives this profile its one.
  */
 const SINGLE_NOTE =
@@ -80,15 +81,11 @@ const agents = [
 ];
 
 /** The agent list a host of `protocol` sends. */
-function agentsFor(protocol: { major: number; minor: number }) {
+function agentsFor(protocol: PeerProtocol) {
   return agents
-    .filter(
-      (agent) =>
-        agent.id !== 'antigravity' ||
-        supportsApplicationFeature(protocol, { major: 28, minor: 85 }),
-    )
+    .filter((agent) => agent.id !== 'antigravity' || supportsForkFeature(protocol, { fork: 85 }))
     .map((agent) =>
-      supportsApplicationFeature(protocol, { major: 28, minor: 84 })
+      supportsForkFeature(protocol, { fork: 84 })
         ? agent
         : (({ account_import: _, ...rest }) => rest)(agent),
     );
@@ -139,8 +136,8 @@ export function mountLoginFixture() {
   };
   let held: Promise<void> | null = null;
   let release: (() => void) | null = null;
-  const [major, minor] = (query.get('protocol') ?? '').split('.').map(Number);
-  const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
+  const fork = Number(query.get('fork'));
+  const protocol = fork ? { ...version.protocol, fork } : version.protocol;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {

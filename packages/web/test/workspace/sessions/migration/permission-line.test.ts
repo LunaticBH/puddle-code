@@ -5,6 +5,7 @@ import {
   skipDowngradeSupported,
 } from '../../../../src/features/workspace/sessions/migration/permission-line';
 
+import { forkPeer } from '../../../../../shared/test/helpers/version';
 /**
  * The Continue on dialog's permission line (K12): whether a session that runs
  * without permission prompts keeps running without them on the target, by the
@@ -47,7 +48,7 @@ describe('the permission line of the Continue on dialog', () => {
     expect(permissionLine({ ...skips, allowed: null })).toEqual({ state: 'unknown', text: '' });
   });
 
-  // K25 review (28.86): for an agent whose host checks the downgrade, the line
+  // K25 review (fork 86): for an agent whose host checks the downgrade, the line
   // waits for the preflight before it says prompts return, and says when the
   // host would refuse the switch instead.
   describe('for an agent whose host checks the downgrade', () => {
@@ -118,7 +119,7 @@ describe('the permission line of the Continue on dialog', () => {
 });
 
 /**
- * K25 review (28.86): which sessions' lines wait for the preflight's answer.
+ * K25 review (fork 86): which sessions' lines wait for the preflight's answer.
  * Only an agent the agent list marks, or one it does not name yet, on a host
  * that checks the switch.
  */
@@ -126,9 +127,9 @@ describe('what the permission line knows of a refused switch', () => {
   const agents = [{ id: 'claude-code' }, { id: 'codex', skip_downgrade_check: true as const }];
   const base = { supported: true, agents, agent: 'codex', review: undefined, failed: false };
 
-  it('needs a host from 28.86', () => {
-    expect(skipDowngradeSupported({ major: 28, minor: 85 })).toBe(false);
-    expect(skipDowngradeSupported({ major: 28, minor: 86 })).toBe(true);
+  it('needs a host from fork 86', () => {
+    expect(skipDowngradeSupported(forkPeer(85))).toBe(false);
+    expect(skipDowngradeSupported(forkPeer(86))).toBe(true);
     expect(skipDowngradeSupported(undefined)).toBe(false);
     expect(permissionDowngrade({ ...base, supported: false })).toBeUndefined();
   });

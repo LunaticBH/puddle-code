@@ -7,26 +7,25 @@ import {
   PROJECT_MEMORY_NOT_SHOWN_NAMES,
   PROJECT_MEMORY_SCAN_ENTRIES,
   PROJECT_MEMORY_UNAVAILABLE_LINES,
-  PROTOCOL_VERSION,
   projectMemoryAgentSchema,
   projectMemoryFileReplySchema,
   projectMemoryListSchema,
   projectMemoryPlaceIdSchema,
   projectMemoryWriteReplySchema,
   projectMemoryWriteRequestSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 /** Project memory (memory and history M18a): local and SSH only shapes. */
 const HASH = 'a'.repeat(64);
 
 describe('project memory shapes', () => {
   it('gates the feature on its own minor', () => {
-    expect(PROJECT_MEMORY_FEATURE).toEqual({ major: 28, minor: 97 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, PROJECT_MEMORY_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 96 }, PROJECT_MEMORY_FEATURE)).toBe(
-      false,
-    );
+    expect(PROJECT_MEMORY_FEATURE).toEqual({ fork: 97 });
+    expect(supportsForkFeature(SELF_PROTOCOL, PROJECT_MEMORY_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(96), PROJECT_MEMORY_FEATURE)).toBe(false);
   });
 
   it('fixes the limits', () => {

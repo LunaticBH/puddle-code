@@ -7,7 +7,7 @@ WebSocket at `/ws`, message envelope `{t: string, ...}`:
 ```
 client → server:
   {t:'attach',  session, term, cols, rows, paged?, redraw?, pace?, resume?}  # term: 'agent' or a shell id; optional SSH optimisations (28.39)
-  {t:'attach',  session, term, observe: true, paged?, resume?}  # 28.56: observe with no size; the PTY is never resized for it
+  {t:'attach',  session, term, observe: true, paged?, resume?}  # fork 56: observe with no size; the PTY is never resized for it
   {t:'history', session, term, before, pages?} # one-use cursor from replay or history
   {t:'received', frame}                       # SSH bridge only
   {t:'watch-worktrees', sessions}               # local/SSH session ids

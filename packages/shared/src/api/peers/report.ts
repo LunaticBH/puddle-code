@@ -4,7 +4,7 @@ import { peerChatSchema } from './read.js';
 import { peerRequestIdSchema } from './start.js';
 
 /**
- * Report (application 28.111, peer agents X15, roadmap 3.3 and 3.11):
+ * Report (fork 111, peer agents X15, roadmap 3.3 and 3.11):
  * `POST /agent-peer/report` keeps one bounded note from a chat a peer started
  * for its own caller, which reads it in `GET /agent-peer/chats/:id`. The right
  * to report follows provenance, not scope: any chat with a `peer_links` row of
@@ -44,7 +44,7 @@ export type PeerReportResponse = z.infer<typeof peerReportResponseSchema>;
 
 /**
  * `GET /agent-peer/chats/:id`: one of the caller's children, as `chats` lists
- * it, with its last report when it sent one (28.111). The helper prints the
+ * it, with its last report when it sent one (fork 111). The helper prints the
  * report fenced.
  */
 export const peerChatStatusResponseSchema = peerChatSchema.extend({

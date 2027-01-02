@@ -2,28 +2,25 @@ import { describe, expect, it } from 'vitest';
 import {
   HUDDLE_RUNTIME_CAPABILITIES,
   HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE,
-  PROTOCOL_VERSION,
   huddleParameterSchema,
   huddleSpawnRequestSchema,
   puddlangSpawnSchema,
   spawnAgentComponent,
-  supportsApplicationFeature,
   supportsHuddleRuntime,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../../src/index.js';
 
+import { forkPeer } from '../helpers/version.js';
 /**
- * Model and effort on puddlang and huddle spawns (28.107, peer agents X6). The
+ * Model and effort on puddlang and huddle spawns (fork 107, peer agents X6). The
  * huddle capability `spawnOptions: 2` means A6's skip plus model and effort.
  */
-describe('spawn options (28.107)', () => {
+describe('spawn options (fork 107)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE).toEqual({ major: 28, minor: 107 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE)).toBe(
-      true,
-    );
-    expect(
-      supportsApplicationFeature({ major: 28, minor: 106 }, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE),
-    ).toBe(false);
+    expect(HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE).toEqual({ fork: 107 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(106), HUDDLE_SPAWN_LAUNCH_OPTIONS_FEATURE)).toBe(false);
   });
 
   it('accepts spawnOptions 1 and 2, refuses 3, and advertises 2', () => {

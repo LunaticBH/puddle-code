@@ -34,8 +34,8 @@ packages/
 │   │                     # import/ streams export ZIP parts into spooled conversations, runs the
 │   │                     # import (run.ts, in the worker) and owns staging (service.ts, daemon thread),
 │   │                     # archive/store.ts writes claude-app/ (manifest.jsonl, INDEX.md, offsets),
-│   │                     # import/coordinator.ts owns uploads, public states, events and drains (28.87),
-│   │                     # archive/reader.ts and text-reader.ts read pages, blocks and artifacts (28.88),
+│   │                     # import/coordinator.ts owns uploads, public states, events and drains (fork 87),
+│   │                     # archive/reader.ts and text-reader.ts read pages, blocks and artifacts (fork 88),
 │   │                     # counts.ts + deletion.ts the profile deletion guard's counts and drain order,
 │   │                     # index/ the search cache: db.ts (FTS5 file), sources.ts, catch-up.ts by slice (M8a),
 │   │                     # index/search/ the worker side of search, search-service.ts + read-slots.ts its admission (M9a)
@@ -46,10 +46,10 @@ packages/
 │   ├── src/code/         # manual single-file execution recipes, host tool discovery and managed output
 │   ├── src/latex/        # local TeX discovery/recipes, managed outputs, and inverse SyncTeX
 │   ├── src/notebooks/    # daemon-owned Jupyter kernels, bounded bridge and explicit lifecycle
-│   ├── src/project-memory/ # project memory places, listing, reading and conditional replacement (28.97)
+│   ├── src/project-memory/ # project memory places, listing, reading and conditional replacement (fork 97)
 │   ├── src/host/shutdown/ # Shut down: in-memory review and attempt over private host control,
 │   │                      # the helper's journalled service stops and the connector restore
-│   │                      # windows/: a native Windows home's verbs through its supervisor (28.74)
+│   │                      # windows/: a native Windows home's verbs through its supervisor (fork 74)
 │   ├── src/sessions/     # placement service, shared environment/identity and watched conversation catalogue
 │   │   ├── legacy/       # daemon-owned PTYs, nonce/conversation indexes, signals and exit handling
 │   │   ├── restart/      # the boot pass: switches a restart cut off, boot decisions, then resumes
@@ -93,14 +93,14 @@ packages/
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   ├── src/features/project-memory/ # the memory view shared by the chat home and a code project's menu
 │   ├── src/features/past-chats/archive/ # /archive list, import dialog and read-only chat viewer
-│   │                       # (local/SSH, 28.87/28.88), preview fixtures in src/dev/preview/past-chats.ts
-│   ├── src/features/past-chats/search/ # past-chat search (28.89): framework-free controller,
+│   │                       # (local/SSH, fork 87/88), preview fixtures in src/dev/preview/past-chats.ts
+│   ├── src/features/past-chats/search/ # past-chat search (fork 89): framework-free controller,
 │   │                       # copy, results and hit destinations. Preview replies in src/dev/preview/history-search.ts
 │   ├── src/features/past-chats/conversation/ # read-only /conversation/:agent/:ref view.
 │   │                       # Renderer-only routes stay in their window (windows/navigation/renderer-routes.ts)
-│   ├── src/features/past-chats/links/ # puddle:// links in chat prose (28.90): the one finder, the
+│   ├── src/features/past-chats/links/ # puddle:// links in chat prose (fork 90): the one finder, the
 │   │                       # framework-free opener and its lines, Copy link. Chat rule in markdown/history-links.ts
-│   ├── src/features/past-chats/continue/ # Continue dialog (28.96) and the empty continued chat line
+│   ├── src/features/past-chats/continue/ # Continue dialog (fork 96) and the empty continued chat line
 │   │                       # (empty-chat.ts). Preview fixtures in src/dev/preview/{history-continue,continued-chat}.ts
 │   ├── src/features/host-shutdown/ # Shut down dialog, entries and stopped strip, with pure models
 │   │                     # (inventory, copy, progress, offer, stopped-store) beside their React wiring

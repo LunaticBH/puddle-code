@@ -2,16 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   HUDDLE_RUNTIME_CAPABILITIES,
-  PROTOCOL_VERSION,
   huddleOwnerRequestSchema,
-  supportsApplicationFeature,
   supportsHuddleRuntime,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../../src/index.js';
 
-describe('quiet owner paging (28.102)', () => {
+describe('quiet owner paging (fork 102)', () => {
   it('declares the application minor that names the capability', () => {
-    // 28.102 named it. A later minor keeps it.
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 102 })).toBe(true);
+    // fork 102 named it. A later minor keeps it.
+    expect(supportsForkFeature(SELF_PROTOCOL, { fork: 102 })).toBe(true);
   });
 
   it('advertises quietPaging 1 and keeps older owners supported', () => {

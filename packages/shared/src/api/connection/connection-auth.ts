@@ -35,7 +35,7 @@ export const authErrorCodeSchema = z.enum([
 ]);
 export type AuthErrorCode = z.infer<typeof authErrorCodeSchema>;
 /**
- * Application 28.72. A Windows client cannot tell who serves a named pipe, and
+ * Fork 72. A Windows client cannot tell who serves a named pipe, and
  * any local user can create one whose name was seen while it was free. It
  * sends a fresh `challenge` with `open` or `shutdown` and believes only an
  * answer whose `proof` is `ipcProof(home, 'host', challenge)`, which only a
@@ -46,7 +46,7 @@ export type AuthErrorCode = z.infer<typeof authErrorCodeSchema>;
 export const ipcChallengeSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const ipcProofSchema = z.string().regex(/^[a-f0-9]{64}$/);
 /** The application version that introduced host-control `challenge`, `proof` and `shutdown`. */
-export const HOST_SHUTDOWN_INTRODUCED = { major: 28, minor: 72 } as const;
+export const HOST_SHUTDOWN_INTRODUCED = { fork: 72 } as const;
 const ipcProofField = { proof: ipcProofSchema.optional() };
 export const controlRequestSchema = z.discriminatedUnion('t', [
   hostUpdateControlRequestSchema,
@@ -63,10 +63,10 @@ export const controlRequestSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('renew'), resources: z.array(resourceIdSchema).max(2048) }).strict(),
   z.object({ t: z.literal('close') }).strict(),
   /**
-   * A graceful daemon stop (28.72). Only Windows daemons accept it: Windows has
+   * A graceful daemon stop (fork 72). Only Windows daemons accept it: Windows has
    * no service manager or signal to stop another process gracefully. POSIX and
    * older daemons answer `invalid_control`. Clients send it only to a peer at
-   * 28.72 or later.
+   * fork 72 or later.
    */
   z.object({ t: z.literal('shutdown'), challenge: ipcChallengeSchema.optional() }).strict(),
 ]);
@@ -93,7 +93,7 @@ export const controlResponseSchema = z.discriminatedUnion('t', [
     })
     .strict(),
   hostInspectionSchema,
-  /** Acknowledges `shutdown`: the daemon stops, then exits 0 (28.72). */
+  /** Acknowledges `shutdown`: the daemon stops, then exits 0 (fork 72). */
   z.object({ t: z.literal('shutting_down'), ...ipcProofField }).strict(),
   z
     .object({
@@ -143,15 +143,15 @@ export const frontendStatusSchema = z.object({
   instance: z.string().uuid(),
   refreshId: z.string().uuid().nullable(),
   upstream: z.enum(['ready', 'upstream_expired', 'upstream_unavailable', 'protocol_mismatch']),
-  /** Set after this frontend's own Shut down stopped the host (28.67). */
+  /** Set after this frontend's own Shut down stopped the host (fork 67). */
   stopped_on_request: z.boolean().optional(),
   /**
-   * 28.75, Windows: set with `stopped_on_request` when this frontend's last Shut down proved
+   * fork 75, Windows: set with `stopped_on_request` when this frontend's last Shut down proved
    * the daemon stopped but not the exit of the home's resident supervisor. Cleared once Puddle
    * runs again. The object is not strict, so an older page drops it.
    */
   supervisor_left: z.boolean().optional(),
-  /** How this frontend can stop the daemon, so Shut down needs no extra read (28.67). */
+  /** How this frontend can stop the daemon, so Shut down needs no extra read (fork 67). */
   daemon_stop: frontendDaemonStopSchema.optional(),
   /** The start that launched this frontend restored, or failed to restore, the connector. */
   connector_restore: frontendConnectorRestoreSchema.optional(),

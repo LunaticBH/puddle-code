@@ -81,3 +81,28 @@ Read the range relevant to the feature. Add future changes to the newest range o
 - [25.4–25.20 · widgets, host updates and removal](protocol/25-04.md)
 - [19.0–25.3 and earlier remote contracts](protocol/earlier.md)
 - [Changes without a protocol bump](protocol/non-bumps.md)
+
+## This fork
+
+This fork keeps a second counter beside `PROTOCOL_VERSION`, so the official
+rules above stay official's. The design is
+`docs/roadmap/fork-protocol-counter.md`.
+
+- The application minor means official features only. A merge takes
+  official's minor unchanged and never adds a gap rule.
+- A fork-only wire change bumps `FORK_PROTOCOL_VERSION`
+  (`src/fork/protocol.ts`), never `PROTOCOL_VERSION`, and adds an entry to
+  [protocol/fork.md](protocol/fork.md). Its floor is `{ fork: n }`, gated
+  with `supportsForkFeature`, and listed in `src/fork/floors.ts`.
+- Daemons report the counter as the optional `protocol.fork`. The `PROTOCOL`
+  file, `--version` lines, stage receipts, update approval and the `frontend`
+  of host update commands stay application only.
+- Raw comparisons: a reader that feeds a gate parses a version reply through
+  `readPeerVersion`. Only identity checks, the connector relay and host
+  inspection read it raw. A merge that brings an official version reader
+  routes it through `readPeerVersion`, or puts it on the raw allow-list of
+  `test/fork-protocol-floors.test.ts` when it only compares identity. Never
+  compare a raw `minor` with a literal of 37 or above. An official gate given
+  a peer nobody normalised refuses floors from 28.37 on.
+- The one-time drop from 28.120 to 28.46, and how to read older fork entries,
+  are recorded in [protocol/fork.md](protocol/fork.md).

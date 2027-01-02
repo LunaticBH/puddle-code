@@ -103,7 +103,7 @@ describe('Antigravity launch arguments (K23)', () => {
   });
 
   it('offers the five efforts it was checked with, names no models, and mints its own ids', () => {
-    // Not Codex's `ultra` and `persistent` (28.113), which agy was never checked with.
+    // Not Codex's `ultra` and `persistent` (fork 113), which agy was never checked with.
     expect(antigravity.launchOptions).toEqual({
       models: [],
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],

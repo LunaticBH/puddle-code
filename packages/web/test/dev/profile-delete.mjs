@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
 
-// The profile deletion dialog's history state (memory and history M5, protocol 28.87). The UI
+// The profile deletion dialog's history state (memory and history M5, fork protocol 87). The UI
 // preview's profile holds synthetic conversations, so the preview answers a plain deletion as
-// a 28.87 host does: 409 profile_has_history with both counts. Each theme: the dialog opens at
+// a fork 87 host does: 409 profile_has_history with both counts. Each theme: the dialog opens at
 // once, the typed confirmation sends the plain deletion, and the same dialog then shows one
 // plain line naming both counts, keeps the typed name and offers the deletion with history.
 // Closed and reopened, it starts in the plain state again. Confirming sends the second

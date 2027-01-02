@@ -15,6 +15,7 @@ import { Toaster } from '../../src/components/ui/sonner';
 import { useTerminalPastChatLinks } from '../../src/features/past-chats/links/use-terminal-links';
 import { profileStore } from '../../src/features/profile/profile-store';
 import { conversationPath } from '../../src/features/past-chats/conversation/path';
+import { seedVersion } from '../../../shared/test/helpers/version';
 
 // The real KeepAliveHost, Terminal, terminals' opener and Toaster, with a
 // synthetic transport (memory and history M10e). Nothing here is a host.
@@ -23,7 +24,7 @@ const PROJECT = '0123456789';
 const SESSION = '00000000-0000-4000-8000-00000000e10e';
 const AGENT = 'claude-code';
 const MESSAGE = '00000000-0000-4000-8000-0000000c0ffe';
-const OLD = { major: HISTORY_LINKS_FEATURE.major, minor: HISTORY_LINKS_FEATURE.minor - 1 };
+const OLD = HISTORY_LINKS_FEATURE.fork - 1;
 
 /** A chat link whose ref tells the synthetic resolver how to answer. */
 const link = (ref: string, profile = PROFILE) =>
@@ -131,7 +132,7 @@ installBrowserTransport({
 profileStore.set(PROFILE);
 
 const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-queries.setQueryData(['version'], { protocol: OLD });
+seedVersion(queries, { fork: OLD });
 
 let navigate: ((path: string) => void) | null = null;
 function Navigator() {
@@ -196,7 +197,7 @@ Object.assign(window, {
     render(false);
   },
   links(on: boolean) {
-    queries.setQueryData(['version'], { protocol: on ? HISTORY_LINKS_FEATURE : OLD });
+    seedVersion(queries, { fork: on ? HISTORY_LINKS_FEATURE.fork : OLD });
   },
   live() {
     return terminals.has(SESSION) && surface() !== null;

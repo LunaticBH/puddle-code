@@ -5,7 +5,6 @@ import {
   notificationPreferencesSchema,
   type AgentNotification,
   type NotificationPreferences,
-  type VersionResponse,
   type ProjectDetail,
   type ProfileSettings,
   type Session,
@@ -20,7 +19,12 @@ import { trackNotificationFocus } from '../../lib/notifications/notification-foc
 import { browserTransport } from '../../lib/transport/browser-transport';
 import { remotePushReady } from '../../lib/notifications/remote-notification-status';
 import { api } from '../../lib/transport/api';
-import { fetchAllSessions, hostLabel, useHostInfo } from '../../lib/queries/queries';
+import {
+  fetchAllSessions,
+  fetchDaemonVersion,
+  hostLabel,
+  useHostInfo,
+} from '../../lib/queries/queries';
 import { wsManager, type StatusEvent } from '../../lib/transport/ws';
 import { shownStatus } from '../workspace/sessions/shown-status';
 import { claimWindowNotification } from '../windows/effects/notifications';
@@ -57,7 +61,7 @@ export function decideNotification(args: {
 /**
  * Follows the sessions that wait for input and says whether this status event
  * made the session start waiting. During an account switch the session keeps
- * the status it showed at the decision (28.77, `shownStatus`), so the old
+ * the status it showed at the decision (fork 77, `shownStatus`), so the old
  * owner's stop and the new one's start do not raise a second alert.
  */
 export function followWaiting(
@@ -271,7 +275,7 @@ export function useAgentNotifications(
       void qc
         .fetchQuery({
           queryKey: ['version'],
-          queryFn: () => api<VersionResponse>('GET', '/api/version'),
+          queryFn: () => fetchDaemonVersion(),
           staleTime: Infinity,
         })
         .then((version) => {

@@ -3,6 +3,7 @@ import {
   pushPreferenceResultSchema,
   pushSubscriptionSchema,
   remoteServiceInfoSchema,
+  readPeerVersion,
   versionResponseSchema,
 } from '@puddle/shared';
 import { setRemotePushReady } from '../../lib/notifications/remote-notification-status';
@@ -31,8 +32,8 @@ async function synchronise(client: RemoteClient, testing?: Progress): Promise<bo
     generation === client.generation &&
     pushEnabled(client.host.account) === enabled;
   testing?.('Checking host notification support…');
-  const version = versionResponseSchema.parse(
-    await (await client.request('GET', '/api/version')).json(),
+  const version = readPeerVersion(
+    versionResponseSchema.parse(await (await client.request('GET', '/api/version')).json()),
   );
   if (!current() || !version.remote_notifications) return false;
   testing?.('Checking this device’s push subscription…');

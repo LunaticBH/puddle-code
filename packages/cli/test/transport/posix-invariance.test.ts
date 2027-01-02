@@ -255,7 +255,7 @@ function cleanSpawned(entries: Spawned[], clientNeutral: boolean, ports: boolean
 const capabilities = JSON.stringify({
   format: 1,
   version: '1.2.3',
-  application: { major: 28, minor: 50 },
+  application: { major: 28, minor: 46 },
   remote: 5,
   runtime: { major: 1, minor: 3 },
   supported_runtime_majors: [1],
@@ -269,8 +269,8 @@ interface HostState {
   removal: string;
   purge: string;
   persistent: boolean;
-  /** A newer host's application version, for a step gated on it. */
-  application?: { major: number; minor: number };
+  /** A host release's fork counter in its FORK_CAPABILITIES.json, for a step gated on it. */
+  fork?: number;
 }
 
 function posixHost(state: HostState) {
@@ -284,12 +284,18 @@ function posixHost(state: HostState) {
     if (command.startsWith('command -v gzip')) return { code: state.gzip ? 0 : 1 };
     if (command.includes(' -e ') && command.includes('process.exit(3)'))
       return { code: state.helperCached ? 0 : 3 };
-    if (command.includes('head -c 32769'))
-      return answer(
-        state.application
-          ? JSON.stringify({ ...JSON.parse(capabilities), application: state.application })
-          : capabilities,
-      );
+    if (command.includes('FORK_CAPABILITIES.json') && command.includes('head -c 32769'))
+      return state.fork === undefined
+        ? { code: 3 }
+        : answer(
+            JSON.stringify({
+              format: 1,
+              version: '1.2.3',
+              database: { upstream: 56, fork: 20 },
+              protocol: { fork: state.fork },
+            }),
+          );
+    if (command.includes('head -c 32769')) return answer(capabilities);
     if (command.includes('--inspect-removal-result')) return answer('{}');
     if (command.includes('--inspect-removal')) return answer(state.removal);
     if (command.includes('--prepare-removal'))
@@ -415,10 +421,8 @@ async function recordCallSites(hostPlatform: 'linux' | 'darwin') {
     attempt_id: null,
   };
   await step('inspect purge', (t) => inspectHostPurge(t));
-  // Declared for 28.87: the purge review's conversation counts, one new helper action.
-  await step('count purge history', (t) => countHostPurgeHistory(t), {
-    application: { major: 28, minor: 87 },
-  });
+  // Declared for fork 87: the purge review's conversation counts, one new helper action.
+  await step('count purge history', (t) => countHostPurgeHistory(t), { fork: 87 });
   await step('prepare purge', (t) => prepareHostPurge(t, PURGE_ID), {
     purge: JSON.stringify(purge),
   });

@@ -20,22 +20,22 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
         },
         binary: adapter.binary,
         available: isBinaryAvailable(adapter),
-        // The pickers' catalogue (28.63). Settings, not conversation content.
+        // The pickers' catalogue (fork 63). Settings, not conversation content.
         ...(adapter.launchOptions ? { launch_options: adapter.launchOptions } : {}),
-        // Only an agent that imports offers an existing folder, with its own example (28.84).
+        // Only an agent that imports offers an existing folder, with its own example (fork 84).
         ...(adapter.importConfigDir
           ? {
               account_import:
                 adapter.importExample === undefined ? {} : { example: adapter.importExample },
             }
           : {}),
-        // One sign-in for the computer user, said before an account is named (28.85, K23).
+        // One sign-in for the computer user, said before an account is named (fork 85, K23).
         ...(adapter.singleAccountPerHost
           ? { single_account: { note: adapter.singleAccountPerHost.note } }
           : {}),
-        // The host may refuse a resume or switch that turns skip-permissions off (28.86).
+        // The host may refuse a resume or switch that turns skip-permissions off (fork 86).
         ...(adapter.promptsRestoreRefusal ? { skip_downgrade_check: true as const } : {}),
-        // 28.95: the adapter can seed a continued chat project. Listing never calls the hook.
+        // fork 95: the adapter can seed a continued chat project. Listing never calls the hook.
         ...(typeof adapter.continueSeed === 'function' ? { history_continue: true as const } : {}),
       })),
     ),

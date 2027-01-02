@@ -4,6 +4,7 @@ import {
   errorResponseSchema,
   imageUploadProgressSchema,
   pasteImageResponseSchema,
+  readPeerVersion,
   versionResponseSchema,
   type ImageUploadRequest,
   type PasteImageMime,
@@ -59,7 +60,9 @@ export async function uploadRemoteImage(
   };
   try {
     // Unknown routes close older connectors: detect support through a known operation first.
-    const version = versionResponseSchema.parse(await request('GET', '/api/version'));
+    const version = readPeerVersion(
+      versionResponseSchema.parse(await request('GET', '/api/version')),
+    );
     progress?.(0, blob.size);
     if (!version.remote_image_uploads) {
       if (blob.size > LEGACY_IMAGE_BYTES)

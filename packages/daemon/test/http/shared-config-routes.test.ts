@@ -23,7 +23,7 @@ import { profileRoutes } from '../../src/http/routes/profiles.js';
 import { fakeAdapter, fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * The shared config routes (SPEC §6, protocol 28.49): apply after the owner
+ * The shared config routes (SPEC §6, fork protocol 49): apply after the owner
  * edits the shared folder, adopt ("Make this the shared version") and reset
  * ("Use shared"). Every reply names items and states, never file content.
  */

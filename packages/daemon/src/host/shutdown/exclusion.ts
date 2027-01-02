@@ -21,7 +21,7 @@ export interface ShutdownExclusion {
 /**
  * The update coordinator and execution claims and the installation lock, taken without
  * waiting. A held coordinator claim or installer is busy. A held execution claim is an
- * update being applied. On Windows the lock is `bin\.install-lock` (28.74), taken once
+ * update being applied. On Windows the lock is `bin\.install-lock` (fork 74), taken once
  * without waiting, and children do not inherit it.
  */
 export function acquireShutdownExclusion(

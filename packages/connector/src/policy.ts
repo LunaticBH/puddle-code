@@ -44,7 +44,7 @@ const routes: ReadonlyArray<readonly [string, RegExp, readonly string[]]> = [
   ],
   // Images only: daemon-generated names under this placement's .puddle/pastes/.
   // No caller-selected destination, root override, multipart or general file writes.
-  // The paste schema's optional `destination` (28.62, chat attachments into uploads/)
+  // The paste schema's optional `destination` (fork 62, chat attachments into uploads/)
   // is refused below in any body that carries the key, until the remote review (C33).
   ['POST', new RegExp(`^/api/worktrees/${uuid}/paste$`), []],
   // Connector-owned staging, restricted to the same placement image-paste destination.
@@ -111,7 +111,7 @@ export function permittedRequest(
     if (message.body !== undefined) throw new Error('This operation has no request body');
     notification = 'test';
   } else if (message.method === 'POST' && url.pathname === '/api/sessions') {
-    // The creation schema's optional `model` and `effort` (28.63, chat-mode C28)
+    // The creation schema's optional `model` and `effort` (fork 63, chat-mode C28)
     // stay local/SSH until the remote review (C33), whatever their value.
     const raw = message.body;
     if (
@@ -149,14 +149,14 @@ export function permittedRequest(
 /**
  * Daemon events a remote device may receive. Profile access already filters
  * them by lease; this refuses again what stays local/SSH: pending prompts
- * (28.60) until the reviewed remote package (chat-mode C33).
+ * (fork 60) until the reviewed remote package (chat-mode C33).
  */
 export function permittedEvent(message: WsServerMessage): WsServerMessage | null {
   if (message.t === 'agent-prompt') return null;
-  // A login's ending (28.83) is for the local/SSH login dialog. The flag
+  // A login's ending (fork 83) is for the local/SSH login dialog. The flag
   // change itself arrives as its own account message.
   if (message.t === 'account' && message.login_state !== undefined) return null;
-  // History imports (28.87), search coverage (28.89) and continues (28.96) are
+  // History imports (fork 87), search coverage (fork 89) and continues (fork 96) are
   // local/SSH only; the daemon never sends them to a remote lease.
   if (
     message.t === 'history-import' ||

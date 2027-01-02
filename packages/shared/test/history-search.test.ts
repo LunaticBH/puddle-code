@@ -2,24 +2,23 @@ import { describe, expect, it } from 'vitest';
 import {
   HISTORY_SEARCH_FEATURE,
   HISTORY_SEARCH_LIMITS,
-  PROTOCOL_VERSION,
   historySearchQuerySchema,
   historySearchResponseSchema,
   normaliseHistorySearchQuery,
-  supportsApplicationFeature,
   wsServerMessageSchema,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 const UUID = '0000abcd-0000-4000-8000-00000000000f';
 const coverage = { known: 3, caught_up: 2, parked: 1, building: false, stopped: 'window_closed' };
 
-describe('history search schemas (28.89)', () => {
+describe('history search schemas (fork 89)', () => {
   it('names the minor search arrived in', () => {
-    expect(HISTORY_SEARCH_FEATURE).toEqual({ major: 28, minor: 89 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_SEARCH_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 88 }, HISTORY_SEARCH_FEATURE)).toBe(
-      false,
-    );
+    expect(HISTORY_SEARCH_FEATURE).toEqual({ fork: 89 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_SEARCH_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(88), HISTORY_SEARCH_FEATURE)).toBe(false);
   });
 
   it('normalises q and applies defaults', () => {

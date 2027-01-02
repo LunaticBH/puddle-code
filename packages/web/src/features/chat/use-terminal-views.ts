@@ -25,17 +25,17 @@ type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 export interface TerminalViews {
   /** The client setting an absent `view` follows. */
   defaultView: TerminalTabView;
-  /** The host sends live transcript hints (28.57), so chats follow them. */
+  /** The host sends live transcript hints (fork 57), so chats follow them. */
   liveTranscripts: boolean;
-  /** The host pages a subagent's own conversation (28.59), so calls open it. */
+  /** The host pages a subagent's own conversation (fork 59), so calls open it. */
   subagentTranscripts: boolean;
-  /** The host answers a known permission prompt from the chat (28.61, C25). */
+  /** The host answers a known permission prompt from the chat (fork 61, C25). */
   promptAnswers: boolean;
-  /** The composer attaches files into `uploads/` (28.62, local transport only, C27). */
+  /** The composer attaches files into `uploads/` (fork 62, local transport only, C27). */
   attachments: boolean;
-  /** The chat header reads and changes the model and effort (28.64, local transport only, C29). */
+  /** The chat header reads and changes the model and effort (fork 64, local transport only, C29). */
   agentSettings: boolean;
-  /** What the chat shows of peer agents (28.108 to 28.118, local and SSH only, X22). */
+  /** What the chat shows of peer agents (fork 108 to fork 118, local and SSH only, X22). */
   peers: ChatPeerFlags;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;

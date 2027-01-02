@@ -21,6 +21,7 @@ import {
   type PromptOutcome,
 } from '../../../src/features/chat/prompts/prompt-card';
 
+import { forkPeer } from '../../../../shared/test/helpers/version';
 /**
  * The prompt card's decisions (chat-mode C25, roadmap 3.10): which call a
  * known prompt belongs to, what the card offers, what a refused or lost
@@ -62,9 +63,9 @@ const entries = [
 ];
 
 describe('the prompt card (chat-mode C25)', () => {
-  it('answers only on a 28.61 host', () => {
-    expect(promptAnswers({ major: 28, minor: 61 })).toBe(true);
-    expect(promptAnswers({ major: 28, minor: 60 })).toBe(false);
+  it('answers only on a fork 61 host', () => {
+    expect(promptAnswers(forkPeer(61))).toBe(true);
+    expect(promptAnswers(forkPeer(60))).toBe(false);
     expect(promptAnswers({ major: 29, minor: 0 })).toBe(false);
     expect(promptAnswers(null)).toBe(false);
     expect(promptAnswers(undefined)).toBe(false);

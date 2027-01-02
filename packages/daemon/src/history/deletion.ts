@@ -1,5 +1,5 @@
 /**
- * The history side of a profile's deletion (memory and history M5, 28.87):
+ * The history side of a profile's deletion (memory and history M5, fork 87):
  * the counts the guard names, and the ending of the profile's archive reads
  * (M6), continue (M16c), import and history worker before its folder is removed. One composition, used by the
  * daemon's app and by the deletion tests, so both run the same order.

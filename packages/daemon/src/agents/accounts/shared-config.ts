@@ -44,7 +44,7 @@ export interface ProfileSharedConfigDeps {
  * `shared-config:<agent>:<profile>`.
  *
  * Callers: account creation, each account's startup reconcile, turning the
- * setting on, and the apply, adopt and reset routes (protocol 28.49). Apply
+ * setting on, and the apply, adopt and reset routes (fork protocol 49). Apply
  * is idempotent. Adopt and reset are owner actions on one item.
  */
 export class ProfileSharedConfig {
@@ -133,7 +133,7 @@ export class ProfileSharedConfig {
    * the shared folder, then applies the profile so every account whose copy
    * still matches its ledger receives it. Null when the agent has no such
    * item or the setting is off. `expected` holds the digests the owner reviewed
-   * (protocol 28.50). Throws `SharedItemRefusal`, `ForeignPathError` or a
+   * (fork protocol 50). Throws `SharedItemRefusal`, `ForeignPathError` or a
    * ledger error without writing.
    */
   async adoptItem(

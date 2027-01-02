@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * A move's kind and status (application 28.117, peer agents X16), apart from
+ * A move's kind and status (fork 117, peer agents X16), apart from
  * the rest of `move.ts` so the transcript's `peer_move` marker can take them
  * without importing the peer start schemas, which import the session schemas.
  */

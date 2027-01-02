@@ -4,7 +4,7 @@ import { chromium } from '@playwright/test';
 import { closeReleaseNotes } from './release-notes.mjs';
 import { screenshotPath } from './screenshot-path.mjs';
 
-// Links to past chats in chat prose (memory and history M10c, protocol 28.90) in the UI preview,
+// Links to past chats in chat prose (memory and history M10c, fork protocol 90) in the UI preview,
 // against the synthetic fixtures of src/dev/preview/chat-links.ts: the anchor with no href and its
 // keyboard, the looking line, every resolver answer's line, the navigations with M10a's and M10b's
 // reveals, archive links with no request, the guards against a late reply, hostile anchors, an

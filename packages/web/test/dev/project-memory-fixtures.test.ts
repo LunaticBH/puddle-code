@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   PROJECT_MEMORY_FEATURE,
+  SELF_PROTOCOL,
   errorResponseSchema,
   projectMemoryFileReplySchema,
   projectMemoryListSchema,
@@ -423,14 +424,11 @@ describe('the project memory preview fixture', () => {
     expect((await read()).text).toBe('mine\n');
   });
 
-  it('answers the old-host version one minor below the feature, and nothing otherwise', async () => {
+  it('answers the old-host version one fork counter below the feature, and nothing otherwise', async () => {
     expect(previewMemoryVersion()).toBeNull();
     scenario('old-host');
     const version = await previewMemoryVersion()!.json();
-    expect(version.protocol).toEqual({
-      major: PROJECT_MEMORY_FEATURE.major,
-      minor: PROJECT_MEMORY_FEATURE.minor - 1,
-    });
+    expect(version.protocol).toEqual({ ...SELF_PROTOCOL, fork: PROJECT_MEMORY_FEATURE.fork - 1 });
   });
 
   it('is reached through the preview request chain, the version included', async () => {
@@ -439,6 +437,6 @@ describe('the project memory preview fixture', () => {
     expect(projectMemoryListSchema.safeParse(await reply.json()).success).toBe(true);
     scenario('old-host');
     const version = await (await previewRequest('GET', '/api/version')).json();
-    expect(version.protocol.minor).toBe(PROJECT_MEMORY_FEATURE.minor - 1);
+    expect(version.protocol.fork).toBe(PROJECT_MEMORY_FEATURE.fork - 1);
   });
 });

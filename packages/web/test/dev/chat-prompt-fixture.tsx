@@ -18,7 +18,7 @@ import '../../src/styles/app.css';
  * `npm test` (digest A) and waits on a second (digest B) and a `Read`.
  * `update` changes the session as an `agent-prompt` or status broadcast
  * would, `reply` queues the answer route's next replies, and `answers`
- * lists every answer request. `?old` stands for a 28.60 host, which
+ * lists every answer request. `?old` stands for a fork 60 host, which
  * reports prompts but cannot answer them.
  */
 

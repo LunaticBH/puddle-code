@@ -20,7 +20,7 @@ import { controllerReleased } from '../targets.js';
 import { pipeServed, probeHostPipe, type HostPipeState } from './pipes.js';
 
 /**
- * Everything Shut down on a native Windows home reaches outside this process (28.74).
+ * Everything Shut down on a native Windows home reaches outside this process (fork 74).
  * Production uses the real ones. Tests replace each, so no test asks a real supervisor,
  * probes a real pipe or reads the real process table.
  */

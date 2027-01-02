@@ -3,23 +3,20 @@ import { describe, expect, it } from 'vitest';
 import {
   HUDDLE_COMPLETED_CLEANUP_FEATURE,
   HUDDLE_RUNTIME_CAPABILITIES,
-  PROTOCOL_VERSION,
   huddleDefinitionSchema,
   huddleOwnerRequestSchema,
   huddleOwnerResponseSchema,
-  supportsApplicationFeature,
   supportsHuddleRuntime,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../../src/index.js';
 
-describe('stop-completed cleanup (28.101)', () => {
+import { forkPeer } from '../helpers/version.js';
+describe('stop-completed cleanup (fork 101)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_COMPLETED_CLEANUP_FEATURE).toEqual({ major: 28, minor: 101 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_COMPLETED_CLEANUP_FEATURE)).toBe(
-      true,
-    );
-    expect(
-      supportsApplicationFeature({ major: 28, minor: 100 }, HUDDLE_COMPLETED_CLEANUP_FEATURE),
-    ).toBe(false);
+    expect(HUDDLE_COMPLETED_CLEANUP_FEATURE).toEqual({ fork: 101 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HUDDLE_COMPLETED_CLEANUP_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(100), HUDDLE_COMPLETED_CLEANUP_FEATURE)).toBe(false);
   });
 
   it('accepts the policy and keeps the default', () => {

@@ -986,3 +986,49 @@ reading, reviewer B the one that led with fixtures.
 
 Still not verified in code: the strict PM launch refusal of `command_args`, how an official daemon
 treats a fork-track database, and that future official builds keep a major-only handshake.
+
+## Deviations while building
+
+Commit 3, the code half:
+
+1. Grep 1 still finds raw reports of 28.109, 28.119 and 28.120 in tests outside
+   `shared/test/fork/`: the handshake rows in `cli/test/connection/handshake.test.ts`, the legacy
+   release trees in `cli/test/host/shutdown/helper.test.ts` and `cli/test/installation/host/remove.test.ts`,
+   and `shared/test/host-shutdown.test.ts`. Each is what a legacy peer reports, never a floor, as D5
+   intends. The floor check allows them because it matches the `28.n` text form, and these are
+   objects.
+2. Release metadata is read through a new `shared/src/fork/release.ts`, `releasePeerProtocol(host,
+   forkText)`, and the CLI's `selectedHostProtocol(transport)` in
+   `cli/src/lib/installation/host/helper.ts`. The design names what the offline gates read but no
+   module for it. A fork file that is present but cannot be read or checked reads as fork 0, and an
+   absent one reads by the legacy rule.
+3. `fork/protocol.ts` gains the type `PeerVersionResponse`, the return type of `readPeerVersion`
+   callers that keep the other fields of the reply.
+4. The five remote and host update readers are checked by the floor check's reader test, not by a
+   behavioural test of each.
+5. The official e2e fixtures `web/e2e/fixtures/desktop-notifications.tsx` and `file-manager.tsx`
+   seed `['version']` through `seedVersion`, as Appendix C lists. They are two more official files
+   that differ, beside the readers of 5.1.
+6. `cli/test/transport/posix-invariance.test.ts` reports application 28.46 by default, and its
+   snapshot gains one command: the purge count step now reads `FORK_CAPABILITIES.json` beside
+   `HOST_CAPABILITIES.json`.
+7. A minimal fork.md entry for fork 121 is added with the code, because the floor check needs a
+   record of every table number. The documentation half rewrote it with the Numbering section.
+8. The producer check also finds `protocol:` followed by an expression holding `PROTOCOL_VERSION`,
+   such as a ternary, which the grep 9 form missed. It found one more official test,
+   `web/e2e/notification-navigation.test.ts`, allowed because the remote reader normalises it.
+9. The Shut down engine reads `authority.peer`, so test doubles of the frontend authority carry a
+   `peer` beside `version`.
+
+Commit 3, the documentation half:
+
+10. The rolling `CHANGELOG.md` line for the move of the fork minors above upstream's is replaced
+    by the line for this change, not reworded, since the next release ships the counter and not
+    the move. The join line loses its clause about 28.119 peers, which the new line covers, and
+    the commit 2 line now says that release archives write the field.
+11. The new section of `docs/spec/connections/fork-api.md` names the two merged legacy rules as
+    "major 28, minor 119" and "minor 120", so grep 3 over `docs/spec` stays empty.
+12. The display of D12 is left out of that section until commit 4 builds it.
+13. `docs/acceptance/integration.md` gains its commit 3 entry in this commit, because every
+    behaviour change records its acceptance in the same commit. The dated lines of D11 stay in
+    commit 6.

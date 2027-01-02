@@ -258,7 +258,7 @@ export class RuntimeControls {
   }
 
   /**
-   * Answers the open permission prompt `promptId` (protocol 28.61, roadmap
+   * Answers the open permission prompt `promptId` (fork protocol 61, roadmap
    * chat-mode C24). The owner checks the id and its own screen in its serial
    * queue and types the dialog's digit only on a match. This sends the request
    * once, only to an owner that advertises it and only for the prompt the

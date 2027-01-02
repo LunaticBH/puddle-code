@@ -31,7 +31,7 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  * menu or starts a new conversation is never matched, and its bubble turns
  * overdue as any other.
  *
- * An account switch (F16, 28.77): a message that was pending when the switch
+ * An account switch (F16, fork 77): a message that was pending when the switch
  * began, and still is when that switch's marker appears, never reached Claude
  * before the old owner stopped. It says so at once and offers its text back,
  * instead of turning overdue. It is never sent again by itself. Only when no

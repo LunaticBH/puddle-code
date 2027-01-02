@@ -198,7 +198,7 @@ export interface StatusEvent {
 }
 
 /**
- * An account switch began or ended (28.77, continuity fix F6). The gateway
+ * An account switch began or ended (fork 77, continuity fix F6). The gateway
  * sends it as a status message: the session's current status, with
  * `account_switching` while the switch is in progress and without it once it
  * ended. A separate event, so the daemon's own status listeners never see a
@@ -215,7 +215,7 @@ export interface NoticeEvent {
   detail?: string;
   session?: string;
   term?: string;
-  /** Why automatic continue did not move `session` at its limit (28.77), without advice. */
+  /** Why automatic continue did not move `session` at its limit (fork 77), without advice. */
   auto_continue_reason?: string;
 }
 
@@ -354,7 +354,7 @@ export class SessionService extends EventEmitter {
   private readonly switchWatch: SwitchWatch;
   /**
    * Sessions with an account switch in progress, and the status each had when
-   * its switch was decided (28.77). Memory only: a restart never leaves one set.
+   * its switch was decided (fork 77). Memory only: a restart never leaves one set.
    */
   private readonly switching = new Map<string, SessionStatus>();
   /** A switch kept shown across the model fallback's launch (K4). */
@@ -764,7 +764,7 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * An agent chat's own peer switch (peer agents X7, 28.105). Null follows the
+   * An agent chat's own peer switch (peer agents X7, fork 105). Null follows the
    * profile's `peerControl`, false keeps peer authority from this chat. Stored
    * only: grants and their revocation are X10, so nothing reaches the agent.
    */
@@ -778,7 +778,7 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * POST /api/sessions/:id/peer/hand-back (28.116, peer agents X17): the owner
+   * POST /api/sessions/:id/peer/hand-back (fork 116, peer agents X17): the owner
    * hands a chat he took over back to the chat that started it. 404 for an
    * unknown chat, 409 `peer_no_caller` when no other chat started it, and a
    * chat not taken over changes nothing.
@@ -831,7 +831,7 @@ export class SessionService extends EventEmitter {
       : null;
   }
 
-  /** The stored model and effort, and whether a choice can be stored (28.64). */
+  /** The stored model and effort, and whether a choice can be stored (fork 64). */
   agentSettings(id: string): AgentSettings {
     const session = this.get(id);
     return agentSettingsOf(session, this.settingsAdapter(session), (agent) =>
@@ -840,7 +840,7 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * Replaces the stored model and effort (28.64, chat-mode C29). Stored only:
+   * Replaces the stored model and effort (fork 64, chat-mode C29). Stored only:
    * nothing is typed into the agent and nothing is stopped. The next launch
    * or resume passes the choice, which the chat's Apply runs as a restart.
    */
@@ -995,7 +995,7 @@ export class SessionService extends EventEmitter {
     // be working in that same directory, so the prompt carries a concurrency
     // heads-up rather than going in bare. The launch text is the profile's
     // template (Settings → Sessions), falling back to the built-in default.
-    // A chat project's chats (28.65) are conversations, not tasks in a
+    // A chat project's chats (fork 65) are conversations, not tasks in a
     // worktree: the first message goes alone, with neither text. A peer child
     // gets no launch text at all (X37): its header carries the folder note.
     const settings = this.deps.profiles.getSettings(project.profile_id);
@@ -1125,7 +1125,7 @@ export class SessionService extends EventEmitter {
     /** Effective directory axis (its own default already applied per kind). */
     separateWorktree: boolean;
     /**
-     * A chat project (28.65): the session lands in the registered clone on the
+     * A chat project (fork 65): the session lands in the registered clone on the
      * branch checked out there, or nothing is created. `assertChatShared` has
      * already refused every other axis and directory.
      */
@@ -1622,7 +1622,7 @@ export class SessionService extends EventEmitter {
       ...(origin === undefined ? {} : { origin }),
     });
     // A Resume that sent a kept continue message names it by digest, never its
-    // text (28.78): Claude writes the message after this marker, so the chat
+    // text (fork 78): Claude writes the message after this marker, so the chat
     // folds it here, as it does for the switch's own marker. resumeSpawn took
     // the message at its guard, or threw. An ordinary Resume names nothing, so
     // a message the owner types after it always shows as his.
@@ -2067,13 +2067,13 @@ export class SessionService extends EventEmitter {
     return this.switchWatch.watching(id);
   }
 
-  /** The status a session with an account switch in progress shows (28.77), or undefined. */
+  /** The status a session with an account switch in progress shows (fork 77), or undefined. */
   accountSwitching(id: string): SessionStatus | undefined {
     return this.switching.get(id) ?? this.switchHold.shown(id);
   }
 
   /**
-   * Runs one account switch with its in-progress state set (28.77, continuity
+   * Runs one account switch with its in-progress state set (fork 77, continuity
    * fix F6): from the decision, inside the lifecycle lock, until the switch
    * returns with the new owner bound or throws on any of its failure paths,
    * the resume on the original account included. Its end is announced with the
@@ -2152,9 +2152,9 @@ export class SessionService extends EventEmitter {
 
   /**
    * What a migration would interrupt, with the fingerprint migrate rechecks
-   * (SPEC §5). Given a target account (28.80), it also says whether the agent
+   * (SPEC §5). Given a target account (fork 80), it also says whether the agent
    * there asks to trust the session's folder, and when asked with
-   * `permissions` (28.86) whether the switch is refused for turning
+   * `permissions` (fork 86) whether the switch is refused for turning
    * skip-permissions off. Those reads are bounded, write nothing and are not
    * part of the fingerprint.
    */
@@ -2234,7 +2234,7 @@ export class SessionService extends EventEmitter {
   /**
    * Whether a switch of `id` to `targetAccountId` would be refused because it
    * turns the session's skip-permissions off for an agent that cannot put the
-   * prompts back (28.86, K25 review): the check `prepareLaunch` makes before a
+   * prompts back (fork 86, K25 review): the check `prepareLaunch` makes before a
    * switch stops anything (`assertPromptsRestorable`). Null when the account
    * is not a switch target. The gate, the opt-in and the session are read
    * again after the adapter's answer, which may run a version probe.
@@ -2875,7 +2875,7 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * POST /api/sessions/:id/prompt/answer (28.61, roadmap chat-mode C24). Only
+   * POST /api/sessions/:id/prompt/answer (fork 61, roadmap chat-mode C24). Only
    * an independent runtime owner keeps prompts and can check its screen, so
    * every other session answers in the terminal.
    */

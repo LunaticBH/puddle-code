@@ -1,16 +1,14 @@
-import { supportsApplicationFeature, type MigrationFolderTrust } from '@puddle/shared';
+import { type MigrationFolderTrust, supportsForkFeature, type PeerProtocol } from '@puddle/shared';
 
 /**
- * From 28.80 the preflight says, for a named target, whether the agent there
+ * From fork 80 the preflight says, for a named target, whether the agent there
  * asks whether to trust the session's folder (SPEC §5, "Folder trust"). An
  * older host sends nothing, so the dialog says nothing about it there.
  */
-export const FOLDER_TRUST_FEATURE = { major: 28, minor: 80 } as const;
+export const FOLDER_TRUST_FEATURE = { fork: 80 } as const;
 
-export function folderTrustSupported(
-  protocol: { major: number; minor: number } | undefined,
-): boolean {
-  return supportsApplicationFeature(protocol, FOLDER_TRUST_FEATURE);
+export function folderTrustSupported(protocol: PeerProtocol | undefined): boolean {
+  return supportsForkFeature(protocol, FOLDER_TRUST_FEATURE);
 }
 
 export interface FolderTrustLine {

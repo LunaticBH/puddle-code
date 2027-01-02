@@ -334,7 +334,7 @@ export function previewTranscriptReply(
     new Set(keys).size !== keys.length
   )
     return errorReply(400, 'transcript_invalid_request', 'Unknown transcript query');
-  // `peers` (28.108, 28.117) adds peer markers, as the daemon does: 1 starts, 2 moves too.
+  // `peers` (fork 108, fork 117) adds peer markers, as the daemon does: 1 starts, 2 moves too.
   const peers = search.get('peers');
   if (peers !== null && peers !== '1' && peers !== '2')
     return errorReply(400, 'transcript_invalid_request', 'Invalid transcript query');

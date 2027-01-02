@@ -1,6 +1,6 @@
 import { connect } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+
 import { HostControlClient, readUpdateRecoveryAttempts } from '@puddle/shared/node/host-control';
 import { ipcPath } from '@puddle/shared/node';
 import { LeaseRegistry } from '../../../src/security/leases.js';
@@ -9,6 +9,7 @@ import { HostUpdateCoordinator } from '../../../src/updates/coordinator.js';
 import { startUpdateRecoveryWorker } from '../../../src/updates/recovery/worker/supervisor.js';
 import { recoveryWorkerFixture } from '../../helpers/update-recovery.js';
 
+import { versionFixture } from '../../../../shared/test/helpers/version.js';
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
@@ -49,7 +50,7 @@ async function fixture(lost = false) {
     await startHostControl(
       f.home,
       leases,
-      () => ({ port: 7434, version: { version: '0.4.0', protocol: PROTOCOL_VERSION } }),
+      () => ({ port: 7434, version: versionFixture({ version: '0.4.0' }) }),
       (command, authorised) => coordinator.execute(command, authorised),
     ),
   );

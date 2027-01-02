@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, type TabRef } from '@puddle/shared';
+import { SELF_PROTOCOL, type TabRef } from '@puddle/shared';
 import {
   chatAvailability,
   liveTranscripts,
@@ -13,22 +13,23 @@ import {
   normaliseAgentSessionView,
 } from '../../src/lib/settings/client-settings';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 /**
  * Which tabs may show the chat (chat-mode C7): interactive Claude Code agent
- * sessions on a host that keeps a tab's `view` (28.56). Headless Claude Code
+ * sessions on a host that keeps a tab's `view` (fork 56). Headless Claude Code
  * gets a read-only chat. Everything else stays a terminal.
  */
 
 const claude = { kind: 'agent', agent_type: 'claude-code', agent_mode: 'interactive' } as const;
-const v46 = { major: 28, minor: 56 };
+const v46 = forkPeer(56);
 const term = (view?: 'chat' | 'terminal'): Extract<TabRef, { type: 'terminal' }> =>
   view ? { type: 'terminal', session: 's', view } : { type: 'terminal', session: 's' };
 
 describe('chat availability', () => {
-  it('offers the chat for interactive Claude Code on a 28.56 host', () => {
+  it('offers the chat for interactive Claude Code on a fork 56 host', () => {
     expect(chatAvailability(claude, v46)).toBe('interactive');
-    expect(chatAvailability(claude, { major: 28, minor: 57 })).toBe('interactive');
-    expect(chatAvailability(claude, PROTOCOL_VERSION)).toBe('interactive');
+    expect(chatAvailability(claude, forkPeer(57))).toBe('interactive');
+    expect(chatAvailability(claude, SELF_PROTOCOL)).toBe('interactive');
   });
 
   it('treats a session without a mode as interactive, as older daemons wrote it', () => {
@@ -39,8 +40,8 @@ describe('chat availability', () => {
     expect(chatAvailability({ ...claude, agent_mode: 'headless' }, v46)).toBe('read-only');
   });
 
-  it('refuses a 28.55 host, which would strip the stored view, and older hosts', () => {
-    expect(chatAvailability(claude, { major: 28, minor: 55 })).toBe('unavailable');
+  it('refuses a fork 55 host, which would strip the stored view, and older hosts', () => {
+    expect(chatAvailability(claude, forkPeer(55))).toBe('unavailable');
     expect(chatAvailability(claude, { major: 27, minor: 99 })).toBe('unavailable');
     // Another application major is not compatible with this client at all.
     expect(chatAvailability(claude, { major: 29, minor: 0 })).toBe('unavailable');
@@ -71,10 +72,10 @@ describe('chat availability', () => {
 });
 
 describe('live transcript hints', () => {
-  it('follows the transcript over the WebSocket only on a 28.57 host', () => {
-    expect(liveTranscripts({ major: 28, minor: 57 })).toBe(true);
-    expect(liveTranscripts(PROTOCOL_VERSION)).toBe(true);
-    // A 28.56 daemon refuses the subscription as a malformed message.
+  it('follows the transcript over the WebSocket only on a fork 57 host', () => {
+    expect(liveTranscripts(forkPeer(57))).toBe(true);
+    expect(liveTranscripts(SELF_PROTOCOL)).toBe(true);
+    // A fork 56 daemon refuses the subscription as a malformed message.
     expect(liveTranscripts(v46)).toBe(false);
     expect(liveTranscripts({ major: 29, minor: 0 })).toBe(false);
     expect(liveTranscripts(undefined)).toBe(false);

@@ -3,7 +3,7 @@ import type { DaemonLease } from './frontend.js';
 export interface TunnelReadinessOptions {
   /** The SSH-attached daemon this frontend holds, if any. */
   lease?: Pick<DaemonLease, 'ensureRunning' | 'suspended'>;
-  /** True after this frontend's own Shut down stopped the host (28.67). */
+  /** True after this frontend's own Shut down stopped the host (fork 67). */
   stoppedOnRequest(): boolean;
   /** End-to-end probe through the forward's local port. */
   probe(localPort: number): Promise<boolean>;

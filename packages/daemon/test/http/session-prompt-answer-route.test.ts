@@ -9,7 +9,7 @@ import { ApiError } from '../../src/http/errors.js';
 import { promptRefused } from '../../src/runtime/controller/prompt-refusals.js';
 
 /**
- * `POST /api/sessions/:id/prompt/answer` (protocol 28.61, roadmap chat-mode
+ * `POST /api/sessions/:id/prompt/answer` (fork protocol 61, roadmap chat-mode
  * C24). The body is the shared strict schema. Every refusal comes back with its
  * own code and fixed wording: 409 typed nothing, 502 is an unknown outcome.
  * Remote denial is pinned in `test/security/profile-access.test.ts` and

@@ -35,7 +35,7 @@ export const reportedConnector = (connector: WindowsShutdownReview['connector'])
   connector === 'absent' ? ('absent' as const) : ('running' as const);
 
 /**
- * Everything a Windows Shut down checks before anything is written or sent (28.74). The
+ * Everything a Windows Shut down checks before anything is written or sent (fork 74). The
  * caller holds the update claims and `bin\.install-lock`. The supervisor is asked `daemon`
  * once. Any check that fails refuses: `unsupported_supervision` for a supervision Shut
  * down cannot stop with proof, `service_unknown` for anything it cannot identify.

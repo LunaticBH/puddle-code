@@ -6,7 +6,7 @@ import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * The per-adapter effort check (peer agents X2, protocol 28.104). An effort
+ * The per-adapter effort check (peer agents X2, fork protocol 104). An effort
  * outside the adapter's own list for the chosen model is refused with 400
  * `effort_unsupported`, naming the allowed efforts in `details.efforts`, on
  * create and on agent-settings, before anything is stored or launched. A model

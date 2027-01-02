@@ -10,7 +10,7 @@ import {
 } from './agent-signal.js';
 
 /**
- * The one permission prompt the agent's runtime owner reports as open (28.60,
+ * The one permission prompt the agent's runtime owner reports as open (fork 60,
  * roadmap chat-mode C23). The daemon holds it in memory only. `id` is the
  * owner's own, since the hook payload names no tool call. `notice` offers no
  * answer: a dialog waits but its description was lost or late, or it was just
@@ -31,14 +31,14 @@ export const sessionPromptSchema = z.object({
 export type SessionPrompt = z.infer<typeof sessionPromptSchema>;
 
 /**
- * The plain answers to a permission prompt (28.61, roadmap chat-mode C24). The
+ * The plain answers to a permission prompt (fork 61, roadmap chat-mode C24). The
  * runtime owner types the dialog's own "Yes" or "No" option. "Yes, and don't
  * ask again" is never offered, since it saves a lasting rule.
  */
 export const promptAnswerChoiceSchema = z.enum(['approve', 'deny']);
 export type PromptAnswerChoice = z.infer<typeof promptAnswerChoiceSchema>;
 
-/** `POST /api/sessions/:id/prompt/answer` (28.61): the prompt the user saw, by its id. */
+/** `POST /api/sessions/:id/prompt/answer` (fork 61): the prompt the user saw, by its id. */
 export const promptAnswerRequestSchema = z
   .object({ prompt_id: z.uuid(), choice: promptAnswerChoiceSchema })
   .strict();
@@ -84,7 +84,7 @@ export type SessionKind = z.infer<typeof sessionKindSchema>;
 export const agentModeSchema = z.enum(['interactive', 'headless']);
 
 /**
- * A chat's peer provenance (28.108, roadmap peer agents X12 and 3.15): its
+ * A chat's peer provenance (fork 108, roadmap peer agents X12 and 3.15): its
  * caller (null for the owner's own chat handed over), the root of its tree,
  * its depth, how it was started, the access it was asked to keep (a request,
  * not enforced) and its lifetime.
@@ -160,20 +160,20 @@ export const sessionSchema = z.object({
   cwd: z.string().nullable().optional(),
   skip_permissions: z.boolean(),
   /**
-   * The session's stored model and effort (28.63, roadmap chat-mode C28), passed
+   * The session's stored model and effort (fork 63, roadmap chat-mode C28), passed
    * to the agent on every launch and resume. Null or absent means the agent's
    * own default. Older daemons omit both.
    */
   agent_model: agentModelSchema.nullable().optional(),
   agent_effort: agentEffortSchema.nullable().optional(),
   /**
-   * This chat's own peer switch (28.105, roadmap peer agents X7). Absent or null
+   * This chat's own peer switch (fork 105, roadmap peer agents X7). Absent or null
    * follows the profile's `peerControl`. False gives the chat no peer authority
    * and makes it refuse asks from its caller. Older daemons omit it.
    */
   peer_control: z.boolean().nullable().optional(),
   /**
-   * Who started or continued this chat (28.108, roadmap peer agents X12), from
+   * Who started or continued this chat (fork 108, roadmap peer agents X12), from
    * its `peer_links` row. Absent or null for a chat no peer started, continued
    * or adopted. Older daemons omit it.
    */
@@ -190,7 +190,7 @@ export const sessionSchema = z.object({
    */
   limit_reached_at: isoTimestamp.nullable().optional(),
   /**
-   * Computed on read (28.60): the permission prompt open in the agent, as the
+   * Computed on read (fork 60): the permission prompt open in the agent, as the
    * runtime owner serving this placement reports it. Null means that owner
    * reports prompts and none is open. Absent means nothing is known: an older
    * daemon, an owner that does not report prompts, or no owner serving the
@@ -198,7 +198,7 @@ export const sessionSchema = z.object({
    */
   pending_prompt: sessionPromptSchema.nullable().optional(),
   /**
-   * Computed on read (28.77): an account switch, by hand or automatic, is in
+   * Computed on read (fork 77): an account switch, by hand or automatic, is in
    * progress, from its decision until the new owner is bound or the switch
    * failed. Its value is the status the session had when the switch was
    * decided, which pages show meanwhile instead of the stop and start of the
@@ -283,12 +283,12 @@ export const createSessionRequestSchema = z.object({
   prompt: z.string().optional(),
   skip_permissions: z.boolean().optional(),
   /**
-   * The model and effort the agent launches with (28.63), stored on the session.
+   * The model and effort the agent launches with (fork 63), stored on the session.
    * Agent sessions only, for an agent whose `launch_options` lists a catalogue.
    * Refused with 409 `launch_options_unsupported` when the selected runtime
    * release cannot pass them. Remote devices cannot set them before chat-mode C33.
    * An effort the agent does not take with that model is refused with 400
-   * `effort_unsupported` (28.104), with `effortUnsupportedDetailsSchema` details.
+   * `effort_unsupported` (fork 104), with `effortUnsupportedDetailsSchema` details.
    */
   model: agentModelSchema.optional(),
   effort: agentEffortSchema.optional(),
@@ -296,7 +296,7 @@ export const createSessionRequestSchema = z.object({
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 
 /**
- * The details of 400 `effort_unsupported` (28.104, peer agents X2), on create
+ * The details of 400 `effort_unsupported` (fork 104, peer agents X2), on create
  * and on `PUT /api/sessions/:id/agent-settings`: the efforts the agent takes
  * with the chosen model (`effortsFor`), in the catalogue's order. Empty when
  * it takes none.
@@ -313,7 +313,7 @@ export type EffortUnsupportedDetails = z.infer<typeof effortUnsupportedDetailsSc
 export const patchSessionRequestSchema = z.object({ title: z.string().max(200) });
 
 /**
- * `PUT /api/sessions/:id/peer-control` (28.105, local/SSH, roadmap peer agents
+ * `PUT /api/sessions/:id/peer-control` (fork 105, local/SSH, roadmap peer agents
  * X7): sets an agent chat's own peer switch. Null follows the profile. The
  * reply is the session.
  */
@@ -331,7 +331,7 @@ export type SessionPeerControlRequest = z.infer<typeof sessionPeerControlRequest
  * credentials". Returns the updated session detail; `skip_permissions` is
  * re-evaluated for the target at resume time (§11.4).
  *
- * `expected_preflight` (28.52) is the fingerprint of a migration preflight the
+ * `expected_preflight` (fork 52) is the fingerprint of a migration preflight the
  * owner reviewed. The daemon recomputes it inside the stop review and answers
  * 409 `migration_review_changed` when it differs, stopping nothing.
  */

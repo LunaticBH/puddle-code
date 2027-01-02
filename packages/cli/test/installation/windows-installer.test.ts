@@ -164,7 +164,8 @@ describe.runIf(process.platform === 'win32')('the local Windows installer', () =
       component: 'daemon',
       generation: result.generation,
       version: VERSION,
-      protocol: { major: 28, minor: 72 },
+      // The archive's PROTOCOL file: application only, never the fork counter.
+      protocol: { major: 28, minor: 46 },
       archive_sha256: createHash('sha256').update(fixture.bytes).digest('hex'),
       checksum_verified: false,
     });

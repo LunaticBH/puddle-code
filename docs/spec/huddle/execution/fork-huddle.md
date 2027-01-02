@@ -6,7 +6,7 @@ Fork additions to the [specification](../../../../SPEC.md). Each part names the 
 
 Extends SPEC §4.
 
-**Folder trust before huddle spawns (application 28.99, artifacts and schedules A5).**
+**Folder trust before huddle spawns (fork 99, artifacts and schedules A5).**
 A node that binds an account and a worktree may spawn a chat on that account in that
 folder. An agent that asks once per folder and account whether to trust it would hold
 such a chat at its question until the 120 s readiness deadline and fail the run. So
@@ -37,7 +37,7 @@ spawn mapping exists with "Folder trust for <label> is missing. Open the schedul
 press Resume to record it." A headless spawn of an agent that does not ask there is not
 checked. That is a definite refusal, so the run fails and nothing is
 created later for it. An agent without folder trust hooks is not affected.
-**Skip permissions on huddle spawns (application 28.100, artifacts and schedules A6).**
+**Skip permissions on huddle spawns (fork 100, artifacts and schedules A6).**
 A node parameter may use the `permissions` editor, a boolean. When it resolves to true,
 the agents the node spawns skip permission questions. Start and Apply resolve it as a
 resource binding (`huddle/execution/resources.ts`) and check every account the same node
@@ -64,7 +64,7 @@ spawn mapping is recorded only when the created session's stored choice matches 
 The chat keeps the choice like any other chat, so a resume launches it the same way while
 the gates stay open. A standalone puddlang programme refuses `skip_permissions: true` with
 400 `skip_permissions_unsupported`.
-**Model and effort on huddle spawns (application 28.107, peer agents X6).** A node
+**Model and effort on huddle spawns (fork 107, peer agents X6).** A node
 parameter may use the `model` editor (a model name, `agentModelSchema`) or the `effort`
 editor (one of `low`, `medium`, `high`, `xhigh`, `max`). Start and Apply resolve each as a
 resource binding (`huddle/execution/resources.ts`) and retain the value itself. A value
@@ -115,7 +115,7 @@ switch with the rest of the runtime state. No runtime protocol or capability cha
 every independent owner already merges the command env. The legacy backend does not add
 the values, since a huddle spawn needs an independent owner.
 
-Explicit `stop-completed` (application 28.101, runtime `completedCleanup: 1`, artifacts
+Explicit `stop-completed` (fork 101, runtime `completedCleanup: 1`, artifacts
 and schedules A8) requests cleanup when an execution completes, in the same ledger
 transaction, and releases it when an execution fails, times out, is interrupted or is
 stopped. Its spawn page operations carry `policy: "stop-completed"`. The host waits,
@@ -131,7 +131,7 @@ owner's use. The second decision waits while such a stop is under way and relaun
 the exited chat at the reset. With automatic continue off, a limited chat of a
 completed run is stopped like any other, and its limit and "Continue on" still show.
 
-The optional huddle capability `quietPaging: 1` (application 28.102, artifacts and
+The optional huddle capability `quietPaging: 1` (fork 102, artifacts and
 schedules A9) keeps the shared dispatcher's work flat as an owner's history grows.
 The private `operation-page`, `spawn-page` and `lifecycle-page` requests accept an
 optional `unsettled: true`. The owner then returns only prepared, dispatched or
@@ -150,7 +150,7 @@ task is running or its observation version moved since that sweep began. An ordi
 chat event in the same project therefore causes no owner page call. Owners without
 the capability keep the earlier full sweeps.
 
-Application 28.103 (artifacts and schedules A11) adds the latest run read, local/SSH
+Fork 103 (artifacts and schedules A11) adds the latest run read, local/SSH
 `GET /api/huddle/:profile/sessions/:sid/runs`. It answers `{latest: {session_id} | null}`:
 the newest chat any owner of the huddle placement spawned, by the chat's creation time.
 Archived chats are skipped. The daemon reads only its own spawn mappings

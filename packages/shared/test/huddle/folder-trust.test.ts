@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   HUDDLE_FOLDER_TRUST_FEATURE,
-  PROTOCOL_VERSION,
   huddleFolderTrustRefusalSchema,
-  supportsApplicationFeature,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../../src/index.js';
 
-describe('huddle folder trust refusal (28.99)', () => {
+import { forkPeer } from '../helpers/version.js';
+describe('huddle folder trust refusal (fork 99)', () => {
   it('names the feature floor', () => {
-    expect(HUDDLE_FOLDER_TRUST_FEATURE).toEqual({ major: 28, minor: 99 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 98 }, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(
-      false,
-    );
+    expect(HUDDLE_FOLDER_TRUST_FEATURE).toEqual({ fork: 99 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HUDDLE_FOLDER_TRUST_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(98), HUDDLE_FOLDER_TRUST_FEATURE)).toBe(false);
   });
 
   it('reads the details of 409 huddle_folder_trust_required', () => {

@@ -72,7 +72,7 @@ export function worktreeRoutes(deps: WorktreeDeps): Hono {
     const suffix = `${stamp}-${randomBytes(3).toString('hex')}.${EXTENSION[body.mime]}`;
 
     if (body.destination === 'uploads') {
-      // 28.62: a chat attachment in the session's own uploads/ (chat mode C26),
+      // fork 62: a chat attachment in the session's own uploads/ (chat mode C26),
       // checked before anything is written and never replacing a file. The
       // folder is created and checked again after the exclusion's wait for the
       // Git lock, and around the exclusive create.

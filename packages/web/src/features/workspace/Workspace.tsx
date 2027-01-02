@@ -583,7 +583,7 @@ function WorkspaceInner() {
     session: targetSession,
     root: targetRoot,
   });
-  // Row actions (A4) start an artifact chat: local and SSH hosts at 28.98 or later.
+  // Row actions (A4) start an artifact chat: local and SSH hosts at fork 98 or later.
   const artifactActions = useArtifactActionsOffered();
   const artifactsKey = `${profileId ?? ''}:${projectId}`;
   const artifactsShown = useArtifactsChosen(artifactsKey) && artifactsOffered;

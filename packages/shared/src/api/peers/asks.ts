@@ -6,7 +6,7 @@ import { peerReportResponseSchema } from './report.js';
 import { peerRequestIdSchema } from './start.js';
 
 /**
- * Asks (application 28.109, peer agents X13, SPEC §6 "Agent peer routes"). A
+ * Asks (fork 109, peer agents X13, SPEC §6 "Agent peer routes"). A
  * caller sends one exact ask to a chat it started. `POST
  * /agent-peer/chats/:id/asks` answers 202 with the ask, and the daemon sends
  * it once the child is ready. `GET /agent-peer/asks/:id` reads it, with
@@ -21,7 +21,7 @@ import { peerRequestIdSchema } from './start.js';
  */
 
 /** The application minor asks arrived in. */
-export const PEER_ASKS_FEATURE = { major: 28, minor: 109 } as const;
+export const PEER_ASKS_FEATURE = { fork: 109 } as const;
 
 export const PEER_ASK_LIMITS = {
   /** UTF-8 bytes of a prompt after normalising (roadmap 3.6). */
@@ -71,17 +71,17 @@ export const PEER_OPEN_ASK_STATUSES: readonly PeerAskStatus[] = Object.freeze([
 ]);
 
 /** The application minor a failed ask's `reason` arrived in (peer agents X38). */
-export const PEER_ASK_REASONS_FEATURE = { major: 28, minor: 112 } as const;
+export const PEER_ASK_REASONS_FEATURE = { fork: 112 } as const;
 
 /** The application minor of the reason `permission_needed` (peer agents X47). */
-export const PEER_PERMISSION_NEEDED_FEATURE = { major: 28, minor: 115 } as const;
+export const PEER_PERMISSION_NEEDED_FEATURE = { fork: 115 } as const;
 
 /**
  * What Puddle saw when a sent ask ended `failed`, or `interrupted` by
  * something other than human input (roadmap 3.12, D31). The daemon classifies
  * it from Puddle's own literal texts only, never from text of the child or its
  * provider, and anything else is `other`. Every other status has no reason.
- * `permission_needed` (28.115, X47): a headless child's tool needed a
+ * `permission_needed` (fork 115, X47): a headless child's tool needed a
  * permission nobody can answer there.
  */
 export const PEER_ASK_REASONS = [
@@ -136,7 +136,7 @@ export const peerAskRecordSchema = z
       .regex(/^[a-z_]{1,64}$/)
       .nullable(),
     reply_bytes: z.number().int().nonnegative().nullable(),
-    /** 28.112 (X38): a code from `PEER_ASK_REASONS`, null for every other status. */
+    /** fork 112 (X38): a code from `PEER_ASK_REASONS`, null for every other status. */
     reason: peerAskReasonSchema.nullable().optional(),
     reply: z.string().optional(),
   })
@@ -198,7 +198,7 @@ export const peerObserveResponseSchema = z.discriminatedUnion('kind', [
     ask_id: z.uuid(),
     outcome: peerCancelOutcomeSchema,
   }),
-  // 28.110 (X14): a set and a stop, for as long as the daemon runs.
+  // fork 110 (X14): a set and a stop, for as long as the daemon runs.
   z.strictObject({
     request_id: peerRequestIdSchema,
     kind: z.literal('set'),
@@ -209,13 +209,13 @@ export const peerObserveResponseSchema = z.discriminatedUnion('kind', [
     kind: z.literal('stop'),
     chats: z.array(peerStoppedChatSchema).max(1000),
   }),
-  // 28.111 (X15): a report, for as long as the daemon runs.
+  // fork 111 (X15): a report, for as long as the daemon runs.
   z.strictObject({
     request_id: peerRequestIdSchema,
     kind: z.literal('report'),
     report: peerReportResponseSchema,
   }),
-  // 28.117 (X16): a move, read from its stored row.
+  // fork 117 (X16): a move, read from its stored row.
   z.strictObject({
     request_id: peerRequestIdSchema,
     kind: z.literal('move'),

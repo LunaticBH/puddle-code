@@ -73,14 +73,14 @@ export interface LayoutController {
   /**
    * `view`, when the key is present, is the stored terminal tab view to give
    * the session's tab (undefined removes it): a native switch passes the
-   * source tab's view so the chat follows the conversation (28.56).
+   * source tab's view so the chat follows the conversation (fork 56).
    */
   ensureSession(
     session: { id: string; kind: string },
     opts?: { preview?: boolean; keepSession?: string; view?: TerminalTabView | undefined },
   ): void;
   /**
-   * Show ONE pane's session tab as chat or terminal (28.56). Choosing
+   * Show ONE pane's session tab as chat or terminal (fork 56). Choosing
    * `defaultView` removes the stored field, so the tab follows the client
    * setting. The tab key, active tab and preview tab are unchanged.
    */

@@ -1,13 +1,14 @@
 /**
- * The history skill line in Settings, Sessions (application 28.94, memory and
+ * The history skill line in Settings, Sessions (fork 94, memory and
  * history M14b): its gate, every string it can show and the pure rules that
  * choose its lines from the report. No React here.
  */
 import {
   HISTORY_SKILL_FEATURE,
-  supportsApplicationFeature,
   type HistorySkillReport,
   type HistorySkillReportAccount,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 
@@ -18,10 +19,10 @@ export function historySkillRemote(): boolean {
 
 /** The line shows only on a local or SSH frontend whose host has the report route. */
 export function historySkillOffered(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, HISTORY_SKILL_FEATURE);
+  return !remote && supportsForkFeature(protocol, HISTORY_SKILL_FEATURE);
 }
 
 type State = HistorySkillReportAccount['state'];

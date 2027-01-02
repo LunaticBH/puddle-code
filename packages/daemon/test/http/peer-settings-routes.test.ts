@@ -22,7 +22,7 @@ import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
  * The owner settings of peer agents through the daemon's own routes
- * (application 28.105, roadmap peer agents X7): the per-chat switch
+ * (fork 105, roadmap peer agents X7): the per-chat switch
  * `PUT /api/sessions/:id/peer-control`, an account's `peer_access` and
  * `peer_note`, and the profile's `peerControl` and `peerLimits`. They are
  * stored and validated only: nothing grants or revokes peer authority yet

@@ -12,7 +12,7 @@ import { bearerAuth } from '../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../src/security/profile-access.js';
 
 /**
- * Account usage (28.66 adds the ages of its values and the windows' state)
+ * Account usage (fork 66 adds the ages of its values and the windows' state)
  * stays local/SSH: a remote lease of the account's own profile cannot read it,
  * so none of its fields reach a remote browser. A local lease reads it.
  */

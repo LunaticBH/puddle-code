@@ -49,6 +49,8 @@ import {
   expandSessions,
   FORK_OVERVIEW_QUERY,
   mergeForkColumns,
+  readPeerVersion,
+  type PeerVersionResponse,
   type WorkspaceOverview,
   type SessionOverview,
 } from '@puddle/shared';
@@ -200,7 +202,7 @@ export function useProjectDetail(projectId: string | undefined) {
         signal,
       );
       if (!('overview' in result)) return result;
-      // The fork fields chat, the switch and the peer view read come in `fork` (28.120).
+      // The fork fields chat, the switch and the peer view read come in `fork` (fork 120).
       const sessions = mergeForkColumns(expandSessions(result.overview), result.overview);
       const profile = result.project.profile_id;
       if (!signal.aborted && result.project.id === projectId && overSsh()) {
@@ -398,14 +400,25 @@ export function useDirSuggestions(prefix: string) {
 }
 
 /**
+ * The one fetcher of the `['version']` query: the daemon's version response with its protocol
+ * read as two counters (docs/roadmap/fork-protocol-counter.md 5.1), so every gate fed by the
+ * cache reads a normalised peer whichever caller fills it first.
+ */
+export async function fetchDaemonVersion(
+  signal?: AbortSignal,
+): Promise<PeerVersionResponse<VersionResponse>> {
+  return readPeerVersion(await api<VersionResponse>('GET', '/api/version', undefined, signal));
+}
+
+/**
  * The daemon's app + protocol version, for feature-detecting within a major
- * (PROTOCOL.md rule 3): a newer UI on an older daemon checks `protocol.minor`
- * and hides what the daemon cannot do.
+ * (PROTOCOL.md rule 3): a newer UI on an older daemon checks `protocol.minor` for official
+ * features and `protocol.fork` for fork features, and hides what the daemon cannot do.
  */
 export function useDaemonVersion() {
   return useQuery({
     queryKey: ['version'],
-    queryFn: ({ signal }) => api<VersionResponse>('GET', '/api/version', undefined, signal),
+    queryFn: ({ signal }) => fetchDaemonVersion(signal),
     staleTime: Infinity, // changes only with a daemon swap, which reloads the UI
   });
 }
@@ -460,7 +473,7 @@ export function usePatchProfileSettings(profileId: string) {
       setEverywhere(qc, ['profile-settings', profileId], settings);
       // Shared config and transcript retention show in the parity report.
       void markProfileParityStale(qc, profileId);
-      // The history skill report follows the setting and shared config in every window (28.94,
+      // The history skill report follows the setting and shared config in every window (fork 94,
       // T14). The second test covers a settings cache another read already moved while the PATCH
       // ran, which would otherwise leave the report old and its lines hidden.
       if (
@@ -500,9 +513,9 @@ export function usePatchAccount() {
       id: number;
       label?: string;
       skip_permissions_default?: boolean;
-      /** 28.105, local/SSH (peer agents X22). */
+      /** fork 105, local/SSH (peer agents X22). */
       peer_access?: PeerAccess;
-      /** 28.105, local/SSH. Null clears the note. */
+      /** fork 105, local/SSH. Null clears the note. */
       peer_note?: string | null;
     }) => api<Account>('PATCH', `/api/accounts/${id}`, patch),
     onSuccess: (account) => {
@@ -516,7 +529,7 @@ export function usePatchAccount() {
 export function useDeleteProfile() {
   const qc = useQueryClient();
   return useMutation({
-    // `history` only after the host named the profile's conversations (28.87). That
+    // `history` only after the host named the profile's conversations (fork 87). That
     // refusal is the dialog's second state, not a failure, so it resolves instead of
     // reaching the global error toast.
     mutationFn: async ({
@@ -644,7 +657,7 @@ export function useCreateProject() {
 }
 
 /**
- * Create a chat project (28.65, local/SSH only): the host makes and registers
+ * Create a chat project (fork 65, local/SSH only): the host makes and registers
  * a fresh folder. Never retried, since a lost reply may follow a folder that
  * now exists, and a second try would answer 409 `chat_folder_exists`.
  */
@@ -828,7 +841,7 @@ export function useSessionActionPending(action: 'resume' | 'kill', sessionId: st
  * Tier-1 migration (SPEC §5/§6): move a session to another account of the same
  * (profile, agent) and resume it there. The conversation stays in the shared
  * store, so this only repoints `account_id` and resumes under the target.
- * `expectedPreflight` (28.52) is the fingerprint of the preflight the owner reviewed: the
+ * `expectedPreflight` (fork 52) is the fingerprint of the preflight the owner reviewed: the
  * daemon answers 409 `migration_review_changed`, stopping nothing, when it no longer holds.
  * Never retried, since a lost reply may follow a switch that happened.
  */

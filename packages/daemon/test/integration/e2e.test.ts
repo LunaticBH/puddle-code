@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, migrationPreflightSchema, versionResponseSchema } from '@puddle/shared';
+import { SELF_PROTOCOL, migrationPreflightSchema, versionResponseSchema } from '@puddle/shared';
 import type {
   Account,
   Profile,
@@ -123,7 +123,7 @@ describe('daemon end-to-end (Phase 1 acceptance)', () => {
     // The handshake payload: app version plus the protocol contract (SPEC §6).
     const version = versionResponseSchema.parse(await ok.json());
     expect(version.version).toBe('e2e');
-    expect(version.protocol).toEqual(PROTOCOL_VERSION);
+    expect(version.protocol).toEqual(SELF_PROTOCOL);
   });
 
   let profile: Profile;
@@ -688,7 +688,7 @@ describe('daemon end-to-end (Phase 1 acceptance)', () => {
     expect(existsSync(alice2.config_dir)).toBe(false);
     expect(existsSync(alice1.config_dir)).toBe(true);
 
-    // The profile holds the conversations its agent sessions had (28.87): a
+    // The profile holds the conversations its agent sessions had (fork 87): a
     // plain deletion names them and changes nothing.
     const historyBlocked = await c.req('DELETE', `/api/profiles/${profile.id}`);
     expect(historyBlocked.status).toBe(409);

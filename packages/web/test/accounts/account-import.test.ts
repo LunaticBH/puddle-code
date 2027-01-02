@@ -4,12 +4,13 @@ import {
   accountImportCopy,
 } from '../../src/features/accounts/account-import';
 
-const current = { major: 28, minor: 84 };
-const older = { major: 28, minor: 83 };
+import { forkPeer } from '../../../shared/test/helpers/version';
+const current = forkPeer(84);
+const older = forkPeer(83);
 
-describe('the existing folder in the add dialog (K22, 28.84)', () => {
+describe('the existing folder in the add dialog (K22, fork 84)', () => {
   it('shows the example folder of the agent', () => {
-    expect(ACCOUNT_IMPORT_FEATURE).toEqual(current);
+    expect(ACCOUNT_IMPORT_FEATURE).toEqual({ fork: 84 });
     expect(accountImportCopy({ account_import: { example: '~/.claude' } }, current)).toEqual({
       offered: true,
       placeholder: '(optional) existing config dir, e.g. ~/.claude',

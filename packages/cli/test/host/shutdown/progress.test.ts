@@ -235,7 +235,7 @@ describe('review refinement', () => {
     expect(supervised.connector).toBe('running');
     expect(supervised).not.toHaveProperty('connector_kept');
     // Another process serves the remote pipe: nothing stops it, and the dialog says it keeps
-    // running (28.75), as on a nohup host.
+    // running (fork 75), as on a nohup host.
     const kept = refineReview(review('windows'), windows(false));
     expect(kept).toMatchObject({ connector: 'running', connector_kept: true });
     // A POSIX service host keeps the helper's reading, and never gains the field.

@@ -1,4 +1,4 @@
-import { supportsApplicationFeature, type ContinueCapacity } from '@puddle/shared';
+import { type ContinueCapacity, supportsForkFeature, type PeerProtocol } from '@puddle/shared';
 import {
   canMigrateSession,
   migrationMenuAccounts,
@@ -15,17 +15,17 @@ import {
  */
 
 /** The minor that answers `GET /api/sessions/:id/continue-capacity`. */
-export const CONTINUE_CAPACITY_FEATURE = { major: 28, minor: 81 } as const;
+export const CONTINUE_CAPACITY_FEATURE = { fork: 81 } as const;
 
 /**
  * Whether the banner asks the host. Remote leases are not admitted to the
  * route, so a remote transport keeps the earlier offer, as an older host does.
  */
 export function continueCapacitySupported(
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
   remote: boolean,
 ): boolean {
-  return !remote && supportsApplicationFeature(protocol, CONTINUE_CAPACITY_FEATURE);
+  return !remote && supportsForkFeature(protocol, CONTINUE_CAPACITY_FEATURE);
 }
 
 /** The route, with the model of the limit the chat shows when it has one. */

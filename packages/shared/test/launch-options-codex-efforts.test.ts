@@ -6,19 +6,20 @@ import {
   agentSettingsRequestSchema,
   createSessionRequestSchema,
   effortsFor,
+  FORK_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
 } from '../src/index.js';
 
 /**
- * Codex effort levels (application 28.113, peer agents X4): `ultra` and
+ * Codex effort levels (fork 113, peer agents X4): `ultra` and
  * `persistent` join the shared efforts, after the five Claude Code lists, so
  * every earlier level keeps its place in the shared order.
  */
-describe('Codex effort levels (28.113)', () => {
-  it('is served from protocol 28.113 on', () => {
-    expect(CODEX_EFFORTS_FEATURE).toEqual({ major: 28, minor: 113 });
+describe('Codex effort levels (fork 113)', () => {
+  it('is served from fork protocol 113 on', () => {
+    expect(CODEX_EFFORTS_FEATURE).toEqual({ fork: 113 });
     expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(113);
+    expect(FORK_PROTOCOL_VERSION).toBeGreaterThanOrEqual(113);
   });
 
   it('adds ultra and persistent after the earlier five', () => {

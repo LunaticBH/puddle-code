@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import { HISTORY_CONTINUE_FEATURE, sessionSchema, type Session } from '@puddle/shared';
+import {
+  HISTORY_CONTINUE_FEATURE,
+  sessionSchema,
+  type PeerProtocol,
+  type Session,
+} from '@puddle/shared';
+import { forkPeer, peerFixture, seedVersion } from '../../../../shared/test/helpers/version';
 
 // The profile store reads browser storage through an external store with no
 // server snapshot, which a static render refuses. The home needs only the id.
@@ -51,10 +57,10 @@ const archived: Session = sessionSchema.parse({
 function home(
   props: { sessions?: Session[]; sessionsKnown?: boolean },
   continued: unknown = whole,
-  protocol: { major: number; minor: number } | null = HISTORY_CONTINUE_FEATURE,
+  protocol: PeerProtocol | null = forkPeer(HISTORY_CONTINUE_FEATURE.fork),
 ): string {
   const client = new QueryClient();
-  if (protocol) client.setQueryData(['version'], { version: '0.0.0', protocol });
+  if (protocol) seedVersion(client, peerFixture(protocol));
   if (continued !== NOT_READ) client.setQueryData(projectContinuedKey(PROJECT), continued);
   const html = renderToStaticMarkup(
     createElement(
@@ -105,10 +111,7 @@ describe('the continued line on the chat project home (M17b)', () => {
       'data-continued-chat-line',
     );
     expect(home({ sessionsKnown: true }, NOT_READ)).not.toContain('data-continued-chat-line');
-    const older = {
-      major: HISTORY_CONTINUE_FEATURE.major,
-      minor: HISTORY_CONTINUE_FEATURE.minor - 1,
-    };
+    const older = forkPeer(HISTORY_CONTINUE_FEATURE.fork - 1);
     expect(home({ sessionsKnown: true }, whole, older)).not.toContain('data-continued-chat-line');
   });
 });

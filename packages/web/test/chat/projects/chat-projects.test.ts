@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CHAT_PROJECTS_ROOT,
-  PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   createChatProjectRequestSchema,
   createSessionRequestSchema,
   type Session,
@@ -17,14 +17,15 @@ import {
   isChatProject,
 } from '../../../src/features/chat/projects/chat-projects';
 
+import { forkPeer } from '../../../../shared/test/helpers/version';
 /**
  * Chat projects in the browser (chat-mode C32): which hosts offer creation,
  * what the root field shows and sends, the chat list newest first, the title
  * search, the body a new chat sends and the view it opens in.
  */
 
-const v55 = { major: 28, minor: 65 };
-const v54 = { major: 28, minor: 64 };
+const v55 = forkPeer(65);
+const v54 = forkPeer(64);
 
 function session(id: string, fields: Partial<Session> = {}): Session {
   return {
@@ -49,9 +50,9 @@ function session(id: string, fields: Partial<Session> = {}): Session {
 }
 
 describe('chat project creation', () => {
-  it('is offered from 28.65 on a local or SSH host only', () => {
+  it('is offered from fork 65 on a local or SSH host only', () => {
     expect(chatProjectsOffered(v55, false)).toBe(true);
-    expect(chatProjectsOffered(PROTOCOL_VERSION, false)).toBe(true);
+    expect(chatProjectsOffered(SELF_PROTOCOL, false)).toBe(true);
     expect(chatProjectsOffered(v54, false)).toBe(false);
     expect(chatProjectsOffered(undefined, false)).toBe(false);
     // Remote leases are refused the route, so a remote transport never offers it.

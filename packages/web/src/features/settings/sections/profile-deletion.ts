@@ -2,17 +2,18 @@ import {
   deleteProfileResponseSchema,
   HISTORY_IMPORT_FEATURE,
   profileHistoryCountsSchema,
-  supportsApplicationFeature,
   type ProfileHistoryCounts,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
 
 /**
- * The profile deletion dialog's second state (memory and history M5, 28.87).
+ * The profile deletion dialog's second state (memory and history M5, fork 87).
  * A host that holds the profile's conversations refuses the plain deletion
  * with 409 `profile_has_history` and both counts. The dialog then stays open,
  * says in one line what goes with the profile, and the confirmation sends
- * `history=delete`. A host below 28.87 has no such refusal, so the dialog
+ * `history=delete`. A host below fork 87 has no such refusal, so the dialog
  * sends exactly what it sent before.
  *
  * A deletion that went through but could not remove every file of the folder
@@ -23,9 +24,9 @@ import { ApiError } from '../../../lib/transport/api';
 /** The counts of a `profile_has_history` refusal, or null for any other outcome. */
 export function deletionHistory(
   error: unknown,
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
 ): ProfileHistoryCounts | null {
-  if (!supportsApplicationFeature(protocol, HISTORY_IMPORT_FEATURE)) return null;
+  if (!supportsForkFeature(protocol, HISTORY_IMPORT_FEATURE)) return null;
   if (!(error instanceof ApiError) || error.status !== 409) return null;
   if (error.code !== 'profile_has_history') return null;
   const counts = profileHistoryCountsSchema.safeParse(error.details);

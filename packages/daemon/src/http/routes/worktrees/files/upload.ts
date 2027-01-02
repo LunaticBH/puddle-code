@@ -198,7 +198,7 @@ async function receiveUpload(request: Request, plan: UploadPlan): Promise<Upload
  * Windows also splits a multipart filename on `\` (legal inside a POSIX name,
  * so it would otherwise smuggle `..` past the segment filter) and refuses the
  * whole batch with 400 `invalid_name` before any destination is written when a
- * name cannot be stored there (application 28.70).
+ * name cannot be stored there (fork 70).
  */
 export async function uploadFiles(
   request: Request,
@@ -273,7 +273,7 @@ export interface AttachmentLimits {
 }
 
 /**
- * Attachments (protocol 28.62, chat mode C26): files land flat in the
+ * Attachments (fork protocol 62, chat mode C26): files land flat in the
  * worktree's own `uploads/` under sanitised names and never overwrite
  * anything. `uploads` is checked before the body is read. `prepare` (the git
  * exclusion, which may wait for the Git lock) runs only once the whole request

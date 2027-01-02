@@ -7,6 +7,7 @@ import {
   limitOffer,
 } from '../../src/features/chat/limit-offer';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 /**
  * What the chat's limit banner offers (K19): "Continue on <account>" only for
  * an account the host says has capacity left for the session's model, the
@@ -118,11 +119,11 @@ describe('limitOffer', () => {
 });
 
 describe('continue capacity read', () => {
-  it('asks only a local or SSH host on 28.81 or later', () => {
-    expect(CONTINUE_CAPACITY_FEATURE).toEqual({ major: 28, minor: 81 });
-    expect(continueCapacitySupported({ major: 28, minor: 81 }, false)).toBe(true);
-    expect(continueCapacitySupported({ major: 28, minor: 80 }, false)).toBe(false);
-    expect(continueCapacitySupported({ major: 28, minor: 81 }, true)).toBe(false);
+  it('asks only a local or SSH host on fork 81 or later', () => {
+    expect(CONTINUE_CAPACITY_FEATURE).toEqual({ fork: 81 });
+    expect(continueCapacitySupported(forkPeer(81), false)).toBe(true);
+    expect(continueCapacitySupported(forkPeer(80), false)).toBe(false);
+    expect(continueCapacitySupported(forkPeer(81), true)).toBe(false);
     expect(continueCapacitySupported(undefined, false)).toBe(false);
   });
 

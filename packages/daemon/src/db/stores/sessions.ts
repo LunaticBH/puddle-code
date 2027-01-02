@@ -763,7 +763,7 @@ export class SessionStore {
   }
 
   /**
-   * An agent chat's own peer switch (peer agents X7, 28.105): null follows the
+   * An agent chat's own peer switch (peer agents X7, fork 105): null follows the
    * profile's `peerControl`. `onPeerControlChanged` is told synchronously
    * after the write, so the chat's peer grant is revoked before any await
    * (X10).

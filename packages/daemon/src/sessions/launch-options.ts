@@ -17,7 +17,7 @@ export interface LaunchChoice {
 
 /**
  * Refuses an effort the agent does not take with the chosen model (peer agents
- * X2, 28.104): 400 `effort_unsupported` naming the efforts it takes. The list is
+ * X2, fork 104): 400 `effort_unsupported` naming the efforts it takes. The list is
  * the catalogue's own for that model, else the adapter's, and the union of every
  * listed level for a model the catalogue does not name (`effortsFor`). A model
  * stays free text, so a model the agent refuses fails at launch instead.

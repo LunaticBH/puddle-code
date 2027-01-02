@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import {
-  PROTOCOL_VERSION,
   projectSchema,
   sessionSchema,
   uiStateSnapshotSchema,
@@ -20,6 +19,7 @@ import { profileStore } from '../../src/features/profile/profile-store';
 import { workingSetKey } from '../../src/features/workspace/use-ui-state';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import '../../src/styles/app.css';
+import { seedVersion } from '../../../shared/test/helpers/version';
 
 const workspace = new URLSearchParams(location.search).has('workspace');
 const uncached = new URLSearchParams(location.search).has('uncached');
@@ -102,7 +102,7 @@ query.setQueryData(['profile-settings', profileId], {
   notifications: { desktop: true, sound: false, when_focused: false },
 });
 query.setQueryData(['host'], { hostname: 'test-host', displayName: 'Test host' });
-query.setQueryData(['version'], { version: 'test', protocol: PROTOCOL_VERSION });
+seedVersion(query, { version: 'test' });
 const delivered: DesktopNotificationRequest[] = [];
 const clicks = new Set<(id: string, target?: NotificationTarget) => void>();
 const events = new Set<(event: AgentNotification) => void>();

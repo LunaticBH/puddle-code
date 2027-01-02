@@ -64,7 +64,7 @@ describe('remote surface', () => {
   it('denies host-wide storage diagnostics', () => {
     expect(() => request('GET', '/api/storage')).toThrow();
   });
-  it('denies Shut down, which is local/SSH host control only (28.67)', () => {
+  it('denies Shut down, which is local/SSH host control only (fork 67)', () => {
     for (const method of ['GET', 'POST'] as const)
       for (const path of ['/api/host/shutdown', '/frontend/shutdown', '/frontend/status'])
         expect(() => request(method, path)).toThrow();
@@ -157,14 +157,14 @@ describe('remote surface', () => {
     '/proxy/a/3000',
     '/frontend/refresh',
     '/agent-signal',
-    // The agent history routes (28.93) are local only: outside /api, never forwarded.
+    // The agent history routes (fork 93) are local only: outside /api, never forwarded.
     '/agent-history/search?q=ab',
     '/agent-history/context?link=x',
     '/api/agent-history/search?q=ab',
     '/api/config/../accounts',
-    // Account usage, with its ages and state since 28.66, stays local/SSH.
+    // Account usage, with its ages and state since fork 66, stays local/SSH.
     '/api/accounts/1/usage',
-    // The lean worktree list (28.73) stays local/SSH. The full list is still allowed.
+    // The lean worktree list (fork 73) stays local/SSH. The full list is still allowed.
     '/api/repos/1/worktrees?view=list',
     '/api/%73essions',
     '/api/sessions#fragment',

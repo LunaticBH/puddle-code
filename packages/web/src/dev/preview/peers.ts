@@ -1,4 +1,5 @@
 import {
+  SELF_PROTOCOL,
   accountSchema,
   mergeProfileSettingsPatch,
   profileSettingsSchema,
@@ -16,7 +17,7 @@ import { profile, project, repo } from './data';
  * Peer agents in the UI preview (peer agents X22). Synthetic data only. A
  * browser check turns it on before the page loads with
  * `sessionStorage['puddle-preview-peers']`: `on` for the scenario, `old-host`
- * for the same on a host below 28.105 (no peer control at all). Unset, the
+ * for the same on a host below fork 105 (no peer control at all). Unset, the
  * preview is unchanged.
  *
  * The preview project then holds four Claude Code chats on two accounts,
@@ -147,10 +148,10 @@ export function peerSessions(): Session[] {
   return enabled() ? Object.values(chats) : [];
 }
 
-/** The scenario's host: a 28.104 host for `old-host`, else null (the preview's own). */
+/** The scenario's host: a fork 104 host for `old-host`, else null (the preview's own). */
 export function peerVersion(version: { version: string; protocol: object }) {
   return scenario() === 'old-host'
-    ? Response.json({ ...version, protocol: { major: 28, minor: 104 } })
+    ? Response.json({ ...version, protocol: { ...SELF_PROTOCOL, fork: 104 } })
     : null;
 }
 

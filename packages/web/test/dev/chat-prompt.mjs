@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // session with no prompt state shows only the waiting banner with Send disabled, a known prompt shows
 // the card attached to its call by digest and else by name, Approve and Deny send the shown prompt's id
 // once, a 409 turns the card into Answer in terminal (which opens the terminal), a 502 into Check the
-// terminal, nothing is ever sent again, and a 28.60 host offers only the terminal. Synthetic data
+// terminal, nothing is ever sent again, and a fork 60 host offers only the terminal. Synthetic data
 // only. Set SCREENSHOT_DIR to keep pictures in light and dark at desktop and phone widths.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -215,7 +215,7 @@ try {
   assert.deepEqual(errors, []);
   await context.close();
 
-  // A 28.60 host reports prompts but has no answer route: the terminal only.
+  // A fork 60 host reports prompts but has no answer route: the terminal only.
   {
     const old = await open({ viewport: { width: 1440, height: 900 } }, '?old');
     await old.call('update', { pending_prompt: prompt(ids[0]) });

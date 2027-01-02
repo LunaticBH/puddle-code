@@ -19,9 +19,9 @@ import '../../src/styles/app.css';
 
 /**
  * Synthetic data only: two Claude Code accounts of one profile. `work` is logged in and in
- * sync. `personal` is logged out and has drifted. `?protocol=28.53` serves a host from
+ * sync. `personal` is logged out and has drifted. `?fork=53` serves a host from
  * before the parity route. Every non-GET request is recorded in `requests`, except the
- * accounts re-check Settings → Accounts sends as it opens (K21, 28.83), which goes to
+ * accounts re-check Settings → Accounts sends as it opens (K21, fork 83), which goes to
  * `verifies` with its body. Each parity read is recorded in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409, and
  * `state.holdConnectors` to hold the connectors check until `releaseConnectors()`.
  */
@@ -169,10 +169,8 @@ export function mountProfileParityFixture() {
   const verifies: unknown[] = [];
   const state = { adoptChanged: false, holdConnectors: false };
   let releaseConnectors: (() => void) | null = null;
-  const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
-    .split('.')
-    .map(Number);
-  const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
+  const fork = Number(new URLSearchParams(location.search).get('fork'));
+  const protocol = fork ? { ...version.protocol, fork } : version.protocol;
   // Apply compares every account again: here personal's missing agent is now in sync.
   const applied = {
     accounts: parity.accounts.map((account) => ({

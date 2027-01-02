@@ -27,7 +27,7 @@ vi.mock('node:fs/promises', async (original) => {
 
 /**
  * Entries the system holds open, listed and zipped on a Windows host
- * (application 28.70). Driven through the injected `platform`, so both
+ * (fork 70). Driven through the injected `platform`, so both
  * branches run on every host; the POSIX branch fails exactly as before.
  */
 

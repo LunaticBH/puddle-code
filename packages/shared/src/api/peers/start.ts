@@ -5,7 +5,7 @@ import { rowId } from '../common.js';
 import { PEER_ROUTE_LIMITS, peerChatSchema } from './read.js';
 
 /**
- * Start (application 28.108, peer agents X12, SPEC §6 "Agent peer routes"):
+ * Start (fork 108, peer agents X12, SPEC §6 "Agent peer routes"):
  * `POST /agent-peer/chats` starts a child of the calling chat on an account of
  * its own profile, `GET /agent-peer/chats/:id` reads one of its children, and
  * the owner's `GET /api/sessions/:id/peers` lists the chats a chat started.
@@ -16,7 +16,7 @@ import { PEER_ROUTE_LIMITS, peerChatSchema } from './read.js';
  */
 
 /** The application minor start arrived in. */
-export const PEER_START_FEATURE = { major: 28, minor: 108 } as const;
+export const PEER_START_FEATURE = { fork: 108 } as const;
 
 /** A request id the caller chose: one per mutating request, kept per caller. */
 export const peerRequestIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);

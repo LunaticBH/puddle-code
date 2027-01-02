@@ -62,6 +62,42 @@ describe('official gates on a normalised peer', () => {
   });
 });
 
+describe('the fail-safe of official gates (D13)', () => {
+  it('refuses an official floor at 28.37 or above for a peer nobody normalised', () => {
+    expect(supportsApplicationFeature({ major: 28, minor: 120 }, { major: 28, minor: 37 })).toBe(
+      false,
+    );
+    expect(supportsApplicationFeature({ major: 28, minor: 46 }, { major: 28, minor: 46 })).toBe(
+      false,
+    );
+    expect(supportsApplicationFeature({ ...PROTOCOL_VERSION }, { major: 28, minor: 37 })).toBe(
+      false,
+    );
+  });
+
+  it('accepts an official floor at 28.36 or below for a raw peer', () => {
+    expect(supportsApplicationFeature({ major: 28, minor: 109 }, { major: 28, minor: 36 })).toBe(
+      true,
+    );
+    expect(supportsApplicationFeature({ major: 28, minor: 46 }, { major: 25, minor: 7 })).toBe(
+      true,
+    );
+  });
+
+  it('accepts an official floor for a normalised peer that holds it', () => {
+    expect(supportsApplicationFeature(SELF_PROTOCOL, { major: 28, minor: 46 })).toBe(true);
+    const official = readPeerVersion({ version: '0.6.4', protocol: { major: 28, minor: 46 } });
+    expect(supportsApplicationFeature(official.protocol, { major: 28, minor: 46 })).toBe(true);
+    expect(supportsApplicationFeature(official.protocol, { major: 28, minor: 47 })).toBe(false);
+  });
+
+  it('reads a merged 28.119 peer as holding official 36 only', () => {
+    const merged = readPeerVersion({ version: '0.6.2', protocol: { major: 28, minor: 119 } });
+    expect(supportsApplicationFeature(merged.protocol, { major: 28, minor: 37 })).toBe(false);
+    expect(supportsApplicationFeature(merged.protocol, { major: 28, minor: 36 })).toBe(true);
+  });
+});
+
 describe('reading a peer version', () => {
   const raw: VersionResponse = {
     version: '0.5.29',

@@ -52,9 +52,10 @@ SQLite migration number. It is application storage evidence, not another protoco
 or permission to roll back. The file is parsed strictly by older readers, so the
 fork's two counters (§3, "Two migration tracks") travel in `FORK_CAPABILITIES.json`
 beside it, `{ format: 1, version, database: { upstream, fork } }`, generated through
-the built daemon's passive `--fork-capabilities` command. The file may also carry an
-optional `protocol: { fork }`, the release's fork protocol counter
-(docs/roadmap/fork-protocol-counter.md), which no build writes yet. Readers drop unknown
+the built daemon's passive `--fork-capabilities` command. From fork 121 it also carries
+`protocol: { fork }`, the release's fork protocol counter (docs/spec/connections/fork-api.md,
+"Fork protocol counter"), so an offline gate reads the release as two counters. A release
+without it is read by the legacy rule from its version. Readers drop unknown
 keys of the outer object and of `protocol`, so a later field is additive and never blocks
 an update, and a breaking change needs `format: 2`. `database` stays strict, since an
 unknown field there would mean a third migration track, and `version` must still equal

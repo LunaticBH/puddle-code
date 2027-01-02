@@ -12,7 +12,7 @@ import { bearerAuth } from '../../src/security/middleware.js';
 import { profileAccessMiddleware } from '../../src/security/profile-access.js';
 
 /**
- * Chat project creation (protocol 28.65, chat-mode C30) writes a new folder
+ * Chat project creation (fork protocol 65, chat-mode C30) writes a new folder
  * on the host. Profile access refuses it to a remote lease, as the connector
  * does, and the chat root setting cannot be changed remotely either. A remote
  * lease still lists its projects, now with `kind`.

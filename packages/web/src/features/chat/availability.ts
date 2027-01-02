@@ -1,30 +1,29 @@
 import {
-  supportsApplicationFeature,
   type Session,
   type TabRef,
   type TerminalTabView,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 /**
- * The minor that keeps a terminal tab's `view` (28.56, chat-mode C6), not the
- * transcript route's 28.55: a 28.55 daemon strips `view` from the tab on every
+ * The minor that keeps a terminal tab's `view` (fork 56, chat-mode C6), not the
+ * transcript route's fork 55: a fork 55 daemon strips `view` from the tab on every
  * write, so a chat chosen there would silently turn back into a terminal.
  */
-export const CHAT_VIEW_FEATURE = { major: 28, minor: 56 } as const;
+export const CHAT_VIEW_FEATURE = { fork: 56 } as const;
 
 /**
- * The minor that sends live transcript hints over the WebSocket (28.57,
+ * The minor that sends live transcript hints over the WebSocket (fork 57,
  * chat-mode C11). An older daemon refuses the subscription as a malformed
  * message, so its chats pull on status changes instead.
  */
-export const LIVE_TRANSCRIPT_FEATURE = { major: 28, minor: 57 } as const;
+export const LIVE_TRANSCRIPT_FEATURE = { fork: 57 } as const;
 
-export function liveTranscripts(
-  protocol: { major: number; minor: number } | null | undefined,
-): boolean {
-  return supportsApplicationFeature(protocol, LIVE_TRANSCRIPT_FEATURE);
+export function liveTranscripts(protocol: PeerProtocol | null | undefined): boolean {
+  return supportsForkFeature(protocol, LIVE_TRANSCRIPT_FEATURE);
 }
 
 /** The only agent whose transcript the daemon can project (`chatTranscript`). */
@@ -50,11 +49,11 @@ export type ChatAvailability = 'interactive' | 'read-only' | 'unavailable';
 
 export function chatAvailability(
   session: Pick<Session, 'kind' | 'agent_type' | 'agent_mode'> | null | undefined,
-  protocol: { major: number; minor: number } | null | undefined,
+  protocol: PeerProtocol | null | undefined,
 ): ChatAvailability {
   if (!session || !chatAgentSession(session)) return 'unavailable';
   // Unknown while the version query is in flight: the terminal until it settles.
-  if (!supportsApplicationFeature(protocol, CHAT_VIEW_FEATURE)) return 'unavailable';
+  if (!supportsForkFeature(protocol, CHAT_VIEW_FEATURE)) return 'unavailable';
   return session.agent_mode === 'headless' ? 'read-only' : 'interactive';
 }
 

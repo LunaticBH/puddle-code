@@ -17,7 +17,7 @@ export const projectColourSchema = z.union([
 export type ProjectColour = z.infer<typeof projectColourSchema>;
 
 /**
- * What a project is for (28.65, SPEC §11 "Chat projects"). `code` is an
+ * What a project is for (fork 65, SPEC §11 "Chat projects"). `code` is an
  * ordinary repository. `chat` is a plain folder Puddle created and `git init`ed
  * for chatting, whose sessions share that one folder and get no worktree
  * launch text.
@@ -30,7 +30,7 @@ export const projectSchema = z.object({
   profile_id: profileId,
   repo_id: rowId,
   name: z.string(),
-  /** Absent from daemons before 28.65, where every project is a code project. */
+  /** Absent from daemons before fork 65, where every project is a code project. */
   kind: projectKindSchema.default('code'),
   abbrev: projectAbbrev.nullable().default(null),
   colour: projectColourSchema.nullable().optional(),
@@ -75,7 +75,7 @@ export const createProjectRequestSchema = z.object({
 export type CreateProjectRequest = z.infer<typeof createProjectRequestSchema>;
 
 /**
- * POST /api/projects/chat (28.65, local/SSH only): Puddle creates
+ * POST /api/projects/chat (fork 65, local/SSH only): Puddle creates
  * `<parent>/<slug>` and registers it as a chat project. `parent` must already
  * exist. Without it the profile's `chatProjectsRoot` is used, created when
  * missing. The name becomes the heading of the seeded `CLAUDE.md`, so it holds

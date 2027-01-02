@@ -4,11 +4,12 @@ import {
   frontendShutdownAcceptedSchema,
   hostReleaseCapabilitiesSchema,
   hostShutdownServicesResultSchema,
-  supportsApplicationFeature,
+  releasePeerProtocol,
+  supportsForkFeature,
   type HostShutdownServicesResult,
 } from '@puddle/shared';
 import type { ExecResult, Transport } from '../../transport/transport.js';
-import { selectedHostCapabilities, selectedHostHelper } from '../../installation/host/helper.js';
+import { selectedHostHelper, selectedHostProtocol } from '../../installation/host/helper.js';
 import { windowsOps, type WindowsHostOps } from '../windows/ops.js';
 
 /** The selected host helper's shut down verbs (P1b). Its output never reaches a browser. */
@@ -56,8 +57,9 @@ const INSPECT_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 4096;
 
 /**
- * Whether the local Windows home's selected release has the Windows helper verbs (28.74).
- * Read each time: an update can change the selected release under a running frontend.
+ * Whether the local Windows home's selected release has the Windows helper verbs (fork 74),
+ * read from its release metadata as two counters. Read each time: an update can change the
+ * selected release under a running frontend.
  */
 export async function windowsShutdownCapable(
   host: Pick<WindowsShutdownHost, 'readSelectedFile'>,
@@ -65,7 +67,8 @@ export async function windowsShutdownCapable(
   const text = await host.readSelectedFile('HOST_CAPABILITIES.json', 32768);
   if (text === null) return false;
   const capabilities = hostReleaseCapabilitiesSchema.parse(JSON.parse(text));
-  return supportsApplicationFeature(capabilities.application, WINDOWS_SHUTDOWN_FEATURE);
+  const fork = await host.readSelectedFile('FORK_CAPABILITIES.json', 32768).catch(() => '');
+  return supportsForkFeature(releasePeerProtocol(capabilities, fork), WINDOWS_SHUTDOWN_FEATURE);
 }
 
 type Verb = '--inspect-shutdown' | '--stop-services' | '--withdraw-exit';
@@ -83,12 +86,8 @@ export function selectedShutdownHelper(
   const runPosix = async (verb: Verb, attempt: string): Promise<ExecResult> => {
     // An older selected release must never receive a management flag it does not know.
     // Read each time: an update can change the selected release under a running frontend.
-    const capabilities = await selectedHostCapabilities(transport).catch(() => null);
-    if (
-      !capabilities ||
-      !supportsApplicationFeature(capabilities.application, HOST_SHUTDOWN_FEATURE)
-    )
-      throw new UnsupportedShutdownHelper();
+    const release = await selectedHostProtocol(transport).catch(() => null);
+    if (!supportsForkFeature(release, HOST_SHUTDOWN_FEATURE)) throw new UnsupportedShutdownHelper();
     return transport.exec(`${selectedHostHelper} ${verb} --attempt ${attempt}`, {
       timeoutMs: timeout(verb),
     });

@@ -3,15 +3,15 @@ import { profileId, projectId, sessionId } from '../common.js';
 import { sessionKindSchema, sessionStatusSchema } from '../agents/sessions.js';
 import { HOST_REMOVAL_RUNTIME_LIMIT } from '../../installation/removal/runtime.js';
 
-/** Application 28.67 introduced the reviewed host Shut down action. */
-export const HOST_SHUTDOWN_FEATURE = { major: 28, minor: 67 } as const;
+/** Fork 67 introduced the reviewed host Shut down action. */
+export const HOST_SHUTDOWN_FEATURE = { fork: 67 } as const;
 
 /**
- * Application 28.74 introduced Shut down on a native Windows host: the frontend's
+ * Fork 74 introduced Shut down on a native Windows host: the frontend's
  * `windows` stop kind and the selected helper's Windows verbs. The daemon's own review
  * is unchanged, so a Windows daemon still reports its supervisor as `unknown` there.
  */
-export const WINDOWS_SHUTDOWN_FEATURE = { major: 28, minor: 74 } as const;
+export const WINDOWS_SHUTDOWN_FEATURE = { fork: 74 } as const;
 
 /** Why a live owner cannot be stopped as reviewed. It is retained, never killed. */
 export const hostShutdownBlockerSchema = z.enum([
@@ -136,7 +136,7 @@ export const hostShutdownControlResponseSchema = z.strictObject({
 /**
  * How this frontend can stop the daemon after its sessions. `detached` is a daemon that no
  * service manager supervises (an installer `nohup` marker): it is asked to exit on the
- * attempt's own channel and started again by the next explicit start. `windows` (28.74) is
+ * attempt's own channel and started again by the next explicit start. `windows` (fork 74) is
  * a local Windows home's resident supervisor, which stops its connector and daemon and then
  * exits itself. It travels only between a CLI and the web assets that CLI serves.
  */
@@ -152,13 +152,13 @@ export const frontendShutdownReviewSchema = z.strictObject({
   ...hostShutdownReviewSchema.shape,
   daemon_stop: frontendDaemonStopSchema,
   /**
-   * 28.74, with `windows` only: what starts Puddle again after the supervisor exits. The
+   * fork 74, with `windows` only: what starts Puddle again after the supervisor exits. The
    * home's logon task at the next Windows sign-in (`sign_in`), or nothing until Puddle is
    * opened (`launch`). It comes from the selected helper, never from the daemon's review.
    */
   windows_start: z.enum(['sign_in', 'launch']).optional(),
   /**
-   * 28.75, with `windows` only: the connector is `running`, but another process serves it, so
+   * fork 75, with `windows` only: the connector is `running`, but another process serves it, so
    * Shut down neither stops nor plans to stop it. Sent only when true: the review is strict.
    */
   connector_kept: z.literal(true).optional(),
@@ -239,7 +239,7 @@ const helperRefusal = z.enum([
   'service_unknown',
 ]);
 
-/** `stop-supervisor` (28.74) is a Windows home's resident supervisor's own `shutdown`. */
+/** `stop-supervisor` (fork 74) is a Windows home's resident supervisor's own `shutdown`. */
 export const hostShutdownServiceActionSchema = z.enum([
   'stop-connector',
   'stop-daemon',
@@ -254,7 +254,7 @@ export const hostShutdownServiceActionSchema = z.enum([
 export const hostShutdownServicesResultSchema = z.strictObject({
   attempt_id: z.uuid(),
   refusal: helperRefusal.nullable(),
-  /** `windows_task` and `windows_detached` (28.74): a Windows home's installer marker. */
+  /** `windows_task` and `windows_detached` (fork 74): a Windows home's installer marker. */
   supervisor: z.enum([
     'systemd',
     'launchd',

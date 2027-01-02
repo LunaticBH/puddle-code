@@ -6,13 +6,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+import { SELF_PROTOCOL, type VersionResponse } from '@puddle/shared';
 import { ipcPath } from '@puddle/shared/node';
 import { startHostControl } from '../../../daemon/src/security/control.js';
 import { LeaseRegistry } from '../../../daemon/src/security/leases.js';
 import { ensureDaemon } from '../../src/lib/connection/frontend.js';
 import type { Transport } from '../../src/lib/transport/transport.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 const hostUpgrade = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/installation/host/upgrade.js', () => ({
   upgradeHostComponent: hostUpgrade,
@@ -36,10 +37,9 @@ async function fixture(
   vi.stubEnv('PUDDLE_HOME', home);
   const registry = new LeaseRegistry();
   cleanups.push(() => registry.dispose());
-  let version = {
-    version: '0.4.37',
-    protocol: older ? { major: 25, minor: 20 } : PROTOCOL_VERSION,
-  };
+  let version: VersionResponse = older
+    ? { version: '0.4.37', protocol: { major: 25, minor: 20 } }
+    : versionFixture({ version: '0.4.37' });
   const server = createServer((req, res) => {
     const token = req.headers.authorization?.slice('Bearer '.length) ?? '';
     if (!registry.valid(token)) {
@@ -95,7 +95,7 @@ async function fixture(
     starts: () => starts,
     version: () => version,
     upgrade: () => {
-      version = { version: '0.4.0', protocol: PROTOCOL_VERSION };
+      version = versionFixture({ version: '0.4.0' });
     },
   };
 }
@@ -172,7 +172,7 @@ it.each(['local', 'ssh'] as const)(
       confirmInterruption,
     });
     cleanups.push(() => endpoint.authority.close());
-    expect(endpoint.authority.version?.protocol).toEqual(PROTOCOL_VERSION);
+    expect(endpoint.authority.version?.protocol).toEqual(SELF_PROTOCOL);
     expect(endpoint.authority.credential()).toMatch(/^cn_/);
     expect(confirmDaemonUpgrade).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

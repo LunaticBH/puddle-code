@@ -10,6 +10,7 @@ import {
 import {
   frontendHostUpdateReplySchema,
   frontendHostUpdateStatusSchema,
+  readPeerVersion,
   versionResponseSchema,
   type FrontendHostUpdateRequest,
   type FrontendHostUpdateStatus,
@@ -30,8 +31,8 @@ export function useHostUpdateAccess() {
   const access = useQuery({
     queryKey: ['host-update-access', hostUpdateScope(), remote?.generation],
     queryFn: async ({ signal }) => {
-      const version = versionResponseSchema.parse(
-        await api('GET', '/api/version', undefined, signal),
+      const version = readPeerVersion(
+        versionResponseSchema.parse(await api('GET', '/api/version', undefined, signal)),
       );
       return version.protocol.major >= 26 && version.remote_host_updates === true;
     },

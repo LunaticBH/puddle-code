@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { lastTurnState, PROTOCOL_VERSION, type TranscriptEntry } from '../src/index.js';
+import {
+  FORK_PROTOCOL_VERSION,
+  lastTurnState,
+  PROTOCOL_VERSION,
+  type TranscriptEntry,
+} from '../src/index.js';
 
 /** One entry of a newest page, with the fields every entry carries. */
 function entry(fields: Record<string, unknown>, branch: boolean | null = false): TranscriptEntry {
@@ -89,10 +94,10 @@ describe('the last turn of a transcript page (SPEC §5, manual continue)', () =>
     expect(lastTurnState([user, entry({ ...reply, stop_reason: null })])).toBe('settled');
   });
 
-  it('takes the protocol minor that continues a running turn on a switch by hand (28.79)', () => {
-    // Later minors keep it (28.80 added the folder trust outlook).
+  it('takes the protocol minor that continues a running turn on a switch by hand (fork 79)', () => {
+    // Later minors keep it (fork 80 added the folder trust outlook).
     expect(PROTOCOL_VERSION.major).toBe(28);
-    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(79);
+    expect(FORK_PROTOCOL_VERSION).toBeGreaterThanOrEqual(79);
   });
 
   it('skips entries off the active chain and entries that say nothing about the turn', () => {

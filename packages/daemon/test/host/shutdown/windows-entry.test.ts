@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostShutdownServicesResultSchema } from '@puddle/shared';
 
 /**
- * The helper's Shut down verbs on a native Windows home (28.74), through the entry with
+ * The helper's Shut down verbs on a native Windows home (fork 74), through the entry with
  * its canonical paths. The release's executables and selector are stand-ins naming this
  * test's own Node; the lock, the marker and the supervisor pipe are real, in a temporary
  * home where no supervisor runs. Nothing is started or stopped.

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Server, Socket } from 'node:net';
 import { Duplex, PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, launcherProofScope } from '@puddle/shared';
+import { launcherProofScope } from '@puddle/shared';
 import {
   atomicPrivateJson,
   digest,
@@ -27,8 +27,9 @@ import { exitCli } from '../../src/cli/exit.js';
 import { LocalTransport } from '../../src/lib/transport/local.js';
 import { SshTransport } from '../../src/lib/transport/ssh.js';
 
+import { versionFixture } from '../../../shared/test/helpers/version.js';
 /**
- * Application 28.72 in the CLI's clients of private pipes: on Windows the
+ * Fork 72 in the CLI's clients of private pipes: on Windows the
  * host pipe's and the launcher pipe's servers must prove they can read the
  * home before anything else is sent or believed. Most cases run on every OS
  * with an injected platform. Homes sit under the run's profile on Windows (a
@@ -80,7 +81,7 @@ async function serve(
   return { path, received };
 }
 
-const version = { version: 'fixture', protocol: PROTOCOL_VERSION };
+const version = versionFixture({ version: 'fixture' });
 const authority = (extra: object = {}) => ({
   t: 'authority',
   generation: '00000000-0000-4000-8000-000000000000',

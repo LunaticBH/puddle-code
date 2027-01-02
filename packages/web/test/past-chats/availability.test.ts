@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LINKS_FEATURE, HISTORY_SEARCH_FEATURE } from '@puddle/shared';
+import { HISTORY_LINKS_FEATURE, HISTORY_SEARCH_FEATURE, SELF_PROTOCOL } from '@puddle/shared';
 import {
   linksOffered,
   linksState,
   searchOffered,
 } from '../../src/features/past-chats/archive/availability';
+import { forkPeer } from '../../../shared/test/helpers/version';
 
-const at = (minor: number) => ({ major: HISTORY_LINKS_FEATURE.major, minor });
-const below = at(HISTORY_LINKS_FEATURE.minor - 1);
-const feature = at(HISTORY_LINKS_FEATURE.minor);
-const later = at(HISTORY_LINKS_FEATURE.minor + 3);
-const nextMajor = { major: HISTORY_LINKS_FEATURE.major + 1, minor: 0 };
+const at = (fork: number) => forkPeer(fork);
+const below = at(HISTORY_LINKS_FEATURE.fork - 1);
+const feature = at(HISTORY_LINKS_FEATURE.fork);
+const later = at(HISTORY_LINKS_FEATURE.fork + 3);
+const nextMajor = { ...forkPeer(200), major: SELF_PROTOCOL.major + 1, minor: 0 };
 
 describe('past-chat links and the conversation view (memory and history M10b)', () => {
   it('are offered on a local or SSH host with the links feature', () => {
@@ -52,18 +53,20 @@ describe('past-chat links and the conversation view (memory and history M10b)', 
 });
 
 describe('past-chat search (memory and history M11a)', () => {
-  const searchAt = (minor: number) => ({ major: HISTORY_SEARCH_FEATURE.major, minor });
+  const searchAt = (fork: number) => forkPeer(fork);
 
   it('is offered on a local or SSH host with the search feature', () => {
-    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor), false)).toBe(true);
-    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor + 1), false)).toBe(true);
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.fork), false)).toBe(true);
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.fork + 1), false)).toBe(true);
   });
 
-  it('is not offered below 28.89, before the version or on a remote transport', () => {
-    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor - 1), false)).toBe(false);
+  it('is not offered below fork 89, before the version or on a remote transport', () => {
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.fork - 1), false)).toBe(false);
     expect(searchOffered(null, false)).toBe(false);
     expect(searchOffered(undefined, false)).toBe(false);
-    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.minor), true)).toBe(false);
-    expect(searchOffered({ major: HISTORY_SEARCH_FEATURE.major + 1, minor: 0 }, false)).toBe(false);
+    expect(searchOffered(searchAt(HISTORY_SEARCH_FEATURE.fork), true)).toBe(false);
+    expect(
+      searchOffered({ ...forkPeer(200), major: SELF_PROTOCOL.major + 1, minor: 0 }, false),
+    ).toBe(false);
   });
 });

@@ -19,6 +19,12 @@ it('composes Shut down behind host control in a running daemon', async () => {
   const client = new HostControlClient(async () => connect(ipcPath(home, 'host')), false);
   try {
     await client.establish();
+    // Host inspection reports both counters (fork 121), so Shut down (fork 67) is offered.
+    expect(client.version).toEqual({
+      version: '0.4.37',
+      protocol: { major: 28, minor: 46, fork: 121 },
+    });
+    expect(client.peer).toEqual({ major: 28, minor: 46, fork: 121 });
     const reviewed = await client.hostShutdown({ action: 'review' });
     if (reviewed.kind !== 'review')
       throw new Error(`Expected a review: ${JSON.stringify(reviewed)}`);
@@ -80,6 +86,12 @@ it('exits a daemon no service manager supervises through its own close, after re
   const client = new HostControlClient(async () => connect(ipcPath(home, 'host')), false);
   try {
     await client.establish();
+    // Host inspection reports both counters (fork 121), so Shut down (fork 67) is offered.
+    expect(client.version).toEqual({
+      version: '0.4.37',
+      protocol: { major: 28, minor: 46, fork: 121 },
+    });
+    expect(client.peer).toEqual({ major: 28, minor: 46, fork: 121 });
     const reviewed = await client.hostShutdown({ action: 'review' });
     if (reviewed.kind !== 'review') throw new Error('Expected a review');
     expect(reviewed.review.supervisor).toBe('nohup');

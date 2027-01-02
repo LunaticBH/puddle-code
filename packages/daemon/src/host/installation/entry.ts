@@ -123,7 +123,7 @@ export async function runHostInstallationEntry(
       );
     else if (action === '--inspect-removal') console.log(JSON.stringify(inspectHostRemoval(home)));
     else if (action === '--inspect-purge') console.log(JSON.stringify(inspectHostPurge(home)));
-    // Counts for the purge review (28.87): files only, never the database.
+    // Counts for the purge review (fork 87): files only, never the database.
     else if (action === '--count-purge-history')
       console.log(JSON.stringify(await countPurgeHistory(home)));
     else if (action === '--prepare-purge')

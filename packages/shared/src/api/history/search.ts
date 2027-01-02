@@ -5,7 +5,7 @@ import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
 import { HISTORY_LINK_AGENT_PATTERN, HISTORY_LINK_REF_CHARS } from './links.js';
 
 /**
- * Searching past chats (application 28.89, memory and history M9a, SPEC §6
+ * Searching past chats (fork 89, memory and history M9a, SPEC §6
  * "History search"). Local and SSH only: a remote lease is refused the route
  * and the event, and the connector has no row for either.
  *
@@ -18,7 +18,7 @@ import { HISTORY_LINK_AGENT_PATTERN, HISTORY_LINK_REF_CHARS } from './links.js';
  */
 
 /** The application minor search and the coverage event arrived in. */
-export const HISTORY_SEARCH_FEATURE = { major: 28, minor: 89 } as const;
+export const HISTORY_SEARCH_FEATURE = { fork: 89 } as const;
 
 export const HISTORY_SEARCH_LIMITS = {
   /** Characters of `q` as sent, before control characters and edges are removed. */

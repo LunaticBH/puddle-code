@@ -4,11 +4,12 @@ import {
   accountsVerifyRequestSchema,
   accountsVerifyResponseSchema,
   loginCloseResponseSchema,
-  supportsApplicationFeature,
   wsServerMessageSchema,
+  supportsForkFeature,
 } from '../src/index.js';
 
-describe('login watch wire shapes (28.83)', () => {
+import { forkPeer } from './helpers/version.js';
+describe('login watch wire shapes (fork 83)', () => {
   it('keeps the account message readable with and without a login state', () => {
     const plain = { t: 'account', account_id: 1, profile_id: 'p', logged_in: true };
     expect(wsServerMessageSchema.parse(plain)).toEqual(plain);
@@ -33,13 +34,9 @@ describe('login watch wire shapes (28.83)', () => {
     expect(() => accountsVerifyResponseSchema.parse({ checking: -1 })).toThrow();
   });
 
-  it('gates the new routes on 28.83 and keeps the agent open for a few minutes', () => {
-    expect(supportsApplicationFeature({ major: 28, minor: 83 }, { major: 28, minor: 83 })).toBe(
-      true,
-    );
-    expect(supportsApplicationFeature({ major: 28, minor: 82 }, { major: 28, minor: 83 })).toBe(
-      false,
-    );
+  it('gates the new routes on fork 83 and keeps the agent open for a few minutes', () => {
+    expect(supportsForkFeature(forkPeer(83), { fork: 83 })).toBe(true);
+    expect(supportsForkFeature(forkPeer(82), { fork: 83 })).toBe(false);
     expect(LOGIN_KEEP_OPEN_MS).toBe(300_000);
   });
 });

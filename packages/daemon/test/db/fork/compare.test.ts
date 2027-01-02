@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FORK_PROTOCOL_VERSION,
   UPSTREAM_SCHEMA_CEILING,
   forkReleaseCapabilitiesSchema,
   hostReleaseCapabilities,
@@ -98,12 +99,14 @@ describe('database pairs', () => {
 });
 
 describe('release metadata', () => {
-  it('states the pair in fork capabilities', () => {
+  it('states the pair and the fork protocol counter in fork capabilities', () => {
     expect(buildForkCapabilities('9.9.9')).toEqual({
       format: 1,
       version: '9.9.9',
       database: { upstream: DATABASE_SCHEMA_VERSION, fork: FORK_SCHEMA_VERSION },
+      protocol: { fork: FORK_PROTOCOL_VERSION },
     });
+    expect(FORK_PROTOCOL_VERSION).toBe(121);
     expect(BUILD_DATABASE_SCHEMA).toEqual({
       upstream: DATABASE_SCHEMA_VERSION,
       fork: FORK_SCHEMA_VERSION,

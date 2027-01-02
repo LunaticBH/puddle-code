@@ -2,9 +2,10 @@ import {
   HOST_SHUTDOWN_FEATURE,
   WINDOWS_SHUTDOWN_FEATURE,
   hostUpdateTerminal,
-  supportsApplicationFeature,
   type FrontendHostUpdateStatus,
   type FrontendStatus,
+  supportsForkFeature,
+  type PeerProtocol,
 } from '@puddle/shared';
 
 /**
@@ -18,16 +19,15 @@ import {
  */
 export function shutdownOffered(input: {
   remote: boolean;
-  protocol: { major: number; minor: number } | undefined;
+  protocol: PeerProtocol | undefined;
   status: Pick<FrontendStatus, 'daemon_stop'> | undefined;
   stopped: boolean;
 }): boolean {
   if (input.remote || input.stopped) return false;
-  if (!supportsApplicationFeature(input.protocol, HOST_SHUTDOWN_FEATURE)) return false;
+  if (!supportsForkFeature(input.protocol, HOST_SHUTDOWN_FEATURE)) return false;
   const stop = input.status?.daemon_stop;
   // A local Windows home (P5): its CLI already checked the selected helper's floor.
-  if (stop === 'windows')
-    return supportsApplicationFeature(input.protocol, WINDOWS_SHUTDOWN_FEATURE);
+  if (stop === 'windows') return supportsForkFeature(input.protocol, WINDOWS_SHUTDOWN_FEATURE);
   return stop === 'service' || stop === 'attached' || stop === 'detached';
 }
 

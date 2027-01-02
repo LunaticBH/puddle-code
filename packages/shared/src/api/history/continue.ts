@@ -9,11 +9,11 @@ import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
  * every route, the connector has no row, and the event is dropped for it.
  *
  * - `GET /api/profiles/:id/history/archive/:uuid/continue/preflight?account_id=`
- *   (28.95): what a continue of this chat with this account would meet,
+ *   (fork 95): what a continue of this chat with this account would meet,
  *   changing nothing. Every field is either read, or `{ state: 'unknown',
  *   reason }`. A check that failed, timed out or was stopped is never `ok`,
  *   never `trusted` and never zero.
- * - The operation (28.96): `POST .../archive/:uuid/continue` answers 202 with
+ * - The operation (fork 96): `POST .../archive/:uuid/continue` answers 202 with
  *   `historyContinueSchema`, `GET /api/profiles/:id/history/continues` the
  *   running and last ended state, `DELETE .../history/continues/:continue`
  *   cancels before the commit point, and `GET /api/projects/:id/continued`
@@ -21,7 +21,7 @@ import { HISTORY_ARCHIVE_LIMITS, historyArchiveUuidSchema } from './archive.js';
  */
 
 /** The minor the continue preflight arrived in. */
-export const HISTORY_CONTINUE_PREFLIGHT_FEATURE = { major: 28, minor: 95 } as const;
+export const HISTORY_CONTINUE_PREFLIGHT_FEATURE = { fork: 95 } as const;
 
 export const HISTORY_CONTINUE_LIMITS = {
   /** Edit paths the seed pre-approves, at most this many. */
@@ -79,7 +79,7 @@ export type HistoryContinueUnknownReason = (typeof HISTORY_CONTINUE_UNKNOWN)[num
 
 /**
  * `details.login` of a 409 `account_logged_out` (memory and history M16a,
- * recorded as unversioned on 28.94): the check did not answer, or answered
+ * recorded as unversioned on fork 94): the check did not answer, or answered
  * logged out.
  */
 export const ACCOUNT_LOGIN_DETAILS = ['logged_out', 'unanswered'] as const;
@@ -208,7 +208,7 @@ export const historyContinuePreflightSchema = z
         .strict(),
       unknown,
     ]),
-    /** True while a continue of this profile is reserved or running (28.96). */
+    /** True while a continue of this profile is reserved or running (fork 96). */
     running: z.boolean(),
     /** An import of this profile is staged or running. */
     import_running: z.boolean(),
@@ -296,7 +296,7 @@ export const HISTORY_CONTINUE_LAUNCH_CODES = [
 // The continue operation on the wire (memory and history M16d).
 
 /** The minor the continue operation arrived in. */
-export const HISTORY_CONTINUE_FEATURE = { major: 28, minor: 96 } as const;
+export const HISTORY_CONTINUE_FEATURE = { fork: 96 } as const;
 
 /** `POST /api/profiles/:id/history/archive/:uuid/continue`'s body, and nothing else. */
 export const historyContinueStartRequestSchema = z.strictObject({

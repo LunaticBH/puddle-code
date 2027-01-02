@@ -30,7 +30,7 @@ export async function windowsArchive(
   mkdirSync(join(root, 'bin'), { recursive: true });
   mkdirSync(join(root, 'daemon'), { recursive: true });
   writeFileSync(join(root, 'VERSION'), `${version}\n`);
-  writeFileSync(join(root, 'PROTOCOL'), '28.72\n');
+  writeFileSync(join(root, 'PROTOCOL'), '28.46\n');
   writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
   // Valid release metadata only when a test names its database ceiling (S4-12).
   writeFileSync(
@@ -50,7 +50,7 @@ export async function windowsArchive(
   if (options.node !== undefined) copyFileSync(options.node, join(root, 'bin', 'node.exe'));
   else writeFileSync(join(root, 'bin', 'node.exe'), 'placeholder');
   for (const [name, line] of [
-    ['puddled', `puddled ${version} (protocol 28.72)`],
+    ['puddled', `puddled ${version} (protocol 28.46)`],
     ['puddler', `puddler ${version} (runtime protocol 1.3)`],
   ] as const)
     writeFileSync(
@@ -75,7 +75,7 @@ export const fakeWindowsSmoke: SmokeRunner = async (_node, args) => {
     stdout:
       executable === 'puddler'
         ? `puddler ${version} (runtime protocol 1.3)\n`
-        : `puddled ${version} (protocol 28.72)\n`,
+        : `puddled ${version} (protocol 28.46)\n`,
     stderr: '',
   };
 };

@@ -4,11 +4,11 @@ import {
   HOST_SHUTDOWN_INTRODUCED,
   controlResponseSchema,
 } from '../../api/connection/connection-auth.js';
-import { supportsApplicationFeature } from '../../protocol.js';
+import { supportsForkFeature, type PeerProtocol } from '../../fork/protocol.js';
 import { checkIpcProof, ipcChallenge, ipcPath, jsonLines } from '../security.js';
 
 /**
- * What a `shutdown` request found (application 28.72).
+ * What a `shutdown` request found (fork 72).
  * - `stopping`: the home's daemon proved itself and is stopping. It exits 0
  *   once stopped; on Windows its pipe is the last thing it closes.
  * - `unavailable`: the home's daemon proved itself but is not ready (still
@@ -19,15 +19,15 @@ import { checkIpcProof, ipcChallenge, ipcPath, jsonLines } from '../security.js'
  * - `silent`: no answer within the bound, or the connection closed first. A
  *   hung daemon and a squatter cannot be told apart.
  * - `absent`: no pipe of that name.
- * - `unsupported`: nothing was sent, since only a Windows daemon at 28.72 or
+ * - `unsupported`: nothing was sent, since only a Windows daemon at fork 72 or
  *   later accepts the request.
  */
 export type HostShutdownResult =
   'stopping' | 'unavailable' | 'refused' | 'foreign' | 'silent' | 'absent' | 'unsupported';
 
 export interface HostShutdownOptions {
-  /** The daemon's application version, from an earlier inspection. */
-  peer: { major: number; minor: number } | null | undefined;
+  /** The daemon's protocol as two counters, from an earlier inspection or this build's own. */
+  peer: PeerProtocol | null | undefined;
   /** Injected for tests; this machine's platform by default. */
   platform?: NodeJS.Platform;
   /** An absolute bound on the answer. */
@@ -39,7 +39,7 @@ export interface HostShutdownOptions {
 /**
  * Ask the daemon serving `home` to stop gracefully over its private host
  * control channel. Windows has no service manager or signal to stop another
- * process gracefully, so only a Windows daemon at 28.72 or later accepts the
+ * process gracefully, so only a Windows daemon at fork 72 or later accepts the
  * request: anything else gives `unsupported` without connecting. The request
  * carries a fresh challenge, and an answer is believed only with the home's
  * proof. One request is sent at most; an uncertain result is never retried here.
@@ -49,7 +49,7 @@ export function requestHostShutdown(
   options: HostShutdownOptions,
 ): Promise<HostShutdownResult> {
   const platform = options.platform ?? process.platform;
-  if (platform !== 'win32' || !supportsApplicationFeature(options.peer, HOST_SHUTDOWN_INTRODUCED))
+  if (platform !== 'win32' || !supportsForkFeature(options.peer, HOST_SHUTDOWN_INTRODUCED))
     return Promise.resolve('unsupported');
   const challenge = ipcChallenge();
   const path = ipcPath(home, 'host');

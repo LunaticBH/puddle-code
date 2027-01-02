@@ -91,7 +91,7 @@ function usageFor(id: number, read: boolean): AccountUsage {
           message_count: 87,
         }
       : null,
-    // Turns the host cannot place between the profile's accounts (28.82, K18).
+    // Turns the host cannot place between the profile's accounts (fork 82, K18).
     ...(loggedIn
       ? {
           agent_usage_shared: {

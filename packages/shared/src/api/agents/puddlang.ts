@@ -22,13 +22,13 @@ export const puddlangSpawnSchema = z
     path: z.string().min(1).max(4096).optional(),
     title: z.string().min(1).max(200).optional(),
     /**
-     * Huddle spawns only (28.100): skip the agent's permission questions. The
+     * Huddle spawns only (fork 100): skip the agent's permission questions. The
      * node must bind a true `permissions` parameter, and the launch rule of
      * every chat applies again at creation. Standalone programmes refuse it.
      */
     skip_permissions: z.boolean().optional(),
     /**
-     * The model and effort the spawned chat launches with (28.107, peer agents
+     * The model and effort the spawned chat launches with (fork 107, peer agents
      * X6), checked as a start checks them and stored with the chat. A huddle
      * node must bind a matching `model` or `effort` parameter.
      */

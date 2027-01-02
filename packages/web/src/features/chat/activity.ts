@@ -87,14 +87,14 @@ export interface ChatActivityInput {
   guard: TuiDraft['state'] | null;
   now: number;
   /**
-   * An account switch runs (28.77), and `status` is the one the session had
+   * An account switch runs (fork 77), and `status` is the one the session had
    * when it was decided. The old owner's stop and the new one's start are not
    * shown: no waiting banner, no "Not running", and the limit banner says the
    * chat is moving. Absent reads as false.
    */
   switching?: boolean;
   /**
-   * Why automatic continue did not move the session at this limit (28.77),
+   * Why automatic continue did not move the session at this limit (fork 77),
    * already matched to it (`limit-refusal.ts`), or null. Absent reads as null.
    */
   limitRefusal?: string | null;
@@ -113,7 +113,7 @@ export type ChatAttention = 'waiting' | 'permission' | 'prompt';
 export interface ChatLimit {
   resetsAt: string | null;
   /**
-   * The model the limit was for (28.81, K19), as the transcript names it
+   * The model the limit was for (fork 81, K19), as the transcript names it
    * ("Fable"), when the limit is on one model rather than the account.
    */
   model?: string;
@@ -125,11 +125,11 @@ export interface ChatLimit {
    */
   ownAccount?: true;
   /**
-   * An account switch runs (28.77): `limit` when a usage limit is known,
+   * An account switch runs (fork 77): `limit` when a usage limit is known,
    * `switch` otherwise. The banner then names no action.
    */
   moving?: 'limit' | 'switch';
-  /** Why automatic continue did not move the session at this limit (28.77). */
+  /** Why automatic continue did not move the session at this limit (fork 77). */
   refused?: string;
 }
 

@@ -62,7 +62,7 @@ export function artifactLinkOf(href: string): ArtifactLink | null {
 }
 
 /**
- * `POST /api/projects/:id/artifacts/chats` (application 28.98, artifacts and
+ * `POST /api/projects/:id/artifacts/chats` (fork 98, artifacts and
  * schedules A3, SPEC §6). Local and SSH only: the profile access middleware
  * refuses it for a remote lease and the connector has no row for it. One
  * validated request starts a new chat on a chosen account whose first message
@@ -75,7 +75,7 @@ export function artifactLinkOf(href: string): ArtifactLink | null {
  * - `update` and `save-live`: the publisher's own link, never a Claude app
  *   link (`kind: 'artifact'`).
  */
-export const ARTIFACT_CHAT_FEATURE = { major: 28, minor: 98 } as const;
+export const ARTIFACT_CHAT_FEATURE = { fork: 98 } as const;
 
 export const ARTIFACT_CHAT_LIMITS = Object.freeze({
   /** The artifact's title, in UTF-16 units: the session title adds at most 16. */

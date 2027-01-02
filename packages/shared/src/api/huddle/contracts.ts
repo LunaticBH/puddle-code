@@ -103,10 +103,10 @@ export const huddleParameterSchema = z.strictObject({
       'session',
       'duration',
       'enum',
-      // 28.100 (artifacts and schedules A6): a boolean asking that the node's
+      // fork 100 (artifacts and schedules A6): a boolean asking that the node's
       // spawned agents skip permission questions, checked at Start and Apply.
       'permissions',
-      // 28.107 (peer agents X6): the model and effort of the node's spawned
+      // fork 107 (peer agents X6): the model and effort of the node's spawned
       // agents, checked at Start and Apply against the accounts it binds.
       'model',
       'effort',

@@ -4,13 +4,13 @@ import {
   HOST_SHUTDOWN_FEATURE,
   frontendShutdownRequestSchema,
   frontendShutdownReviewSchema,
-  supportsApplicationFeature,
   type FrontendConnectorRestore,
   type FrontendDaemonStop,
   type FrontendShutdownProgress,
   type FrontendShutdownRequest,
   type FrontendShutdownReview,
   type HostShutdownReply,
+  supportsForkFeature,
 } from '@puddle/shared';
 import type { HostControlClient } from '@puddle/shared/node/host-control';
 import { HostConnection } from '../../auth/connection-authority.js';
@@ -42,7 +42,7 @@ export class ShutdownRouteError extends Error {
 
 type MainAuthority = Pick<
   HostControlClient,
-  'state' | 'generation' | 'version' | 'onChange' | 'establish' | 'pause' | 'resume'
+  'state' | 'generation' | 'version' | 'peer' | 'onChange' | 'establish' | 'pause' | 'resume'
 >;
 
 export interface FrontendShutdownOptions {
@@ -57,7 +57,7 @@ export interface FrontendShutdownOptions {
   /** A local Windows home's operations; this machine's own (`windowsOps`) when absent. */
   windows?: WindowsShutdownHost;
   /**
-   * Over SSH: the platform the daemon reports in `GET /api/host` (28.70). An SSH transport
+   * Over SSH: the platform the daemon reports in `GET /api/host` (fork 70). An SSH transport
    * never knows its host's platform itself, and a Windows host there is never offered a
    * stop. A failed read offers nothing, reads no marker and is asked again at the next read.
    */
@@ -72,7 +72,7 @@ type StopRead = { stop: FrontendDaemonStop; keep: boolean };
 const RUN_LIMIT = 8;
 
 /**
- * Shut down for one local/SSH frontend (28.67). The browser's request matters only until
+ * Shut down for one local/SSH frontend (fork 67). The browser's request matters only until
  * the daemon accepts. After that the attempt runs to its end on its own channel.
  */
 export class FrontendShutdown {
@@ -83,7 +83,7 @@ export class FrontendShutdown {
   private active: AttemptRun | null = null;
   private continuation: Promise<void> | null = null;
   private stopped = false;
-  /** Windows: the last stop proved the daemon stopped but not its supervisor's exit (28.75). */
+  /** Windows: the last stop proved the daemon stopped but not its supervisor's exit (fork 75). */
   private supervisorLeft = false;
   private probing: Promise<void> | null = null;
   /** The supervisor marker read for one control generation. A failed read is not kept. */
@@ -123,7 +123,7 @@ export class FrontendShutdown {
   }
 
   private supported(): boolean {
-    return supportsApplicationFeature(this.authority.version?.protocol, HOST_SHUTDOWN_FEATURE);
+    return supportsForkFeature(this.authority.peer, HOST_SHUTDOWN_FEATURE);
   }
 
   /**

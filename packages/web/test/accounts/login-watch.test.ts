@@ -5,13 +5,14 @@ import {
   verifyDue,
 } from '../../src/features/accounts/login-watch';
 
-describe('the login watch in the browser (K21, 28.83)', () => {
-  it('needs a 28.83 host over a local or SSH transport', () => {
-    expect(loginWatchSupported({ major: 28, minor: 83 }, false)).toBe(true);
-    expect(loginWatchSupported({ major: 28, minor: 82 }, false)).toBe(false);
+import { forkPeer } from '../../../shared/test/helpers/version';
+describe('the login watch in the browser (K21, fork 83)', () => {
+  it('needs a fork 83 host over a local or SSH transport', () => {
+    expect(loginWatchSupported(forkPeer(83), false)).toBe(true);
+    expect(loginWatchSupported(forkPeer(82), false)).toBe(false);
     expect(loginWatchSupported(undefined, false)).toBe(false);
     // A remote device's lease cannot reach the routes.
-    expect(loginWatchSupported({ major: 28, minor: 83 }, true)).toBe(false);
+    expect(loginWatchSupported(forkPeer(83), true)).toBe(false);
   });
 
   it('asks for the re-check at most once a minute per profile', () => {

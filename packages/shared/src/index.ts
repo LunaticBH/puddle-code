@@ -179,6 +179,7 @@ export * from './fork/session-overview.js';
 export * from './fork/protocol.js';
 export * from './fork/legacy.js';
 export * from './fork/floors.js';
+export * from './fork/release.js';
 export * from './installation/runtime-roles.js';
 export * from './installation/catalogue.js';
 export * from './installation/release-manifest.js';

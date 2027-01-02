@@ -3,7 +3,7 @@ import { browserTransport } from '../../../lib/transport/browser-transport';
 import { chatProjectsOffered } from './chat-projects';
 
 /**
- * Whether this window offers "New chat project" (28.65, local and SSH only).
+ * Whether this window offers "New chat project" (fork 65, local and SSH only).
  * The daemon-free UI preview installs a transport of its own and answers the
  * route itself, so it is not a remote transport.
  */

@@ -27,7 +27,7 @@ import { ensureHome, resolvePaths, type PuddlePaths } from '../../src/paths.js';
 import { treeSnapshot } from '../helpers/history-skill-io.js';
 
 /**
- * The history skill report (application 28.94, memory and history M14b, SPEC
+ * The history skill report (fork 94, memory and history M14b, SPEC
  * §6): `GET /api/profiles/:id/history-skill`, computed on each read from the
  * installer's read-only inspection (M14a). Every account folder is a fake one
  * in a private temporary home. No real Claude runs.

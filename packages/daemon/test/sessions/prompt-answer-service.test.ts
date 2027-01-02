@@ -7,7 +7,7 @@ import { OwnerActivity } from '../../src/sessions/migration/owner-activity.js';
 import { fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 
 /**
- * `SessionService.answerPrompt` (protocol 28.61, roadmap chat-mode C24). Only
+ * `SessionService.answerPrompt` (fork protocol 61, roadmap chat-mode C24). Only
  * an independent runtime owner keeps prompts and checks its own screen, so any
  * other session refuses with `prompt_unsupported` and nothing is typed.
  */

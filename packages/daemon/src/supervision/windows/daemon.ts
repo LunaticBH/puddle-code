@@ -2,7 +2,7 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:c
 import { closeSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { z } from 'zod';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+import { SELF_PROTOCOL } from '@puddle/shared';
 import { atomicPrivateJson, readPrivateJson } from '@puddle/shared/node';
 import {
   requestHostShutdown,
@@ -32,7 +32,7 @@ import { ServiceRefusal, type SupervisedChild } from './service.js';
  * and an absolute PUDDLE_HOME, writes its output to the rotated
  * `logs\puddled.out.log`, and its pid and creation time are recorded in the
  * private `daemon-process.json` while it runs. A stop asks over host control
- * (`shutdown`, application 28.72); the supervisor's grace and the handle
+ * (`shutdown`, fork 72); the supervisor's grace and the handle
  * follow (service.ts).
  *
  * The daemon is not detached, so libuv puts it in its own kill-on-close job
@@ -363,7 +363,7 @@ function daemonRecord(options: WindowsDaemonOptions) {
   const file = win32.join(home, DAEMON_PROCESS_FILE);
   const now = options.now ?? Date.now;
   const shutdown =
-    options.shutdown ?? ((target) => requestHostShutdown(target, { peer: PROTOCOL_VERSION }));
+    options.shutdown ?? ((target) => requestHostShutdown(target, { peer: SELF_PROTOCOL }));
   const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
   const read = (): DaemonProcess | null => {
     try {

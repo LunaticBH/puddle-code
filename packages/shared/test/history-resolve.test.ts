@@ -2,24 +2,25 @@ import { describe, expect, it } from 'vitest';
 import {
   HISTORY_LINK_LIMITS,
   HISTORY_LINKS_FEATURE,
-  PROTOCOL_VERSION,
   historyConversationPageQuerySchema,
   historyResolveQuerySchema,
   historyResolveResponseSchema,
-  supportsApplicationFeature,
   transcriptPageQuerySchema,
+  supportsForkFeature,
+  SELF_PROTOCOL,
 } from '../src/index.js';
 
+import { forkPeer } from './helpers/version.js';
 const PROFILE = '0123456789';
 const RECORD = '0000abcd-0000-4000-8000-00000000000f';
 const CHAT = `puddle://chat/${PROFILE}/claude-code/a-ref?m=${RECORD}`;
 const ARCHIVE = `puddle://archive/${PROFILE}/${RECORD}?m=3`;
 
-describe('history link resolve schemas (28.90)', () => {
+describe('history link resolve schemas (fork 90)', () => {
   it('names the minor links arrived in', () => {
-    expect(HISTORY_LINKS_FEATURE).toEqual({ major: 28, minor: 90 });
-    expect(supportsApplicationFeature(PROTOCOL_VERSION, HISTORY_LINKS_FEATURE)).toBe(true);
-    expect(supportsApplicationFeature({ major: 28, minor: 89 }, HISTORY_LINKS_FEATURE)).toBe(false);
+    expect(HISTORY_LINKS_FEATURE).toEqual({ fork: 90 });
+    expect(supportsForkFeature(SELF_PROTOCOL, HISTORY_LINKS_FEATURE)).toBe(true);
+    expect(supportsForkFeature(forkPeer(89), HISTORY_LINKS_FEATURE)).toBe(false);
   });
 
   it('accepts one link the grammar names, parsed, and nothing else', () => {
@@ -79,7 +80,7 @@ describe('history link resolve schemas (28.90)', () => {
   });
 });
 
-describe('the conversation page query (28.90)', () => {
+describe('the conversation page query (fork 90)', () => {
   const values: unknown[] = [
     {},
     { before: 'eyJ2IjoxfQ', limit: '200' },

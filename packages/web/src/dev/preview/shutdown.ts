@@ -1,4 +1,5 @@
 import {
+  SELF_PROTOCOL,
   frontendShutdownPostSchema,
   frontendShutdownProgressSchema,
   frontendShutdownReviewSchema,
@@ -33,8 +34,8 @@ import { profile, project, repo } from './data';
  *   `windows-stopping`: held at its Daemon step. `windows-incomplete`: the daemon is proven
  *   stopped but the supervisor did not exit, and Start Puddle fails. As the real refresh does,
  *   it ends this window's frontend first, so from then on no `/frontend` route answers.
- *   `windows-kept`: a connector another process serves runs and is left running (28.75).
- * - `old-host` and `none`: a daemon below 28.67, and a frontend that cannot stop its daemon.
+ *   `windows-kept`: a connector another process serves runs and is left running (fork 75).
+ * - `old-host` and `none`: a daemon below fork 67, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
  *
@@ -145,7 +146,7 @@ function owners(): HostShutdownOwner[] {
 
 /** Set once a shut down proved the daemon stopped, until a probe finds it again. */
 let stoppedOnRequest = false;
-/** `windows-incomplete`: the supervisor did not exit, reported on the status as 28.75 does. */
+/** `windows-incomplete`: the supervisor did not exit, reported on the status as fork 75 does. */
 let supervisorLeft = false;
 let abandoned = false;
 const attempts = new Map<string, { reads: number; scenario: string }>();
@@ -288,7 +289,7 @@ export async function previewShutdown(
     throw new TypeError('Failed to fetch');
   }
   if (url.pathname === '/api/version' && scenario() === 'old-host')
-    return Response.json({ version: '0.4.0', protocol: { major: 28, minor: 66 } });
+    return Response.json({ version: '0.4.0', protocol: { ...SELF_PROTOCOL, fork: 66 } });
   if (url.pathname === '/frontend/status' && method === 'GET') {
     // A probe finds the preview's daemon answering again. In `windows-incomplete` the old
     // supervisor has not exited, so it stays stopped and Start's refresh fails.

@@ -68,7 +68,7 @@ interface PendingAction {
 }
 
 /**
- * "Profile accounts" (SPEC §5, "Profile parity"; 28.54): how the accounts of one agent in
+ * "Profile accounts" (SPEC §5, "Profile parity"; fork 54): how the accounts of one agent in
  * this profile compare. The report is read only once the owner opens it and on Refresh,
  * because each read starts the agent for every account. One island per account, its state
  * as quiet text, and the actions the daemon accepts in shared trays.

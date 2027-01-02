@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { VersionResponse } from '@puddle/shared';
-import { PROTOCOL_VERSION } from '@puddle/shared';
+import { PROTOCOL_VERSION, readPeerVersion } from '@puddle/shared';
 import {
   CLI_UPGRADE_COMMAND,
   decideHandshake,
   daemonUpgradeMessage,
   runHandshake,
+  verifyDaemonVersion,
 } from '../../src/lib/connection/handshake.js';
 import { CliError } from '../../src/lib/types.js';
 
@@ -29,6 +30,35 @@ describe('decideHandshake', () => {
     expect(decideHandshake(PROTOCOL_VERSION, { major })).toEqual({
       kind: 'upgrade-daemon',
     });
+  });
+});
+
+/**
+ * The builds of docs/roadmap/fork-protocol-counter.md 5.3. The handshake compares majors only,
+ * so a lower application minor never offers an update, in either direction.
+ */
+describe('the handshake across the fork counter', () => {
+  const daemons: Array<[string, VersionResponse]> = [
+    ['an official 0.6.4', { version: '0.6.4', protocol: { major: 28, minor: 46 } }],
+    ['a future official build', { version: '0.6.9', protocol: { major: 28, minor: 50 } }],
+    ['a pre-merge fork build', { version: '0.5.29', protocol: { major: 28, minor: 109 } }],
+    ['a first-merge build', { version: '0.6.2', protocol: { major: 28, minor: 119 } }],
+    ['a second-merge build', { version: '0.6.4', protocol: { major: 28, minor: 120 } }],
+    ['this build', { version: '0.6.1000', protocol: { major: 28, minor: 46, fork: 121 } }],
+  ];
+
+  it.each(daemons)('proceeds against %s without an update', (_name, daemon) => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
+    expect(decideHandshake(PROTOCOL_VERSION, daemon.protocol)).toEqual({ kind: 'proceed' });
+    expect(verifyDaemonVersion(daemon)).toBe(daemon);
+    // And an older client of each kind proceeds against this build.
+    expect(decideHandshake(daemon.protocol, readPeerVersion(daemons.at(-1)![1]).protocol)).toEqual({
+      kind: 'proceed',
+    });
+  });
+
+  it('still upgrades a 25.7 daemon, the Windows port', () => {
+    expect(decideHandshake(PROTOCOL_VERSION, { major: 25 })).toEqual({ kind: 'upgrade-daemon' });
   });
 });
 

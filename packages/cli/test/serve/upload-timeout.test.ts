@@ -1,6 +1,6 @@
 /**
  * Neither the frontend gateway nor the daemon cuts off a request body that is
- * still arriving (memory and history M5 review, application 28.87). Node's
+ * still arriving (memory and history M5 review, fork 87). Node's
  * `requestTimeout` defaults to five minutes and covers receiving the whole
  * body, so an export upload over a slow SSH tunnel would get 408 partway
  * through. Both servers take Node server options from tests: here a 150 ms

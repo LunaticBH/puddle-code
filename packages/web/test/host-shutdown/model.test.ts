@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PROTOCOL_VERSION,
+  HOST_SHUTDOWN_FEATURE,
   hostShutdownOwnerReasonSchema,
   sessionSchema,
   type FrontendShutdownProgress,
   type HostShutdownOwner,
+  type PeerProtocol,
   type Session,
 } from '@puddle/shared';
 import {
@@ -34,6 +35,7 @@ import {
 } from '../../src/features/host-shutdown/progress';
 import { cachedRefusal, shutdownOffered } from '../../src/features/host-shutdown/offer';
 
+import { forkPeer } from '../../../shared/test/helpers/version';
 const ME = '0000000001';
 const OTHER = '0000000009';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -255,7 +257,7 @@ describe('wording', () => {
     expect(connectorStep({ connector: 'absent', daemon_stop: 'service' })).toBe(false);
   });
 
-  it('says a Windows connector another process serves keeps running, with no step (28.75)', () => {
+  it('says a Windows connector another process serves keeps running, with no step (fork 75)', () => {
     const work = { kernels: 0, programmes: 0, compilations: 0, terminals: 0 };
     const kept = { connector: 'running', daemon_stop: 'windows', connector_kept: true } as const;
     expect(alsoStopsLines({ daemon_work: work, ...kept })).toEqual([COPY.connectorKept]);
@@ -529,9 +531,9 @@ describe('progress', () => {
 });
 
 describe('where it is offered', () => {
-  const at = { major: 28, minor: 67 };
+  const at = forkPeer(HOST_SHUTDOWN_FEATURE.fork);
   it('offers it only locally, at the feature floor, where the frontend can stop the daemon', () => {
-    expect(at).toEqual({ major: PROTOCOL_VERSION.major, minor: 67 });
+    expect(HOST_SHUTDOWN_FEATURE).toEqual({ fork: 67 });
     const offered = (fields: Partial<Parameters<typeof shutdownOffered>[0]>) =>
       shutdownOffered({
         remote: false,
@@ -547,7 +549,7 @@ describe('where it is offered', () => {
     // A nohup host's daemon is stopped by its own exit (P4).
     expect(offered({ status: { daemon_stop: 'detached' } })).toBe(true);
     expect(offered({ remote: true })).toBe(false);
-    expect(offered({ protocol: { major: 28, minor: 66 } })).toBe(false);
+    expect(offered({ protocol: forkPeer(66) })).toBe(false);
     expect(offered({ protocol: undefined })).toBe(false);
     // none hosts, and a frontend older than the capability.
     expect(offered({ status: { daemon_stop: 'unsupported' } })).toBe(false);
@@ -556,19 +558,19 @@ describe('where it is offered', () => {
   });
 
   it('offers a Windows stop only from the Windows floor (P5c)', () => {
-    const offered = (protocol: { major: number; minor: number }) =>
+    const offered = (protocol: PeerProtocol) =>
       shutdownOffered({
         remote: false,
         protocol,
         status: { daemon_stop: 'windows' },
         stopped: false,
       });
-    expect(offered({ major: 28, minor: 74 })).toBe(true);
-    expect(offered({ major: 28, minor: 73 })).toBe(false);
+    expect(offered(forkPeer(74))).toBe(true);
+    expect(offered(forkPeer(73))).toBe(false);
     expect(
       shutdownOffered({
         remote: true,
-        protocol: { major: 28, minor: 74 },
+        protocol: forkPeer(74),
         status: { daemon_stop: 'windows' },
         stopped: false,
       }),
