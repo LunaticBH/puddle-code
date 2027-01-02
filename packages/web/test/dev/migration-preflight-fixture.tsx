@@ -6,6 +6,7 @@ import {
   migrationPreflightSchema,
   profileParitySchema,
   sessionSchema,
+  supportsForkFeature,
   type MigrationPreflight,
 } from '@puddle/shared';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
@@ -18,6 +19,8 @@ import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
 import { chatEntry, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { profile, project, repo, version } from '../../src/dev/preview/data';
+import { FOLDER_TRUST_FEATURE } from '../../src/features/workspace/sessions/migration/folder-trust-line';
+import { SKIP_DOWNGRADE_FEATURE } from '../../src/features/workspace/sessions/migration/permission-line';
 import '../../src/styles/app.css';
 import '../../src/features/workspace/sessions/session-sidebar.css';
 
@@ -283,7 +286,7 @@ export function mountMigrationPreflightFixture() {
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
   // A fork 86 host marks the agent whose switch it checks (K25 review).
-  const checksDowngrade = protocol.major === 28 && protocol.minor >= 86;
+  const checksDowngrade = supportsForkFeature(protocol, SKIP_DOWNGRADE_FEATURE);
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
@@ -329,8 +332,7 @@ export function mountMigrationPreflightFixture() {
         const outlook = folderTrust[sessions.findIndex((s) => s.id === preflight[1])];
         const trust =
           target !== null &&
-          protocol.major === 28 &&
-          protocol.minor >= 80 &&
+          supportsForkFeature(protocol, FOLDER_TRUST_FEATURE) &&
           outlook &&
           !state.noFolderTrust
             ? { folder_trust: outlook }

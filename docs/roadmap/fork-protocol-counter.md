@@ -998,6 +998,12 @@ again in code and fixed in its own commit, numbered on from the first reviews.
     (`79c1fcb23`). D5 caught only 38 and above, so an N client offered them official 28.37 account
     command flags, and the D13 fail-safe would have refused them had they stayed raw. Fixed: a 0.5.x
     peer at exactly 37 whose release is 0.5.11 or older reads as pre-merge too (deviation 20).
+16. The migration preflight browser fixture still compared the raw minor with fork 80 and 86.
+    Holds: `web/test/dev/migration-preflight-fixture.tsx` read `protocol.minor >= 86` and
+    `>= 80`, and its version reply now reports 28.46, so it never answered folder trust or the
+    downgrade check while the app, reading fork 121, waited for them. Fixed: both read
+    `supportsForkFeature` with `SKIP_DOWNGRADE_FEATURE` and `FOLDER_TRUST_FEATURE`, and both
+    preview checks ran.
 
 ## Deviations while building
 

@@ -3421,6 +3421,7 @@ The design is `docs/roadmap/fork-protocol-counter.md`. It is built in the commit
 Two reviews read the built change at `249ccf7f`. The design's review section records each finding from item 15 on.
 
 - Early pre-merge builds at 28.37. Fork builds of daemon 0.5.10 and 0.5.11 reported 28.37 with a fork feature, and the legacy rule read them as official 28.37. A 0.5.x peer at exactly 37 whose release is 0.5.11 or older now reads as official 36 with fork 37. `shared/test/fork/legacy.test.ts` gains both builds, the official 0.5.12 tree at 37 and an official 28.37 gate refused to them. Against the old code 3 of its 40 tests failed (the two rows and the gate), and with the fix the floor check and `test/fork/` passed on Windows, 7 files and 92 tests.
+- The migration preflight fixture. `web/test/dev/migration-preflight-fixture.tsx` compared the raw minor with fork 80 and 86, so after the switch it never sent folder trust or the downgrade answers. It now asks `supportsForkFeature` with the two feature constants. Both preview checks ran on Windows against a UI preview on a spare port, in headless Chromium (the machine's Chromium 1148 headless shell, passed to Playwright by a preload in the scratch folder, since the browser Playwright expects is not installed). Against the old fixture `migration-folder-trust.mjs` timed out waiting for the "asks" line and `migration-preflight.mjs` failed its K25 refused case (`prompts` where `unknown` was expected). With the fix both passed, once each.
 
 ## Not tested
 
