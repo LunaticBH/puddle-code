@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
-  PROTOCOL_VERSION,
+  SELF_PROTOCOL,
   runtimeLaunchSchema,
   sessionSchema,
   type SupervisorResponseV2,
@@ -285,7 +285,8 @@ describe.skipIf(process.platform !== 'win32')('the supervisor parents a real dae
     try {
       await client.establish();
       expect(client.state).toBe('ready');
-      expect(client.version?.protocol).toEqual(PROTOCOL_VERSION);
+      // The daemon is this build, so it reports its fork counter beside the application protocol.
+      expect(client.version?.protocol).toEqual(SELF_PROTOCOL);
     } finally {
       client.close();
     }
