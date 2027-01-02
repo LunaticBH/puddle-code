@@ -512,19 +512,14 @@ upstream runtime minor will collide with 1.4 and is reviewed at that merge.
 
 ### 2.5 A second counter for fork features
 
-Not now. Recorded as the first candidate after this batch, before any merge that brings new upstream
-minors. Reasons:
-
-- Nothing persisted depends on the application minor today (no fork release is in the ledger, and
-  stage records are compared with the same build).
-- But the move above 46 is not "once". Upstream added ten minors in three weeks. The next merge that
-  brings upstream 47 and above collides with our 47 to 119 and needs another move and another gap rule.
-  Meanwhile an official client newer than our merge (for example an upstream-hosted remote app at
-  28.50) reads our 28.119 as having upstream features we lack.
-- A second counter (application minor equal to the merged upstream minor, fork features on a separate
-  field in a separate metadata file and an optional field of the version response) ends both problems.
-  It is a mechanical change of the same size as this move, so doing it inside the heaviest merge adds
-  risk for no gain to his data.
+Designed on 2027-01-01 in [the fork protocol counter](fork-protocol-counter.md), not yet built.
+Decision: the application minor returns to the merged upstream minor (28.46), later merges take
+upstream's minors unchanged, and fork features move to a separate fork counter reported as
+`protocol.fork` and in `FORK_CAPABILITIES.json`. Fork feature n keeps its number (28.86 becomes fork
+86), and the introduction takes fork 121. Readers normalise a peer where they parse it, and
+upstream's gates stay unchanged but fail safe on a peer that was not normalised. It should land
+before the first merged test build (0.6.1000) is made. The runtime protocol waits for the next
+upstream runtime minor.
 
 ## 3. Version and build identity
 
