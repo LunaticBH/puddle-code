@@ -3436,9 +3436,41 @@ Two reviews read the built change at `249ccf7f`. The design's review section rec
 - No official file that was byte-identical to `ef870991` changed in these five commits.
 - Not run: the whole Windows daemon gate list, the whole CLI gate lists and the whole Linux run.
 
+### Whole gates after the review fixes (2027-01-02)
+
+The whole Windows daemon gate ran at `2921c442`. The CLI and connector gate lists and the whole Linux run ran at `49cda7d1`, after the first fix below. Two failures came from the switch and were fixed, each in its own commit. Both are test fixes, so no product code, SPEC topic or CHANGELOG line changed.
+
+- `daemon/test/supervision/windows/supervised-daemon-windows.test.ts` compared the supervised daemon's host control version with `PROTOCOL_VERSION`. The daemon reports `SELF_PROTOCOL` since the switch, so the test got `fork: 121` it did not expect. Commit `49cda7d1` expects `SELF_PROTOCOL`, as `runtime/windows-daemon.test.ts` already did. Alone at `2921c442` it failed 1 of 3 tests. At `16193bdb`, the commit before the switch, it passed 3 of 3, and after the fix it passed 3 of 3.
+- `cli/e2e/shutdown-detached.test.ts` installs a fixture release with `HOST_CAPABILITIES.json` only. The Shut down helper now reads the selected release's fork counter from `FORK_CAPABILITIES.json`, so the release read as official 28.46, the helper was refused and the request got 409 where 202 was expected. Commit `b86460be` writes the file with `buildForkCapabilities`, as `puddled --fork-capabilities` does for the archive build. Alone in WSL it failed before the fix and passed after it. The whole Linux run recorded before the counter commits passed this file.
+
+The other failures pass alone and are not caused by the switch:
+
+- Windows `history/continue/service.test.ts` (2 tests timed out at 12 and 14 s), `history/archive/prose-reads.test.ts` (the loop delay gate, p99 26.8 ms under the gate's load) and `peers/restart.test.ts` (esbuild's service stopped after the file's tests, a suite error). Alone at `49cda7d1`, twice each, they passed 60, 3 and 19 tests. Alone at `16193bdb` they passed the same counts.
+- Linux `huddle/controller/adoption.test.ts` timed out waiting for an adoption observation. Alone it passed 7 of 7, three times. It failed the same way in the whole run at `b91affaf`.
+- Linux `cli/test/installation/source/file.test.ts`, `huddle/operations/dispatcher.test.ts`, `updates/continuity/legacy-transition.test.ts` and `huddle/operations/owner-mailbox.test.ts` are on the known list of `linux-whole.sh`.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | Daemon gate list, 694 files, three parts, at `2921c442` | 1 | 690 files passed, 4 failed. 7,988 tests passed, 4 failed, 173 skipped |
+| Windows | The supervision test alone, before and after its fix | 2 | 1 of 3 failed, then 3 passed |
+| Windows | The three other failed files alone, at `49cda7d1` and at `16193bdb` | 2 and 1 | 82 passed each time |
+| Windows | CLI gate list, 83 files | 1 | 780 passed, 6 skipped |
+| Windows | Connector gate list, 15 files | 1 | 75 passed |
+| Linux in WSL | Setup, typecheck, lint and build | 1 | Exit 0 each |
+| Linux in WSL | The whole test run in four parts | 1 | 14,742 passed, 8 failed, 444 skipped. Files: 1,482 passed, 5 failed, 44 skipped |
+| Linux in WSL | The e2e harness | 1 | 29 passed, 1 failed (`shutdown-detached`), 8 skipped |
+| Linux in WSL | `shutdown-detached.test.ts` alone, before and after its fix | 2 | Failed, then 1 passed |
+| Linux in WSL | The e2e harness after the fix | 1 | 30 passed, 8 skipped |
+| Linux in WSL | `huddle/controller/adoption.test.ts` alone | 3 | 7 passed each time |
+| Linux in WSL | Typecheck and lint after both fixes | 1 | Exit 0 each |
+
+- The Windows daemon gate took 67 minutes. The Linux parts ran on the WSL clone, refreshed from the worktree's files by each step.
+- The CLI e2e gate list did not run. Its files need a Windows development zip of this tree, which this step may not build, and their daemons take the default port 7434 in a fresh home, which this step may not use. The zip in `dist-release` is v0.5.11, so a run would say nothing about this tree.
+- Not run: the UI preview and browser checks converted in commit 3, the smoke line of `scripts/test-host-tarball.mjs`, and the manual checks of the design's section 8.
+
 ## Not tested
 
-- The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered.
+- The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered. The run at `2921c442` (see "Whole gates after the review fixes") had four failed files: the supervision test, fixed in `49cda7d1`, and three that pass alone.
 - Whether the daemon could die when it stopped a stuck history worker thread on the release runtime, Node 22.21.1, on Windows. A test process on Node 24.14.1 did. History workers are processes since 2026-12-23, so this no longer applies to current code.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - A real limit has never been spent to test a switch. The fake limit arrives between turns, so an automatic switch while a turn runs has not been seen. A switch by hand while a command ran has (see "Real accounts on a long chat with a larger model (2026-12-29)").
