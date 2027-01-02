@@ -639,7 +639,7 @@ Linux and macOS behaviour staying unchanged.
 
 ### What aligning them would take
 
-The decision between these options is Enzo's. This document does not make it.
+The decision between these options is the owner's. This document does not make it.
 
 | Option                                     | What it means                                                                                                                                                                                                                                                 | Costs                                                                                                                                                                                                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -652,7 +652,7 @@ Whichever option is chosen, three pieces of work are the same and can start with
 stage 1's Windows security layer (both plans need it), the Windows askpass programme, and the
 general fixes on `fork-reconcile`.
 
-## 5. Open questions for Enzo
+## 5. Open questions for the owner
 
 1. **Which alignment option (section 4)?** Recommendation: B as the long-term target, reached by
    keeping this plan's stage order. Build stages 1 to 6 on `windows-native`, but write stage 1
