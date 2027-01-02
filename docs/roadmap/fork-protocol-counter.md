@@ -1010,6 +1010,11 @@ again in code and fixed in its own commit, numbered on from the first reviews.
     never saw item 16. Fixed: it matches every comparison operator with the minor on either side,
     across product source, tests, browser fixtures, the web plugins and scripts. Legacy files and
     one named loop over agent release numbers are exempt.
+18. `docs/spec/connections/fork-api.md` said a selected release's fork 74 comes from its
+    `HOST_CAPABILITIES.json`. Holds: that file states the application protocol only, and
+    `cli/src/lib/host/shutdown/helper.ts` reads the counter from `FORK_CAPABILITIES.json` through
+    `releasePeerProtocol`. The scripted rewording of 28.74 made the old parenthesis wrong. Fixed: the
+    line names both files and the reader.
 
 ## Deviations while building
 
