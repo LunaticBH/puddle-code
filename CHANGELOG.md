@@ -334,6 +334,7 @@ Past releases: see docs/changelogs/.
 - Pass command flags to Antigravity first on each launch, resume and headless turn, and refuse the options Puddle manages for it.
 - Count the account's command flags in the Windows command line budget of a new chat, with the onboarding notes.
 - Record the prompt time when a Resume sends a kept continue message or a switch's prompt, and when a peer turn's prompt leaves for the child, so the sidebar orders those chats like a typed prompt. The interruption note still leaves it alone.
+- Read an optional `protocol` object, the fork protocol counter, in a release's `FORK_CAPABILITIES.json`, and drop unknown keys outside `database`, so a later field of that file never blocks a host update or a Windows upgrade. An unknown `database` field still refuses the release, and no build writes `protocol` yet.
 
 #### Fixed
 

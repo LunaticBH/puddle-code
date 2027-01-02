@@ -83,7 +83,8 @@ export async function readInstalledDaemonRuntimeCapabilities(
 }
 
 /**
- * `FORK_CAPABILITIES.json` of an installed release (docs/roadmap/upstream-merge.md 1.6).
+ * `FORK_CAPABILITIES.json` of an installed release (docs/roadmap/upstream-merge.md 1.6),
+ * with its optional fork protocol counter (docs/roadmap/fork-protocol-counter.md D4).
  * Absent on official and pre-merge releases. Malformed or mismatched metadata is never support.
  */
 export async function readInstalledForkCapabilities(

@@ -55,6 +55,7 @@ packages/cli/test/installation/source/fork-file-tar.test.ts
 packages/cli/test/installation/sqlite-schema.test.ts
 packages/cli/test/installation/windows-installer-units.test.ts
 packages/cli/test/installation/windows-installer.test.ts
+packages/cli/test/installation/windows-release-metadata.test.ts
 packages/cli/test/installation/windows-start-waits.test.ts
 packages/cli/test/installation/windows-upgrade-home.test.ts
 packages/cli/test/installation/windows-upgrade-routing.test.ts

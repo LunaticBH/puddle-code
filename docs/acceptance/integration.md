@@ -3333,6 +3333,34 @@ An adversarial check of the hardening above reported three findings. Each was re
 
 - Not verified: an earlier fork build itself. The rule is checked with the old single-counter migration list on fixtures, not with a pre-merge daemon, and whether a pre-merge daemon runs on a file it migrated to 67 without some fork tables was not tried. The Linux runs were not repeated for this fix-up.
 
+## Fork protocol counter
+
+The design is `docs/roadmap/fork-protocol-counter.md`. It is built in the commits of its section 7, and this section records each as it lands. No build from these commits is installed anywhere.
+
+### Commits 1 and 2: the shared modules and the release metadata reader (2027-01-01)
+
+- Commit `e0f87cd6` adds `fork/protocol.ts`, `fork/legacy.ts` and `fork/floors.ts` to the shared package, exported and used by nothing, so no behaviour changes. Its tests are `test/fork/protocol.test.ts`, `legacy.test.ts` (one row per build of the design's 5.7, the N' gate cases and the fail-safe) and `floors.test.ts`. The fail-safe is a separate function in `fork/legacy.ts`, which `supportsApplicationFeature` calls only from commit 3, and the tripwires for the 119 and 120 rules come with commit 3 too, since `PROTOCOL_VERSION` is still 28.120 here.
+- Commit 2 lets `FORK_CAPABILITIES.json` carry an optional `protocol: { fork }`. The outer object and `protocol` drop unknown keys, `database` stays strict, and `version` must still match `HOST_CAPABILITIES.json`. Nothing writes the field yet. Its tests are `packages/shared/test/installation/fork-capabilities.test.ts` (the schema and `readInstalledForkCapabilities`) and `packages/cli/test/installation/windows-release-metadata.test.ts` (the Windows `releaseForkCeiling`), which joins the CLI gate list.
+- Seen failing first. Before commit 1 the three `test/fork/` files failed to load, the modules being absent. Before commit 2, 6 of the 12 shared tests and 2 of the 7 CLI tests failed: the field and unknown outer keys were refused, and a mismatched file with the field failed on the field before its version.
+- Tests that pass against the old code too were checked by changing the code for one run and restoring it from a saved copy. Without the 120 rule, the pre-merge rule, the 119 rule, the explicit counter, the major check of `supportsForkFeature` or with the fail-safe moved to 38, at least one commit 1 test failed each time. A non-strict `database`, no version binding, a strict `protocol`, an unchecked counter, a required `protocol` and a missing file read as a pair each failed the commit 2 tests.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | `test/fork/` and the two old floor and gap files | 1 | 5 files, 65 passed |
+| Windows | The whole shared project | 1 | 114 files passed, 974 tests passed and 17 skipped, 1 failed |
+| Windows | `fork-capabilities.test.ts`, `windows-release-metadata.test.ts`, `windows-upgrade.test.ts` and `windows-upgrade-home.test.ts` | 1 | 12 shared and 68 CLI tests passed |
+| Windows | `db/fork/compare`, `updates/preflight/compatibility`, `runtime/lifecycle/release` and `updates/recovery/shutdown` daemon files | 1 | Passed, with one file skipped |
+| Windows | `tsc -b` of shared, remote-transport, connector, remote, daemon and CLI, and the gate list check | 1 | Exit 0. Gate lists daemon 693, CLI 82, connector 15, CLI e2e 5 |
+| Linux in WSL | Typecheck and lint | 1 | Exit 0 |
+| Linux in WSL | The same shared files with `fork-capabilities.test.ts` | 1 | 6 files, 77 passed |
+| Linux in WSL | The same CLI files | 1 | 2 files passed and 1 skipped, 53 passed and 15 skipped |
+| Linux in WSL | The same daemon files with `huddle/controller/updates.test.ts` | 1 | 4 files passed and 1 skipped, 48 passed and 1 skipped |
+
+- The one shared failure is `processes/windows-process-table.test.ts`, "stops a prepared worker that is never asked once it has been idle" ("the fake worker did not start"). It failed the same way alone twice, and again with the shared sources of both commits put back to `9e5d3625` for one run, so these commits did not cause it.
+- `huddle/controller/updates.test.ts` is not on the Windows gate list and timed out there in its fixture, so it ran on Linux only.
+- `pnpm` does not run on this Windows machine (the pinned 11.13.0 is refused as a broken release), so the Windows typecheck ran `tsc -b` directly and the full `pnpm typecheck` and `pnpm lint` ran in WSL.
+- Not run: the whole Windows daemon gate list, the whole CLI gate list and the whole Linux run. The WSL load before the Linux runs was 2.27, with no other session's job running.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered.
