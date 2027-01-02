@@ -1004,6 +1004,12 @@ again in code and fixed in its own commit, numbered on from the first reviews.
     downgrade check while the app, reading fork 121, waited for them. Fixed: both read
     `supportsForkFeature` with `SKIP_DOWNGRADE_FEATURE` and `FOLDER_TRUST_FEATURE`, and both
     preview checks ran.
+17. The floor check's raw minor test matched only `minor >=` and `minor >`, and only in product
+    source, while D13 and 5.7 ask it to fail on any raw `minor` comparison with a literal of 37 or
+    above. Holds: planted `p.minor < 90`, `90 <= p.minor` and `p.minor === 86` passed it, and it
+    never saw item 16. Fixed: it matches every comparison operator with the minor on either side,
+    across product source, tests, browser fixtures, the web plugins and scripts. Legacy files and
+    one named loop over agent release numbers are exempt.
 
 ## Deviations while building
 

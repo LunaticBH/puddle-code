@@ -250,6 +250,11 @@ const EMBEDDED_READERS = new Map<string, string>([
   ['packages/cli/src/lib/auth/host-inspection.ts', 'host inspection'],
 ]);
 
+/** Files whose `minor` comparisons name no protocol, and why. */
+const RAW_MINOR_COMPARISONS = new Map<string, string>([
+  ['packages/daemon/test/sessions/transcript/pages.test.ts', 'a loop over agent release patches'],
+]);
+
 describe('version readers', () => {
   it('normalises every reader that feeds a gate', () => {
     const wrong = productSource.flatMap((file) => {
@@ -278,15 +283,29 @@ describe('version readers', () => {
   });
 
   it('compares no raw minor with an official floor of 37 or above', () => {
-    const exempt = (file: string) =>
-      file === 'packages/shared/src/protocol.ts' || file.startsWith('packages/shared/src/fork/');
+    // Every comparison operator, with the minor on either side, in product source, tests,
+    // browser fixtures and scripts (D13).
+    const op = '(?:===|!==|==|!=|<=|>=|<|>)';
+    const minorFirst = new RegExp(`\\bminor\\s*${op}\\s*\\d+(?![\\d.])`, 'g');
+    const literalFirst = new RegExp(
+      `(?<![\\w.])\\d+\\s*${op}\\s*(?:[\\w$]+(?:\\?\\.|!\\.|\\.))*minor\\b`,
+      'g',
+    );
+    const scanned = allSource.filter(
+      (file) =>
+        file !== 'packages/shared/src/protocol.ts' &&
+        !file.startsWith('packages/shared/src/fork/') &&
+        !legacy(file) &&
+        !RAW_MINOR_COMPARISONS.has(file),
+    );
     const wrong = [
-      ...sites(
-        productSource.filter((file) => !exempt(file)),
-        /\bminor\s*>=?\s*(\d+)/g,
+      ...[...sites(scanned, minorFirst), ...sites(scanned, literalFirst)].filter(
+        ({ text }) => Number(/\d+/.exec(text)![0]) >= FORK_LEGACY.failSafeFrom,
       ),
-      ...sites(productSource, /atLeast\([^,()]+,\s*28,\s*(\d+)\)/g),
-    ].filter(({ text }) => Number(/(\d+)\)?$/.exec(text)![1]) >= FORK_LEGACY.failSafeFrom);
+      ...sites(allSource, /atLeast\([^,()]+,\s*28,\s*(\d+)\)/g).filter(
+        ({ text }) => Number(/(\d+)\)$/.exec(text)![1]) >= FORK_LEGACY.failSafeFrom,
+      ),
+    ];
     expect(wrong.map(where)).toEqual([]);
   });
 });
