@@ -42,6 +42,7 @@ packages/cli/test/huddle/review-tools.test.ts
 packages/cli/test/huddle/source-tools.test.ts
 packages/cli/test/huddle/source/text.test.ts
 packages/cli/test/installation/daemon-upgrade.test.ts
+packages/cli/test/installation/fork-inventory.test.ts
 packages/cli/test/installation/host/purge.test.ts
 packages/cli/test/installation/host/remove-daemon-windows.test.ts
 packages/cli/test/installation/host/remove-windows.test.ts

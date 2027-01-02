@@ -1032,3 +1032,16 @@ Commit 3, the documentation half:
 13. `docs/acceptance/integration.md` gains its commit 3 entry in this commit, because every
     behaviour change records its acceptance in the same commit. The dated lines of D11 stay in
     commit 6.
+
+Commit 4, the display:
+
+14. The About text is built by a new `packages/desktop/src/about.ts`, `aboutPanelOptions`, so a test
+    can check it without starting Electron. `main.ts` changes by one import and one call.
+15. `puddle --version` shows a counter only on the CLI's own row and on a daemon row whose release
+    states it in a `FORK_CAPABILITIES.json` naming the same release. It never shows a counter the
+    legacy rule infers, since that is a reading for gates and not what the release states. The
+    desktop row shows none, because its record keeps application only (D9), and the runtime row
+    shows none.
+16. Commit 4 also updates `docs/spec/clients/bootstrap.md`, `docs/spec/clients/cli.md`,
+    `fork-api.md` and the acceptance record, where the About line and the inventory are described.
+    The plan said CHANGELOG only.

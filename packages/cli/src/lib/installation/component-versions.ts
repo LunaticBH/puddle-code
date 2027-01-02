@@ -14,7 +14,9 @@ import {
   type WindowsSelector,
 } from '@puddle/shared/node/platform';
 import {
+  FORK_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
+  forkReleaseCapabilitiesSchema,
   parseHostReleaseVersion,
   parseLegacyHostVersion,
   parseReleaseProtocol,
@@ -34,6 +36,11 @@ export interface InstalledComponentVersion {
   installed: boolean;
   /** Display-only remote protocol spoken by the bundled connector. */
   connectorProtocol?: number;
+  /**
+   * Display-only fork protocol counter: the CLI's own, or the one an installed daemon release
+   * states in `FORK_CAPABILITIES.json` (docs/roadmap/fork-protocol-counter.md D12).
+   */
+  forkProtocol?: number;
   version?: string;
   protocol?: SpeakingProtocol;
 }
@@ -319,6 +326,24 @@ function daemonConnectorProtocol(release: string, version: string): number | und
   }
 }
 
+/**
+ * The fork protocol counter a daemon release states beside its `VERSION`, for display only.
+ * A release without the file or the field, a file for another release (the selection changed
+ * between the reads) or one that cannot be read states none.
+ */
+function daemonForkProtocol(release: string, version: string): number | undefined {
+  try {
+    const parsed = forkReleaseCapabilitiesSchema.safeParse(
+      JSON.parse(readFileSync(join(release, 'FORK_CAPABILITIES.json'), 'utf8')),
+    );
+    return parsed.success && parsed.data.version === version
+      ? parsed.data.protocol?.fork
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Local, offline inventory used by `puddle --version`. */
 export async function installedComponentVersions(
   opts: InventoryOptions = {},
@@ -330,6 +355,7 @@ export async function installedComponentVersions(
     version: cliVersion(),
     displayVersion: displayBuildVersion(cliVersion()),
     protocol: PROTOCOL_VERSION,
+    forkProtocol: FORK_PROTOCOL_VERSION,
   };
 
   // Resolve each component once so a concurrent selector change cannot mix its metadata.
@@ -341,6 +367,8 @@ export async function installedComponentVersions(
     installedDaemon === undefined
       ? undefined
       : daemonConnectorProtocol(daemonRelease!, installedDaemon);
+  const forkProtocol =
+    installedDaemon === undefined ? undefined : daemonForkProtocol(daemonRelease!, installedDaemon);
   const daemon: InstalledComponentVersion =
     installedDaemon === undefined
       ? { component: 'daemon', installed: false }
@@ -350,6 +378,7 @@ export async function installedComponentVersions(
           version: installedDaemon,
           displayVersion: readBuildVersion(join(daemonRelease!, 'BUILD_VERSION')),
           ...(connectorProtocol !== undefined ? { connectorProtocol } : {}),
+          ...(forkProtocol !== undefined ? { forkProtocol } : {}),
           ...(installedDaemonProtocol ? { protocol: installedDaemonProtocol } : {}),
         };
 
@@ -421,7 +450,7 @@ export function formatComponentVersions(components: InstalledComponentVersion[])
       if (!component.installed) return `${name} not installed`;
       const version = component.displayVersion ?? component.version ?? 'unknown version';
       const protocol = component.protocol
-        ? `${component.component === 'runtime' ? 'runtime protocol' : 'protocol'} ${component.protocol.major}.${component.protocol.minor}${component.component === 'daemon' && component.connectorProtocol !== undefined ? `c${component.connectorProtocol}` : ''}`
+        ? `${component.component === 'runtime' ? 'runtime protocol' : 'protocol'} ${component.protocol.major}.${component.protocol.minor}${component.component === 'daemon' && component.connectorProtocol !== undefined ? `c${component.connectorProtocol}` : ''}${component.forkProtocol !== undefined ? `, fork ${component.forkProtocol}` : ''}`
         : 'protocol unknown';
       return `${name} ${version} (${protocol})`;
     })

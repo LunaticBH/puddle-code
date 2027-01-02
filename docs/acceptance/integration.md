@@ -3389,6 +3389,24 @@ The design is `docs/roadmap/fork-protocol-counter.md`. It is built in the commit
 - The huddle testing kit bundles `PROTOCOL_VERSION` and was regenerated on Linux. A Windows regeneration writes backslash chunk keys.
 - Not run: the whole Windows daemon gate list, the whole CLI gate list, the whole Linux run, the UI preview and browser checks converted to the helper, and the smoke line of `scripts/test-host-tarball.mjs`, which needs a built archive. The five remote and host update readers are checked by the floor check's reader test, not by a behavioural test each.
 
+### Commit 4: the fork counter in desktop About and `puddle --version` (2027-01-02)
+
+- The desktop About panel reads `Protocol 28.46, fork 121`, built by the new `packages/desktop/src/about.ts`. `main.ts` calls it in one line, and `desktop-install.json` keeps the application protocol alone.
+- `puddle --version` adds `, fork 121` to the CLI's own row, and to the daemon's row when the `FORK_CAPABILITIES.json` beside its `VERSION` names the same release and states `protocol.fork`. A release without the file or the field, a file for another release and a file that does not parse show no counter. The desktop and runtime rows show none.
+- Tests: `packages/cli/test/installation/fork-inventory.test.ts`, which joins the CLI gate list, and `packages/desktop/test/about.test.ts`.
+- Seen failing first. Against the old code 2 of the 5 inventory tests failed (no counter on the CLI and daemon rows), and the About test failed to load its absent module. The 3 inventory tests that pass on the old code were checked by changing the new code for one run each and restoring it: no version check, a missing field read as 0, an absent file read as 0, no schema check and a counter on the desktop row each failed at least one of them. An About text without the counter failed its test.
+
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | `fork-inventory.test.ts` | 1 | 5 passed |
+| Windows | `about.test.ts` | 1 | 1 passed |
+| Windows | The floor check and `test/fork/` | 1 | 7 files, 88 passed |
+| Windows | `tsc -b` of CLI and desktop, the CLI e2e configuration, eslint and prettier on the changed files, the gate list check | 1 | Clean. Gate lists daemon 694, CLI 83, connector 15, CLI e2e 5 |
+| Linux in WSL | The two new files, `component-versions`, `install-script`, desktop `window-lifecycle`, the floor check and `test/fork/` | 1 | 12 files, 155 passed |
+| Linux in WSL | Typecheck and lint | 1 | Exit 0 |
+
+- On Windows, desktop `windows/lifecycle/window-lifecycle.test.ts` fails 24 of 26 tests and CLI `installation/component-versions.test.ts` 2 of 4, the same counts with this commit's sources put back to `06dd3891`. Neither is on a Windows gate list, and both pass on Linux with the change.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered.

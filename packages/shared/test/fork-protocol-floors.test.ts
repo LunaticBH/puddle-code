@@ -296,9 +296,12 @@ describe('version readers', () => {
  * and official tests whose version feeds majors or identity only (Appendix C).
  */
 const PRODUCERS = new Map<string, string>([
-  ['packages/cli/src/lib/installation/component-versions.ts', 'inventory display (commit 4)'],
+  [
+    'packages/cli/src/lib/installation/component-versions.ts',
+    'inventory display, the fork counter beside it',
+  ],
   ['packages/daemon/src/updates/checkpoints/adoption.ts', 'exact identity of an adoption'],
-  ['packages/desktop/src/main.ts', 'About panel (commit 4)'],
+  ['packages/desktop/src/main.ts', 'desktop-install.json keeps application only (D9)'],
   ['packages/shared/test/control/update-authority.test.ts', 'identity'],
   ['packages/shared/test/helpers/host-update.ts', 'identity'],
   ['packages/daemon/test/updates/checkpoints/adoption.test.ts', 'identity'],

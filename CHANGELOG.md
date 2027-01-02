@@ -16,6 +16,7 @@ Past releases: see docs/changelogs/.
 - Build and install CLI, daemon, runtime and desktop components from local checkouts, Git revisions or explicitly warned package files, including replacement builds of the same version. Bare `puddle build` and `puddle install` handle all four components from the current checkout.
 - Open an agent pane immediately and let users draft a message while the session starts. Insert the draft into the new terminal when ready.
 - Show automatic Git tag, commit and dirty build labels in version output and desktop About without changing release identity or protocol compatibility.
+- Show the fork protocol counter beside the protocol in desktop About and in `puddle --version`, for the CLI itself and for an installed daemon whose release states it.
 - Add "Let chats use other accounts" to Settings → Sessions, with its optional limits (each empty, which means no limit), "Never skip permission questions in chats a peer started" and "Stop all peer chats", local and SSH only (peer agents X22).
 - Add each account's peer access select and note for peers to Settings → Accounts, prefilled with the stored values (peer agents X22).
 - Show a link glyph on a sidebar row of a chat another chat started, with who started it, how and with what access, and let the session filter match the caller's title (peer agents X22).

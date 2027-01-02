@@ -1,6 +1,7 @@
 import { displayBuildVersion } from '@puddle/shared/node';
 import { loadHostIdentities, parseHostIdentity, saveHostIdentity } from './host-identities.js';
 import { isShellTheme, loadShellTheme, saveShellTheme } from './appearance.js';
+import { aboutPanelOptions } from './about.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -1342,10 +1343,7 @@ if (!app.requestSingleInstanceLock()) {
     // package.json's scoped npm name is an implementation detail; native menu
     // roles should say “About Puddle”, not “About @puddle-code/desktop”.
     app.setName('Puddle');
-    app.setAboutPanelOptions({
-      applicationVersion: displayBuildVersion(app.getVersion()),
-      version: `Protocol ${PROTOCOL_VERSION.major}.${PROTOCOL_VERSION.minor}`,
-    });
+    app.setAboutPanelOptions(aboutPanelOptions(app.getVersion()));
     if (app.isPackaged) {
       recordDesktopInstallation({
         path: packagedDesktopPath(),
