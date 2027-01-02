@@ -3426,6 +3426,16 @@ Two reviews read the built change at `249ccf7f`. The design's review section rec
 - The Windows Shut down line of `docs/spec/connections/fork-api.md` said a selected release's fork 74 came from its `HOST_CAPABILITIES.json`. It now names the `FORK_CAPABILITIES.json` beside it and `releasePeerProtocol`, as `cli/src/lib/host/shutdown/helper.ts` reads it. A text change only, with no test.
 - Comments above fork floor constants. 24 doc comments in the shared history and peer schemas and in web chat called the floor below them an application minor, and one in `artifact-actions.ts` a host's application minor. They now say the fork number or the host's fork counter, and two notes on later wire fields say a later fork number. Comments only, with no test. After the change no comment within four lines above a `{ fork: n }` constant in product source names a minor, outside `fork/` and `protocol.ts`.
 
+| System | What | Runs | Result |
+| --- | --- | --- | --- |
+| Windows | The whole shared project after the five fixes | 1 | 1,000 passed, 1 failed |
+| Linux in WSL | Setup and build, typecheck, lint and build | 1 | Exit 0 each |
+| Linux in WSL | The floor check and `test/fork/` | 1 | 7 files, 92 passed |
+
+- The Windows failure is `processes/windows-process-table.test.ts` again, which fails on the old code too.
+- No official file that was byte-identical to `ef870991` changed in these five commits.
+- Not run: the whole Windows daemon gate list, the whole CLI gate lists and the whole Linux run.
+
 ## Not tested
 
 - The whole Windows daemon gate list has been green eighteen times, at `a16572c0` (see "Whole Windows daemon gate run (2026-12-23)"), at `0b43c45e` (see the runs of 2026-12-23 to 2026-12-29), at `b252df4a` and at `2353c4d0` (see the runs of 2026-12-29) at `b91affaf` and at `8b8e1f5f` (see the two runs of 2026-12-30), at `08b5e3d5` (see "P1: the fork's own migration track"), in step 1 (see "Step 1: v0.5.13"), at `7f8c02bc` (see "Step 2: v0.6.2"), at `6b83f86a` (see "Step 3: v0.6.4", where part 4 was rerun after a document fix) at `fab844e6` (see "Step 4: a2413fbd", where part 2 was rerun after a test fix) at `3c824a90` (see "Fix-up after the check (2026-12-31)") at `be4ffb6b` (see "Database track hardening") at `1882e260` (see its "Fix-up after the check") and, recorded in `docs/acceptance/host/account-switching.md` under K26, at `108490704`, `5f0fee727`, `20ad7d2cf` and `4442313e2`. The run at `74545460` (see "P2: fork minors above upstream's") had one timeout in `runtime/execution/agent.test.ts`, which passed alone three times. No whole run was green before `a16572c0`: the record above has the three red runs of 2026-12-11, the files run alone and the comparison with `a53ebd97`. Two whole runs at `cb53ae7b`, one at `3e77e5e4` and one at `8193b67e` were not green. A whole run at `ce242bef` had one failure, whose cause was found and fixed before the green run at `b252df4a`. No tip after `4442313e2` is covered.
