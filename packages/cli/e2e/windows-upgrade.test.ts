@@ -22,7 +22,9 @@ import {
   supervisorServiceRequest,
   supervisorTaskName,
 } from '@puddle/shared/node/platform';
+import { SELF_PROTOCOL } from '@puddle/shared';
 import { findFreePort } from '../src/lib/transport/net.js';
+import { releasedProtocol } from '../src/lib/installation/component-versions.js';
 import {
   endJobHostRun,
   endProcesses,
@@ -45,7 +47,9 @@ import { compileConptyHelper } from '../../daemon/scripts/build-conpty-helper.mj
  * PUDDLE_TEST_WINDOWS_ZIP and PUDDLE_TEST_WINDOWS_ZIP_B. The supervision seam
  * `PUDDLE_TEST_WINDOWS_SUPERVISION=session` keeps Task Scheduler out, so no
  * scheduled task is registered. Every process the test starts is stopped
- * by it, and the home is removed.
+ * by it, and the home is removed. Both zips are builds of this tree, so after each step
+ * the daemon and `puddle --version` report this build's application protocol and fork
+ * protocol counter (docs/roadmap/fork-protocol-counter.md 5.7).
  */
 const windows = process.platform === 'win32';
 const root = resolve(__dirname, '../../..');
@@ -184,6 +188,31 @@ describe.runIf(windows)('puddle upgrade daemon on this Windows machine', () => {
     return (answer.reply.runtimes ?? []).filter((runtime) => runtime.state !== 'exited');
   }
 
+  /**
+   * Both counters after a step: `/api/version` reports this build's application protocol and
+   * fork counter, and `puddle --version` shows them on the CLI's row and on the installed
+   * daemon's row, read offline from its release. A release the immutable ledger names (the
+   * first zip keeps the CLI's 0.6.4) agrees with what the tree reports.
+   */
+  async function expectBothCounters(
+    api: (path: string) => Promise<Response>,
+    release: string,
+  ): Promise<void> {
+    const reply = (await (await api('/api/version')).json()) as { protocol: unknown };
+    expect(reply.protocol).toEqual({ ...SELF_PROTOCOL });
+    const shown = await command('--version');
+    expect(shown.code, shown.output).toBe(0);
+    const protocol = `${SELF_PROTOCOL.major}\\.${SELF_PROTOCOL.minor}`;
+    const fork = `, fork ${SELF_PROTOCOL.fork}\\)`;
+    expect(shown.output).toMatch(new RegExp(`^cli +\\S+ \\(protocol ${protocol}${fork}\\s*$`, 'm'));
+    expect(shown.output).toMatch(
+      new RegExp(`^daemon +\\S+ \\(protocol ${protocol}(?:c\\d+)?${fork}\\s*$`, 'm'),
+    );
+    const ledger = releasedProtocol(release);
+    if (ledger !== undefined)
+      expect(ledger).toEqual({ major: SELF_PROTOCOL.major, minor: SELF_PROTOCOL.minor });
+  }
+
   const selected = () => ({
     current: readSelector(home, 'current').name,
     runtime: readSelector(home, 'runtime-current').name,
@@ -254,6 +283,7 @@ describe.runIf(windows)('puddle upgrade daemon on this Windows machine', () => {
     const version = async () =>
       ((await (await api('/api/version')).json()) as { version: string }).version;
     expect(await version()).toBe(a);
+    await expectBothCounters(api, a);
     const repository = join(scratch, 'repo');
     mkdirSync(repository);
     const git = findExecutable('git.exe', { platform: 'win32' })!;
@@ -293,6 +323,7 @@ describe.runIf(windows)('puddle upgrade daemon on this Windows machine', () => {
     expect(after.generations).toContain(before.current);
     expect(existsSync(join(home, 'bin', 'versions', before.current, 'VERSION'))).toBe(true);
     expect(await until(version, (value) => value === b, 'the upgraded daemon', 60_000)).toBe(b);
+    await expectBothCounters(api, b);
 
     // A later owner launch uses B's runtime.
     const later = await post('/api/sessions', { project_id: project.id!, kind: 'terminal' });
